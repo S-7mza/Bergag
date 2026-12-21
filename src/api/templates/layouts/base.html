@@ -111,6 +111,9 @@
         </div>
     </div>
 
+    {% if ssr_user is defined and ssr_user %}
+        {% block agent_drawer %}{% include "partials/agent_chat_drawer.html" %}{% endblock %}
+    {% endif %}
     {% block scripts %}{% endblock %}
 </body>
 </html>

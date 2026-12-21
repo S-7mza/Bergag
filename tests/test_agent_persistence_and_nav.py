@@ -134,7 +134,9 @@ def test_agent_chat_js_persists_open_state_and_context_switch_and_ui_replay():
     assert 'OPEN_STATE_KEY = "bergag_agent_open"' in js
     assert 'LAST_PORTAL_KEY = "bergag_agent_last_portal_id"' in js
     assert "showContextSwitchBanner" in js
-    assert "sessionStorage.getItem(OPEN_STATE_KEY) === \"1\"" in js
+    assert "readOpenState" in js and "persistOpenState" in js
+    assert "restoreOpenStateIfNeeded" in js and 'addEventListener("pageshow"' in js
+    assert "pushHistory: false" in js
     assert "m.ui_cards" in js
 
     route_src = Path("src/api/routes/agent_chat.py").read_text(encoding="utf-8")

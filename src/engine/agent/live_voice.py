@@ -28,6 +28,47 @@ LIVE_VOICE_DEFAULT_MODEL = "gemini-2.5-flash-native-audio-preview"
 LIVE_MAX_SESSION_SECONDS = 600
 LIVE_IDLE_TIMEOUT_SECONDS = 120
 
+# PCM byte rates & approximate Gemini Live audio token/cost rates for daily budget metering.
+# 16 kHz mono 16-bit PCM = 32,000 bytes/s; 24 kHz mono 16-bit PCM = 48,000 bytes/s.
+LIVE_AUDIO_IN_BYTES_PER_SEC = 32000
+LIVE_AUDIO_OUT_BYTES_PER_SEC = 48000
+LIVE_AUDIO_IN_TOKENS_PER_SEC = 25.0
+LIVE_AUDIO_OUT_TOKENS_PER_SEC = 25.0
+LIVE_AUDIO_IN_USD_PER_1M = 3.0
+LIVE_AUDIO_OUT_USD_PER_1M = 12.0
+
+
+def estimate_live_audio_cost_usd(
+    audio_in_seconds: float,
+    audio_out_seconds: float,
+) -> Tuple[int, int, float]:
+    """Estimate `(input_tokens, output_tokens, cost_usd)` from PCM audio durations."""
+    sec_in = max(0.0, float(audio_in_seconds or 0.0))
+    sec_out = max(0.0, float(audio_out_seconds or 0.0))
+    tok_in = int(round(sec_in * LIVE_AUDIO_IN_TOKENS_PER_SEC))
+    tok_out = int(round(sec_out * LIVE_AUDIO_OUT_TOKENS_PER_SEC))
+    cost = (
+        (tok_in / 1_000_000.0) * LIVE_AUDIO_IN_USD_PER_1M
+        + (tok_out / 1_000_000.0) * LIVE_AUDIO_OUT_USD_PER_1M
+    )
+    return tok_in, tok_out, round(cost, 6)
+
+
+def normalize_transcript_chunk(existing: str, chunk: str) -> str:
+    """Concatenate streaming transcript chunks without running words together."""
+    if not chunk:
+        return existing or ""
+    if not existing:
+        return chunk.lstrip()
+    left = existing
+    right = chunk
+    if left[-1].isspace() or right[0].isspace():
+        return left + right
+    # Do not insert a space before closing punctuation or apostrophe joins.
+    if right[0] in ".,!?;:)]}%»" or left[-1] in "(['«/—-":
+        return left + right
+    return f"{left} {right}"
+
 # Read-only allowlist — NEVER include mutating tools (e.g. update_quote_pricing) in live audio!
 LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "get_offer_summary",

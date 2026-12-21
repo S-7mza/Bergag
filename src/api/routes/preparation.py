@@ -563,7 +563,7 @@ async def download_preparation_document(
                 from src.engine.agent.price_research import list_price_evidence
                 ev_payload = await list_price_evidence(
                     session,
-                    tenant_id=uuid.UUID(str(getattr(user, "tenant_id"))),
+                    tenant_id=uuid.UUID(str(getattr(current_user, "tenant_id"))),
                     portal_id=portal_id,
                 )
                 ev_items = list(ev_payload.get("items") or [])

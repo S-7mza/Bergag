@@ -1,6 +1,6 @@
 <!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
 <link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221f">
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261221a">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261221b">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
@@ -215,17 +215,34 @@
     <!-- Composer -->
     <div id="bergag-agent-composer-wrap" class="shrink-0 px-3.5 pt-2.5 pb-2.5">
       <div id="bergag-agent-voice-bar"
-           class="hidden mb-2 px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11.5px] border"
-           style="background: var(--chat-elevated); border-color: var(--chat-border); color: var(--chat-text);">
+           class="hidden mb-2 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[11.5px] border"
+           style="background: var(--chat-elevated); border-color: rgba(16,185,129,0.42); color: var(--chat-text);">
         <span class="inline-flex items-center gap-2 min-w-0">
-          <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
+          <span id="bergag-agent-voice-meter" class="ms-voice-meter shrink-0" aria-hidden="true">
+            <span class="ms-voice-bar"></span>
+            <span class="ms-voice-bar"></span>
+            <span class="ms-voice-bar"></span>
+            <span class="ms-voice-bar"></span>
+            <span class="ms-voice-bar"></span>
+          </span>
           <span id="bergag-agent-voice-status" class="truncate font-medium">Écoute…</span>
+          <span id="bergag-agent-voice-timer" class="font-mono text-[10.5px] shrink-0 opacity-75">00:00 / 10:00</span>
         </span>
-        <button type="button" id="bergag-agent-voice-stop"
-                class="shrink-0 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border"
-                style="border-color: var(--chat-border); color: var(--chat-text);">
-          Arrêter
-        </button>
+        <span class="inline-flex items-center gap-1.5 shrink-0">
+          <button type="button" id="bergag-agent-voice-mute"
+                  aria-label="Couper le micro"
+                  aria-pressed="false"
+                  title="Couper / réactiver le micro"
+                  class="px-2 py-0.5 rounded-lg text-[11px] font-semibold border transition-colors"
+                  style="border-color: var(--chat-border); color: var(--chat-text);">
+            Micro
+          </button>
+          <button type="button" id="bergag-agent-voice-stop"
+                  class="px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border"
+                  style="border-color: rgba(244,63,94,0.45); color: #fb7185; background: rgba(244,63,94,0.08);">
+            Arrêter
+          </button>
+        </span>
       </div>
       <form id="bergag-agent-form" class="flex items-end gap-2">
         <div class="flex-1 min-w-0 relative">
@@ -291,5 +308,5 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221l" defer></script>
-<script src="/static/js/components/agent_live_voice.js?v=20261221b" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221n" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20261221c" defer></script>

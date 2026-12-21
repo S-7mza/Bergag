@@ -9,28 +9,35 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import datetime, timezone
 import json
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy import desc, select
 
 from src.api.auth import _resolve_user_by_email, verify_session_token
 from src.config.settings import settings
 from src.database.session import async_session_factory, tenant_db_session
 from src.engine.agent.budget import check_agent_daily_budget
 from src.engine.agent.live_voice import (
+    LIVE_AUDIO_IN_BYTES_PER_SEC,
+    LIVE_AUDIO_OUT_BYTES_PER_SEC,
     LIVE_IDLE_TIMEOUT_SECONDS,
     LIVE_MAX_SESSION_SECONDS,
     LIVE_VOICE_DEFAULT_MODEL,
     build_live_tool_declarations,
     build_live_voice_system_prompt,
+    estimate_live_audio_cost_usd,
     execute_live_tool_call,
     is_live_voice_enabled,
+    normalize_transcript_chunk,
 )
 from src.engine.ai_runner import load_ai_runtime_config
+from src.models.agent import AgentCitation, AgentMessage, AgentThread
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +83,186 @@ def _to_genai_tool_declarations(schemas: list[Dict[str, Any]]) -> list[Any]:
             )
         )
     return [types.Tool(function_declarations=decls)] if decls else []
+
+
+async def _get_or_create_live_thread(
+    *,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    portal_id: Optional[int],
+    lot_num: Optional[int],
+    active_profile_slug: Optional[str],
+    requested_thread_id: Optional[str] = None,
+) -> Optional[uuid.UUID]:
+    """Attach a Live Voice session to an existing AgentThread or create one."""
+    try:
+        async with tenant_db_session(tenant_id=tenant_id) as session:
+            if requested_thread_id:
+                try:
+                    tid = uuid.UUID(str(requested_thread_id))
+                    existing = await session.scalar(
+                        select(AgentThread).where(
+                            AgentThread.id == tid,
+                            AgentThread.tenant_id == tenant_id,
+                            AgentThread.user_id == user_id,
+                            AgentThread.deleted_at.is_(None),
+                        )
+                    )
+                    if existing is not None:
+                        return existing.id
+                except (ValueError, TypeError):
+                    pass
+
+            stmt = (
+                select(AgentThread)
+                .where(
+                    AgentThread.tenant_id == tenant_id,
+                    AgentThread.user_id == user_id,
+                    AgentThread.deleted_at.is_(None),
+                )
+            )
+            if portal_id is not None:
+                stmt = stmt.where(AgentThread.portal_id == portal_id)
+            else:
+                stmt = stmt.where(AgentThread.portal_id.is_(None))
+            existing = await session.scalar(stmt.order_by(desc(AgentThread.updated_at)).limit(1))
+            if existing is not None:
+                return existing.id
+
+            title = f"Vocal — Offre #{portal_id}" if portal_id is not None else "Conversation vocale Moustashar"
+            thread = AgentThread(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                portal_id=portal_id,
+                lot_num=lot_num,
+                active_profile_slug=active_profile_slug,
+                scope_mode="offer" if portal_id is not None else "general",
+                title=title,
+                active_language="fr",
+                message_count=0,
+            )
+            session.add(thread)
+            await session.commit()
+            return thread.id
+    except Exception as exc:
+        logger.warning("[LiveVoice] thread lookup/create failed: %s: %s", type(exc).__name__, str(exc)[:200])
+        return None
+
+
+async def _persist_live_turn(
+    *,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    thread_id: Optional[uuid.UUID],
+    live_model: str,
+    user_text: str,
+    assistant_text: str,
+    ui_cards: List[Dict[str, Any]],
+    citations: List[Dict[str, Any]],
+    audio_in_bytes: int,
+    audio_out_bytes: int,
+    latency_ms: int = 0,
+    interrupted: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Persist finalized voice turn messages, citations, and audio cost metering to PostgreSQL."""
+    if thread_id is None:
+        return None
+    u_clean = (user_text or "").strip()
+    a_clean = (assistant_text or "").strip()
+    sec_in = audio_in_bytes / float(LIVE_AUDIO_IN_BYTES_PER_SEC) if audio_in_bytes > 0 else 0.0
+    sec_out = audio_out_bytes / float(LIVE_AUDIO_OUT_BYTES_PER_SEC) if audio_out_bytes > 0 else 0.0
+    if not u_clean and not a_clean and not ui_cards and sec_in < 0.25 and sec_out < 0.25:
+        return None
+
+    tok_in, tok_out, cost_usd = estimate_live_audio_cost_usd(sec_in, sec_out)
+    now_utc = datetime.now(timezone.utc)
+    added_count = 0
+    user_msg_id: Optional[str] = None
+    asst_msg_id: Optional[str] = None
+
+    try:
+        async with tenant_db_session(tenant_id=tenant_id) as session:
+            if u_clean:
+                u_msg = AgentMessage(
+                    thread_id=thread_id,
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    role="user",
+                    content=u_clean,
+                    status="done",
+                    gate_json={"voice": True, "audio_in_s": round(sec_in, 2)},
+                    completed_at=now_utc,
+                )
+                session.add(u_msg)
+                await session.flush()
+                user_msg_id = str(u_msg.id)
+                added_count += 1
+
+            # Always record an assistant ledger row when there is text, cards, or billable audio.
+            a_content = a_clean or ("[Réponse vocale interrompue]" if interrupted else "[Session vocale]")
+            a_msg = AgentMessage(
+                thread_id=thread_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                role="assistant",
+                content=a_content,
+                status="cancelled" if interrupted else "done",
+                model=live_model,
+                prompt_version="live-voice-v1",
+                input_tokens=tok_in,
+                output_tokens=tok_out,
+                cost_usd=cost_usd,
+                latency_ms=max(0, int(latency_ms)),
+                gate_json={
+                    "voice": True,
+                    "audio_in_s": round(sec_in, 2),
+                    "audio_out_s": round(sec_out, 2),
+                    "interrupted": bool(interrupted),
+                    "ui_cards": ui_cards[:8],
+                },
+                completed_at=now_utc,
+            )
+            session.add(a_msg)
+            await session.flush()
+            asst_msg_id = str(a_msg.id)
+            added_count += 1
+
+            for cit in citations[:20]:
+                if not isinstance(cit, dict):
+                    continue
+                session.add(
+                    AgentCitation(
+                        message_id=a_msg.id,
+                        tenant_id=tenant_id,
+                        source_type=str(cit.get("source_type") or "dce")[:32],
+                        source_ref=str(cit.get("source_ref") or "Live Voice")[:255],
+                        page_or_article=str(cit.get("page_or_article"))[:128] if cit.get("page_or_article") else None,
+                        excerpt_preview=str(cit.get("excerpt_preview") or "")[:600] or None,
+                        verification_status=str(cit.get("verification_status") or "INDICATIF")[:24],
+                        verified=bool(cit.get("verified", False)),
+                    )
+                )
+
+            thread = await session.scalar(
+                select(AgentThread).where(AgentThread.id == thread_id, AgentThread.tenant_id == tenant_id)
+            )
+            if thread is not None:
+                thread.message_count = int(thread.message_count or 0) + added_count
+                thread.updated_at = now_utc
+            await session.commit()
+
+        return {
+            "user_message_id": user_msg_id,
+            "assistant_message_id": asst_msg_id,
+            "audio_in_s": round(sec_in, 2),
+            "audio_out_s": round(sec_out, 2),
+            "input_tokens": tok_in,
+            "output_tokens": tok_out,
+            "cost_usd": cost_usd,
+        }
+    except Exception as exc:
+        logger.warning("[LiveVoice] persist turn failed: %s: %s", type(exc).__name__, str(exc)[:240])
+        return None
 
 
 @router.websocket("/ws/agent/live")
@@ -192,11 +379,77 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     last_activity = started_at
     closed = asyncio.Event()
 
+    requested_thread_id = (qp.get("thread_id") or "").strip() or None
+    thread_id = await _get_or_create_live_thread(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        portal_id=portal_id,
+        lot_num=lot_num,
+        active_profile_slug=active_profile,
+        requested_thread_id=requested_thread_id,
+    )
+
+    # Per-turn transcript, visual-card, citation, and audio metering accumulators
+    user_buf = ""
+    asst_buf = ""
+    turn_cards: List[Dict[str, Any]] = []
+    turn_citations: List[Dict[str, Any]] = []
+    turn_audio_in_bytes = 0
+    turn_audio_out_bytes = 0
+    total_audio_in_bytes = 0
+    total_audio_out_bytes = 0
+    turn_started_at = started_at
+
+    async def _flush_turn(*, interrupted: bool = False, notify_client: bool = True) -> None:
+        nonlocal user_buf, asst_buf, turn_cards, turn_citations
+        nonlocal turn_audio_in_bytes, turn_audio_out_bytes, turn_started_at
+        u_txt, a_txt = user_buf, asst_buf
+        cards_snap, cits_snap = list(turn_cards), list(turn_citations)
+        in_b, out_b = turn_audio_in_bytes, turn_audio_out_bytes
+        lat_ms = int((time.monotonic() - turn_started_at) * 1000.0)
+        # Reset immediately so concurrent callbacks never double-bill.
+        user_buf = ""
+        asst_buf = ""
+        turn_cards = []
+        turn_citations = []
+        turn_audio_in_bytes = 0
+        turn_audio_out_bytes = 0
+        turn_started_at = time.monotonic()
+
+        saved = await _persist_live_turn(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            thread_id=thread_id,
+            live_model=live_model,
+            user_text=u_txt,
+            assistant_text=a_txt,
+            ui_cards=cards_snap,
+            citations=cits_snap,
+            audio_in_bytes=in_b,
+            audio_out_bytes=out_b,
+            latency_ms=lat_ms,
+            interrupted=interrupted,
+        )
+        if saved and notify_client:
+            try:
+                await websocket.send_json({
+                    "type": "usage",
+                    "thread_id": str(thread_id) if thread_id else None,
+                    "audio_in_s": saved["audio_in_s"],
+                    "audio_out_s": saved["audio_out_s"],
+                    "cost_usd": saved["cost_usd"],
+                    "total_audio_in_s": round(total_audio_in_bytes / float(LIVE_AUDIO_IN_BYTES_PER_SEC), 2),
+                    "total_audio_out_s": round(total_audio_out_bytes / float(LIVE_AUDIO_OUT_BYTES_PER_SEC), 2),
+                })
+            except Exception:
+                pass
+
     try:
         async with client.aio.live.connect(model=live_model, config=live_config) as live_session:
             await websocket.send_json({
                 "type": "session_ready",
                 "model": live_model,
+                "thread_id": str(thread_id) if thread_id else None,
                 "portal_id": portal_id,
                 "lot_num": lot_num,
                 "tools": [s["name"] for s in tool_schemas],
@@ -205,7 +458,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             })
 
             async def _pump_client_to_gemini() -> None:
-                nonlocal last_activity
+                nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
                 try:
                     while not closed.is_set():
                         raw = await websocket.receive_text()
@@ -217,12 +470,16 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             return
                         if mtype == "audio" and msg.get("data"):
                             pcm = base64.b64decode(msg["data"])
+                            turn_audio_in_bytes += len(pcm)
+                            total_audio_in_bytes += len(pcm)
                             await live_session.send_realtime_input(
                                 audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
                             )
                         elif mtype == "text" and msg.get("text"):
+                            txt = str(msg["text"])[:1000]
+                            user_buf = normalize_transcript_chunk(user_buf, txt)
                             await live_session.send_client_content(
-                                turns={"role": "user", "parts": [{"text": str(msg["text"])[:1000]}]},
+                                turns={"role": "user", "parts": [{"text": txt}]},
                                 turn_complete=True,
                             )
                         elif mtype == "end_turn":
@@ -234,7 +491,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     closed.set()
 
             async def _pump_gemini_to_client() -> None:
-                nonlocal last_activity
+                nonlocal last_activity, user_buf, asst_buf, turn_audio_out_bytes, total_audio_out_bytes
                 try:
                     async for resp in live_session.receive():
                         if closed.is_set():
@@ -244,21 +501,26 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                         sc = getattr(resp, "server_content", None)
                         if sc is not None:
                             if getattr(sc, "interrupted", False):
+                                await _flush_turn(interrupted=True, notify_client=True)
                                 await websocket.send_json({"type": "interrupted"})
                             in_tr = getattr(sc, "input_transcription", None)
                             if in_tr and getattr(in_tr, "text", None):
+                                chunk = str(in_tr.text)
+                                user_buf = normalize_transcript_chunk(user_buf, chunk)
                                 await websocket.send_json({
                                     "type": "transcript",
                                     "role": "user",
-                                    "text": str(in_tr.text),
+                                    "text": chunk,
                                     "final": bool(getattr(in_tr, "finished", False)),
                                 })
                             out_tr = getattr(sc, "output_transcription", None)
                             if out_tr and getattr(out_tr, "text", None):
+                                chunk = str(out_tr.text)
+                                asst_buf = normalize_transcript_chunk(asst_buf, chunk)
                                 await websocket.send_json({
                                     "type": "transcript",
                                     "role": "assistant",
-                                    "text": str(out_tr.text),
+                                    "text": chunk,
                                     "final": bool(getattr(out_tr, "finished", False)),
                                 })
                             mt = getattr(sc, "model_turn", None)
@@ -266,16 +528,21 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 for part in mt.parts:
                                     inline = getattr(part, "inline_data", None)
                                     if inline and getattr(inline, "data", None):
+                                        turn_audio_out_bytes += len(inline.data)
+                                        total_audio_out_bytes += len(inline.data)
                                         b64 = base64.b64encode(inline.data).decode("ascii")
                                         await websocket.send_json({"type": "audio", "data": b64})
                                     elif getattr(part, "text", None):
+                                        chunk = str(part.text)
+                                        asst_buf = normalize_transcript_chunk(asst_buf, chunk)
                                         await websocket.send_json({
                                             "type": "transcript",
                                             "role": "assistant",
-                                            "text": str(part.text),
+                                            "text": chunk,
                                             "final": False,
                                         })
                             if getattr(sc, "turn_complete", False):
+                                await _flush_turn(interrupted=False, notify_client=True)
                                 await websocket.send_json({"type": "turn_complete"})
 
                         tc = getattr(resp, "tool_call", None)
@@ -298,6 +565,10 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                     lot_num=lot_num,
                                     session_factory=tenant_db_session,
                                 )
+                                if out.get("card"):
+                                    turn_cards.append(out["card"])
+                                if out.get("citations"):
+                                    turn_citations.extend(out["citations"])
                                 await websocket.send_json({
                                     "type": "tool_result",
                                     "name": fname,
@@ -367,6 +638,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         except Exception:
             pass
     finally:
+        await _flush_turn(interrupted=False, notify_client=False)
         try:
             await websocket.close()
         except Exception:

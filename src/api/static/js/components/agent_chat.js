@@ -553,6 +553,23 @@
     }
   }
 
+  function persistOpenState(isOpen) {
+    const val = isOpen ? "1" : "0";
+    try { localStorage.setItem("bergag_agent_open", val); } catch {}
+    try { sessionStorage.setItem("bergag_agent_open", val); } catch {}
+  }
+
+  function readOpenState() {
+    try {
+      const lv = localStorage.getItem("bergag_agent_open");
+      if (lv === "1" || lv === "0") return lv;
+    } catch {}
+    try {
+      return sessionStorage.getItem("bergag_agent_open");
+    } catch {}
+    return null;
+  }
+
   function setMobileSheetState(nextState, opts = {}) {
     const prev = mobileSheetState;
     mobileSheetState = nextState;
@@ -560,7 +577,7 @@
       if (nextState === "closed") {
         panel.classList.add("ms-sheet-closed");
         backdrop?.classList.add("hidden");
-        try { sessionStorage.setItem("bergag_agent_open", "0"); } catch {}
+        persistOpenState(false);
         if (savedScrollYBeforeAgent !== null && !opts.skipScrollRestore) {
           const restoreY = savedScrollYBeforeAgent;
           savedScrollYBeforeAgent = null;
@@ -574,8 +591,10 @@
       }
       if (prev === "closed") {
         savedScrollYBeforeAgent = window.scrollY || window.pageYOffset || 0;
-        // Guarantee a starting keyframe off-screen so the slide-up transition always animates on mobile
-        if (panel.classList.contains("hidden") || !panel.classList.contains("ms-sheet-closed")) {
+        if (opts.instant) {
+          panel.classList.remove("hidden", "ms-sheet-closed");
+        } else if (panel.classList.contains("hidden") || !panel.classList.contains("ms-sheet-closed")) {
+          // Guarantee a starting keyframe off-screen so the slide-up transition always animates on mobile
           panel.classList.add("ms-sheet-closed");
           panel.classList.remove("hidden");
           void panel.offsetWidth;
@@ -590,10 +609,14 @@
         } catch {}
       }
       const shouldScroll = opts.scrollPage !== undefined ? opts.scrollPage : (prev === "closed" || nextState === "expanded");
-      requestAnimationFrame(() => {
-        panel.classList.remove("ms-sheet-closed");
-        applyMobileSheetGeometry({ scrollPage: shouldScroll });
-      });
+      if (opts.instant) {
+        applyMobileSheetGeometry({ scrollPage: false });
+      } else {
+        requestAnimationFrame(() => {
+          panel.classList.remove("ms-sheet-closed");
+          applyMobileSheetGeometry({ scrollPage: shouldScroll });
+        });
+      }
     }
   }
 
@@ -1194,6 +1217,9 @@
     if (!res.ok) return null;
     const t = await res.json();
     threadId = t?.thread?.id || t?.id || null;
+    if (window.BergagLiveVoice && window.BergagLiveVoice.setThreadId) {
+      window.BergagLiveVoice.setThreadId(threadId);
+    }
     return threadId;
   }
 
@@ -1619,15 +1645,19 @@
     msgContainer.prepend(banner);
   }
 
-  async function openPanel(initialMobileState = "expanded") {
+  async function openPanel(initialMobileState = "expanded", opts = {}) {
     if (window.innerWidth >= 768) {
       panel.classList.remove("hidden");
     }
     backdrop.classList.toggle("hidden", window.innerWidth >= 1280 || window.innerWidth < 768);
     setUnreadState(false);
-    try { sessionStorage.setItem(OPEN_STATE_KEY, "1"); } catch {}
+    persistOpenState(true);
     if (window.innerWidth < 768) {
-      setMobileSheetState(initialMobileState === "split" ? "split" : "expanded");
+      setMobileSheetState(initialMobileState === "split" ? "split" : "expanded", {
+        pushHistory: opts.pushHistory,
+        instant: Boolean(opts.instant),
+        scrollPage: opts.scrollPage,
+      });
     } else {
       syncDockAndViewport();
     }
@@ -1670,6 +1700,9 @@
           : threads.find((t) => !t.portal_id);
         if (matched) {
           threadId = matched.id;
+          if (window.BergagLiveVoice && window.BergagLiveVoice.setThreadId) {
+            window.BergagLiveVoice.setThreadId(threadId);
+          }
         }
       }
       const tid =
@@ -1697,7 +1730,7 @@
       panel.classList.add("hidden");
       backdrop.classList.add("hidden");
       document.body.classList.remove("bergag-agent-docked");
-      try { sessionStorage.setItem(OPEN_STATE_KEY, "0"); } catch {}
+      persistOpenState(false);
     }
   }
 
@@ -1937,10 +1970,15 @@
     });
   }
 
-  // Persist open drawer across page navigations (e.g. Avis -> Analyse -> another AO)
-  try {
-    if (sessionStorage.getItem(OPEN_STATE_KEY) === "1") {
-      openPanel();
+  // Persist open drawer across page navigations (e.g. Avis -> Préparer -> Analyse -> AO) & bfcache restores
+  function restoreOpenStateIfNeeded() {
+    if (readOpenState() === "1") {
+      // Skip pushing phantom history entries or hijacking scroll during page restore
+      openPanel("expanded", { pushHistory: false, instant: true, scrollPage: false });
     }
-  } catch {}
+  }
+  restoreOpenStateIfNeeded();
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) restoreOpenStateIfNeeded();
+  });
 })();

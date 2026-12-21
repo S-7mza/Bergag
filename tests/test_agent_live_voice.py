@@ -133,3 +133,46 @@ def test_live_voice_ws_route_mounted_and_ui_present():
     assert "agent_live_voice.js" in drawer
 
     assert build_visual_card_from_tool("calc", {"result": 42}) is None
+
+
+def test_live_voice_slice35_cost_metering_and_transcript_spacing():
+    from src.engine.agent.live_voice import estimate_live_audio_cost_usd, normalize_transcript_chunk
+
+    tok_in, tok_out, cost = estimate_live_audio_cost_usd(10.0, 20.0)
+    assert tok_in == 250
+    assert tok_out == 500
+    assert cost > 0.0
+
+    # Zero / negative inputs clamp cleanly
+    assert estimate_live_audio_cost_usd(-5.0, 0.0) == (0, 0, 0.0)
+
+    # Chunk spacing avoids jammed words and preserves punctuation
+    assert normalize_transcript_chunk("Bonjour", "comment") == "Bonjour comment"
+    assert normalize_transcript_chunk("Bonjour", ", ça va") == "Bonjour, ça va"
+    assert normalize_transcript_chunk("Bonjour ", "ça va") == "Bonjour ça va"
+    assert normalize_transcript_chunk("", " Salut") == "Salut"
+
+
+def test_live_voice_slice35_ui_audio_and_global_base_include():
+    drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
+    assert "bergag-agent-voice-meter" in drawer
+    assert "bergag-agent-voice-timer" in drawer
+    assert "bergag-agent-voice-mute" in drawer
+
+    js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert "echoCancellation: true" in js
+    assert "noiseSuppression: true" in js
+    assert "autoGainControl: true" in js
+    assert "AudioWorkletNode" in js
+    assert "createAnalyser" in js
+    assert "is-speaking" in js
+    assert "is-listening" in js
+    assert "is-thinking" in js
+
+    base = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert 'partials/agent_chat_drawer.html' in base
+
+    # Ensure child templates no longer duplicate the include
+    for page in ("ao_detail.html", "avis_detail.html", "dossier_prep.html", "offer_analysis.html"):
+        txt = Path(f"src/api/templates/pages/{page}").read_text(encoding="utf-8")
+        assert 'partials/agent_chat_drawer.html' not in txt, f"duplicate include in {page}"
