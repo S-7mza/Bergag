@@ -62,6 +62,18 @@
             ) }}
         </div>
 
+        <!-- Mobile Quick Conversation Button (vector icon, aligned with toolbar style) -->
+        <button type="button"
+                onclick="const b=document.querySelector('#bergag-agent-mobile-bar [data-agent-open]'); if(b) b.click();"
+                aria-label="Ouvrir la conversation Moustashar AI"
+                title="Ouvrir Moustashar AI"
+                class="md:hidden w-8 h-8 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 inline-flex items-center justify-center shrink-0 transition-colors">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                <path d="M8 9h8M8 13h5"/>
+            </svg>
+        </button>
+
         <!-- Unified Utilities Dropdown (PDF + Share + Portal Link) -->
         <div class="relative shrink-0">
             <button type="button" @click="pdfMenuOpen = !pdfMenuOpen" :disabled="pdfGenerating"

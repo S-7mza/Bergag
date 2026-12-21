@@ -6,30 +6,39 @@
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
      class="relative z-50">
 
-  <!-- Mobile fixed bottom bar (< 768px): Moustashar AI (deep navy) + "..." navigation menu on offer pages -->
+  <!-- Mobile fixed bottom bar (< 768px): Moustashar AI conversation launcher + vector menu icon -->
   <div id="bergag-agent-mobile-bar"
-       class="md:hidden fixed bottom-0 inset-x-0 z-[45] px-3 pt-2 flex items-center gap-2"
+       class="md:hidden fixed bottom-0 inset-x-0 z-50 px-3 pt-2 flex items-center gap-2"
        style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--ms-navy, #0f172a); border-top: 1px solid var(--ms-navy-border, rgba(16,185,129,0.38));">
     <button type="button"
             data-agent-open
-            aria-label="Ouvrir Moustashar AI"
-            class="flex-1 min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border"
+            aria-label="Ouvrir la conversation Moustashar AI"
+            class="flex-1 min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border transition-colors"
             style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.38));">
-      <span class="inline-flex items-center gap-2">
-        {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
-        <span>Moustashar AI</span>
-        <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
+      <span class="inline-flex items-center gap-2.5 min-w-0">
+        <span class="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 inline-flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            <path d="M8 9h8M8 13h5"/>
+          </svg>
+        </span>
+        <span class="truncate">Moustashar AI</span>
+        <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300 shrink-0"></span>
       </span>
-      <span class="text-xs font-bold text-emerald-300" aria-hidden="true">▲</span>
+      <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M18 15l-6-6-6 6"/>
+      </svg>
     </button>
     {% if portal_id is defined and portal_id %}
     <button type="button"
             onclick="window.dispatchEvent(new CustomEvent('bergag:open-mobile-menu'))"
             aria-label="Menu de navigation"
             title="Offres, Dossiers, Prix & Marché, Préférences"
-            class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl inline-flex items-center justify-center shrink-0 border text-base font-bold"
+            class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl inline-flex items-center justify-center shrink-0 border"
             style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: rgba(148,163,184,0.28);">
-      ⋯
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>
+      </svg>
     </button>
     {% endif %}
   </div>
