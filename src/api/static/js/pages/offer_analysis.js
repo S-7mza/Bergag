@@ -10,6 +10,9 @@ function offerAnalysisPage(portalId) {
         error: null,
         running: false,
         runningMsg: '',
+        runningProgress: 0,
+        runningElapsed: 0,
+        _runTimer: null,
         updatingDocId: null,
         headerMenuOpen: false,
         historyOpen: false,
@@ -134,7 +137,32 @@ function offerAnalysisPage(portalId) {
             }
         },
 
-        async pollForAnalysisResult(attempts = 20) {
+        startRunProgressTimer(initialMsg) {
+            this.stopRunProgressTimer();
+            this.running = true;
+            this.runningElapsed = 0;
+            this.runningProgress = 18;
+            if (initialMsg) this.runningMsg = initialMsg;
+            this._runTimer = setInterval(() => {
+                this.runningElapsed += 1;
+                this.runningProgress = Math.min(90, 18 + this.runningElapsed * 3);
+                if (this.runningElapsed >= 20) {
+                    this.runningMsg = 'Finalisation du verdict et de la synthèse…';
+                } else if (this.runningElapsed >= 10) {
+                    this.runningMsg = 'Analyse financière, concurrence et risques…';
+                }
+            }, 1000);
+        },
+
+        stopRunProgressTimer() {
+            if (this._runTimer) {
+                clearInterval(this._runTimer);
+                this._runTimer = null;
+            }
+        },
+
+        async pollForAnalysisResult(attempts = 30) {
+            this.startRunProgressTimer('Analyse en cours en arrière-plan…');
             for (let i = 0; i < attempts; i++) {
                 await new Promise((r) => setTimeout(r, 3000));
                 try {
@@ -142,6 +170,8 @@ function offerAnalysisPage(portalId) {
                     if (res && res.ok) {
                         const data = await res.json();
                         if (data && data.available && data.report) {
+                            this.stopRunProgressTimer();
+                            this.runningProgress = 100;
                             this.report = data.report;
                             this.runMeta = {
                                 run_id: data.run_id,
@@ -156,6 +186,7 @@ function offerAnalysisPage(portalId) {
                     }
                 } catch (_) {}
             }
+            this.stopRunProgressTimer();
             this.running = false;
             this.runningMsg = '';
         },
@@ -577,8 +608,7 @@ function offerAnalysisPage(portalId) {
 
         async runAnalysis(force = false) {
             if (this.running) return;
-            this.running = true;
-            this.runningMsg = 'Analyse avant-vente v3.0 en cours (DCE → Conformité → Finance → Rapport)…';
+            this.startRunProgressTimer('Analyse avant-vente en cours (pièces → éligibilité → prix → synthèse)…');
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || null;
                 const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/ai-auto/run`, {
@@ -589,7 +619,7 @@ function offerAnalysisPage(portalId) {
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || !data.success) {
-                    const msg = data.detail || "Impossible de lancer l'analyse automatique v3.0.";
+                    const msg = data.detail || "Impossible de lancer l'analyse automatique.";
                     Alpine.store('app')?.showToast?.(msg, 'warning');
                     return;
                 }
@@ -621,12 +651,13 @@ function offerAnalysisPage(portalId) {
                     this.aoBrief = { ...(this.aoBrief || {}), summary: data.summary, decision: data.decision };
                 }
                 Alpine.store('app')?.showToast?.(
-                    data.cache_hit ? 'Rapport v3.0 rechargé depuis le cache.' : 'Rapport avant-vente v3.0 généré !',
+                    data.cache_hit ? 'Rapport chargé depuis le cache.' : 'Analyse terminée !',
                     'success'
                 );
             } catch (e) {
                 Alpine.store('app')?.showToast?.("Erreur réseau lors de l'analyse.", 'error');
             } finally {
+                this.stopRunProgressTimer();
                 this.running = false;
                 this.runningMsg = '';
             }

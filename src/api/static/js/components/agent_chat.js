@@ -741,6 +741,19 @@
         <button type="button" data-later class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium" style="color: var(--chat-muted); border: 1px solid var(--chat-border);">Plus tard</button>
       </div>
     `;
+    if (ca.action_id.startsWith("run_analysis:") && currentAnalysisCta?.run_endpoint) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center";
+      btn.style.cssText = "background: var(--chat-accent); color: var(--chat-accent-ink);";
+      btn.textContent = ca.confirm_label || "Lancer l'analyse";
+      btn.addEventListener("click", () => {
+        card.remove();
+        startAnalysisInline(currentAnalysisCta);
+      });
+      const linkEl = card.querySelector("a");
+      if (linkEl) linkEl.replaceWith(btn);
+    }
     card.querySelector("[data-later]")?.addEventListener("click", () => {
       recordOverride("confirm_action", ca.action_id, "deferred");
       card.remove();
@@ -976,7 +989,7 @@
           credentials: "same-origin",
           keepalive: true,
           headers: authHeaders(true),
-          body: JSON.stringify({}),
+          body: JSON.stringify({ engine_version: "v3" }),
         }).catch(() => {});
       } catch {}
       setMoustasharState("is-researching");
@@ -1050,8 +1063,115 @@
     return threadId;
   }
 
+  let activeAnalysisRun = false;
+
+  async function startAnalysisInline(cta) {
+    if (!cta || !cta.run_endpoint || activeAnalysisRun) return;
+    activeAnalysisRun = true;
+    clearEmptyState();
+    setMoustasharState("is-researching");
+
+    const card = document.createElement("div");
+    card.className = "agent-proposal-card space-y-2";
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <div class="text-xs font-bold flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" data-dot></span>
+          <span data-title>Analyse en cours…</span>
+        </div>
+        <span class="text-[10px] font-mono" style="color: var(--chat-muted);" data-elapsed>0s</span>
+      </div>
+      <div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--chat-elevated);">
+        <div data-bar class="h-full rounded-full bg-emerald-400 transition-all duration-500" style="width: 18%;"></div>
+      </div>
+      <div class="text-[11px]" style="color: var(--chat-muted);" data-step>Extraction des pièces, éligibilité, risques et fourchettes de prix…</div>
+      <div data-actions class="hidden flex flex-wrap items-center gap-2 pt-1"></div>
+    `;
+    msgContainer.appendChild(card);
+    scrollToBottom(true);
+
+    const dotEl = card.querySelector("[data-dot]");
+    const titleEl = card.querySelector("[data-title]");
+    const stepEl = card.querySelector("[data-step]");
+    const barEl = card.querySelector("[data-bar]");
+    const elapsedEl = card.querySelector("[data-elapsed]");
+    const actionsEl = card.querySelector("[data-actions]");
+
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const s = Math.floor((Date.now() - startedAt) / 1000);
+      if (elapsedEl) elapsedEl.textContent = `${s}s`;
+      if (barEl && activeAnalysisRun) {
+        const pct = Math.min(88, 18 + s * 3.5);
+        barEl.style.width = `${pct}%`;
+      }
+      if (stepEl && activeAnalysisRun) {
+        if (s >= 18) stepEl.textContent = "Finalisation du verdict et de la synthèse…";
+        else if (s >= 9) stepEl.textContent = "Analyse financière, concurrence et risques…";
+      }
+    }, 1000);
+
+    try {
+      const res = await fetch(cta.run_endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      clearInterval(timer);
+      activeAnalysisRun = false;
+
+      if (!res.ok) {
+        if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-rose-400";
+        if (titleEl) titleEl.textContent = "L'analyse n'a pas pu être lancée";
+        if (stepEl) stepEl.textContent = data.detail || `Erreur (${res.status}). Vous pouvez réessayer.`;
+        if (barEl) { barEl.style.width = "100%"; barEl.className = "h-full rounded-full bg-rose-500"; }
+        if (actionsEl) {
+          actionsEl.innerHTML = `<button type="button" data-retry-run class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-600 text-slate-100">Réessayer</button>`;
+          actionsEl.classList.remove("hidden");
+          actionsEl.querySelector("[data-retry-run]")?.addEventListener("click", () => {
+            card.remove();
+            startAnalysisInline(cta);
+          });
+        }
+        setMoustasharState("is-uncertain");
+        return;
+      }
+
+      if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-emerald-400";
+      if (titleEl) titleEl.textContent = "✓ Analyse terminée";
+      if (stepEl) stepEl.textContent = "Verdict, risques et chiffrage disponibles.";
+      if (barEl) barEl.style.width = "100%";
+      if (actionsEl && cta.results_url) {
+        actionsEl.innerHTML = `<a href="${escapeHtml(cta.results_url)}" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Voir les résultats →</a>`;
+        actionsEl.classList.remove("hidden");
+      }
+      renderAnalysisBar({ ...cta, status: "ready", verdict: data?.report?.decision?.verdict || data?.verdict || "" });
+      setMoustasharState("is-ready");
+      if (panel.classList.contains("hidden") || (window.innerWidth < 768 && mobileSheetState === "closed")) {
+        setUnreadState(true);
+      }
+      if (threadId) {
+        setTimeout(() => loadThreadHistory(threadId), 400);
+      }
+    } catch {
+      clearInterval(timer);
+      activeAnalysisRun = false;
+      if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-rose-400";
+      if (titleEl) titleEl.textContent = "Connexion interrompue";
+      if (stepEl) stepEl.textContent = "Impossible de joindre le serveur. Réessayez dans un instant.";
+      if (barEl) { barEl.style.width = "100%"; barEl.className = "h-full rounded-full bg-rose-500"; }
+      setMoustasharState("is-uncertain");
+    }
+  }
+
   async function applyUiAction(action) {
     if (!action || typeof action !== "object") return;
+    if (action.type === "start_analysis" && action.run_endpoint) {
+      startAnalysisInline(action);
+      return;
+    }
     // Safe navigation-only split-sheet moves (NEVER triggers Je postule / saveCustomPricing)
     if (action.type === "navigate_sheet" || (!action.type && (action.state === "split" || action.target))) {
       if (action.state === "split" && window.innerWidth < 768) {

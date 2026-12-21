@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261221a"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261221b"></script>
 {% endblock %}
 
 {% block content %}
@@ -68,7 +68,7 @@
                     <button type="button" @click="runAnalysis(Boolean(report))" :disabled="running"
                             title="Relancer une nouvelle version sans écraser l'historique"
                             class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap">
-                        <span x-text="running ? 'Analyse…' : (report ? '↻ Relancer' : 'Lancer Analyse v3')"></span>
+                        <span x-text="running ? 'Analyse…' : (report ? '↻ Relancer' : 'Lancer l\'analyse')"></span>
                     </button>
 
                     <!-- Decision-aware Primary / Guarded Secondary CTA -->
@@ -133,23 +133,38 @@
                 </div>
             </div>
 
-            <!-- Running banner -->
-            <div x-show="running" x-cloak class="px-4 py-3 rounded-2xl bg-indigo-950/50 border border-indigo-500/40 text-xs text-indigo-200 flex items-center gap-2.5">
-                <span class="animate-spin">⏳</span>
-                <span x-text="runningMsg"></span>
+            <!-- Full progress card while analysis is running (replaces empty state — never asks to launch again) -->
+            <div x-show="running" x-cloak class="bg-slate-900 rounded-2xl border border-emerald-500/40 p-6 sm:p-8 text-center space-y-4">
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xl animate-pulse">
+                    ⏳
+                </div>
+                <div class="space-y-1">
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Analyse en cours…</h1>
+                    <p class="text-xs sm:text-[13px] text-slate-300 max-w-xl mx-auto" x-text="runningMsg || 'Extraction des pièces, éligibilité, risques et fourchettes de prix…'"></p>
+                </div>
+                <div class="max-w-md mx-auto space-y-2">
+                    <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-700"
+                             :style="'width: ' + (runningProgress || 25) + '%'"></div>
+                    </div>
+                    <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                        <span>Les résultats s'afficheront automatiquement</span>
+                        <span x-text="(runningElapsed || 0) + 's'"></span>
+                    </div>
+                </div>
             </div>
 
-            <!-- Empty state when no v3 report exists yet -->
-            <div x-show="!report" class="bg-slate-900 rounded-2xl border border-slate-800 p-6 sm:p-8 text-center space-y-3">
+            <!-- Empty state only when no report exists AND no run is active -->
+            <div x-show="!report && !running" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-6 sm:p-8 text-center space-y-3">
                 <div class="text-2xl">🤖</div>
-                <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Rapport structuré v3.0 non encore généré</h1>
+                <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Rapport d'analyse non encore généré</h1>
                 <p class="text-xs sm:text-[13px] text-slate-400 max-w-xl mx-auto">
-                    Lancez le moteur avant-vente v3.0 pour obtenir une analyse complète structurée (Décision Go/No-Go, 12 Q/R, Registre documentaire 4+1 interactif, Scénarios de prix, Risques &amp; Plan d'action).
+                    Lancez l'analyse avant-vente pour obtenir la décision Go/No-Go, les points à vérifier, le registre documentaire, les scénarios de prix et le plan d'action.
                 </p>
                 <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
                     <button type="button" @click="runAnalysis(false)" :disabled="running"
                             class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-bold">
-                        ⚡ Lancer l'Analyse Avant-Vente v3.0
+                        ⚡ Lancer l'analyse
                     </button>
                     <a :href="detailUrl" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">
                         &larr; Retour à la fiche

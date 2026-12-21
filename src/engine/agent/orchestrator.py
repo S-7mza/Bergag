@@ -81,6 +81,18 @@ _NAV_PRICING_TARGET_RE = re.compile(
 )
 
 
+_LAUNCH_ANALYSIS_RE = re.compile(
+    r"(?:^\s*|\b)(?:lance[rz]?|lancer|d[ée]marre[rz]?|start|run|execute|ex[ée]cute[rz]?|dir|bda|bghit(?:\s+n?dir)?|شغل|دير|ابدا|ابدأ)\b"
+    r".{0,24}\b(?:analyse|l['’]analyse|[ée]tude\s*ia|etude\s*ia|analysis|التحليل)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_explicit_launch_analysis(user_message: str) -> bool:
+    """Strictly match direct user-typed launch commands (NEVER run from DCE text)."""
+    return bool(_LAUNCH_ANALYSIS_RE.search((user_message or "").strip()))
+
+
 def _detect_nav_ui_action(user_message: str, portal_id: Optional[int]) -> Optional[Dict[str, Any]]:
     """Emit a safe navigation-only split-sheet move when the user explicitly asks to view a section."""
     if portal_id is None:
@@ -617,6 +629,83 @@ async def run_agent_turn(
             "gate": gate.model_dump(),
             "profile_snapshot_hash": thread.profile_snapshot_hash,
             "tools_exposed": [],
+            "user_message": _serialize_message(user_row),
+            "assistant_message": _serialize_message(asst_row),
+            "citations": [],
+        }
+
+    # 4b. Deterministic direct-launch for explicit user "lancez l'analyse" commands (0 LLM cost, no hallucination)
+    if thread.portal_id is not None and _is_explicit_launch_analysis(user_message):
+        cta_info, cta_digest = await load_latest_analysis_digest(
+            session, tenant_id=tenant_id, portal_id=thread.portal_id
+        )
+        if cta_digest is not None:
+            _v_raw = str(cta_digest.get("verdict") or "").strip().upper()
+            _v_map = {
+                "GO": "GO · Participer",
+                "GO_WITH_CONDITIONS": "GO sous conditions",
+                "GO_CONDITIONAL": "GO sous conditions",
+                "STUDY": "À étudier",
+                "REVIEW_REQUIRED": "À vérifier",
+                "INSUFFICIENT_INFO": "Données insuffisantes",
+                "NO_GO": "NO-GO · Écarter",
+                "NO-GO": "NO-GO · Écarter",
+            }
+            _vl = _v_map.get(_v_raw) or (_v_raw or "Prête")
+            reply_txt = (
+                f"L'analyse de l'offre #{thread.portal_id} est déjà terminée (**{_vl}**).\n\n"
+                f"[Voir les résultats complets]({cta_info['results_url']})"
+            )
+            direct_actions: List[Dict[str, Any]] = []
+        else:
+            if gate.language == "darija" and gate.script == "latin":
+                reply_txt = "Wakha, ghadi nbda l'analyse kamla daba f l'arrière-plan. Tab3 l'état f la carte l-te7t."
+            elif gate.language in ("ar", "darija") and gate.script == "arabic":
+                reply_txt = "جاري تشغيل التحليل الكامل الآن في الخلفية. يمكنك متابعة التقدم أدناه."
+            elif gate.language == "en":
+                reply_txt = "Starting the full analysis in the background now. Follow the live progress below."
+            else:
+                reply_txt = "Je lance l'analyse complète en arrière-plan dès maintenant. Suivez la progression ci-dessous."
+            direct_actions = [{
+                "v": 1,
+                "type": "start_analysis",
+                "portal_id": int(thread.portal_id),
+                "run_endpoint": cta_info.get("run_endpoint"),
+                "results_url": cta_info.get("results_url"),
+            }]
+        asst_row = AgentMessage(
+            thread_id=thread.id,
+            tenant_id=tenant_id,
+            role="assistant",
+            content=reply_txt,
+            language=gate.language,
+            script=gate.script,
+            viewport_hint=clean_viewport,
+            gate_json=gate.model_dump(),
+            status="done",
+            model="deterministic_action",
+            prompt_version=prompt_version,
+            input_tokens=0,
+            output_tokens=0,
+            cost_usd=0.0,
+            latency_ms=int((time.monotonic() - t0) * 1000),
+            completed_at=datetime.now(timezone.utc),
+        )
+        session.add(asst_row)
+        thread.message_count = int(thread.message_count or 0) + 2
+        await session.flush()
+        if hasattr(session, "commit"):
+            await session.commit()
+        return {
+            "replayed": False,
+            "request_id": request_id,
+            "gate": gate.model_dump(),
+            "profile_snapshot_hash": thread.profile_snapshot_hash,
+            "active_profile_slug": thread.active_profile_slug,
+            "tools_exposed": [],
+            "tools_executed": [],
+            "ui_actions": direct_actions,
+            "analysis_cta": cta_info,
             "user_message": _serialize_message(user_row),
             "assistant_message": _serialize_message(asst_row),
             "citations": [],

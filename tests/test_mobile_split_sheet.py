@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from src.engine.agent.orchestrator import _detect_nav_ui_action
+from src.engine.agent.orchestrator import _detect_nav_ui_action, _is_explicit_launch_analysis
 
 
 def test_detect_nav_ui_action_is_navigation_only_and_explicit():
@@ -38,3 +38,13 @@ def test_split_sheet_phases_2_to_6_present_in_templates_and_js():
     # Phase 6: live J-x deadline & comparatif gap warning
     assert "Échéance J-" in js
     assert "Écart " in js and "à vérifier" in js
+    # Direct inline analysis launch & progress card
+    assert "function startAnalysisInline" in js
+    assert 'action.type === "start_analysis"' in js
+
+
+def test_explicit_launch_analysis_matcher():
+    for msg in ("lancez l'analyse", "Lancer l'étude IA", "run analysis", "dir l'analyse", "شغل التحليل"):
+        assert _is_explicit_launch_analysis(msg) is True
+    for msg in ("quel est l'objet de cet avis ?", "explique les risques", "je postule"):
+        assert _is_explicit_launch_analysis(msg) is False
