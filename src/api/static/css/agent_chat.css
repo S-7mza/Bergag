@@ -93,7 +93,7 @@ html.light {
     top: auto !important;
     left: 0 !important;
     right: 0 !important;
-    bottom: 0 !important;
+    bottom: 0;
     width: 100vw !important;
     max-height: 100dvh;
     border-left: none;
@@ -103,7 +103,7 @@ html.light {
     padding-top: 0 !important;
     overflow: hidden;
     transform: translateY(0);
-    transition: height 300ms cubic-bezier(0.32, 0.72, 0, 1), transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease;
+    transition: height 300ms cubic-bezier(0.32, 0.72, 0, 1), bottom 220ms cubic-bezier(0.32, 0.72, 0, 1), transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease;
   }
   #bergag-agent-panel.ms-sheet-closed {
     display: flex !important;
@@ -153,51 +153,40 @@ html.light {
     border: 1px solid var(--ms-bar-border) !important;
   }
 
-  /* 20% top summary card — clean crisp card matching the website style */
-  #bergag-agent-mobile-summary {
-    height: 20dvh;
-    background: var(--ms-bar-bg) !important;
-    color: var(--ms-bar-ink) !important;
-    border-bottom: 1px solid var(--ms-bar-border) !important;
-    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
-    touch-action: none;
-    display: flex !important;
-    flex-direction: column;
+  /* Compact keyboard mode: reclaim ~120px+ for chat messages so user sees what they're replying to */
+  #bergag-agent-panel.is-kb-open {
+    padding-bottom: 0 !important;
+    border-radius: 14px 14px 0 0;
+  }
+  #bergag-agent-panel.is-kb-open #bergag-agent-sheet-handle {
+    height: 18px !important;
+    min-height: 18px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom: none !important;
+  }
+  #bergag-agent-panel.is-kb-open #bergag-agent-sheet-toggle {
+    min-height: 18px !important;
     justify-content: center;
-    transform: translateY(0);
-    opacity: 1;
-    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease, height 220ms ease;
   }
-  #bergag-agent-mobile-summary.ms-summary-closed,
-  #bergag-agent-mobile-summary.hidden {
-    display: flex !important;
-    transform: translateY(-104%);
-    opacity: 0;
-    pointer-events: none;
+  #bergag-agent-panel.is-kb-open #bergag-agent-sheet-arrow,
+  #bergag-agent-panel.is-kb-open #bergag-agent-sheet-label,
+  #bergag-agent-panel.is-kb-open #bergag-agent-sheet-ctx-btn,
+  #bergag-agent-panel.is-kb-open #bergag-agent-context-bar,
+  #bergag-agent-panel.is-kb-open #bergag-agent-analysis-bar,
+  #bergag-agent-panel.is-kb-open .ms-composer-disclaimer {
+    display: none !important;
   }
-  #bergag-agent-mobile-summary #bergag-summary-line1 {
-    color: var(--ms-bar-ink) !important;
+  #bergag-agent-panel.is-kb-open #bergag-agent-header {
+    height: 40px !important;
   }
-  #bergag-agent-mobile-summary #bergag-summary-line2 {
-    color: var(--ms-bar-muted) !important;
-  }
-  #bergag-agent-mobile-summary #bergag-summary-line3 {
-    color: var(--ms-bar-subtle) !important;
-  }
-  #bergag-agent-mobile-summary .ms-summary-cta {
-    color: var(--ms-bar-accent) !important;
-    background: var(--ms-bar-elev);
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--ms-bar-border);
-  }
-  #bergag-agent-mobile-summary.is-compact {
-    height: auto !important;
-    padding-top: max(0.45rem, env(safe-area-inset-top)) !important;
+  #bergag-agent-panel.is-kb-open #bergag-agent-composer-wrap {
+    padding-top: 0.45rem !important;
     padding-bottom: 0.45rem !important;
   }
-  #bergag-agent-mobile-summary.is-compact .ms-summary-extra {
-    display: none !important;
+  #bergag-agent-panel.is-kb-open #bergag-agent-messages {
+    padding-top: 0.65rem !important;
+    padding-bottom: 0.75rem !important;
   }
 }
 

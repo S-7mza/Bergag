@@ -53,10 +53,6 @@
   const desktopUnread = document.getElementById("bergag-agent-desktop-unread");
   const citShowInAvis = document.getElementById("bergag-cit-show-in-avis");
   let hasUnreadAnswer = false;
-  const mobileSummary = document.getElementById("bergag-agent-mobile-summary");
-  const summaryLine1 = document.getElementById("bergag-summary-line1");
-  const summaryLine2 = document.getElementById("bergag-summary-line2");
-  const summaryLine3 = document.getElementById("bergag-summary-line3");
   const sheetHandle = document.getElementById("bergag-agent-sheet-handle");
   const sheetToggleBtn = document.getElementById("bergag-agent-sheet-toggle");
   const sheetArrow = document.getElementById("bergag-agent-sheet-arrow");
@@ -65,6 +61,14 @@
   let mobileSheetState = "closed"; // "closed" | "split" | "expanded"
   let sheetHistoryPushed = false;
   let lastCitedTargetId = null;
+  let savedScrollYBeforeAgent = null;
+  let scrollAnimId = null;
+  let wasKbOpen = false;
+  let maxMobileViewportH = 0;
+  let lastMobileWidth = 0;
+  let kbScrollAnimId = null;
+  let kbSettleTimer = null;
+  let justFocusedInput = false;
   const citSheet = document.getElementById("bergag-citation-sheet");
   const citTitle = document.getElementById("bergag-cit-title");
   const citBadge = document.getElementById("bergag-cit-badge");
@@ -307,52 +311,60 @@
     return null;
   }
 
-  function refreshMobileSummaryCard() {
-    if (!mobileSummary) return;
-    const vm = getOfferPageVm();
-    const tender = vm?.tender || null;
-    const refText = tender
-      ? `${tender.source_type === "ao" ? "AO" : "BDC"} #${tender.portal_id || portalId || ""}${tender.buyer_name ? " · " + tender.buyer_name : ""}`
-      : (portalId ? `Offre #${portalId}` : "Discussion générale");
-    if (summaryLine1) summaryLine1.textContent = refText;
+  function measureOfferTopZone() {
+    // Target the REAL visible offer <h1> inside its loaded .doc-sheet (never the hidden loading div or a fake card).
+    const toolbar = document.querySelector(".doc-toolbar");
+    const candidates = Array.from(document.querySelectorAll(".detail-main h1, main h1, h1"));
+    const titleEl =
+      candidates.find((el) => el.closest(".doc-sheet") && el.getBoundingClientRect().height > 0) ||
+      candidates.find((el) => el.getBoundingClientRect().height > 0);
+    if (!titleEl) return null;
+    const toolbarH = toolbar ? Math.round(toolbar.getBoundingClientRect().height) : 0;
+    const stickyTop = 8; // matches .doc-toolbar sticky top-2
+    const gapBelowToolbar = 12;
+    const titleRect = titleEl.getBoundingClientRect();
+    const titleTopDoc = (window.scrollY || window.pageYOffset || 0) + titleRect.top;
+    const titleH = Math.max(24, Math.round(titleRect.height));
+    const scrollTargetY = Math.max(0, Math.round(titleTopDoc - (stickyTop + toolbarH + gapBelowToolbar)));
+    const visibleTopHeight = Math.round(stickyTop + toolbarH + gapBelowToolbar + titleH + 14);
+    return { toolbarH, scrollTargetY, visibleTopHeight };
+  }
 
-    const parts2 = [];
-    if (vm?.calculatedQuoteTtc > 0) {
-      parts2.push(`Offre ${Math.round(vm.calculatedQuoteTtc).toLocaleString("fr-FR")} DH`);
-    }
-    if (vm?.calculatedGrossMargin > 0) {
-      parts2.push(`Marge HT ${Math.round(vm.calculatedGrossMargin).toLocaleString("fr-FR")}`);
-    }
-    const compMedian = Number(vm?.similarAwards?.price_estimation?.median_ttc || vm?.similarAwards?.price_estimation?.avg_ttc || 0);
-    const compCount = Number(vm?.similarAwards?.price_estimation?.sample_size || vm?.similarAwards?.count || 0);
-    if (compMedian > 0) {
-      parts2.push(`Comparatif ~${Math.round(compMedian).toLocaleString("fr-FR")}${compCount > 0 ? ` (n=${compCount})` : ""}`);
-      if (vm?.calculatedQuoteTtc > 0) {
-        const diffPct = Math.round(((compMedian - vm.calculatedQuoteTtc) / vm.calculatedQuoteTtc) * 100);
-        if (Math.abs(diffPct) >= 30) {
-          parts2.push(`⚠️ Écart ${diffPct > 0 ? "+" : ""}${diffPct}% (à vérifier)`);
-        }
-      }
-    }
-    if (summaryLine2) {
-      summaryLine2.textContent = parts2.join(" · ");
-      summaryLine2.classList.toggle("hidden", !parts2.length);
-    }
-
-    const parts3 = [];
-    if (tender?.deadline_at) {
-      const daysLeft = Math.ceil((new Date(tender.deadline_at).getTime() - Date.now()) / 86400000);
-      if (Number.isFinite(daysLeft)) {
-        parts3.push(daysLeft >= 0 ? `Échéance J-${daysLeft}` : `Clôturé (J+${Math.abs(daysLeft)})`);
-      }
-    }
-    if (tender?.match_score != null) parts3.push(`Pertinence ${Math.round(tender.match_score)}%`);
-    if (tender?.xyz_evaluation?.priority_tier) parts3.push(String(tender.xyz_evaluation.priority_tier));
-    if (summaryLine3) {
-      summaryLine3.textContent = parts3.join(" · ");
-      summaryLine3.classList.toggle("hidden", !parts3.length);
+  function cancelScrollAnimation() {
+    if (scrollAnimId !== null) {
+      cancelAnimationFrame(scrollAnimId);
+      scrollAnimId = null;
     }
   }
+
+  function animatePageScrollTo(targetY) {
+    cancelScrollAnimation();
+    const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced) {
+      window.scrollTo(0, targetY);
+      return;
+    }
+    const startY = window.scrollY || window.pageYOffset || 0;
+    const diff = targetY - startY;
+    if (Math.abs(diff) < 2) return;
+    const duration = 360;
+    const t0 = performance.now();
+    // Smooth cubic ease-out paired with the sheet slide transition
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / duration);
+      const ease = 1 - Math.pow(1 - p, 3);
+      window.scrollTo(0, Math.round(startY + diff * ease));
+      if (p < 1) {
+        scrollAnimId = requestAnimationFrame(step);
+      } else {
+        scrollAnimId = null;
+      }
+    };
+    scrollAnimId = requestAnimationFrame(step);
+  }
+
+  window.addEventListener("touchstart", cancelScrollAnimation, { passive: true });
+  window.addEventListener("wheel", cancelScrollAnimation, { passive: true });
 
   function resolveCitationTargetId(cit) {
     const ref = String(cit?.source_ref || "").toLowerCase();
@@ -414,49 +426,131 @@
     sheetCtxBtn.classList.add("hidden");
   }
 
-  function applyMobileSheetGeometry() {
+  function cancelMsgScrollAnimation() {
+    if (kbScrollAnimId !== null) {
+      cancelAnimationFrame(kbScrollAnimId);
+      kbScrollAnimId = null;
+    }
+    if (kbSettleTimer !== null) {
+      clearTimeout(kbSettleTimer);
+      kbSettleTimer = null;
+    }
+  }
+
+  function smoothScrollMessagesToBottom() {
+    if (!msgContainer) return;
+    cancelMsgScrollAnimation();
+    const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const targetTop = Math.max(0, msgContainer.scrollHeight - msgContainer.clientHeight);
+    if (prefersReduced || Math.abs(targetTop - msgContainer.scrollTop) < 3) {
+      msgContainer.scrollTop = msgContainer.scrollHeight;
+      scrollBtn?.classList.add("hidden");
+      return;
+    }
+    const startTop = msgContainer.scrollTop;
+    const duration = 260;
+    const t0 = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / duration);
+      const ease = 1 - Math.pow(1 - p, 3);
+      const liveTarget = Math.max(0, msgContainer.scrollHeight - msgContainer.clientHeight);
+      msgContainer.scrollTop = Math.round(startTop + (liveTarget - startTop) * ease);
+      if (p < 1) {
+        kbScrollAnimId = requestAnimationFrame(step);
+      } else {
+        kbScrollAnimId = null;
+        msgContainer.scrollTop = msgContainer.scrollHeight;
+        scrollBtn?.classList.add("hidden");
+      }
+    };
+    kbScrollAnimId = requestAnimationFrame(step);
+  }
+
+  function followMessagesOnKeyboard(force = false) {
+    if (!msgContainer) return;
+    if (!force && !isNearBottom()) {
+      scrollBtn?.classList.remove("hidden");
+      return;
+    }
+    requestAnimationFrame(() => smoothScrollMessagesToBottom());
+    if (kbSettleTimer !== null) clearTimeout(kbSettleTimer);
+    kbSettleTimer = setTimeout(() => {
+      kbSettleTimer = null;
+      if (force || isNearBottom()) smoothScrollMessagesToBottom();
+    }, 330);
+  }
+
+  function applyMobileSheetGeometry(opts = {}) {
     if (window.innerWidth >= 768) {
-      mobileSummary?.classList.add("hidden", "ms-summary-closed");
-      panel.classList.remove("ms-sheet-closed");
+      panel.classList.remove("ms-sheet-closed", "is-kb-open");
+      panel.style.bottom = "";
       return;
     }
     const vv = window.visualViewport;
+    const curW = window.innerWidth;
     const vh = Math.round(vv ? vv.height : window.innerHeight);
-    const kbOpen = Boolean(vv && (window.innerHeight - vv.height) > 130);
+    const vvOffsetTop = vv ? Math.max(0, vv.offsetTop || 0) : 0;
+    // Track baseline mobile height per orientation (needed when Android interactive-widget=resizes-content shrinks innerHeight too)
+    if (Math.abs(curW - lastMobileWidth) > 80) {
+      lastMobileWidth = curW;
+      maxMobileViewportH = vh;
+    } else if (vh > maxMobileViewportH) {
+      maxMobileViewportH = vh;
+    }
+    const inputFocused = document.activeElement === input;
+    const kbHeightDiff = vv ? (window.innerHeight - vh) : 0;
+    const baselineDrop = Math.max(0, maxMobileViewportH - vh);
+    const kbOpen = Boolean(kbHeightDiff > 120 || (inputFocused && baselineDrop > 130));
+    // Anchor sheet flush above the keyboard on iOS Safari & Android Chrome (0px when resizes-content shrinks innerHeight)
+    const kbInset = vv ? Math.max(0, Math.round(window.innerHeight - vh - vvOffsetTop)) : 0;
+    const prevKbOpen = wasKbOpen;
+    const wasNearBottom = isNearBottom();
+    wasKbOpen = kbOpen;
+
     if (mobileSheetState === "closed" || panel.classList.contains("ms-sheet-closed")) {
-      mobileSummary?.classList.add("ms-summary-closed");
+      panel.classList.remove("is-kb-open");
+      panel.style.bottom = "0px";
       return;
     }
-    backdrop?.classList.add("hidden"); // Non-modal on mobile so the avis stays scrollable!
+    panel.classList.toggle("is-kb-open", kbOpen);
+    panel.style.bottom = `${kbOpen ? kbInset : 0}px`;
+    backdrop?.classList.add("hidden"); // Non-modal on mobile so the real Avis/AO page stays visible & scrollable!
+    const topZone = measureOfferTopZone();
+
     if (mobileSheetState === "expanded") {
       setUnreadState(false);
-      refreshMobileSummaryCard();
-      mobileSummary?.classList.remove("hidden", "ms-summary-closed");
-      mobileSummary?.classList.toggle("is-compact", kbOpen);
-      if (mobileSummary) {
-        mobileSummary.style.top = vv ? `${Math.max(0, Math.round(vv.offsetTop || 0))}px` : "0px";
+      // On keyboard open, keep just the compact toolbar visible above the sheet so chat has maximum room.
+      // Otherwise leave the exact measured toolbar + full <h1> title visible above the sheet!
+      let topLeave;
+      if (topZone) {
+        topLeave = kbOpen
+          ? Math.max(48, Math.min(topZone.toolbarH + 10, Math.round(vh * 0.16)))
+          : Math.max(Math.round(vh * 0.2), Math.min(Math.round(vh * 0.46), topZone.visibleTopHeight));
+        if (opts.scrollPage) {
+          animatePageScrollTo(topZone.scrollTargetY);
+        }
+      } else {
+        topLeave = Math.round(vh * (kbOpen ? 0.1 : 0.2));
       }
-      // True flush 20% / 80% split with ZERO gap!
-      const sumH = kbOpen
-        ? (mobileSummary ? Math.round(mobileSummary.getBoundingClientRect().height) : 44)
-        : Math.round(vh * 0.2);
-      if (mobileSummary && !kbOpen) {
-        mobileSummary.style.height = `${sumH}px`;
-      }
-      panel.style.height = `${Math.max(240, vh - sumH)}px`;
+      panel.style.height = `${Math.max(200, vh - topLeave)}px`;
       if (sheetArrow) sheetArrow.textContent = "▼";
       if (sheetLabel) sheetLabel.textContent = "Réduire vers l'avis";
       sheetToggleBtn?.setAttribute("aria-label", "Fermer vers l'avis complet");
     } else {
-      // "split" (~50%)
-      mobileSummary?.classList.add("ms-summary-closed");
-      const targetH = kbOpen ? Math.max(240, Math.round(vh * 0.72)) : Math.round(vh * 0.5);
+      // "split" (~50%, expands when keyboard opens so chat stays usable)
+      const targetH = kbOpen ? Math.max(220, Math.round(vh * 0.8)) : Math.round(vh * 0.5);
       panel.style.height = `${targetH}px`;
       if (sheetArrow) sheetArrow.textContent = "▲";
       if (sheetLabel) sheetLabel.textContent = "Agrandir Moustashar";
       sheetToggleBtn?.setAttribute("aria-label", "Agrandir le panneau Moustashar");
     }
     refreshSheetContextBtn();
+
+    // When keyboard opens, smoothly scroll the chat down to the latest message so user sees what they're replying to
+    if (kbOpen && (!prevKbOpen || opts.forceScrollMessages)) {
+      followMessagesOnKeyboard(justFocusedInput || wasNearBottom || Boolean(opts.forceScrollMessages));
+      justFocusedInput = false;
+    }
   }
 
   function setMobileSheetState(nextState, opts = {}) {
@@ -465,23 +559,41 @@
     if (window.innerWidth < 768) {
       if (nextState === "closed") {
         panel.classList.add("ms-sheet-closed");
-        mobileSummary?.classList.add("ms-summary-closed");
         backdrop?.classList.add("hidden");
         try { sessionStorage.setItem("bergag_agent_open", "0"); } catch {}
+        if (savedScrollYBeforeAgent !== null && !opts.skipScrollRestore) {
+          const restoreY = savedScrollYBeforeAgent;
+          savedScrollYBeforeAgent = null;
+          animatePageScrollTo(restoreY);
+        }
         if (sheetHistoryPushed && opts.fromPopState !== true) {
           sheetHistoryPushed = false;
           try { if (history.state && history.state.bergagSheet) history.back(); } catch {}
         }
         return;
       }
-      panel.classList.remove("hidden", "ms-sheet-closed");
+      if (prev === "closed") {
+        savedScrollYBeforeAgent = window.scrollY || window.pageYOffset || 0;
+        // Guarantee a starting keyframe off-screen so the slide-up transition always animates on mobile
+        if (panel.classList.contains("hidden") || !panel.classList.contains("ms-sheet-closed")) {
+          panel.classList.add("ms-sheet-closed");
+          panel.classList.remove("hidden");
+          void panel.offsetWidth;
+        }
+      } else {
+        panel.classList.remove("hidden");
+      }
       if (prev === "closed" && opts.pushHistory !== false && !sheetHistoryPushed) {
         try {
           history.pushState({ bergagSheet: true }, "");
           sheetHistoryPushed = true;
         } catch {}
       }
-      requestAnimationFrame(() => applyMobileSheetGeometry());
+      const shouldScroll = opts.scrollPage !== undefined ? opts.scrollPage : (prev === "closed" || nextState === "expanded");
+      requestAnimationFrame(() => {
+        panel.classList.remove("ms-sheet-closed");
+        applyMobileSheetGeometry({ scrollPage: shouldScroll });
+      });
     }
   }
 
@@ -490,9 +602,8 @@
     document.body.classList.toggle("bergag-agent-docked", isDesktopDock);
     if (window.innerWidth < 768 && !panel.classList.contains("hidden")) {
       if (mobileSheetState === "closed") mobileSheetState = "expanded";
-      applyMobileSheetGeometry();
+      applyMobileSheetGeometry({ scrollPage: false });
     } else {
-      mobileSummary?.classList.add("hidden");
       panel.style.height = "100dvh";
     }
   }
@@ -1503,7 +1614,9 @@
   }
 
   async function openPanel(initialMobileState = "expanded") {
-    panel.classList.remove("hidden");
+    if (window.innerWidth >= 768) {
+      panel.classList.remove("hidden");
+    }
     backdrop.classList.toggle("hidden", window.innerWidth >= 1280 || window.innerWidth < 768);
     setUnreadState(false);
     try { sessionStorage.setItem(OPEN_STATE_KEY, "1"); } catch {}
@@ -1584,7 +1697,7 @@
 
   let suppressNextToggleClick = false;
 
-  // Mobile split-sheet controls: tap handle arrow, tap 20% summary card, contextual button, Pointer Events drag, Android Back
+  // Mobile split-sheet controls: tap handle arrow, contextual button, Pointer Events drag, Android Back
   sheetToggleBtn?.addEventListener("click", () => {
     if (suppressNextToggleClick) {
       suppressNextToggleClick = false;
@@ -1597,8 +1710,6 @@
     }
   });
 
-  mobileSummary?.addEventListener("click", () => closePanel());
-
   sheetCtxBtn?.addEventListener("click", () => {
     const act = sheetCtxBtn.dataset.ctxAction;
     if (act === "expand") {
@@ -1607,21 +1718,22 @@
     } else if (act === "autorun" && currentAnalysisCta) {
       launchAnalysisAndOpen(currentAnalysisCta);
     } else if (act === "source" && lastCitedTargetId) {
-      setMobileSheetState("split");
+      setMobileSheetState("split", { scrollPage: false });
       document.getElementById(lastCitedTargetId)?.scrollIntoView({ behavior: "smooth", block: "center" });
     } else if (act === "pricing") {
       const vm = getOfferPageVm();
       if (vm && "accPricing" in vm) vm.accPricing = true;
-      setMobileSheetState("split");
+      setMobileSheetState("split", { scrollPage: false });
       setTimeout(() => document.getElementById("annex-pricing-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
     }
   });
 
+  // Keep sheet non-blocking when navigating via citation/pricing links
   citShowInAvis?.addEventListener("click", () => {
     const tid = citShowInAvis.dataset.targetId || lastCitedTargetId;
     citSheet?.classList.add("hidden");
     if (tid) {
-      setMobileSheetState("split");
+      setMobileSheetState("split", { scrollPage: false });
       const vm = getOfferPageVm();
       if (tid === "annex-pricing-card" && vm && "accPricing" in vm) vm.accPricing = true;
       setTimeout(() => {
@@ -1716,6 +1828,8 @@
   citClose?.addEventListener("click", () => citSheet?.classList.add("hidden"));
   profileBtn?.addEventListener("click", () => profilePopover?.classList.toggle("hidden"));
   scrollBtn?.addEventListener("click", () => scrollToBottom(true));
+  msgContainer?.addEventListener("touchstart", cancelMsgScrollAnimation, { passive: true });
+  msgContainer?.addEventListener("wheel", cancelMsgScrollAnimation, { passive: true });
   msgContainer?.addEventListener("scroll", () => { if (isNearBottom()) scrollBtn?.classList.add("hidden"); });
 
   newBtn?.addEventListener("click", async () => {
@@ -1742,9 +1856,25 @@
 
   input?.addEventListener("focus", () => {
     if (!isStreaming) setMoustasharState("is-listening");
+    if (window.innerWidth < 768) {
+      justFocusedInput = true;
+      followMessagesOnKeyboard(true);
+      // Re-run geometry shortly after tap so browsers that delay visualViewport still compact & follow
+      setTimeout(() => applyMobileSheetGeometry({ scrollPage: false, forceScrollMessages: true }), 180);
+      setTimeout(() => applyMobileSheetGeometry({ scrollPage: false }), 420);
+    }
   });
   input?.addEventListener("blur", () => {
+    justFocusedInput = false;
     if (!isStreaming) setMoustasharState("is-idle");
+    if (window.innerWidth < 768) {
+      setTimeout(() => applyMobileSheetGeometry({ scrollPage: false }), 120);
+    }
+  });
+  panel?.addEventListener("transitionend", (e) => {
+    if (e.target === panel && e.propertyName === "height" && window.innerWidth < 768 && wasKbOpen) {
+      smoothScrollMessagesToBottom();
+    }
   });
 
   expandBtn?.addEventListener("click", () => {

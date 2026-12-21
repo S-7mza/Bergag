@@ -23,11 +23,18 @@ def test_detect_nav_ui_action_is_navigation_only_and_explicit():
 
 def test_split_sheet_phases_2_to_6_present_in_templates_and_js():
     js = Path("src/api/static/js/components/agent_chat.js").read_text(encoding="utf-8")
+    css = Path("src/api/static/css/agent_chat.css").read_text(encoding="utf-8")
     drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
-    bar = Path("src/api/templates/partials/offer_decision_bar.html").read_text(encoding="utf-8")
 
-    # Phase 2: iOS Safari visualViewport offsetTop + scroll listener
-    assert "vv.offsetTop" in js
+    # No duplicate/fake 20% black summary card; real toolbar + <h1> scrolled smoothly into view
+    assert "bergag-agent-mobile-summary" not in drawer
+    assert "bergag-agent-mobile-summary" not in css
+    assert "mobileSummary" not in js
+    assert "function measureOfferTopZone" in js
+    assert "function animatePageScrollTo" in js
+    assert "savedScrollYBeforeAgent" in js
+    assert "ms-sheet-closed" in js and "ms-sheet-closed" in css
+    assert "el.closest(\".doc-sheet\")" in js
     assert 'addEventListener("scroll", syncDockAndViewport)' in js
     # Phase 3: citation -> split sheet auto-link
     assert "resolveCitationTargetId" in js
@@ -36,12 +43,16 @@ def test_split_sheet_phases_2_to_6_present_in_templates_and_js():
     assert "bergag-agent-mobile-unread" in drawer
     assert "bergag:open-mobile-menu" in drawer
     assert "Réponse prête" in js
-    # Phase 6: live J-x deadline & comparatif gap warning
-    assert "Échéance J-" in js
-    assert "Écart " in js and "à vérifier" in js
     # Direct inline analysis launch & progress card
     assert "function startAnalysisInline" in js
     assert 'action.type === "start_analysis"' in js
+    # Keyboard-open choreography: viewport resizes-content, kbInset, compact mode, smooth auto-scroll
+    base_html = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert "interactive-widget=resizes-content" in base_html
+    assert "is-kb-open" in js and "is-kb-open" in css
+    assert "kbInset" in js and "vv.offsetTop" in js
+    assert "function followMessagesOnKeyboard" in js
+    assert "function smoothScrollMessagesToBottom" in js
 
 
 def test_explicit_launch_analysis_matcher():

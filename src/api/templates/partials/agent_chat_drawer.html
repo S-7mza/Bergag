@@ -1,5 +1,5 @@
 <!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221c">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221f">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261221a">
 
 <div id="bergag-agent-root"
@@ -43,20 +43,6 @@
     {% with ms_size=28, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
     <span>Moustashar AI</span>
     <span id="bergag-agent-desktop-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
-  </button>
-
-  <!-- Mobile 20% Offer Summary Card (visible in Agent 80% position; shrinks to 1 line on keyboard; tap returns to full avis) -->
-  <button type="button"
-          id="bergag-agent-mobile-summary"
-          aria-label="Revenir à l'avis complet"
-          class="hidden md:hidden fixed top-0 inset-x-0 z-50 w-full text-left px-3.5 py-2.5 space-y-1 transition-all"
-          style="padding-top: max(0.55rem, env(safe-area-inset-top));">
-    <div class="flex items-center justify-between gap-2 text-xs font-bold">
-      <span id="bergag-summary-line1" class="truncate">Consultation</span>
-      <span class="ms-summary-cta text-[10px] font-semibold shrink-0">Voir l'avis ↗</span>
-    </div>
-    <div id="bergag-summary-line2" class="ms-summary-extra text-[11px] font-mono tabular-nums text-slate-300 truncate"></div>
-    <div id="bergag-summary-line3" class="ms-summary-extra text-[10.5px] font-mono tabular-nums text-slate-400 truncate"></div>
   </button>
 
   <!-- Scrim backdrop (used only on tablet 768-1279px; hidden on mobile non-modal split sheet & >=1280px docked mode) -->
@@ -229,7 +215,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
         </button>
       </form>
-      <div class="mt-1.5 text-center text-[11px]" style="color: var(--chat-muted);">
+      <div class="ms-composer-disclaimer mt-1.5 text-center text-[11px]" style="color: var(--chat-muted);">
         Indicatif — ne constitue pas un avis juridique.
       </div>
     </div>
@@ -263,4 +249,4 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221g" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221j" defer></script>
