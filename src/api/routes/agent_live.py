@@ -45,13 +45,14 @@ router = APIRouter(tags=["Agent Live Voice"])
 
 
 async def _authenticate_ws(websocket: WebSocket):
-    """Resolve authenticated User from Bearer header or `bergag_session` cookie."""
+    """Resolve authenticated User from Bearer header, `bergag_session` cookie, or `?token=` fallback."""
     auth_header = websocket.headers.get("authorization") or ""
     cookie_token = websocket.cookies.get("bergag_session") or ""
+    query_token = websocket.query_params.get("token") or ""
     raw_token = (
         auth_header.replace("Bearer ", "").strip()
         if auth_header.startswith("Bearer ")
-        else cookie_token.strip()
+        else (cookie_token.strip() or query_token.strip())
     )
     if not raw_token:
         return None

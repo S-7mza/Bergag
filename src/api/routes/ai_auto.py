@@ -96,6 +96,11 @@ class AiRuntimeConfigUpdateRequest(BaseModel):
     # Google-grounded web price research controls
     price_research_enabled: Optional[bool] = None
     price_research_model: Optional[str] = None
+    # Gemini Live Audio voice beta controls
+    live_voice_enabled: Optional[bool] = None
+    live_voice_admin_enabled: Optional[bool] = None
+    live_voice_enabled_tenants: Optional[List[str]] = None
+    agent_live_model: Optional[str] = None
 
 
 class EvidenceDocumentPatchRequest(BaseModel):

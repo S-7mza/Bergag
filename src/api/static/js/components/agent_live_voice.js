@@ -463,6 +463,10 @@
     if (lotSel && lotSel.value) params.set("lot_num", lotSel.value);
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
+    const tok = window.BergagAPI && typeof window.BergagAPI.getToken === "function"
+      ? window.BergagAPI.getToken()
+      : "";
+    if (tok) params.set("token", tok);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${location.host}/ws/agent/live?${params.toString()}`;
   }
