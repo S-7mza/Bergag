@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 
 from sqlalchemy import text
 
-from src.db.session import async_session_factory
+from src.database.session import async_session_factory
 from src.engine.embeddings import (
     EMBEDDING_MODEL,
     build_award_embed_text,
