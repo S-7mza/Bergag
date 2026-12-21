@@ -29,6 +29,18 @@
         <path d="M18 15l-6-6-6 6"/>
       </svg>
     </button>
+    <button type="button"
+            onclick="const o=document.querySelector('#bergag-agent-mobile-bar [data-agent-open]'); if(o) o.click(); setTimeout(()=>{ const v=document.getElementById('bergag-agent-voice-btn'); if(v){ v.classList.remove('hidden'); v.click(); } }, 250);"
+            aria-label="Conversation audio en direct avec Moustashar AI"
+            title="Live Audio"
+            class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl inline-flex items-center justify-center shrink-0 border"
+            style="background: rgba(16,185,129,0.16); color: #34d399; border-color: rgba(16,185,129,0.48);">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+        <line x1="12" y1="19" x2="12" y2="22"/>
+      </svg>
+    </button>
     {% if portal_id is defined and portal_id %}
     <button type="button"
             onclick="window.dispatchEvent(new CustomEvent('bergag:open-mobile-menu'))"
