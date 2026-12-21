@@ -1057,8 +1057,10 @@
       const ok = data.status === "ready";
       setStatus(ok ? "ready" : "error", ok ? "Prêt" : "Indisponible");
       const voiceBtn = document.getElementById("bergag-agent-voice-btn");
-      if (voiceBtn) {
-        voiceBtn.classList.toggle("hidden", !Boolean(data.live_voice_enabled));
+      if (voiceBtn && data.live_voice_enabled === false) {
+        voiceBtn.classList.add("hidden");
+      } else if (voiceBtn && data.live_voice_enabled === true) {
+        voiceBtn.classList.remove("hidden");
       }
       if (statusText) {
         statusText.title = ok
