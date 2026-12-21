@@ -60,7 +60,34 @@ html.light {
   }
 }
 
-/* Mobile 3-position non-modal split sheet (< 768px) — true flush 20% / 80% & smooth transform motion */
+/* Theme-aligned tokens for split-sheet, summary card & mobile bottom bar */
+:root {
+  --ms-bar-bg: #0f172a;
+  --ms-bar-elev: #1e293b;
+  --ms-bar-ink: #f8fafc;
+  --ms-bar-muted: #cbd5e1;
+  --ms-bar-subtle: #94a3b8;
+  --ms-bar-border: rgba(148, 163, 184, 0.22);
+  --ms-bar-grip: rgba(148, 163, 184, 0.55);
+  --ms-bar-cta-bg: #1e293b;
+  --ms-bar-cta-ink: #f8fafc;
+  --ms-bar-accent: #34d399;
+}
+
+html.light {
+  --ms-bar-bg: #ffffff;
+  --ms-bar-elev: #f1f5f9;
+  --ms-bar-ink: #0f172a;
+  --ms-bar-muted: #475569;
+  --ms-bar-subtle: #64748b;
+  --ms-bar-border: rgba(15, 23, 42, 0.10);
+  --ms-bar-grip: #cbd5e1;
+  --ms-bar-cta-bg: #0f172a;
+  --ms-bar-cta-ink: #ffffff;
+  --ms-bar-accent: #047857;
+}
+
+/* Mobile 3-position non-modal split sheet (< 768px) — clean, theme-aligned, flush 20% / 80% */
 @media (max-width: 767px) {
   #bergag-agent-panel {
     top: auto !important;
@@ -70,9 +97,9 @@ html.light {
     width: 100vw !important;
     max-height: 100dvh;
     border-left: none;
-    border-top: 1px solid rgba(16, 185, 129, 0.45);
-    border-radius: 16px 16px 0 0;
-    box-shadow: 0 -10px 32px rgba(2, 6, 23, 0.42);
+    border-top: 1px solid var(--ms-bar-border);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.12);
     padding-top: 0 !important;
     overflow: hidden;
     transform: translateY(0);
@@ -102,33 +129,37 @@ html.light {
     display: none !important;
   }
 
-  /* High-contrast navy chrome (immune to html.light Slate overrides!) */
+  /* Separator handle — matches page theme (clean white in light mode, slate in dark) */
   #bergag-agent-sheet-handle {
     height: 42px;
-    background: #0f172a !important;
-    color: #f8fafc !important;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.22) !important;
+    background: var(--ms-bar-bg) !important;
+    color: var(--ms-bar-ink) !important;
+    border-bottom: 1px solid var(--ms-bar-border) !important;
     touch-action: none;
     user-select: none;
   }
   #bergag-agent-sheet-label {
-    color: #e2e8f0 !important;
+    color: var(--ms-bar-muted) !important;
   }
   #bergag-agent-sheet-arrow {
-    color: #34d399 !important;
+    color: var(--ms-bar-subtle) !important;
+  }
+  #bergag-agent-sheet-toggle > span:first-child {
+    background: var(--ms-bar-grip) !important;
   }
   #bergag-agent-sheet-ctx-btn {
-    background: #1e293b !important;
-    color: #6ee7b7 !important;
-    border: 1px solid rgba(52, 211, 153, 0.45) !important;
+    background: var(--ms-bar-elev) !important;
+    color: var(--ms-bar-ink) !important;
+    border: 1px solid var(--ms-bar-border) !important;
   }
 
+  /* 20% top summary card — clean crisp card matching the website style */
   #bergag-agent-mobile-summary {
     height: 20dvh;
-    background: linear-gradient(180deg, #0b1222 0%, #0f172a 100%) !important;
-    color: #f8fafc !important;
-    border-bottom: 1px solid rgba(52, 211, 153, 0.4) !important;
-    box-shadow: 0 6px 20px rgba(2, 6, 23, 0.42);
+    background: var(--ms-bar-bg) !important;
+    color: var(--ms-bar-ink) !important;
+    border-bottom: 1px solid var(--ms-bar-border) !important;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
     touch-action: none;
     display: flex !important;
     flex-direction: column;
@@ -145,32 +176,52 @@ html.light {
     pointer-events: none;
   }
   #bergag-agent-mobile-summary #bergag-summary-line1 {
-    color: #f8fafc !important;
+    color: var(--ms-bar-ink) !important;
   }
   #bergag-agent-mobile-summary #bergag-summary-line2 {
-    color: #cbd5e1 !important;
+    color: var(--ms-bar-muted) !important;
   }
   #bergag-agent-mobile-summary #bergag-summary-line3 {
-    color: #94a3b8 !important;
+    color: var(--ms-bar-subtle) !important;
   }
   #bergag-agent-mobile-summary .ms-summary-cta {
-    color: #34d399 !important;
+    color: var(--ms-bar-accent) !important;
+    background: var(--ms-bar-elev);
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--ms-bar-border);
   }
   #bergag-agent-mobile-summary.is-compact {
     height: auto !important;
-    padding-top: max(0.4rem, env(safe-area-inset-top)) !important;
-    padding-bottom: 0.4rem !important;
+    padding-top: max(0.45rem, env(safe-area-inset-top)) !important;
+    padding-bottom: 0.45rem !important;
   }
   #bergag-agent-mobile-summary.is-compact .ms-summary-extra {
     display: none !important;
   }
 }
 
-/* Deep-navy styling for analysis bar CTA (keeps green strictly for business decisions) */
+/* Fixed bottom mobile launcher bar — follows active light/dark theme */
+#bergag-agent-mobile-bar {
+  background: var(--ms-bar-bg) !important;
+  border-top: 1px solid var(--ms-bar-border) !important;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08);
+}
+#bergag-agent-mobile-bar button {
+  background: var(--ms-bar-elev) !important;
+  color: var(--ms-bar-ink) !important;
+  border: 1px solid var(--ms-bar-border) !important;
+  box-shadow: none !important;
+}
+#bergag-agent-mobile-bar [aria-hidden="true"] {
+  color: var(--ms-bar-accent) !important;
+}
+
+/* Calm, theme-aligned analysis bar button (no harsh neon border) */
 #bergag-agent-analysis-btn {
-  background: #0f172a !important;
-  color: #f8fafc !important;
-  border: 1px solid rgba(52, 211, 153, 0.45) !important;
+  background: var(--ms-bar-cta-bg) !important;
+  color: var(--ms-bar-cta-ink) !important;
+  border: 1px solid transparent !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
