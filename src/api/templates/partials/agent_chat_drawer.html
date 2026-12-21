@@ -193,6 +193,19 @@
 
     <!-- Composer -->
     <div id="bergag-agent-composer-wrap" class="shrink-0 px-3.5 pt-2.5 pb-2.5">
+      <div id="bergag-agent-voice-bar"
+           class="hidden mb-2 px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11.5px] border"
+           style="background: var(--chat-elevated); border-color: var(--chat-border); color: var(--chat-text);">
+        <span class="inline-flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
+          <span id="bergag-agent-voice-status" class="truncate font-medium">Écoute…</span>
+        </span>
+        <button type="button" id="bergag-agent-voice-stop"
+                class="shrink-0 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border"
+                style="border-color: var(--chat-border); color: var(--chat-text);">
+          Arrêter
+        </button>
+      </div>
       <form id="bergag-agent-form" class="flex items-end gap-2">
         <div class="flex-1 min-w-0 relative">
           <textarea id="bergag-agent-input"
@@ -207,6 +220,14 @@
                 class="hidden absolute right-3 bottom-1.5 text-[10px] font-mono"
                 style="color: var(--chat-muted);"></span>
         </div>
+        <button type="button" id="bergag-agent-voice-btn"
+                aria-label="Parler à Moustashar (Live Audio)"
+                aria-pressed="false"
+                title="Parler à Moustashar (Live Audio)"
+                class="hidden w-10 h-10 rounded-full flex items-center justify-center shrink-0 border transition-transform active:scale-95"
+                style="background: var(--chat-elevated); color: var(--chat-text); border-color: var(--chat-border);">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        </button>
         <button type="submit" id="bergag-agent-send"
                 disabled
                 aria-label="Envoyer"
@@ -249,4 +270,5 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221j" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221k" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20261221a" defer></script>

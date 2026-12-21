@@ -1,0 +1,135 @@
+"""Offline unit tests for Moustashar AI Gemini Live voice beta (Slice 3)."""
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+import uuid
+
+import pytest
+
+from src.engine.agent.live_voice import (
+    LIVE_VOICE_ALLOWED_TOOLS,
+    build_live_tool_declarations,
+    build_live_voice_system_prompt,
+    build_visual_card_from_tool,
+    execute_live_tool_call,
+    is_live_voice_enabled,
+)
+
+
+def test_live_voice_feature_flag_defaults_off():
+    assert is_live_voice_enabled({}, tenant_id="t1") is False
+    assert is_live_voice_enabled({"live_voice_enabled": False}, tenant_id="t1", is_platform_admin=True) is False
+    assert is_live_voice_enabled({"live_voice_enabled": True}, tenant_id="t1") is True
+    assert is_live_voice_enabled({"live_voice_enabled_tenants": ["t1"]}, tenant_id="t1") is True
+    assert is_live_voice_enabled({"live_voice_enabled_tenants": ["t2"]}, tenant_id="t1") is False
+    assert is_live_voice_enabled({"live_voice_admin_enabled": True}, tenant_id="t1", is_platform_admin=True) is True
+
+
+def test_live_voice_tools_strictly_read_only_and_hide_tenant():
+    assert "find_similar_offers_and_awards" in LIVE_VOICE_ALLOWED_TOOLS
+    assert "update_quote_pricing" not in LIVE_VOICE_ALLOWED_TOOLS
+    assert "log_knowledge_gap" not in LIVE_VOICE_ALLOWED_TOOLS
+    assert "propose_notification_watch" not in LIVE_VOICE_ALLOWED_TOOLS
+
+    decls = build_live_tool_declarations()
+    names = [d["name"] for d in decls]
+    assert "find_similar_offers_and_awards" in names
+    assert "update_quote_pricing" not in names
+    for d in decls:
+        props = (d.get("parameters") or {}).get("properties") or {}
+        assert "tenant_id" not in props
+        assert "user_id" not in props
+
+
+def test_live_voice_system_prompt_rules():
+    p = build_live_voice_system_prompt(portal_id=434071, lot_num=1, active_profile_slug="it")
+    assert "434071" in p
+    assert "find_similar_offers_and_awards" in p
+    assert "lecture seule" in p.lower()
+    assert "indicatif" in p.lower()
+
+
+@pytest.mark.asyncio
+async def test_live_voice_blocks_write_tool_and_builds_similarity_card():
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+
+    @asynccontextmanager
+    async def _fake_session_factory(tenant_id=None):
+        assert tenant_id == tid
+        yield object()
+
+    blocked = await execute_live_tool_call(
+        name="update_quote_pricing",
+        args={"portal_id": 434071, "target_margin_pct": 10},
+        tenant_id=tid,
+        user_id=uid,
+        role="owner",
+        allowed_profiles=["it"],
+        active_profile_slug="it",
+        portal_id=434071,
+        lot_num=None,
+        session_factory=_fake_session_factory,
+    )
+    assert blocked["ok"] is False
+    assert "read-only" in blocked["error"].lower()
+
+    fake_sim = {
+        "found": True,
+        "matching_mode": "hybrid_pgvector_cosine",
+        "price_corridor": {"sample_size": 4, "min_mad": 40000, "median_mad": 52000, "max_mad": 65000, "confidence": "Moyenne"},
+        "active_similar_offers": [
+            {"portal_id": 999, "reference": "15/2026", "title": "Vidéosurveillance", "deadline_at_casa": "30/12/2026 12:00", "similarity_pct": 78.4, "url": "/avis/999"}
+        ],
+        "closed_similar_awards": [
+            {"reference": "04/2026", "title": "Caméras IP", "winner_name": "STE X", "amount_ttc_mad": 52000, "award_date": "10/09/2026", "similarity_pct": 81.0}
+        ],
+    }
+    with patch("src.engine.agent.live_voice.execute_tool", new=AsyncMock(return_value=fake_sim)):
+        ok = await execute_live_tool_call(
+            name="find_similar_offers_and_awards",
+            args={"portal_id": 434071},
+            tenant_id=tid,
+            user_id=uid,
+            role="owner",
+            allowed_profiles=["it"],
+            active_profile_slug="it",
+            portal_id=434071,
+            lot_num=None,
+            session_factory=_fake_session_factory,
+        )
+    assert ok["ok"] is True
+    assert "52,000 MAD" in ok["summary"]
+    assert ok["card"]["kind"] == "similarity"
+    assert ok["card"]["matching_mode"] == "hybrid_pgvector_cosine"
+    assert ok["card"]["price_corridor"]["sample_size"] == 4
+    assert ok["card"]["active_offers"][0]["url"] == "/avis/999"
+
+
+def test_live_voice_ws_route_mounted_and_ui_present():
+    from src.api.main import app
+
+    def _collect_paths(routes):
+        found = set()
+        for r in routes:
+            p = getattr(r, "path", "")
+            if p:
+                found.add(p)
+            sub = getattr(r, "routes", None)
+            if sub:
+                found.update(_collect_paths(sub))
+            orig = getattr(r, "original_router", None)
+            if orig is not None and getattr(orig, "routes", None):
+                found.update(_collect_paths(orig.routes))
+        return found
+
+    ws_paths = _collect_paths(app.routes)
+    assert "/ws/agent/live" in ws_paths
+
+    drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
+    assert "bergag-agent-voice-btn" in drawer
+    assert "bergag-agent-voice-bar" in drawer
+    assert "agent_live_voice.js" in drawer
+
+    assert build_visual_card_from_tool("calc", {"result": 42}) is None

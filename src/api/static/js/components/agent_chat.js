@@ -1056,6 +1056,10 @@
       const data = await res.json();
       const ok = data.status === "ready";
       setStatus(ok ? "ready" : "error", ok ? "Prêt" : "Indisponible");
+      const voiceBtn = document.getElementById("bergag-agent-voice-btn");
+      if (voiceBtn) {
+        voiceBtn.classList.toggle("hidden", !Boolean(data.live_voice_enabled));
+      }
       if (statusText) {
         statusText.title = ok
           ? `Modèle : ${data.answer_model || "—"}`
