@@ -70,6 +70,11 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     # Live Gemini google_search Moroccan supplier price research (off until enabled in admin config)
     "price_research_enabled": False,
     "price_research_model": "gemini-2.5-flash",
+    # Gemini Live Audio voice beta (default OFF; must live here so merge_runtime_config preserves them)
+    "live_voice_enabled": False,
+    "live_voice_admin_enabled": False,
+    "live_voice_enabled_tenants": [],
+    "agent_live_model": "gemini-2.5-flash-native-audio-preview",
     "price_in_per_1m": {
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,

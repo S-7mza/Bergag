@@ -57,17 +57,18 @@ async def _authenticate_ws(websocket: WebSocket):
     if not raw_token:
         return None
     payload = verify_session_token(raw_token)
-    if not payload or not payload.get("email"):
+    if not payload or payload.get("typ") == "file" or not payload.get("email"):
         return None
+    user_email = str(payload["email"]).strip().lower()
     async with async_session_factory() as session:
         try:
             return await _resolve_user_by_email(
-                email=str(payload["email"]),
-                role=str(payload.get("role") or "viewer"),
-                session=session,
+                user_email,
+                session,
                 token_payload=payload,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("[LiveVoice] ws auth failed for %s: %s: %s", user_email, type(exc).__name__, str(exc)[:160])
             return None
 
 

@@ -176,3 +176,59 @@ def test_live_voice_slice35_ui_audio_and_global_base_include():
     for page in ("ao_detail.html", "avis_detail.html", "dossier_prep.html", "offer_analysis.html"):
         txt = Path(f"src/api/templates/pages/{page}").read_text(encoding="utf-8")
         assert 'partials/agent_chat_drawer.html' not in txt, f"duplicate include in {page}"
+
+
+@pytest.mark.asyncio
+async def test_live_voice_ws_auth_matches_resolve_user_signature_and_config_merge():
+    from types import SimpleNamespace
+    from src.api.routes.agent_live import _authenticate_ws
+    from src.engine.ai_runner import merge_runtime_config
+
+    # 1. merge_runtime_config MUST preserve all live_voice_* keys
+    merged = merge_runtime_config({
+        "live_voice_enabled": False,
+        "live_voice_admin_enabled": True,
+        "live_voice_enabled_tenants": ["t1"],
+        "agent_live_model": "gemini-2.5-flash-native-audio-preview",
+    })
+    assert merged["live_voice_admin_enabled"] is True
+    assert merged["live_voice_enabled_tenants"] == ["t1"]
+    assert merged["agent_live_model"] == "gemini-2.5-flash-native-audio-preview"
+    # Admin beta works even when global default live_voice_enabled is False
+    assert is_live_voice_enabled(merged, tenant_id="other", is_platform_admin=True) is True
+    assert is_live_voice_enabled(merged, tenant_id="other", is_platform_admin=False) is False
+
+    # 2. _authenticate_ws calls _resolve_user_by_email with its real (user_email, session, *, token_payload) signature
+    fake_user = SimpleNamespace(email="admin@bergag.ma", is_platform_admin=True)
+    ws = SimpleNamespace(headers={}, cookies={"bergag_session": "tok123"}, query_params={})
+
+    @asynccontextmanager
+    async def _fake_session_ctx():
+        yield "fake_db_session"
+
+    async def _strict_resolve(user_email, session, *, token_payload=None):
+        assert user_email == "admin@bergag.ma"
+        assert session == "fake_db_session"
+        assert token_payload["email"].lower() == "admin@bergag.ma"
+        return fake_user
+
+    with (
+        patch("src.api.routes.agent_live.verify_session_token", return_value={"email": "ADMIN@bergag.ma"}),
+        patch("src.api.routes.agent_live.async_session_factory", side_effect=_fake_session_ctx),
+        patch("src.api.routes.agent_live._resolve_user_by_email", side_effect=_strict_resolve),
+    ):
+        resolved = await _authenticate_ws(ws)
+    assert resolved is fake_user
+
+    # 3. File-scoped tokens are rejected
+    with patch("src.api.routes.agent_live.verify_session_token", return_value={"email": "a@b.c", "typ": "file"}):
+        assert await _authenticate_ws(ws) is None
+
+    # 4. Query param ?token= works when cookie & header are absent
+    ws_q = SimpleNamespace(headers={}, cookies={}, query_params={"token": "qtok"})
+    with (
+        patch("src.api.routes.agent_live.verify_session_token", return_value={"email": "admin@bergag.ma"}),
+        patch("src.api.routes.agent_live.async_session_factory", side_effect=_fake_session_ctx),
+        patch("src.api.routes.agent_live._resolve_user_by_email", side_effect=_strict_resolve),
+    ):
+        assert await _authenticate_ws(ws_q) is fake_user

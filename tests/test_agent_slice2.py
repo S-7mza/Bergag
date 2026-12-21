@@ -14,7 +14,9 @@ from src.engine.agent.validator import run_deterministic_validator
 
 def test_drawer_wired_on_all_offer_pages():
     drawer_txt = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
+    base_txt = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
     assert "/static/js/components/agent_chat.js" in drawer_txt, "Missing JS in agent_chat_drawer.html"
+    assert "partials/agent_chat_drawer.html" in base_txt, "Missing global drawer in base.html"
     for tpl_path in (
         "src/api/templates/pages/offer_analysis.html",
         "src/api/templates/pages/ao_detail.html",
@@ -22,7 +24,8 @@ def test_drawer_wired_on_all_offer_pages():
         "src/api/templates/pages/dossier_prep.html",
     ):
         txt = Path(tpl_path).read_text(encoding="utf-8")
-        assert "partials/agent_chat_drawer.html" in txt, f"Missing drawer in {tpl_path}"
+        assert 'extends "layouts/base.html"' in txt, f"Page does not extend base.html: {tpl_path}"
+        assert "partials/agent_chat_drawer.html" not in txt, f"Duplicate drawer include in {tpl_path}"
 
 
 def test_dce_indexer_prevents_cross_tenant_poisoning():

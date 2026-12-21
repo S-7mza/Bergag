@@ -54,6 +54,8 @@ def test_agent_chat_js_bidi_resilience_and_security():
 
 def test_offer_analysis_includes_drawer_and_script():
     tpl = OFFER_PAGE_PATH.read_text(encoding="utf-8")
-    assert 'partials/agent_chat_drawer.html' in tpl
+    base = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert 'extends "layouts/base.html"' in tpl
+    assert 'partials/agent_chat_drawer.html' in base
     drawer = DRAWER_PATH.read_text(encoding="utf-8")
     assert '/static/js/components/agent_chat.js' in drawer

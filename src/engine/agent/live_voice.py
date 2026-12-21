@@ -88,9 +88,8 @@ def is_live_voice_enabled(cfg: Dict[str, Any], *, tenant_id: str, is_platform_ad
     allowlist = [str(t) for t in (cfg.get("live_voice_enabled_tenants") or [])]
     if str(tenant_id) in allowlist:
         return True
-    if is_platform_admin and cfg.get("live_voice_admin_beta", True) and cfg.get("live_voice_enabled") is not False:
-        # Admins can test live beta unless explicitly forced to False in config.
-        return bool(cfg.get("live_voice_admin_enabled", False))
+    if is_platform_admin and cfg.get("live_voice_admin_beta", True) and cfg.get("live_voice_admin_enabled") is True:
+        return True
     return False
 
 
