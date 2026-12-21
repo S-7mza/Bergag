@@ -237,3 +237,16 @@ async def test_live_voice_ws_auth_matches_resolve_user_signature_and_config_merg
         patch("src.api.routes.agent_live._resolve_user_by_email", side_effect=_strict_resolve),
     ):
         assert await _authenticate_ws(ws_q) is fake_user
+
+
+def test_live_voice_multiturn_loop_no_thought_leak_and_audio_unlock():
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert "while not closed.is_set():" in srv
+    assert 'getattr(part, "thought", False)' in srv
+    assert 'api_version": "v1beta"' in srv
+    assert "speech_config" in srv
+
+    js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert "function ensurePlaybackContext()" in js
+    # Called inside startSession() user gesture to satisfy browser autoplay policy
+    assert js.count("ensurePlaybackContext();") >= 2

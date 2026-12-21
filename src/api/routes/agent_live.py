@@ -370,13 +370,21 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         return
 
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
-    live_config = types.LiveConnectConfig(
-        response_modalities=["AUDIO"],
-        system_instruction=system_prompt,
-        tools=_to_genai_tool_declarations(tool_schemas),
-        input_audio_transcription=types.AudioTranscriptionConfig(),
-        output_audio_transcription=types.AudioTranscriptionConfig(),
-    )
+    live_kwargs: Dict[str, Any] = {
+        "response_modalities": ["AUDIO"],
+        "system_instruction": system_prompt,
+        "tools": _to_genai_tool_declarations(tool_schemas),
+        "input_audio_transcription": types.AudioTranscriptionConfig(),
+        "output_audio_transcription": types.AudioTranscriptionConfig(),
+        "speech_config": types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Kore")
+            )
+        ),
+    }
+    if hasattr(types, "ThinkingConfig"):
+        live_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    live_config = types.LiveConnectConfig(**live_kwargs)
 
     started_at = time.monotonic()
     last_activity = started_at
@@ -496,100 +504,107 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             async def _pump_gemini_to_client() -> None:
                 nonlocal last_activity, user_buf, asst_buf, turn_audio_out_bytes, total_audio_out_bytes
                 try:
-                    async for resp in live_session.receive():
-                        if closed.is_set():
-                            return
-                        last_activity = time.monotonic()
+                    # NOTE: In google-genai, `live_session.receive()` ends after each turn_complete.
+                    # Loop until the WebSocket session closes so multi-turn conversation keeps working!
+                    while not closed.is_set():
+                        yielded_any = False
+                        async for resp in live_session.receive():
+                            yielded_any = True
+                            if closed.is_set():
+                                return
+                            last_activity = time.monotonic()
 
-                        sc = getattr(resp, "server_content", None)
-                        if sc is not None:
-                            if getattr(sc, "interrupted", False):
-                                await _flush_turn(interrupted=True, notify_client=True)
-                                await websocket.send_json({"type": "interrupted"})
-                            in_tr = getattr(sc, "input_transcription", None)
-                            if in_tr and getattr(in_tr, "text", None):
-                                chunk = str(in_tr.text)
-                                user_buf = normalize_transcript_chunk(user_buf, chunk)
-                                await websocket.send_json({
-                                    "type": "transcript",
-                                    "role": "user",
-                                    "text": chunk,
-                                    "final": bool(getattr(in_tr, "finished", False)),
-                                })
-                            out_tr = getattr(sc, "output_transcription", None)
-                            if out_tr and getattr(out_tr, "text", None):
-                                chunk = str(out_tr.text)
-                                asst_buf = normalize_transcript_chunk(asst_buf, chunk)
-                                await websocket.send_json({
-                                    "type": "transcript",
-                                    "role": "assistant",
-                                    "text": chunk,
-                                    "final": bool(getattr(out_tr, "finished", False)),
-                                })
-                            mt = getattr(sc, "model_turn", None)
-                            if mt and getattr(mt, "parts", None):
-                                for part in mt.parts:
-                                    inline = getattr(part, "inline_data", None)
-                                    if inline and getattr(inline, "data", None):
-                                        turn_audio_out_bytes += len(inline.data)
-                                        total_audio_out_bytes += len(inline.data)
-                                        b64 = base64.b64encode(inline.data).decode("ascii")
-                                        await websocket.send_json({"type": "audio", "data": b64})
-                                    elif getattr(part, "text", None):
-                                        chunk = str(part.text)
-                                        asst_buf = normalize_transcript_chunk(asst_buf, chunk)
-                                        await websocket.send_json({
-                                            "type": "transcript",
-                                            "role": "assistant",
-                                            "text": chunk,
-                                            "final": False,
-                                        })
-                            if getattr(sc, "turn_complete", False):
-                                await _flush_turn(interrupted=False, notify_client=True)
-                                await websocket.send_json({"type": "turn_complete"})
+                            sc = getattr(resp, "server_content", None)
+                            if sc is not None:
+                                if getattr(sc, "interrupted", False):
+                                    await _flush_turn(interrupted=True, notify_client=True)
+                                    await websocket.send_json({"type": "interrupted"})
+                                in_tr = getattr(sc, "input_transcription", None)
+                                if in_tr and getattr(in_tr, "text", None):
+                                    chunk = str(in_tr.text)
+                                    user_buf = normalize_transcript_chunk(user_buf, chunk)
+                                    await websocket.send_json({
+                                        "type": "transcript",
+                                        "role": "user",
+                                        "text": chunk,
+                                        "final": bool(getattr(in_tr, "finished", False)),
+                                    })
+                                out_tr = getattr(sc, "output_transcription", None)
+                                if out_tr and getattr(out_tr, "text", None):
+                                    chunk = str(out_tr.text)
+                                    asst_buf = normalize_transcript_chunk(asst_buf, chunk)
+                                    await websocket.send_json({
+                                        "type": "transcript",
+                                        "role": "assistant",
+                                        "text": chunk,
+                                        "final": bool(getattr(out_tr, "finished", False)),
+                                    })
+                                mt = getattr(sc, "model_turn", None)
+                                if mt and getattr(mt, "parts", None):
+                                    for part in mt.parts:
+                                        # Never leak internal thinking/reasoning parts into spoken transcripts.
+                                        if getattr(part, "thought", False):
+                                            continue
+                                        inline = getattr(part, "inline_data", None)
+                                        if inline and getattr(inline, "data", None):
+                                            raw_audio = inline.data
+                                            if isinstance(raw_audio, str):
+                                                pcm_bytes = base64.b64decode(raw_audio)
+                                                b64 = raw_audio
+                                            else:
+                                                pcm_bytes = bytes(raw_audio)
+                                                b64 = base64.b64encode(pcm_bytes).decode("ascii")
+                                            turn_audio_out_bytes += len(pcm_bytes)
+                                            total_audio_out_bytes += len(pcm_bytes)
+                                            await websocket.send_json({"type": "audio", "data": b64})
+                                if getattr(sc, "turn_complete", False):
+                                    await _flush_turn(interrupted=False, notify_client=True)
+                                    await websocket.send_json({"type": "turn_complete"})
 
-                        tc = getattr(resp, "tool_call", None)
-                        if tc and getattr(tc, "function_calls", None):
-                            fn_responses = []
-                            for fc in tc.function_calls:
-                                fname = str(getattr(fc, "name", "") or "")
-                                fargs = dict(getattr(fc, "args", None) or {})
-                                fcid = getattr(fc, "id", None)
-                                await websocket.send_json({"type": "tool_start", "name": fname})
-                                out = await execute_live_tool_call(
-                                    name=fname,
-                                    args=fargs,
-                                    tenant_id=tenant_id,
-                                    user_id=user_id,
-                                    role=str(getattr(user, "role", "viewer")),
-                                    allowed_profiles=allowed_profiles,
-                                    active_profile_slug=active_profile,
-                                    portal_id=portal_id,
-                                    lot_num=lot_num,
-                                    session_factory=tenant_db_session,
-                                )
-                                if out.get("card"):
-                                    turn_cards.append(out["card"])
-                                if out.get("citations"):
-                                    turn_citations.extend(out["citations"])
-                                await websocket.send_json({
-                                    "type": "tool_result",
-                                    "name": fname,
-                                    "ok": bool(out.get("ok")),
-                                    "summary": out.get("summary"),
-                                    "card": out.get("card"),
-                                    "citations": out.get("citations") or [],
-                                })
-                                payload = out.get("result") if out.get("ok") else {"error": out.get("error")}
-                                safe_payload = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
-                                fn_responses.append(
-                                    types.FunctionResponse(
-                                        id=fcid,
+                            tc = getattr(resp, "tool_call", None)
+                            if tc and getattr(tc, "function_calls", None):
+                                fn_responses = []
+                                for fc in tc.function_calls:
+                                    fname = str(getattr(fc, "name", "") or "")
+                                    fargs = dict(getattr(fc, "args", None) or {})
+                                    fcid = getattr(fc, "id", None)
+                                    await websocket.send_json({"type": "tool_start", "name": fname})
+                                    out = await execute_live_tool_call(
                                         name=fname,
-                                        response={"result": safe_payload},
+                                        args=fargs,
+                                        tenant_id=tenant_id,
+                                        user_id=user_id,
+                                        role=str(getattr(user, "role", "viewer")),
+                                        allowed_profiles=allowed_profiles,
+                                        active_profile_slug=active_profile,
+                                        portal_id=portal_id,
+                                        lot_num=lot_num,
+                                        session_factory=tenant_db_session,
                                     )
-                                )
-                            await live_session.send_tool_response(function_responses=fn_responses)
+                                    if out.get("card"):
+                                        turn_cards.append(out["card"])
+                                    if out.get("citations"):
+                                        turn_citations.extend(out["citations"])
+                                    await websocket.send_json({
+                                        "type": "tool_result",
+                                        "name": fname,
+                                        "ok": bool(out.get("ok")),
+                                        "summary": out.get("summary"),
+                                        "card": out.get("card"),
+                                        "citations": out.get("citations") or [],
+                                    })
+                                    payload = out.get("result") if out.get("ok") else {"error": out.get("error")}
+                                    safe_payload = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
+                                    fn_responses.append(
+                                        types.FunctionResponse(
+                                            id=fcid,
+                                            name=fname,
+                                            response={"result": safe_payload},
+                                        )
+                                    )
+                                await live_session.send_tool_response(function_responses=fn_responses)
+                        if not yielded_any:
+                            await asyncio.sleep(0.05)
                 except Exception as exc:
                     logger.debug("[LiveVoice] gemini->client ended: %s: %s", type(exc).__name__, str(exc)[:180])
                     closed.set()

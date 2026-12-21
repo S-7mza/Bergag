@@ -302,10 +302,14 @@
     if (playCtx) nextPlayTime = playCtx.currentTime;
   }
 
-  function enqueueAudio24k(base64Pcm) {
-    if (!playCtx) {
+  function ensurePlaybackContext() {
+    if (!playCtx || playCtx.state === "closed") {
       const AC = window.AudioContext || window.webkitAudioContext;
-      playCtx = new AC({ sampleRate: 24000 });
+      try {
+        playCtx = new AC({ sampleRate: 24000 });
+      } catch {
+        playCtx = new AC();
+      }
       playAnalyser = playCtx.createAnalyser();
       playAnalyser.fftSize = 64;
       playFreqData = new Uint8Array(playAnalyser.frequencyBinCount);
@@ -315,9 +319,16 @@
     if (playCtx.state === "suspended") {
       playCtx.resume().catch(() => {});
     }
+    return playCtx;
+  }
+
+  function enqueueAudio24k(base64Pcm) {
+    ensurePlaybackContext();
     const bin = atob(base64Pcm);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const evenLen = bin.length - (bin.length % 2);
+    if (evenLen <= 0) return;
+    const bytes = new Uint8Array(evenLen);
+    for (let i = 0; i < evenLen; i++) bytes[i] = bin.charCodeAt(i);
     const int16 = new Int16Array(bytes.buffer);
     const floats = new Float32Array(int16.length);
     for (let i = 0; i < int16.length; i++) floats[i] = int16[i] / 0x8000;
@@ -571,6 +582,9 @@
       appendLiveBubble("assistant", "Micro non disponible sur ce navigateur — vous pouvez continuer par écrit.");
       return;
     }
+
+    // Unlock playback AudioContext inside the user click gesture (autoplay policy).
+    ensurePlaybackContext();
 
     userStopped = false;
     reconnectAttempts = 0;
