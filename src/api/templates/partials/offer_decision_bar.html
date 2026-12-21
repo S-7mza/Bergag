@@ -84,14 +84,14 @@
         •••
     </button>
 
-    <!-- Unified Mobile Moustashar AI Avatar Launcher (prevents double sticky bottom bars) -->
+    <!-- Unified Mobile Moustashar AI Deep-Navy Handle Button (keeps green strictly for business decisions) -->
     <button type="button"
             data-agent-open
             aria-label="Ouvrir Moustashar AI"
-            title="Moustashar AI"
-            class="md:hidden min-w-[40px] min-h-[40px] w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm border border-emerald-500/40"
-            style="background: var(--chat-accent, #10b981); color: var(--chat-accent-ink, #052e16);">
-        {% with ms_size=26, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
+            title="Ouvrir Moustashar AI"
+            class="md:hidden min-w-[48px] min-h-[40px] h-10 px-2 rounded-xl inline-flex items-center justify-center gap-1 shrink-0 shadow-sm border border-emerald-400/40 bg-slate-900 hover:bg-slate-800 text-slate-100 transition-colors">
+        {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
+        <span class="text-[10px] font-bold text-emerald-300" aria-hidden="true">▲</span>
     </button>
 
     <div x-show="moreMenuOpen" x-cloak @click.away="moreMenuOpen = false"

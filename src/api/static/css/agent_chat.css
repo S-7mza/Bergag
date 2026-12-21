@@ -16,6 +16,10 @@
   --chat-danger: #f43f5e;
   --chat-ok: #10b981;
   --chat-shadow: -8px 0 32px rgba(2, 6, 23, 0.35);
+  --ms-navy: #0f172a;
+  --ms-navy-elev: #1e293b;
+  --ms-navy-ink: #f8fafc;
+  --ms-navy-border: rgba(16, 185, 129, 0.38);
 }
 
 html.light {
@@ -39,7 +43,55 @@ html.light {
   border-left: 1px solid var(--chat-border);
   box-shadow: var(--chat-shadow);
   font-family: Inter, system-ui, -apple-system, sans-serif;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  transition: height 300ms cubic-bezier(0.32, 0.72, 0, 1), transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease;
+}
+
+#bergag-agent-panel.is-dragging {
+  transition: none !important;
+}
+
+/* Mobile 3-position non-modal split sheet (< 768px) */
+@media (max-width: 767px) {
+  #bergag-agent-panel {
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    max-height: 100dvh;
+    border-left: none;
+    border-top: 1px solid var(--ms-navy-border);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 32px rgba(2, 6, 23, 0.38);
+    padding-top: 0 !important;
+    overflow: hidden;
+  }
+
+  #bergag-agent-sheet-handle {
+    background: var(--ms-navy);
+    color: var(--ms-navy-ink);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    touch-action: none;
+    user-select: none;
+  }
+
+  #bergag-agent-mobile-summary {
+    background: var(--ms-navy);
+    color: var(--ms-navy-ink);
+    border-bottom: 1px solid var(--ms-navy-border);
+    box-shadow: 0 6px 20px rgba(2, 6, 23, 0.35);
+    touch-action: none;
+  }
+
+  #bergag-agent-mobile-summary.is-compact .ms-summary-extra {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #bergag-agent-panel {
+    transition: none !important;
+  }
 }
 
 #bergag-agent-panel.hidden {

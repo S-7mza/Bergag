@@ -1,5 +1,5 @@
 <!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261220b">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221a">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 
 <div id="bergag-agent-root"
@@ -7,44 +7,77 @@
      class="relative z-50">
 
   {% if not (hide_mobile_launcher is defined and hide_mobile_launcher) %}
-  <!-- Mobile sticky bottom launcher (< 768px) -->
+  <!-- Mobile sticky bottom launcher (< 768px, deep navy so green stays strictly for business decisions) -->
   <div id="bergag-agent-mobile-bar"
        class="md:hidden fixed bottom-0 inset-x-0 z-40 px-3 pt-2"
-       style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--chat-surface); border-top: 1px solid var(--chat-border);">
+       style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--ms-navy, #0f172a); border-top: 1px solid var(--ms-navy-border, rgba(16,185,129,0.38));">
     <button type="button"
             data-agent-open
             aria-label="Ouvrir Moustashar AI"
-            class="w-full min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-center gap-2 shadow-lg"
-            style="background: var(--chat-accent); color: var(--chat-accent-ink);">
-      {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
-      <span>Moustashar AI</span>
-      <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
+            class="w-full min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border"
+            style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.38));">
+      <span class="inline-flex items-center gap-2">
+        {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
+        <span>Moustashar AI</span>
+        <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
+      </span>
+      <span class="text-xs font-bold text-emerald-300" aria-hidden="true">▲</span>
     </button>
   </div>
   {% endif %}
 
-  <!-- Desktop floating launcher (>= 768px) -->
+  <!-- Desktop floating launcher (>= 768px, deep navy) -->
   <button type="button"
           data-agent-open
           aria-label="Ouvrir Moustashar AI"
-          class="hidden md:inline-flex fixed bottom-5 right-5 z-40 min-h-[44px] pl-2 pr-4 rounded-full font-semibold text-sm items-center gap-2 shadow-xl"
-          style="background: var(--chat-accent); color: var(--chat-accent-ink);">
+          class="hidden md:inline-flex fixed bottom-5 right-5 z-40 min-h-[44px] pl-2 pr-4 rounded-full font-semibold text-sm items-center gap-2 shadow-xl border"
+          style="background: var(--ms-navy, #0f172a); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.45));">
     {% with ms_size=28, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
     <span>Moustashar AI</span>
     <span id="bergag-agent-desktop-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
   </button>
 
-  <!-- Scrim backdrop (used only on tablet 768-1279px & mobile < 768px; hidden on >=1280px docked mode) -->
+  <!-- Mobile 20% Offer Summary Card (visible in Agent 80% position; shrinks to 1 line on keyboard; tap returns to full avis) -->
+  <button type="button"
+          id="bergag-agent-mobile-summary"
+          aria-label="Revenir à l'avis complet"
+          class="hidden md:hidden fixed top-0 inset-x-0 z-50 w-full text-left px-3.5 py-2.5 space-y-1 transition-all"
+          style="padding-top: max(0.55rem, env(safe-area-inset-top));">
+    <div class="flex items-center justify-between gap-2 text-xs font-bold">
+      <span id="bergag-summary-line1" class="truncate text-slate-100">Consultation</span>
+      <span class="text-[10px] font-semibold text-emerald-300 shrink-0">Voir l'avis ↗</span>
+    </div>
+    <div id="bergag-summary-line2" class="ms-summary-extra text-[11px] font-mono tabular-nums text-slate-300 truncate"></div>
+    <div id="bergag-summary-line3" class="ms-summary-extra text-[10.5px] font-mono tabular-nums text-slate-400 truncate"></div>
+  </button>
+
+  <!-- Scrim backdrop (used only on tablet 768-1279px; hidden on mobile non-modal split sheet & >=1280px docked mode) -->
   <div id="bergag-agent-backdrop"
        class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[1px]"></div>
 
-  <!-- Docked panel (>=1280px) / Overlay (768-1279px) / Full-screen sheet (<768px) -->
+  <!-- Docked panel (>=1280px) / Overlay (768-1279px) / 3-position non-modal split sheet (<768px) -->
   <aside id="bergag-agent-panel"
          role="dialog"
          aria-modal="false"
          aria-label="Moustashar AI — Conseiller marchés publics"
          class="hidden fixed inset-0 md:inset-y-0 md:left-auto md:right-0 z-50 flex flex-col"
          style="width: min(100vw, var(--bergag-agent-width, 440px)); height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);">
+
+    <!-- Mobile Split-Sheet Separator Handle (drag or tap arrow + 1 contextual action button) -->
+    <div id="bergag-agent-sheet-handle" class="md:hidden shrink-0 px-2.5 flex items-center justify-between gap-2 min-h-[44px]">
+      <button type="button"
+              id="bergag-agent-sheet-toggle"
+              aria-label="Déplacer le panneau Moustashar"
+              class="min-h-[44px] flex-1 flex items-center gap-2 text-left">
+        <span class="w-8 h-1 rounded-full bg-slate-500/70 shrink-0" aria-hidden="true"></span>
+        <span id="bergag-agent-sheet-arrow" class="text-xs font-bold text-emerald-300" aria-hidden="true">▼</span>
+        <span id="bergag-agent-sheet-label" class="text-[11.5px] font-semibold text-slate-200 truncate">Réduire vers l'avis</span>
+      </button>
+      <button type="button"
+              id="bergag-agent-sheet-ctx-btn"
+              class="hidden min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-400/35 text-emerald-200 text-[11px] font-semibold whitespace-nowrap shrink-0">
+      </button>
+    </div>
 
     <!-- Desktop resize handle (drag left edge 380px–640px) -->
     <div id="bergag-agent-resize-handle" class="hidden xl:block" title="Redimensionner"></div>
@@ -218,4 +251,4 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221b" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221c" defer></script>
