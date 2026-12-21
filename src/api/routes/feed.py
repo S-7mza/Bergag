@@ -2055,6 +2055,7 @@ async def _build_tender_detail(
     profile_name: str,
     session: AsyncSession,
     current_user: User,
+    fast: bool = False,
 ) -> TenderDetailResponse:
     if not user_can_access_profile(current_user, profile_name):
         raise HTTPException(
@@ -2199,7 +2200,11 @@ async def _build_tender_detail(
         from src.engine.cps_extractor import CPSDeterministicExtractor
         from src.engine.opportunity_xyz import OpportunityXYZEngine, OpportunityXYZResult, AttentionDriver, fetch_market_context_for_tender
 
-        market_ctx = await fetch_market_context_for_tender(session, t)
+        market_ctx = (
+            {}
+            if fast
+            else await fetch_market_context_for_tender(session, t)
+        )
         ag_rec = antigravity_study_manager.get_study(t.portal_id)
         cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_dict)
         if (
@@ -2417,6 +2422,7 @@ async def _build_tender_detail(
 async def get_tender_detail(
     portal_id: int,
     profile_name: str = Query("it_hardware", description="Profile configuration to score against"),
+    fast: bool = Query(False, description="Skip blocking market-context scan for instant first paint"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
@@ -2426,6 +2432,7 @@ async def get_tender_detail(
         profile_name=profile_name,
         session=session,
         current_user=user,
+        fast=fast,
     )
 
 class PricingOverridePayload(BaseModel):

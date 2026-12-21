@@ -1,0 +1,99 @@
+<!-- Shared live skeleton & progress indicator for /avis/{id} and /ao/{id} -->
+<div x-show="loading" role="status" aria-live="polite" class="space-y-3">
+    <!-- Top Live Status Bar -->
+    <div class="rounded-2xl bg-slate-900/95 border border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin shrink-0"></span>
+            <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-100 truncate">
+                    {{ 'Chargement de l\'Appel d\'Offres' if is_ao_page else 'Chargement du Bon de Commande' }} #{{ portal_id }}
+                </div>
+                <div class="text-[11px] text-slate-400 truncate" x-text="loadStepLabel || 'Connexion sécurisée & lecture de la fiche officielle…'"></div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <span class="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-emerald-300 tabular-nums"
+                  x-text="(loadElapsedSec || 0).toFixed(1) + 's'">0.0s</span>
+            <button x-show="loadTimedOut" x-cloak type="button" @click="loadDossier()"
+                    class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-bold">
+                Réessayer
+            </button>
+        </div>
+    </div>
+
+    <!-- Step Chips -->
+    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+        <span class="px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 transition-colors"
+              :class="loadStep >= 1 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'">
+            <span class="w-1.5 h-1.5 rounded-full" :class="loadStep >= 1 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'"></span>
+            1. Fiche officielle
+        </span>
+        <span class="px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 transition-colors"
+              :class="loadStep >= 2 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'">
+            <span class="w-1.5 h-1.5 rounded-full" :class="loadStep >= 2 ? 'bg-emerald-400' : 'bg-slate-600'"></span>
+            2. Chiffrage &amp; lignes
+        </span>
+        <span class="px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 transition-colors"
+              :class="loadStep >= 3 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'">
+            <span class="w-1.5 h-1.5 rounded-full" :class="loadStep >= 3 ? 'bg-emerald-400' : 'bg-slate-600'"></span>
+            3. Art. 91 &amp; concurrence
+        </span>
+        <span class="px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 transition-colors"
+              :class="loadStep >= 4 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'">
+            <span class="w-1.5 h-1.5 rounded-full" :class="loadStep >= 4 ? 'bg-emerald-400' : 'bg-slate-600'"></span>
+            4. Pièces jointes
+        </span>
+    </div>
+
+    <!-- Timeout Notice (only if backend takes > 12s) -->
+    <div x-show="loadTimedOut" x-cloak
+         class="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 text-xs text-amber-200 flex items-center justify-between gap-2">
+        <span>Le chargement prend plus de temps que prévu. Vérifiez votre connexion ou relancez.</span>
+        <button type="button" @click="loadDossier()" class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-100 font-bold shrink-0">
+            Relancer
+        </button>
+    </div>
+
+    <!-- Mirrors Real 2-Column Dossier Layout -->
+    <div class="detail-grid">
+        <div class="detail-main space-y-4 min-w-0">
+            <!-- Stage 1 Qualification Skeleton -->
+            <div class="doc-sheet rounded-2xl p-5 space-y-4 border-t-2 {{ 'border-t-cyan-500/40' if is_ao_page else 'border-t-emerald-500/40' }} animate-pulse">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="h-3 w-28 rounded bg-slate-800"></div>
+                    <div class="h-5 w-20 rounded-full bg-slate-800"></div>
+                </div>
+                <div class="space-y-2">
+                    <div class="h-5 w-11/12 rounded bg-slate-800"></div>
+                    <div class="h-5 w-2/3 rounded bg-slate-800/80"></div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                    <div class="h-12 rounded-xl bg-slate-800/60"></div>
+                    <div class="h-12 rounded-xl bg-slate-800/60"></div>
+                    <div class="h-12 rounded-xl bg-slate-800/60"></div>
+                    <div class="h-12 rounded-xl bg-slate-800/60"></div>
+                </div>
+            </div>
+
+            <!-- Bordereau Skeleton Rows -->
+            <div class="doc-sheet rounded-2xl p-5 space-y-3 animate-pulse">
+                <div class="h-4 w-44 rounded bg-slate-800"></div>
+                <div class="space-y-2">
+                    <div class="h-10 rounded-xl bg-slate-800/55"></div>
+                    <div class="h-10 rounded-xl bg-slate-800/45"></div>
+                    <div class="h-10 rounded-xl bg-slate-800/35"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sticky Right Rail Skeleton -->
+        <aside class="hidden xl:block space-y-3 animate-pulse">
+            <div class="doc-sheet rounded-2xl p-4 space-y-3">
+                <div class="h-3.5 w-36 rounded bg-slate-800"></div>
+                <div class="h-12 rounded-xl bg-slate-800/55"></div>
+                <div class="h-12 rounded-xl bg-slate-800/45"></div>
+                <div class="h-12 rounded-xl bg-slate-800/35"></div>
+            </div>
+        </aside>
+    </div>
+</div>

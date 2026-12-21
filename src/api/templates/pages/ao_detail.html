@@ -5,18 +5,19 @@
 
 {% block head_scripts %}
 <script src="/static/js/components/radar_dossiers.js?v=20261221a"></script>
-<script src="/static/js/pages/ao_detail.js?v=20261220a"></script>
+<script src="/static/js/pages/ao_detail.js?v=20261221a"></script>
 {% endblock %}
 
 {% block content %}
 <div x-data="aoDetailPage({{ portal_id }})" class="detail-container space-y-3">
     <!-- Loading / Error -->
-    <div x-show="loading" class="doc-sheet rounded-2xl p-12 text-center text-xs text-slate-400">
-        Chargement du dossier officiel d'Appel d'Offres #{{ portal_id }}...
-    </div>
+    {% with is_ao_page=true %}{% include "partials/offer_detail_skeleton.html" %}{% endwith %}
     <div x-show="!loading && error" x-cloak role="alert" class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
         <p x-text="error"></p>
-        <a href="/" data-smart-back class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour aux Appels d'Offres</a>
+        <div class="flex items-center gap-3">
+            <button type="button" @click="loadDossier()" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-bold">Réessayer</button>
+            <a href="/" data-smart-back class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour aux Appels d'Offres</a>
+        </div>
     </div>
 
     <template x-if="!loading && tender">

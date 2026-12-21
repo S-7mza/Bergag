@@ -15,6 +15,11 @@ function aoDetailPage(portalId) {
         docPreviewData: null,
         loading: true,
         error: '',
+        loadStep: 1,
+        loadStepLabel: 'Connexion & lecture du dossier officiel…',
+        loadElapsedSec: 0,
+        loadTimedOut: false,
+        _loadTimer: null,
         targetMarginPct: 20,
 
         // Progressive accordions & Je postule checklist
@@ -27,23 +32,47 @@ function aoDetailPage(portalId) {
         moreMenuOpen: false,
 
         async init() {
-            await Alpine.store('app').initAuth({ requireAuth: false });
-            await this.loadDossier();
+            const authPromise = Alpine.store('app').initAuth({ requireAuth: false }).catch(() => {});
+            await Promise.all([authPromise, this.loadDossier()]);
+        },
+
+        _startLoadTimer() {
+            this._stopLoadTimer();
+            const t0 = Date.now();
+            this.loadElapsedSec = 0;
+            this.loadTimedOut = false;
+            this._loadTimer = setInterval(() => {
+                this.loadElapsedSec = (Date.now() - t0) / 1000;
+                if (this.loadElapsedSec >= 12) this.loadTimedOut = true;
+            }, 100);
+        },
+
+        _stopLoadTimer() {
+            if (this._loadTimer) {
+                clearInterval(this._loadTimer);
+                this._loadTimer = null;
+            }
         },
 
         async loadDossier() {
             this.loading = true;
             this.error = '';
+            this.loadStep = 1;
+            this.loadStepLabel = 'Lecture du dossier officiel…';
+            this._startLoadTimer();
             try {
                 const userDefault = Alpine.store('app').currentUser?.default_profile || Alpine.store('app').user?.default_profile || '';
                 const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDefault) : (localStorage.getItem('bergag_selected_profile') || userDefault)) || 'all';
-                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}`);
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}&fast=1`);
                 if (!res.ok) {
                     this.error = `Appel d'Offres #${this.portalId} introuvable ou accès restreint.`;
                     this.loading = false;
+                    this._stopLoadTimer();
                     return;
                 }
                 this.tender = await res.json();
+                this.loadStep = 2;
+                this.loadStepLabel = 'Chargement du chiffrage & des pièces…';
                 this.pipelineAction = this.tender?.pipeline_action || '';
                 if (this.tender?.outcome?.bid_amount_mad) {
                     this.bidAmountInput = this.tender.outcome.bid_amount_mad;
@@ -52,6 +81,7 @@ function aoDetailPage(portalId) {
                     this.accConcurrence = true;
                 }
                 this.loading = false;
+                this._stopLoadTimer();
 
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encodeURIComponent(profile)}`)
                     .then(async (r) => { if (r.ok) this.applyPricingPayload(await r.json()); })
@@ -80,6 +110,7 @@ function aoDetailPage(portalId) {
             } catch (e) {
                 this.error = "Erreur réseau lors du chargement de l'Appel d'Offres.";
                 this.loading = false;
+                this._stopLoadTimer();
             }
         },
 
