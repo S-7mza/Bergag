@@ -1674,9 +1674,25 @@
     }
   });
 
-  // Event bindings
-  document.querySelectorAll("[data-agent-open]").forEach((b) => b.addEventListener("click", openPanel));
-  document.querySelectorAll("[data-agent-close]").forEach((b) => b.addEventListener("click", closePanel));
+  // Event delegation (works even for buttons rendered dynamically by Alpine)
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!t || typeof t.closest !== "function") return;
+    if (t.closest("[data-agent-open]")) {
+      e.preventDefault();
+      openPanel();
+      return;
+    }
+    if (t.closest("[data-agent-close]")) {
+      e.preventDefault();
+      closePanel();
+    }
+  });
+  window.BergagAgent = {
+    open: () => openPanel(),
+    close: () => closePanel(),
+    setMobileState: (s) => setMobileSheetState(s),
+  };
   backdrop?.addEventListener("click", closePanel);
   sourcesToggle?.addEventListener("click", () => sourcesPanel?.classList.toggle("hidden"));
   sourcesClose?.addEventListener("click", () => sourcesPanel?.classList.add("hidden"));

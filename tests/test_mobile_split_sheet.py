@@ -33,7 +33,8 @@ def test_split_sheet_phases_2_to_6_present_in_templates_and_js():
     assert "resolveCitationTargetId" in js
     assert "bergag-cit-show-in-avis" in drawer
     # Phase 4: unread "Réponse prête" badge while closed
-    assert "bergag-agent-unified-unread" in bar
+    assert "bergag-agent-mobile-unread" in drawer
+    assert "bergag:open-mobile-menu" in drawer
     assert "Réponse prête" in js
     # Phase 6: live J-x deadline & comparatif gap warning
     assert "Échéance J-" in js

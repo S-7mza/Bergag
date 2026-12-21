@@ -6,15 +6,14 @@
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
      class="relative z-50">
 
-  {% if not (hide_mobile_launcher is defined and hide_mobile_launcher) %}
-  <!-- Mobile sticky bottom launcher (< 768px, deep navy so green stays strictly for business decisions) -->
+  <!-- Mobile fixed bottom bar (< 768px): Moustashar AI (deep navy) + "..." navigation menu on offer pages -->
   <div id="bergag-agent-mobile-bar"
-       class="md:hidden fixed bottom-0 inset-x-0 z-40 px-3 pt-2"
+       class="md:hidden fixed bottom-0 inset-x-0 z-[45] px-3 pt-2 flex items-center gap-2"
        style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--ms-navy, #0f172a); border-top: 1px solid var(--ms-navy-border, rgba(16,185,129,0.38));">
     <button type="button"
             data-agent-open
             aria-label="Ouvrir Moustashar AI"
-            class="w-full min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border"
+            class="flex-1 min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border"
             style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.38));">
       <span class="inline-flex items-center gap-2">
         {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
@@ -23,8 +22,17 @@
       </span>
       <span class="text-xs font-bold text-emerald-300" aria-hidden="true">▲</span>
     </button>
+    {% if portal_id is defined and portal_id %}
+    <button type="button"
+            onclick="window.dispatchEvent(new CustomEvent('bergag:open-mobile-menu'))"
+            aria-label="Menu de navigation"
+            title="Offres, Dossiers, Prix & Marché, Préférences"
+            class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl inline-flex items-center justify-center shrink-0 border text-base font-bold"
+            style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: rgba(148,163,184,0.28);">
+      ⋯
+    </button>
+    {% endif %}
   </div>
-  {% endif %}
 
   <!-- Desktop floating launcher (>= 768px, deep navy) -->
   <button type="button"
@@ -255,4 +263,4 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221e" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221f" defer></script>

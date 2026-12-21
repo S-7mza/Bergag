@@ -1,8 +1,8 @@
-<!-- Zone 4: Unified Contextual Sticky Bottom Bar (Dirty Save Mode + Triage + Mobile Moustashar AI) -->
-<div class="no-print doc-decision-bar sticky bottom-2 z-30 backdrop-blur-md border rounded-2xl px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 shadow-[0_10px_35px_rgba(0,0,0,0.65)] transition-colors"
+<!-- Zone 4: Contextual Decision Bar (Mobile: inline at bottom of page; sticky only when pricing is dirty! Desktop: sticky) -->
+<div class="no-print doc-decision-bar backdrop-blur-md border rounded-2xl px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 shadow-[0_10px_35px_rgba(0,0,0,0.45)] transition-colors mb-16 md:mb-0"
      :class="isPricingDirty && $store.app.user?.role !== 'viewer'
-         ? 'bg-emerald-950/95 border-emerald-500/60'
-         : 'bg-slate-950/95 border-slate-800'">
+         ? 'sticky bottom-16 md:bottom-2 z-30 bg-emerald-950/95 border-emerald-500/60'
+         : 'md:sticky md:bottom-2 z-20 bg-slate-950/95 border-slate-800'">
 
     <!-- Dirty-state Save Mode (replaces triage smoothly while editing pricing) -->
     <template x-if="isPricingDirty && $store.app.user?.role !== 'viewer'">
@@ -82,17 +82,6 @@
             class="min-h-[40px] px-2.5 sm:px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold shrink-0 transition-colors"
             title="Synthèse IA, Calibration &amp; Statut soumis">
         •••
-    </button>
-
-    <!-- Unified Mobile Moustashar AI Deep-Navy Handle Button (keeps green strictly for business decisions) -->
-    <button type="button"
-            data-agent-open
-            aria-label="Ouvrir Moustashar AI"
-            title="Ouvrir Moustashar AI"
-            class="md:hidden relative min-w-[48px] min-h-[40px] h-10 px-2 rounded-xl inline-flex items-center justify-center gap-1 shrink-0 shadow-sm border border-emerald-400/40 bg-slate-900 hover:bg-slate-800 text-slate-100 transition-colors">
-        {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
-        <span class="text-[10px] font-bold text-emerald-300" aria-hidden="true">▲</span>
-        <span id="bergag-agent-unified-unread" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950" aria-label="Réponse prête"></span>
     </button>
 
     <div x-show="moreMenuOpen" x-cloak @click.away="moreMenuOpen = false"

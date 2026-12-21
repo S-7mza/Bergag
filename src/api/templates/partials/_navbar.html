@@ -678,7 +678,8 @@
     </div>
 </div>
 
-<!-- Native Mobile Bottom Tab Bar -->
+{% if not (portal_id is defined and portal_id) %}
+<!-- Native Mobile Bottom Tab Bar (hidden on offer/Avis/AO/BDC detail pages to keep screen focused) -->
 <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5 transition-transform duration-200 ease-out will-change-transform"
      :class="$store.app?.scrollNavVisible !== false ? 'translate-y-0' : 'translate-y-full pointer-events-none'"
      aria-label="Navigation mobile">
@@ -725,9 +726,11 @@
         </button>
     </div>
 </nav>
+{% endif %}
 
 <!-- Native Mobile "Plus / Menu" Bottom Sheet -->
 <div x-show="mobileMoreOpen" x-cloak
+     @bergag:open-mobile-menu.window="mobileMoreOpen = true"
      x-transition:enter="transition ease-out duration-200"
      x-transition:enter-start="opacity-0"
      x-transition:enter-end="opacity-100"
@@ -746,6 +749,31 @@
          class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-3.5 max-h-[85dvh] overflow-y-auto shadow-2xl"
          x-data="{ adminOpen: false }">
         <div class="mobile-sheet-handle"></div>
+
+        {% if portal_id is defined and portal_id %}
+        <!-- Primary Navigation List (shown inside "⋯" sheet on offer pages where bottom tab bar is hidden) -->
+        <div class="rounded-2xl bg-[#0a0c10] border border-white/[0.07] divide-y divide-white/[0.06] overflow-hidden">
+            <a href="/" @click="mobileMoreOpen = false" class="flex items-center justify-between px-3.5 py-3 text-sm font-semibold text-slate-100 hover:bg-white/[0.04]">
+                <span class="flex items-center gap-3"><span>◎</span><span>Offres</span></span>
+                <span class="text-slate-500 text-xs">›</span>
+            </a>
+            <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
+               href="/pipeline" @click="mobileMoreOpen = false" class="flex items-center justify-between px-3.5 py-3 text-sm font-semibold text-slate-100 hover:bg-white/[0.04]">
+                <span class="flex items-center gap-3"><span>▤</span><span>Dossiers</span></span>
+                <span class="text-slate-500 text-xs">›</span>
+            </a>
+            <a x-show="$store.app.hasPermission('radar:view_all') || $store.app.hasPermission('radar:view_competitors')" x-cloak
+               href="/radar" @click="mobileMoreOpen = false" class="flex items-center justify-between px-3.5 py-3 text-sm font-semibold text-slate-100 hover:bg-white/[0.04]">
+                <span class="flex items-center gap-3"><span>📊</span><span>Prix &amp; Marché</span></span>
+                <span class="text-slate-500 text-xs">›</span>
+            </a>
+            <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
+               href="/tuner" @click="mobileMoreOpen = false" class="flex items-center justify-between px-3.5 py-3 text-sm font-semibold text-slate-100 hover:bg-white/[0.04]">
+                <span class="flex items-center gap-3"><span>⚙</span><span>Préférences</span></span>
+                <span class="text-slate-500 text-xs">›</span>
+            </a>
+        </div>
+        {% endif %}
 
         <!-- Live Ingestion Progress Card (Only when active) -->
         <a x-show="$store.app.currentUser.is_platform_admin && $store.pwa?.activeBatchSummary" x-cloak
