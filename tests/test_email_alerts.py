@@ -79,15 +79,18 @@ async def test_daily_digest_rendering_and_dispatch():
     ]
     html = render_daily_digest_html(items, digest_date="2026-11-29", min_score=70.0)
     assert "415950" in html
-    assert "IA 85%" in html
-    assert "Cascade 76%" in html
-    assert "320,000 MAD" in html
+    assert "85 %" in html
+    assert "76 %" in html
+    assert "320 000 DH" in html
     assert "Licence solution IA générative" in html
-    assert "https://bergag.nexenflow.com/#tender=415950" in html
+    assert "https://bergag.nexenflow.com/avis/415950" in html
+    assert "Contrôle limites &amp; éligibilité" in html
+    assert "Gérer mes alertes" in html
 
     text = render_daily_digest_text(items, digest_date="2026-11-29", min_score=70.0)
     assert "415950" in text
     assert "IA: 85%" in text
+    assert "https://bergag.nexenflow.com/avis/415950" in text
 
     from unittest.mock import patch, MagicMock
     dispatcher = EmailDispatcher()
@@ -98,6 +101,52 @@ async def test_daily_digest_rendering_and_dispatch():
     with patch("smtplib.SMTP", return_value=mock_smtp_inst):
         mock_smtp_inst.__enter__.return_value = mock_smtp_inst
         assert await dispatcher.send_daily_digest(items, digest_date="2026-11-29", min_score=70.0) is True
+
+
+def test_digest_v2_escaping_casablanca_art91_and_forfait():
+    item = {
+        "portal_id": 434071,
+        "source_type": "bdc",
+        "reference": "65/2026",
+        "title": "Application <script>alert(1)</script> Cité Universitaire Taza",
+        "buyer_name": "Cité Universitaire Taza",
+        "execution_location": "TAZA",
+        "deadline_at": "2026-12-23T13:00:00+00:00",
+        "ai_score": 76.0,
+        "cascade_score": 78.0,
+        "art91_headroom_mad": 0.0,  # Global legacy 0 must NOT show green "0 MAD"!
+        "red_flags": ["TAZA hors territoire prioritaire"],
+        "line_items": [{"item_order": 1, "designation": "Application Cité", "quantity": 1.0, "unit": "F"}],
+    }
+    html = render_daily_digest_html([item], digest_date="2026-12-21", min_score=70.0)
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+    assert "Mercredi 23 décembre 2026 · 14:00 · Heure du Maroc" in html
+    assert "À vérifier" in html
+    assert "0 MAD" not in html
+    assert "1 forfait" in html
+    assert "TAZA hors territoire prioritaire" in html
+
+    # Validated sector remaining = 0 must show red ceiling alert, not green
+    item_cap = {**item, "art91_sector_remaining_mad": 0.0}
+    html_cap = render_daily_digest_html([item_cap], digest_date="2026-12-21", min_score=70.0)
+    assert "Plafond atteint (0 DH)" in html_cap
+
+    # AO item links to /ao/{id} and non-BDC portal URL in plain text
+    ao_item = {
+        **item,
+        "portal_id": 999001,
+        "source_type": "ao",
+        "ao_detail": {"ref_consultation": "AO-12/2026", "estimation_mad": None},
+    }
+    txt = render_daily_digest_text([ao_item], digest_date="2026-12-21", min_score=70.0)
+    assert "https://bergag.nexenflow.com/ao/999001" in txt
+    assert "/bdc/entreprise/consultation/show/999001" not in txt
+
+    # Multi-offer digest includes top summary table
+    multi = render_daily_digest_html([item, ao_item], digest_date="2026-12-21", min_score=70.0)
+    assert 'href="#offer-434071"' in multi
+    assert 'href="#offer-999001"' in multi
 
 
 @pytest.mark.asyncio

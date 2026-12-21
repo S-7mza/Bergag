@@ -420,6 +420,8 @@ class EmailDispatcher:
         sender_label = (from_name or "Bergag").strip()
         msg["From"] = f"{sender_label} <{self.user}>"
         msg["To"] = target_recipient
+        app_base = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+        msg["List-Unsubscribe"] = f"<{app_base}/notifications>"
 
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
         if html_body:
@@ -643,13 +645,23 @@ class EmailDispatcher:
 
         target_recipient = (recipient_override or self.recipient or "unconfigured").strip()
         count = len(items)
-        top_score = max(max(float(i.get("ai_score", 0.0)), float(i.get("cascade_score", 0.0))) for i in items)
         prefix = f"[{profile_name}] " if profile_name else ""
-        subject = (
-            f"📢 {prefix}Alertes Marchés Publics ({digest_date}) : "
-            f"{count} nouvelle{'s' if count > 1 else ''} offre{'s' if count > 1 else ''} "
-            f"· Max {top_score:.0f}%"
-        )
+        if count == 1:
+            it0 = items[0]
+            kind0 = "AO" if it0.get("source_type") == "ao" else "BDC"
+            ref0 = str((it0.get("ao_detail") or {}).get("ref_consultation") or it0.get("reference") or it0.get("portal_id") or "")
+            loc0 = str(it0.get("execution_location") or "").strip().title()
+            dl_info = _format_casablanca_deadline(it0.get("deadline_dt") or it0.get("deadline_at"))
+            short_dl = f" | Clôture {dl_info['short']}" if dl_info.get("short") else ""
+            loc_part = f" — {loc0}" if loc0 else ""
+            subject = f"{prefix}[Bergag] {kind0} {ref0}{loc_part}{short_dl}".strip()
+        else:
+            urgent_cnt = sum(
+                1 for i in items
+                if _format_casablanca_deadline(i.get("deadline_dt") or i.get("deadline_at")).get("urgent")
+            )
+            urg_txt = f" ({urgent_cnt} urgente{'s' if urgent_cnt > 1 else ''})" if urgent_cnt else ""
+            subject = f"{prefix}[Bergag] {count} nouvelles offres{urg_txt} · {digest_date}"
         html_body = render_daily_digest_html(items, digest_date, min_score)
         text_body = render_daily_digest_text(items, digest_date, min_score)
         ok, status, err = await asyncio.to_thread(
@@ -668,98 +680,330 @@ class EmailDispatcher:
         return ok
 
 
-def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str) -> str:
-    portal_id = item.get("portal_id", "N/A")
-    source_type = item.get("source_type", "bdc")
+_FR_DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+_FR_MONTHS = [
+    "", "janvier", "février", "mars", "avril", "mai", "juin",
+    "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+]
+
+
+def _format_casablanca_deadline(raw_val: Any) -> Dict[str, Any]:
+    """Convert UTC/ISO/datetime deadline into localized Africa/Casablanca display + urgency."""
+    from zoneinfo import ZoneInfo
+
+    if not raw_val or str(raw_val).strip().upper() == "N/A":
+        return {"date_label": "Non précisée", "time_label": "", "short": "", "badge": "À vérifier", "urgent": False, "closed": False}
+    dt: Optional[datetime] = None
+    if isinstance(raw_val, datetime):
+        dt = raw_val
+    else:
+        s = str(raw_val).strip().replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(s)
+        except Exception:
+            return {"date_label": s, "time_label": "", "short": "", "badge": "À vérifier", "urgent": False, "closed": False}
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    ma = dt.astimezone(ZoneInfo("Africa/Casablanca"))
+    now_ma = datetime.now(ZoneInfo("Africa/Casablanca"))
+    delta_h = (ma - now_ma).total_seconds() / 3600.0
+    if delta_h < 0:
+        badge, urgent, closed = "Clôturé", False, True
+    elif delta_h <= 48:
+        hrs = max(1, int(round(delta_h)))
+        badge, urgent, closed = (f"Urgent · {hrs}h" if hrs < 24 else f"Dans {max(1, int(delta_h // 24))}j {hrs % 24}h"), True, False
+    else:
+        days = int(delta_h // 24)
+        badge, urgent, closed = f"Dans {days} jours", False, False
+    date_label = f"{_FR_DAYS[ma.weekday()]} {ma.day} {_FR_MONTHS[ma.month]} {ma.year}"
+    time_label = ma.strftime("%H:%M")
+    short = ma.strftime("%d/%m à %Hh%M").replace("h00", "h")
+    return {
+        "date_label": date_label,
+        "time_label": time_label,
+        "short": short,
+        "badge": badge,
+        "urgent": urgent,
+        "closed": closed,
+    }
+
+
+def _human_qty_label(qty: Any, unit: Any) -> str:
+    u = str(unit or "U").strip()
+    try:
+        q = float(qty if qty is not None else 1)
+    except Exception:
+        q = 1.0
+    q_txt = str(int(q)) if q.is_integer() else f"{q:g}"
+    u_low = u.lower()
+    if u_low in ("f", "forfait", "forf", "forf."):
+        return f"{q_txt} forfait{'s' if q > 1 else ''}"
+    if u_low in ("u", "unité", "unite", "pcs"):
+        return f"{q_txt} unité{'s' if q > 1 else ''}"
+    return f"{q_txt} {u}"
+
+
+def _esc(val: Any) -> str:
+    from html import escape as _html_escape
+    return _html_escape(str(val if val is not None else ""), quote=True)
+
+
+def _offer_urls(item: Dict[str, Any], app_base_url: str) -> Dict[str, str]:
+    pid = item.get("portal_id", "N/A")
+    source_type = str(item.get("source_type") or "bdc").lower()
     ao_info = item.get("ao_detail") or {}
-    ref = item.get("reference", "N/A")
-    title = item.get("title", "")
-    buyer = item.get("buyer_name", "Acheteur Inconnu")
-    location = item.get("execution_location") or "Maroc"
-    deadline = item.get("deadline_at", "N/A")
-    ai_score = float(item.get("ai_score", 0.0))
-    cascade_score = float(item.get("cascade_score", 0.0))
-    best_score = max(ai_score, cascade_score)
-    domain = item.get("ai_domain") or "IT / Logiciel / Data"
+    if source_type == "ao":
+        fiche_url = f"{app_base_url}/ao/{pid}"
+        analyse_url = f"{app_base_url}/ao/{pid}/analyse"
+        portal_url = (
+            item.get("portal_url")
+            or ao_info.get("portal_detail_url")
+            or f"https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDetailConsultation&refConsultation={ao_info.get('ref_consultation', pid)}"
+        )
+    else:
+        fiche_url = f"{app_base_url}/avis/{pid}"
+        analyse_url = f"{app_base_url}/avis/{pid}/analyse"
+        portal_url = item.get("portal_url") or f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{pid}"
+    return {"fiche_url": fiche_url, "analyse_url": analyse_url, "portal_url": portal_url}
 
-    badge_bg = "#059669" if best_score >= 80.0 else "#D97706"
-    portal_url = item.get("portal_url") or f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
-    fiche_url = f"{app_base_url}/#tender={portal_id}"
 
+def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, compact: bool = False) -> str:
+    portal_id = item.get("portal_id", "N/A")
+    source_type = str(item.get("source_type") or "bdc").lower()
+    ao_info = item.get("ao_detail") or {}
+    ref = str(item.get("reference") or "N/A")
+    title = str(item.get("title") or "")
+    buyer = str(item.get("buyer_name") or "Acheteur public")
+    location = str(item.get("execution_location") or "Maroc")
+    dl = _format_casablanca_deadline(item.get("deadline_dt") or item.get("deadline_at"))
+    ai_score = item.get("ai_score")
+    cascade_score = item.get("cascade_score")
+    ai_txt = f"{float(ai_score):.0f} %" if ai_score is not None else "Non calculé"
+    cas_txt = f"{float(cascade_score):.0f} %" if cascade_score is not None else "Non calculé"
+    domain = str(item.get("ai_domain") or "Marché public")
+    urls = _offer_urls(item, app_base_url)
+
+    type_badge = "APPEL D'OFFRES" if source_type == "ao" else "BON DE COMMANDE"
+    type_color = "#3730A3" if source_type == "ao" else "#3448B5"
+    type_bg = "#EEF2FF" if source_type == "ao" else "#EEF1FF"
+
+    # Gate 1: Délai & Visite
+    visite = bool(ao_info.get("visite_obligatoire"))
+    if dl["closed"]:
+        g1_bg, g1_fg, g1_val = "#F1F5F9", "#475569", "Clôturé"
+    elif dl["urgent"] or visite:
+        g1_bg, g1_fg = "#FFF5F3", "#9A2F25"
+        g1_val = "Visite obligatoire" if visite else dl["badge"]
+    else:
+        g1_bg, g1_fg, g1_val = "#F0FDF4", "#166534", dl["badge"]
+    g1_sub = f"{dl['short']} · Maroc" if dl["short"] else "Date à vérifier"
+
+    # Gate 2: Plafond Art. 91 (ce secteur) vs Caution / Budget MO (AO)
     if source_type == "ao":
         est = ao_info.get("estimation_mad")
         caut = ao_info.get("caution_provisoire_mad")
-        mode = ao_info.get("attribution_mode", "Moins-disant")
-        lots_count = len(ao_info.get("lots") or [])
-        est_str = f"{est:,.0f} MAD" if est is not None else "Non publiée"
-        caut_str = f"{caut:,.0f} MAD" if caut is not None else "Non précisée"
-        extra_rows = f"""
-            <tr><td style="padding:3px 0;color:#6B7280;">💰 Estimation :</td><td style="font-weight:700;color:#059669;">{est_str}</td></tr>
-            <tr><td style="padding:3px 0;color:#6B7280;">🏦 Caution prov. :</td><td>{caut_str} &bull; <strong>{mode}</strong> &bull; {lots_count} lot(s)</td></tr>"""
-        type_label = f"AO #{ao_info.get('ref_consultation', portal_id)}"
+        g2_title = "2. Caution &amp; Budget MO"
+        g2_val = f"Caution : {caut:,.0f} DH".replace(",", " ") if caut is not None else "Caution : voir RC"
+        g2_sub = f"Est. MO : {est:,.0f} DH".replace(",", " ") if est is not None else "Budget : non communiqué"
+        g2_bg, g2_fg = "#F8FAFC", "#1E293B"
     else:
-        headroom = item.get("art91_headroom_mad")
-        headroom_str = f"{headroom:,.0f} MAD" if headroom is not None else "Non renseigné"
-        extra_rows = f"""<tr><td style="padding:3px 0;color:#6B7280;">💰 Marge Art. 91 :</td><td style="font-weight:600;color:#059669;">{headroom_str}</td></tr>"""
-        type_label = f"BDC #{portal_id}"
+        g2_title = "2. Plafond Art. 91 (secteur)"
+        hr_sector = item.get("art91_sector_remaining_mad")
+        hr_pct = item.get("art91_sector_pct")
+        hr_legacy = item.get("art91_headroom_mad")
+        if hr_pct is not None:
+            g2_val = f"{float(hr_pct):.0f} % consommé"
+            g2_sub = _esc(item.get("art91_sector_label") or "Secteur actif")
+            if float(hr_pct) >= 90:
+                g2_bg, g2_fg = "#FFF5F3", "#9A2F25"
+            elif float(hr_pct) >= 70:
+                g2_bg, g2_fg = "#FFFBEB", "#92400E"
+            else:
+                g2_bg, g2_fg = "#F0FDF4", "#166534"
+        elif hr_sector is not None:
+            if float(hr_sector) <= 0:
+                g2_val, g2_sub, g2_bg, g2_fg = "Plafond atteint (0 DH)", "Aucune marge Art. 91", "#FFF5F3", "#9A2F25"
+            else:
+                g2_val, g2_sub, g2_bg, g2_fg = f"{float(hr_sector):,.0f} DH restant".replace(",", " "), "Ce secteur (indicatif)", "#F0FDF4", "#166534"
+        elif hr_legacy is not None and float(hr_legacy) <= 0:
+            # NEVER render an unverified global 0 MAD as green!
+            g2_val, g2_sub, g2_bg, g2_fg = "À vérifier", "Total acheteur tous secteurs", "#FFFBEB", "#92400E"
+        elif hr_legacy is not None:
+            g2_val, g2_sub, g2_bg, g2_fg = f"{float(hr_legacy):,.0f} DH (global)".replace(",", " "), "À vérifier par secteur", "#FFFBEB", "#92400E"
+        else:
+            g2_val, g2_sub, g2_bg, g2_fg = "Non calculée", "À vérifier sur la fiche", "#F8FAFC", "#475569"
 
+    # Gate 3: Concurrence Acheteur
+    b_sec = item.get("buyer_sector_bdc")
+    b_all = item.get("buyer_total_bdc")
+    if b_sec is not None:
+        g3_val = f"{int(b_sec)} BDC antérieur (secteur)"
+        g3_sub = f"{int(b_all)} BDC tous secteurs" if b_all is not None else "Historique observé"
+        g3_bg, g3_fg = ("#FFFBEB", "#92400E") if int(b_sec) >= 5 else ("#F0FDF4", "#166534")
+    else:
+        g3_val, g3_sub, g3_bg, g3_fg = "À vérifier sur la fiche", "Historique acheteur", "#F8FAFC", "#475569"
+
+    # Gate 4: Exigences & Risques
+    red_flags = [str(f) for f in (item.get("red_flags") or []) if f]
+    unreadable = [str(f) for f in (item.get("unreadable_files") or []) if f]
+    total_vigs = len(red_flags) + (1 if unreadable else 0)
+    if total_vigs:
+        g4_bg, g4_fg = "#FFFBEB", "#92400E"
+        g4_val = f"{total_vigs} point{'s' if total_vigs > 1 else ''} de vigilance"
+        g4_sub = _esc((red_flags[0] if red_flags else f"Scan à lire : {unreadable[0]}")[:62])
+    else:
+        g4_bg, g4_fg, g4_val, g4_sub = "#F0FDF4", "#166534", "Aucun blocage détecté", "Vérifier pièces officielles"
+
+    # Line items (single forfait skips redundant description table!)
     line_items = item.get("line_items") or []
-    li_rows = ""
-    for li in line_items[:10]:
-        li_rows += f"""
-        <tr style="border-bottom:1px solid #E5E7EB;">
-            <td style="padding:6px 8px;color:#374151;font-weight:600;">#{int(li.get('item_order', 0)):02d}</td>
-            <td style="padding:6px 8px;color:#111827;">{li.get('designation', '')}</td>
-            <td style="padding:6px 8px;text-align:right;color:#4B5563;white-space:nowrap;">{li.get('quantity', 1)} {li.get('unit', 'U')}</td>
-        </tr>"""
-    if len(line_items) > 10:
-        li_rows += f"""<tr><td colspan="3" style="padding:6px 8px;color:#6B7280;font-style:italic;">+ {len(line_items) - 10} autre(s) article(s) sur la Fiche…</td></tr>"""
+    scope_html = ""
+    if len(line_items) == 1 and str(line_items[0].get("unit") or "").lower() in ("f", "forfait", "forf", "forf."):
+        qty_summary = _human_qty_label(line_items[0].get("quantity", 1), line_items[0].get("unit", "F"))
+        scope_html = f'<div style="font-family:Arial,Helvetica,sans-serif;color:#52627A;font-size:12px;padding-top:10px;">Quantité : <strong style="color:#17243A;">{_esc(qty_summary)}</strong></div>'
+    elif line_items and not compact:
+        rows = ""
+        for li in line_items[:5]:
+            rows += (
+                f'<tr>'
+                f'<td style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:12px;color:#52627A;font-weight:700;white-space:nowrap;">#{int(li.get("item_order", 0)):02d}</td>'
+                f'<td style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:12px;color:#17243A;">{_esc(li.get("designation", ""))}</td>'
+                f'<td style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:12px;color:#475569;text-align:right;white-space:nowrap;">{_esc(_human_qty_label(li.get("quantity", 1), li.get("unit", "U")))}</td>'
+                f'</tr>'
+            )
+        if len(line_items) > 5:
+            rows += f'<tr><td colspan="3" style="padding:6px 8px;font-size:11px;color:#64748B;font-style:italic;">+ {len(line_items) - 5} autre(s) ligne(s) sur la fiche</td></tr>'
+        scope_html = (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;border:1px solid #E2E8F0;border-radius:8px;">'
+            '<tr><th align="left" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">N°</th>'
+            '<th align="left" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">Désignation</th>'
+            '<th align="right" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">Qté</th></tr>'
+            f'{rows}</table>'
+        )
 
-    red_flags = item.get("red_flags") or []
     flags_html = ""
-    if red_flags:
-        flags_li = "".join(f"<li>{f}</li>" for f in red_flags[:4])
-        flags_html = f"""
-        <div style="background:#FEF3C7;border-left:4px solid #F59E0B;padding:8px 12px;margin:10px 0;font-size:12px;color:#78350F;">
-            <strong>Vigilance :</strong>
-            <ul style="margin:4px 0 0 0;padding-left:18px;">{flags_li}</ul>
-        </div>"""
+    if red_flags and not compact:
+        items_li = "".join(f'<li style="margin:2px 0;">{_esc(f)}</li>' for f in red_flags[:4])
+        flags_html = (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;background:#FFFBEB;border:1px solid #FDE68A;border-left:3px solid #D97706;border-radius:6px;">'
+            f'<tr><td style="padding:9px 12px;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#78350F;"><strong>Points de vigilance :</strong><ul style="margin:4px 0 0;padding-left:18px;">{items_li}</ul></td></tr></table>'
+        )
+
+    # Financial reference (Budget MO & Comparatif, clearly separated)
+    sim_med = item.get("similar_awards_median_mad")
+    sim_cnt = int(item.get("similar_awards_count") or 0)
+    budget_mo = ao_info.get("estimation_mad") if source_type == "ao" else item.get("estimation_mad")
+    budget_txt = f"{float(budget_mo):,.0f} MAD".replace(",", " ") if budget_mo is not None else "Non communiqué"
+    comp_txt = f"~{float(sim_med):,.0f} MAD (n={sim_cnt}, à vérifier)".replace(",", " ") if sim_med is not None else "Non disponible"
+
+    dl_box_bg = "#FFF5F3" if (dl["urgent"] or not dl["closed"]) else "#F1F5F9"
+    dl_box_bd = "#F6D7D2" if (dl["urgent"] or not dl["closed"]) else "#CBD5E1"
+    dl_box_fg = "#7D271F" if (dl["urgent"] or not dl["closed"]) else "#334155"
+    dl_badge_bg = "#FCE4E0" if dl["urgent"] else ("#E2E8F0" if dl["closed"] else "#FEF3C7")
+    dl_badge_fg = "#9A2F25" if dl["urgent"] else ("#475569" if dl["closed"] else "#92400E")
 
     return f"""
-    <div style="border:1px solid #E2E8F0;border-radius:8px;margin-bottom:20px;overflow:hidden;background:#FFFFFF;">
-        <div style="background:#0F172A;color:#FFFFFF;padding:12px 16px;">
-            <div style="font-size:12px;color:#94A3B8;margin-bottom:4px;">
-                #{idx} &bull; {type_label} &bull; Réf: {ref} &bull; {domain}
-                <span style="float:right;background:{badge_bg};color:#FFFFFF;padding:2px 8px;border-radius:4px;font-weight:700;">
-                    IA {ai_score:.0f}% | Cascade {cascade_score:.0f}%
-                </span>
-            </div>
-            <div style="font-size:15px;font-weight:700;line-height:1.35;">{title}</div>
-        </div>
-        <div style="padding:14px 16px;font-size:13px;color:#1F2937;">
-            <table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
-                <tr><td style="padding:3px 0;color:#6B7280;width:140px;">🏛️ Acheteur :</td><td style="font-weight:600;">{buyer}</td></tr>
-                <tr><td style="padding:3px 0;color:#6B7280;">📍 Lieu :</td><td>{location}</td></tr>
-                <tr><td style="padding:3px 0;color:#6B7280;">⏳ Clôture :</td><td style="color:#DC2626;font-weight:700;">{deadline}</td></tr>
-                {extra_rows}
-            </table>
-            {flags_html}
-            <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;">
-                <thead>
-                    <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;">
-                        <th style="padding:6px 8px;text-align:left;color:#64748B;">N°</th>
-                        <th style="padding:6px 8px;text-align:left;color:#64748B;">Désignation</th>
-                        <th style="padding:6px 8px;text-align:right;color:#64748B;">Qté</th>
-                    </tr>
-                </thead>
-                <tbody>{li_rows}</tbody>
-            </table>
-            <div style="margin-top:14px;text-align:left;">
-                <a href="{fiche_url}" style="background:#059669;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:12px;padding:8px 14px;border-radius:5px;display:inline-block;margin-right:8px;">⚡ Ouvrir Fiche 60s</a>
-                <a href="{portal_url}" target="_blank" style="background:#1E293B;color:#E2E8F0;text-decoration:none;font-weight:600;font-size:12px;padding:8px 14px;border-radius:5px;display:inline-block;">🏛️ Portail Officiel</a>
-            </div>
-        </div>
-    </div>"""
+    <table id="offer-{_esc(portal_id)}" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #E2E8F0;border-radius:12px;margin-bottom:18px;background:#FFFFFF;">
+      <tr>
+        <td style="padding:18px 20px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <tr>
+              <td valign="middle" style="font-family:Arial,Helvetica,sans-serif;">
+                <span style="display:inline-block;background:{type_bg};color:{type_color};font-size:10px;line-height:16px;letter-spacing:.7px;font-weight:700;padding:3px 8px;border-radius:4px;">{type_badge}</span>
+                <span style="display:inline-block;color:#66748A;font-size:11px;padding-left:6px;">#{idx} · Réf. {_esc(ref)}</span>
+              </td>
+              <td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:11px;white-space:nowrap;">Bergag #{_esc(portal_id)}</td>
+            </tr>
+          </table>
+
+          <div class="title" style="font-family:Arial,Helvetica,sans-serif;color:#17243A;font-size:{'17px' if compact else '20px'};line-height:1.32;font-weight:700;padding-top:12px;">{_esc(title)}</div>
+          <div style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:12px;line-height:18px;padding-top:6px;">
+            <strong style="color:#24334A;">{_esc(buyer)}</strong> &nbsp;|&nbsp; {_esc(location)} &nbsp;|&nbsp; {_esc(domain)}
+          </div>
+
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;background:{dl_box_bg};border:1px solid {dl_box_bd};border-radius:8px;">
+            <tr>
+              <td style="padding:11px 14px;font-family:Arial,Helvetica,sans-serif;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td valign="middle">
+                      <div style="font-size:10px;letter-spacing:.8px;text-transform:uppercase;font-weight:700;color:{dl_box_fg};opacity:.85;">Date limite de remise</div>
+                      <div style="font-size:13px;font-weight:700;color:{dl_box_fg};padding-top:2px;">{_esc(dl['date_label'])}{(' · ' + _esc(dl['time_label']) + ' · Heure du Maroc') if dl['time_label'] else ''}</div>
+                    </td>
+                    <td align="right" valign="middle" style="padding-left:8px;white-space:nowrap;">
+                      <span style="display:inline-block;background:{dl_badge_bg};color:{dl_badge_fg};border-radius:20px;padding:5px 10px;font-size:11px;font-weight:700;">{_esc(dl['badge'])}</span>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+
+          <!-- Contrôle Limites & Éligibilité (4 gates: 2x2 desktop / stacked mobile) -->
+          <div style="font-family:Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:.8px;text-transform:uppercase;font-weight:700;color:#64748B;padding-top:14px;padding-bottom:6px;">Contrôle limites &amp; éligibilité</div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <tr class="mobile-stack">
+              <td width="50%" valign="top" style="padding:0 5px 8px 0;">
+                <div style="background:{g1_bg};border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;font-family:Arial,Helvetica,sans-serif;">
+                  <div style="font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#64748B;font-weight:700;">1. Délai &amp; Visite</div>
+                  <div style="font-size:12px;font-weight:700;color:{g1_fg};padding-top:2px;">{_esc(g1_val)}</div>
+                  <div style="font-size:10px;color:#64748B;padding-top:1px;">{_esc(g1_sub)}</div>
+                </div>
+              </td>
+              <td width="50%" valign="top" style="padding:0 0 8px 5px;">
+                <div style="background:{g2_bg};border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;font-family:Arial,Helvetica,sans-serif;">
+                  <div style="font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#64748B;font-weight:700;">{g2_title}</div>
+                  <div style="font-size:12px;font-weight:700;color:{g2_fg};padding-top:2px;">{_esc(g2_val)}</div>
+                  <div style="font-size:10px;color:#64748B;padding-top:1px;">{g2_sub}</div>
+                </div>
+              </td>
+            </tr>
+            <tr class="mobile-stack">
+              <td width="50%" valign="top" style="padding:0 5px 0 0;">
+                <div style="background:{g3_bg};border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;font-family:Arial,Helvetica,sans-serif;">
+                  <div style="font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#64748B;font-weight:700;">3. Concurrence acheteur</div>
+                  <div style="font-size:12px;font-weight:700;color:{g3_fg};padding-top:2px;">{_esc(g3_val)}</div>
+                  <div style="font-size:10px;color:#64748B;padding-top:1px;">{_esc(g3_sub)}</div>
+                </div>
+              </td>
+              <td width="50%" valign="top" style="padding:0 0 0 5px;">
+                <div style="background:{g4_bg};border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;font-family:Arial,Helvetica,sans-serif;">
+                  <div style="font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#64748B;font-weight:700;">4. Exigences &amp; Risques</div>
+                  <div style="font-size:12px;font-weight:700;color:{g4_fg};padding-top:2px;">{_esc(g4_val)}</div>
+                  <div style="font-size:10px;color:#64748B;padding-top:1px;">{g4_sub}</div>
+                </div>
+              </td>
+            </tr>
+          </table>
+
+          <!-- Pertinence séparée + Repères financiers -->
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;border-top:1px solid #EDF2F7;padding-top:10px;">
+            <tr class="mobile-stack">
+              <td width="50%" style="padding:10px 8px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#52627A;">
+                Pertinence IA : <strong style="color:#17243A;">{_esc(ai_txt)}</strong> &nbsp;|&nbsp; Règles : <strong style="color:#17243A;">{_esc(cas_txt)}</strong>
+              </td>
+              <td width="50%" align="right" style="padding:10px 0 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#52627A;">
+                Budget MO : <strong style="color:#17243A;">{_esc(budget_txt)}</strong>
+                {(' · Comp. : <strong style="color:#17243A;">' + _esc(comp_txt) + '</strong>') if sim_med is not None else ''}
+              </td>
+            </tr>
+          </table>
+
+          {scope_html}
+          {flags_html}
+
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;">
+            <tr class="mobile-stack">
+              <td class="mobile-full" style="padding-right:8px;">
+                <a href="{_esc(urls['fiche_url'])}" style="display:inline-block;background:#14233B;color:#FFFFFF;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;padding:10px 16px;border-radius:7px;text-decoration:none;">Ouvrir la fiche &amp; analyser</a>
+              </td>
+              <td class="mobile-full">
+                <a href="{_esc(urls['portal_url'])}" target="_blank" style="display:inline-block;background:#F1F5F9;color:#1E293B;border:1px solid #CBD5E1;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:600;padding:9px 14px;border-radius:7px;text-decoration:none;">Source officielle</a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>"""
 
 
 def render_daily_digest_html(
@@ -767,44 +1011,120 @@ def render_daily_digest_html(
     digest_date: str,
     min_score: float = 70.0,
 ) -> str:
-    """Generates a detailed executive HTML Daily Digest email for 08:00 AM (BDC + AO sections)."""
+    """Responsive table-based Bergag Workspace Digest V2 (adaptive 1-offer vs multi-offer + 4-gate limits)."""
     app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
-    bdc_items = [i for i in items if i.get("source_type", "bdc") != "ao"]
-    ao_items = [i for i in items if i.get("source_type") == "ao"]
+    count = len(items)
+    compact = count > 2
 
-    sections_html = ""
-    if bdc_items:
-        bdc_cards = "".join(_render_digest_card(idx, it, app_base_url) for idx, it in enumerate(bdc_items, start=1))
-        sections_html += f"""
-        <h2 style="font-size:15px;color:#0F172A;margin:0 0 12px 0;padding-bottom:6px;border-bottom:2px solid #CBD5E1;">
-            📑 Bons de Commande (BDC) — {len(bdc_items)} offre(s)
-        </h2>
-        {bdc_cards}"""
+    # Preheader (first visible inbox preview line)
+    if count == 1:
+        dl0 = _format_casablanca_deadline(items[0].get("deadline_dt") or items[0].get("deadline_at"))
+        preheader = f"{items[0].get('reference', '')} — {str(items[0].get('title', ''))[:90]}. Clôture {dl0['short']} (heure Maroc)."
+    else:
+        preheader = f"{count} nouvelles opportunités marchés publics >= {min_score:.0f} % détectées par Bergag."
 
-    if ao_items:
-        ao_cards = "".join(_render_digest_card(idx, it, app_base_url) for idx, it in enumerate(ao_items, start=1))
-        sections_html += f"""
-        <h2 style="font-size:15px;color:#0F172A;margin:18px 0 12px 0;padding-bottom:6px;border-bottom:2px solid #6366F1;">
-            🏛️ Appels d'Offres (AO) — {len(ao_items)} offre(s)
-        </h2>
-        {ao_cards}"""
+    # Top summary table when sending multiple offers (avoids scroll fatigue & Gmail clip)
+    summary_table = ""
+    if count > 1:
+        srows = ""
+        for idx, it in enumerate(items, start=1):
+            dl_s = _format_casablanca_deadline(it.get("deadline_dt") or it.get("deadline_at"))
+            pid = _esc(it.get("portal_id", ""))
+            best = max(float(it.get("ai_score") or 0), float(it.get("cascade_score") or 0))
+            srows += (
+                f'<tr>'
+                f'<td style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:11px;font-weight:700;"><a href="#offer-{pid}" style="color:#3448B5;text-decoration:none;">{_esc(it.get("reference") or pid)}</a></td>'
+                f'<td style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:11px;color:#24334A;">{_esc(str(it.get("buyer_name") or "")[:34])}</td>'
+                f'<td style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:11px;color:{"#9A2F25" if dl_s["urgent"] else "#475569"};font-weight:600;white-space:nowrap;">{_esc(dl_s["short"] or "À vérifier")}</td>'
+                f'<td align="right" style="padding:7px 8px;border-bottom:1px solid #E5EAF1;font-size:11px;font-weight:700;color:#17243A;white-space:nowrap;">{best:.0f} %</td>'
+                f'</tr>'
+            )
+        summary_table = (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:18px;border:1px solid #E2E8F0;border-radius:10px;">'
+            '<tr><th align="left" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">Réf.</th>'
+            '<th align="left" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">Acheteur</th>'
+            '<th align="left" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">Clôture</th>'
+            '<th align="right" style="padding:7px 8px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;font-size:10px;color:#64748B;text-transform:uppercase;">Score</th></tr>'
+            f'{srows}</table>'
+        )
 
-    return f"""<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
-<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F1F5F9;margin:0;padding:20px;color:#0F172A;">
-    <div style="max-width:700px;margin:0 auto;">
-        <div style="background:#1E293B;color:#FFFFFF;padding:20px 24px;border-radius:8px 8px 0 0;">
-            <div style="font-size:12px;color:#94A3B8;text-transform:uppercase;letter-spacing:0.05em;">Veille Quotidienne 08h00 &bull; {digest_date}</div>
-            <h1 style="margin:6px 0 0 0;font-size:20px;">🎯 {len(items)} Nouvelle{'s' if len(items) > 1 else ''} Opportunité{'s' if len(items) > 1 else ''} Marchés Publics (≥ {min_score:.0f}%)</h1>
-        </div>
-        <div style="background:#F8FAFC;padding:20px;border-radius:0 0 8px 8px;border:1px solid #E2E8F0;border-top:none;">
-            {sections_html}
-            <p style="font-size:11px;color:#64748B;text-align:center;margin:12px 0 0 0;">
-                Digest automatique envoyé uniquement pour les nouvelles offres détectées depuis le dernier envoi.
-            </p>
-        </div>
-    </div>
+    cards_html = "".join(
+        _render_digest_card(idx, it, app_base_url, compact=compact)
+        for idx, it in enumerate(items, start=1)
+    )
+    headline = (
+        "1 nouvelle opportunité à examiner"
+        if count == 1
+        else f"{count} nouvelles opportunités à examiner"
+    )
+
+    return f"""<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Bergag Workspace — {_esc(headline)}</title>
+  <style>
+    html,body{{margin:0!important;padding:0!important;width:100%!important;background:#F3F5F9;}}
+    table{{border-collapse:collapse!important;border-spacing:0!important;}}
+    a{{text-decoration:none;}}
+    .preheader{{display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;mso-hide:all;}}
+    @media screen and (max-width:600px){{
+      .outer-pad{{padding:10px 6px!important;}}
+      .container{{width:100%!important;max-width:100%!important;}}
+      .content-pad{{padding-left:16px!important;padding-right:16px!important;}}
+      .title{{font-size:19px!important;line-height:1.28!important;}}
+      .mobile-stack,.mobile-stack>td{{display:block!important;width:100%!important;box-sizing:border-box!important;padding-left:0!important;padding-right:0!important;}}
+      .mobile-stack>td+td{{padding-top:8px!important;}}
+      .mobile-full,.mobile-full a{{display:block!important;width:100%!important;box-sizing:border-box!important;text-align:center!important;}}
+    }}
+  </style>
+</head>
+<body style="margin:0;padding:0;background:#F3F5F9;">
+  <div class="preheader">{_esc(preheader)}</div>
+  <table role="presentation" width="100%" bgcolor="#F3F5F9" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td align="center" class="outer-pad" style="padding:24px 12px;">
+        <table role="presentation" class="container" width="680" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:680px;">
+          <tr>
+            <td bgcolor="#14233B" class="content-pad" style="padding:20px 28px;border-radius:14px 14px 0 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="left" valign="middle" style="font-family:Arial,Helvetica,sans-serif;">
+                    <div style="color:#FFFFFF;font-size:19px;font-weight:700;letter-spacing:.3px;">BERGAG<span style="color:#8FA7FF;">.</span></div>
+                    <div style="color:#B9C5D8;font-size:10px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;padding-top:3px;">Workspace · Veille marchés publics</div>
+                  </td>
+                  <td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif;color:#D7DFEC;font-size:11px;line-height:16px;">
+                    <strong style="color:#FFFFFF;">{_esc(digest_date)}</strong><br>Synthèse quotidienne
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td bgcolor="#FFFFFF" class="content-pad" style="padding:22px 28px 14px;border-left:1px solid #E5EAF1;border-right:1px solid #E5EAF1;">
+              <div style="font-family:Arial,Helvetica,sans-serif;color:#4258C8;font-size:10px;letter-spacing:1.1px;font-weight:700;text-transform:uppercase;">Votre sélection du jour</div>
+              <div style="font-family:Arial,Helvetica,sans-serif;color:#17243A;font-size:22px;line-height:28px;font-weight:700;padding-top:5px;">{_esc(headline)}</div>
+              <div style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:12px;line-height:18px;padding-top:4px;">Seuil de pertinence actif : <strong style="color:#344054;">≥ {min_score:.0f} %</strong> · Scores indicatifs à vérifier dans la publication officielle.</div>
+            </td>
+          </tr>
+          <tr>
+            <td bgcolor="#FFFFFF" class="content-pad" style="padding:4px 28px 20px;border-left:1px solid #E5EAF1;border-right:1px solid #E5EAF1;">
+              {summary_table}
+              {cards_html}
+            </td>
+          </tr>
+          <tr>
+            <td bgcolor="#F8FAFC" class="content-pad" style="padding:16px 28px;border:1px solid #E5EAF1;border-top:none;border-radius:0 0 14px 14px;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#64748B;text-align:center;line-height:18px;">
+              Informations indicatives — vérifiez toujours l'avis et le DCE officiels sur marchespublics.gov.ma.<br>
+              <a href="{_esc(app_base_url)}/notifications" style="color:#3448B5;font-weight:600;text-decoration:underline;">Gérer mes alertes</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>"""
 
@@ -814,24 +1134,32 @@ def render_daily_digest_text(
     digest_date: str,
     min_score: float = 70.0,
 ) -> str:
-    """Plain-text fallback for the 08:00 AM daily digest."""
+    """Plain-text fallback with localized Casablanca deadlines and exact BDC/AO links."""
     app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
     lines = [
-        f"DIGEST MARCHÉS PUBLICS ({digest_date}) - {len(items)} nouvelle(s) offre(s) >= {min_score:.0f}%",
+        f"BERGAG WORKSPACE — SYNTHÈSE DU {digest_date} ({len(items)} offre(s) >= {min_score:.0f} %)",
         "=" * 72,
         "",
     ]
     for idx, item in enumerate(items, start=1):
         pid = item.get("portal_id", "N/A")
+        kind = "AO" if item.get("source_type") == "ao" else "BDC"
+        urls = _offer_urls(item, app_base_url)
+        dl = _format_casablanca_deadline(item.get("deadline_dt") or item.get("deadline_at"))
+        ai_txt = f"{float(item['ai_score']):.0f}%" if item.get("ai_score") is not None else "Non calculé"
+        cas_txt = f"{float(item['cascade_score']):.0f}%" if item.get("cascade_score") is not None else "Non calculé"
         lines.extend([
-            f"[{idx}] BDC #{pid} (Réf: {item.get('reference', 'N/A')}) | IA: {float(item.get('ai_score', 0)):.0f}% | Cascade: {float(item.get('cascade_score', 0)):.0f}%",
+            f"[{idx}] {kind} #{pid} (Réf: {item.get('reference', 'N/A')}) | IA: {ai_txt} | Règles: {cas_txt}",
             f"Objet     : {item.get('title', '')}",
-            f"Acheteur  : {item.get('buyer_name', '')}",
-            f"Clôture   : {item.get('deadline_at', '')}",
-            f"Fiche 60s : {app_base_url}/#tender={pid}",
-            f"TGR       : https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{pid}",
-            "-" * 72,
+            f"Acheteur  : {item.get('buyer_name', '')} ({item.get('execution_location', 'Maroc')})",
+            f"Clôture   : {dl['date_label']}{(' · ' + dl['time_label'] + ' · Heure Maroc') if dl['time_label'] else ''} ({dl['badge']})",
+            f"Fiche     : {urls['fiche_url']}",
+            f"Officiel  : {urls['portal_url']}",
         ])
+        for rf in (item.get("red_flags") or [])[:3]:
+            lines.append(f"Vigilance : {rf}")
+        lines.append("-" * 72)
+    lines.append(f"Gérer mes alertes : {app_base_url}/notifications")
     return "\n".join(lines)
 
 

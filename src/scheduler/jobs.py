@@ -1069,15 +1069,18 @@ async def _run_daily_digest_for_tenant(
                             continue
 
                         if pid_int not in headroom_cache:
+                            mkt_info: Dict[str, Any] = {}
                             hr_val = None
                             if t_source != "ao":
                                 try:
-                                    mkt = await fetch_market_context_for_tender(session, t)
-                                    spent_ytd = mkt.get("buyer_spent_ytd_mad")
+                                    mkt_info = await fetch_market_context_for_tender(session, t) or {}
+                                    spent_ytd = mkt_info.get("buyer_spent_ytd_mad")
+                                    # Global buyer spend is NOT sector Art. 91 margin; pass only positive indicator or None
                                     hr_val = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
                                 except Exception:
                                     hr_val = None
-                            headroom_cache[pid_int] = hr_val
+                            headroom_cache[pid_int] = (hr_val, mkt_info)
+                        hr_cached, mkt_cached = headroom_cache[pid_int]
 
                         p_url = (
                             ao_info["portal_detail_url"]
@@ -1092,7 +1095,9 @@ async def _run_daily_digest_for_tenant(
                             "ai_score": ai_score,
                             "cascade_score": cascade_score,
                             "ai_domain": diag.primary_domain,
-                            "art91_headroom_mad": headroom_cache[pid_int],
+                            "art91_headroom_mad": hr_cached,
+                            "similar_awards_median_mad": mkt_cached.get("similar_awards_median_mad"),
+                            "similar_awards_count": mkt_cached.get("similar_awards_count", 0),
                             "red_flags": red_flags,
                             "deadline_dt": t.deadline_at,
                             "alert_reason": alert_reason,
