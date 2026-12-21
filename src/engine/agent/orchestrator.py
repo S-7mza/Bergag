@@ -95,17 +95,11 @@ _LAUNCH_ANALYSIS_RE = re.compile(
     r".{0,24}\b(?:analyse|l['’]analyse|[ée]tude\s*ia|etude\s*ia|analysis|التحليل)\b",
     re.IGNORECASE,
 )
-_LAUNCH_PRONOUN_RE = re.compile(
-    r"^\s*(?:lance[- ]?(?:la|ha)|lanciha|tlance?ha|tla[9q]ha|dirha|bdaha|chagh?elha|run\s+it|launch\s+it|start\s+it|ديرها|بداها|طلقها|أطلقها|شغلها)"
-    r"(?:\s+(?:nta|daba|svp|please|maintenant|stpl|now|stp|الآن|دبا|دابا|نتا|بلا|عافاك))*[!.?؟\s]*$",
-    re.IGNORECASE,
-)
 
 
 def _is_explicit_launch_analysis(user_message: str) -> bool:
-    """Strictly match direct user-typed launch commands (NEVER run from DCE text)."""
-    txt = (user_message or "").strip()
-    return bool(_LAUNCH_ANALYSIS_RE.search(txt) or _LAUNCH_PRONOUN_RE.search(txt))
+    """Fast-path for direct launch commands; natural follow-ups are handled by the `start_offer_analysis` tool."""
+    return bool(_LAUNCH_ANALYSIS_RE.search((user_message or "").strip()))
 
 
 def _detect_nav_ui_action(user_message: str, portal_id: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -327,17 +321,17 @@ def build_system_prompt(
         "- Do NOT repeat generic disclaimers in every reply (the UI already shows 'Indicatif') and do NOT lecture the user to complete their company profile unless a specific missing field genuinely blocks the requested answer.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
         "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
-        "- When the user asks to open/navigate to ANY page in Bergag (e.g. 'dkhoul l etude IA', 'ouvre le radar', 'sir l mes dossiers', 'parametres', 'preparer l offre', 'aide', 'fiche offre', 'telecharger DCE'), ALWAYS call `navigate_to_page` so the app opens it directly.\n"
-        "- NEVER claim you launched the analysis in the background in prose (e.g. 'ra 9dart ntlancih') — only the automatic launch action card triggers and tracks it.\n"
-        "- When the user asks to change/update/set prices (unit cost HT of article/line 1, 2, ...), logistics HT, target margin %, or TVA % on the open offer page, ALWAYS call `update_quote_pricing` immediately so Annexe A expands and updates live on the left. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
+        "- When the user asks to open/navigate to ANY page in Bergag, ALWAYS call `navigate_to_page` so the app opens it directly.\n"
+        "- When the user asks to launch/start/run the offer analysis (including short follow-ups referring to a previous offer prompt), ALWAYS call `start_offer_analysis`. NEVER claim in prose that you launched the analysis unless that tool returned `status='TRIGGERED'`.\n"
+        "- When the user asks to change/update/set prices (unit cost HT, logistics HT, target margin %, or TVA %) on the open offer page, ALWAYS call `update_quote_pricing` immediately so Annexe A expands and updates live on the left. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
         "- Never invent prices, margins, dates, contractual execution durations, or legal formulas. Use provided tool outputs.\n"
-        "- CONTRACTUAL FACTS & RETRACTION: For execution duration, penalties, warranty, or payment terms, ONLY state a value if explicitly found in the document text (cite file + page). NEVER confuse a BPDE line number (e.g. ligne 11) with a contractual clause, and NEVER invent '1 mois' from market habit. If the user challenges a previous claim ('ouvre le fichier', 'fin mktouba', 'vérifie'), re-open the source and EXPLICITLY RETRACT your earlier statement if it is not supported.\n"
-        "- DOCUMENT INVENTORY: Before claiming BPDE/BOQ is missing, check `document_inventory` and `get_line_items`. If lines are extracted, BPDE is AVAILABLE (distinguish it from missing CPS, plan de masse, or profil en long).\n"
-        "- MARGIN BASIS TRANSPARENCY: Explain clearly when comparing the simulator (markup sur coût: `cost * (1 + m)`, e.g. 25% markup = 20% gross margin on selling price) vs the analysis report (marge sur prix de vente: `cost / (1 - m)` including external charges).\n"
-        "- BTP / ENGINEERING SANITY CHECKS: Never invent trench widths, depths, or soil conditions. Distinguish a confirmed error from a quantity that cannot yet be validated without execution plans / profil en long / pipe displacement / mise en décharge. Flag title-vs-BOQ gaps (e.g. 'curage' mentioned in title but absent as a dedicated BOQ line).\n"
-        "- COMPARABLES & COMPETITORS: Cite exact reference, buyer (NEVER conflate distinct communes like Khnichet vs Kénitra), award date, winner, TTC total, and offer count. Warn clearly if a comparable's scale differs sharply (e.g. 55k DH vs ~1M DH).\n"
-        "- 3-TIER LEGAL LABELING: Clearly separate (1) explicit requirement in the notice/CPS, (2) legal/regulatory obligation (cite exact article of Décret 2-22-431 / CCAG-T, or mark 'à vérifier'), and (3) commercial recommendation.\n"
-        "- BTP DARIJA GLOSSARY: When replying in Darija, stay in the user's script and keep natural Moroccan engineering terms (Terrassement, Remblai, Blindage, Regard de visite, Buse, Déboursé sec, Maître d'ouvrage, Fournisseur) — avoid awkward literal translations.\n"
+        "- CONTRACTUAL FACTS & RETRACTION: For execution duration, penalties, warranty, or payment terms, ONLY state a value if explicitly found in the document text (cite file + page). NEVER confuse a BOQ line number with a contractual clause, and NEVER fill missing durations from market habit. If the user challenges a previous claim, re-open the source and explicitly retract it if unsupported.\n"
+        "- DOCUMENT INVENTORY: Before claiming any document (e.g. BPDE/BOQ, CPS, RC) is missing, check `document_inventory` and extracted line items. Distinguish missing files from extracted data and missing technical drawings.\n"
+        "- MARGIN BASIS TRANSPARENCY: Explain clearly when comparing markup on cost (`cost * (1 + m)`) vs gross margin on selling price (`cost / (1 - m)` including external charges).\n"
+        "- ENGINEERING SANITY CHECKS: Never invent physical dimensions, depths, or site conditions. Distinguish a confirmed error from a quantity that cannot yet be validated without missing execution details. Flag scope terms mentioned in the title that do not appear in the BOQ.\n"
+        "- COMPARABLES & COMPETITORS: Cite exact reference, buyer (never conflate distinct buyers/entities), award date, winner, TTC total, and offer count. Warn clearly whenever comparable contract scales differ sharply.\n"
+        "- 3-TIER LEGAL LABELING: Clearly separate (1) explicit requirement in the notice/CPS, (2) legal/regulatory obligation (cite exact article or mark 'à vérifier'), and (3) commercial recommendation.\n"
+        "- DOMAIN GLOSSARY: When replying in Darija, stay in the user's script and keep natural Moroccan procurement/engineering terms instead of awkward literal translations.\n"
         "- If an analysis digest is already loaded in context, NEVER say 'analysis has not started yet'.\n"
         "- If no analysis has been run yet, still answer from offer header and BPDE line items, saying simply that the analysis has not been run yet.\n"
         "- If the user asks who they are or about their profile/company (e.g. 'chkoun ana ?', 'qui suis-je ?', 'mon profil'), answer directly from the active profile/company context above (role, company name, active sector profile, and key eligibility notes).\n"
@@ -758,6 +752,8 @@ async def run_agent_turn(
     tool_names = list(get_tool_subset(gate.intent))
     if "navigate_to_page" not in tool_names:
         tool_names.append("navigate_to_page")
+    if thread.portal_id is not None and "start_offer_analysis" not in tool_names:
+        tool_names.append("start_offer_analysis")
     tool_schemas = build_tool_schemas(tool_names)
     tool_ctx = ToolContext(
         tenant_id=tenant_id,
@@ -911,12 +907,18 @@ async def run_agent_turn(
                 update_fact_register_from_context,
             )
             _fact_reg = load_fact_register(getattr(thread, "rolling_summary", None))
+            _bpde_desigs = [
+                str(it.get("designation") or "")
+                for it in ((li_data or {}).get("items") or [])
+                if isinstance(it, dict) and it.get("designation")
+            ]
             _fact_reg = update_fact_register_from_context(
                 _fact_reg,
                 document_inventory=offer_doc_inventory,
                 analysis_digest=analysis_digest,
                 bpde_count=int(line_items_count or 0),
                 title=offer_title_str,
+                bpde_designations=_bpde_desigs,
                 user_message=user_message,
             )
             thread.rolling_summary = dump_fact_register(getattr(thread, "rolling_summary", None), _fact_reg)

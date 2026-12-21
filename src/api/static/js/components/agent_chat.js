@@ -1264,6 +1264,21 @@
       } else if (voiceBtn && data.live_voice_enabled === true) {
         voiceBtn.classList.remove("hidden");
       }
+      if (Array.isArray(data.live_voice_voices) && data.live_voice_voices.length) {
+        const vSel = document.getElementById("bergag-agent-voice-select");
+        if (vSel) {
+          let preferred = "";
+          try { preferred = localStorage.getItem("bergag_live_voice") || ""; } catch {}
+          vSel.innerHTML = data.live_voice_voices
+            .filter((v) => v && v.id)
+            .map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.label || v.id)}</option>`)
+            .join("");
+          const defaultV = preferred || data.live_voice_default_voice || data.live_voice_voices[0].id;
+          if (vSel.querySelector(`option[value="${defaultV}"]`)) {
+            vSel.value = defaultV;
+          }
+        }
+      }
       if (statusText) {
         statusText.title = ok
           ? `Modèle : ${data.answer_model || "—"}`
@@ -1421,9 +1436,9 @@
         <span class="text-[10px] font-mono" style="color: var(--chat-muted);" data-elapsed>0s</span>
       </div>
       <div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--chat-elevated);">
-        <div data-bar class="h-full rounded-full bg-emerald-400 transition-all duration-500" style="width: 18%;"></div>
+        <div data-bar class="h-full rounded-full bg-emerald-400 animate-pulse transition-all duration-300" style="width: 100%;"></div>
       </div>
-      <div class="text-[11px]" style="color: var(--chat-muted);" data-step>Extraction des pièces, éligibilité, risques et fourchettes de prix…</div>
+      <div class="text-[11px]" style="color: var(--chat-muted);" data-step>Exécution réelle en cours côté serveur…</div>
       <div data-actions class="hidden flex flex-wrap items-center gap-2 pt-1"></div>
     `;
     msgContainer.appendChild(card);
@@ -1440,14 +1455,6 @@
     const timer = setInterval(() => {
       const s = Math.floor((Date.now() - startedAt) / 1000);
       if (elapsedEl) elapsedEl.textContent = `${s}s`;
-      if (barEl && activeAnalysisRun) {
-        const pct = Math.min(88, 18 + s * 3.5);
-        barEl.style.width = `${pct}%`;
-      }
-      if (stepEl && activeAnalysisRun) {
-        if (s >= 18) stepEl.textContent = "Finalisation du verdict et de la synthèse…";
-        else if (s >= 9) stepEl.textContent = "Analyse financière, concurrence et risques…";
-      }
     }, 1000);
 
     try {
@@ -1500,7 +1507,7 @@
       if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-emerald-400";
       if (titleEl) titleEl.textContent = finalVerdict ? `✓ Analyse terminée (${finalVerdict})` : "✓ Analyse terminée";
       if (stepEl) stepEl.textContent = "Actualisation de la page…";
-      if (barEl) barEl.style.width = "100%";
+      if (barEl) { barEl.classList.remove("animate-pulse"); barEl.style.width = "100%"; }
       if (actionsEl && cta.results_url) {
         actionsEl.innerHTML = `<a href="${escapeHtml(cta.results_url)}" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Voir les résultats →</a>`;
         actionsEl.classList.remove("hidden");

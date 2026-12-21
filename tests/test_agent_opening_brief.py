@@ -97,16 +97,16 @@ def test_bdc33_reliability_guards_in_prompts_tools_and_cost():
     assert "document_inventory" in tools_src
     assert "ligne 11" in tools_src
 
-    # 3. orchestrator.py & live_voice.py carry strict grounding, retraction, and BTP Darija rules
+    # 3. orchestrator.py & live_voice.py carry strict universal grounding, retraction, and domain rules
     orch_src = Path("src/engine/agent/orchestrator.py").read_text(encoding="utf-8")
     assert "CONTRACTUAL FACTS & RETRACTION" in orch_src
     assert "MARGIN BASIS TRANSPARENCY" in orch_src
     assert "3-TIER LEGAL LABELING" in orch_src
-    assert "Khnichet" in orch_src
+    assert "start_offer_analysis" in orch_src
 
     lv_src = Path("src/engine/agent/live_voice.py").read_text(encoding="utf-8")
-    assert "Khnichet" in lv_src
-    assert "Regard de visite" in lv_src
+    assert "VOCABULAIRE MÉTIER" in lv_src
+    assert "correct_user_transcript" in lv_src
 
     # 4. CostEstimator exposes markup_on_cost_pct + gross_margin_on_price_pct (25% markup == 20% gross margin)
     res = CostEstimator.estimate_tender(

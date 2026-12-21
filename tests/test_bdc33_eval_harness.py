@@ -105,6 +105,11 @@ def test_fact_register_roundtrip_and_bdc33_contradiction_detection():
         },
         bpde_count=11,
         title="Travaux de curage et renforcement du réseau d'assainissement liquide à la Commune de Khnichet",
+        bpde_designations=[
+            "Fourniture et pose de conduites PEHD DN 500",
+            "Terrassement en tranchée et remblai",
+            "Construction de regards de visite",
+        ],
         user_message="3andi fournisseur dyal PEHD",
     )
 
@@ -141,19 +146,19 @@ def test_bdc33_eval_matrix_guards_present(qid, question, expectation):
 
     assert qid.startswith("Q") and question and expectation
     if qid in ("Q01", "Q12"):
-        assert "ligne 11" in orch and "ligne 11" in tools
-        assert "EXPLICITLY RETRACT" in orch
+        assert "BOQ line number" in orch and "ligne 11" in tools
+        assert "explicitly retract" in orch
     elif qid in ("Q02", "Q03", "Q04"):
         assert "document_inventory" in tools
         assert "has_extracted_bpde" in prompts
     elif qid in ("Q05", "Q06"):
-        assert "profil en long" in orch
-        assert "mise en décharge" in orch
+        assert "missing execution details" in orch
+        assert "Never invent physical dimensions" in orch
     elif qid in ("Q07", "Q08"):
         assert "MARGIN BASIS TRANSPARENCY" in orch
         assert "compute_selling_price_ht" in Path("src/engine/cost_estimator.py").read_text(encoding="utf-8")
     elif qid == "Q09":
-        assert "Khnichet" in orch and "Kénitra" in orch
+        assert "never conflate distinct buyers/entities" in orch
     elif qid in ("Q10", "Q11"):
         assert "3-TIER LEGAL LABELING" in orch
 

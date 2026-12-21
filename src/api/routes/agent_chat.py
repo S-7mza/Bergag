@@ -172,11 +172,12 @@ async def get_agent_health(
     elif not budget.get("allowed", True):
         reason = "QUOTA_DAILY"
 
-    from src.engine.agent.live_voice import is_live_voice_enabled, normalize_live_voice_model
+    from src.engine.agent.live_voice import LIVE_VOICE_VOICES, is_live_voice_enabled, normalize_live_voice_model
 
     live_voice_enabled = bool(
         key_present and is_live_voice_enabled(cfg, tenant_id=str(tenant_id), is_platform_admin=is_super)
     )
+    voices_cfg = cfg.get("live_voice_voices") if isinstance(cfg.get("live_voice_voices"), list) else list(LIVE_VOICE_VOICES)
     return {
         "status": status,
         "reason": reason,
@@ -187,6 +188,8 @@ async def get_agent_health(
         "gate_model": gate_model,
         "live_voice_enabled": live_voice_enabled,
         "live_voice_model": normalize_live_voice_model(cfg.get("agent_live_model")),
+        "live_voice_default_voice": str(cfg.get("live_voice_default_voice") or "Kore"),
+        "live_voice_voices": voices_cfg,
         "quota": budget,
         "last_success_at": last_ok_row.isoformat() if last_ok_row else None,
     }

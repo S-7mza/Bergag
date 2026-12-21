@@ -310,6 +310,41 @@ async def get_ai_auto_status(
     }
 
 
+@router.get("/api/tenders/{portal_id}/ai-auto/status")
+@router.get("/api/ao/{portal_id}/ai-auto/status")
+async def get_ai_auto_status(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+) -> Dict[str, Any]:
+    """Return authoritative analysis state for `(tenant_id, portal_id)` (`completed` | `not_started`)."""
+    tenant_id = _resolve_tenant_uuid(user)
+    row = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.result_json.is_not(None),
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return {"status": "not_started", "portal_id": int(portal_id)}
+    rj = row.result_json if isinstance(row.result_json, dict) else {}
+    verdict = (rj.get("decision") or {}).get("verdict") if isinstance(rj.get("decision"), dict) else rj.get("verdict")
+    return {
+        "status": "completed",
+        "portal_id": int(portal_id),
+        "verdict": verdict,
+        "model": row.model,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
 @router.post("/api/tenders/{portal_id}/ai-auto/run")
 @router.post("/api/ao/{portal_id}/ai-auto/run")
 async def run_ai_auto_analysis(

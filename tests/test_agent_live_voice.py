@@ -278,7 +278,7 @@ def test_live_voice_darija_spacing_voice_choice_and_propose_cards():
     assert "propose_quote_update" in prompt
     assert "open_offer_action" in prompt
     assert "dinar" in prompt.lower()
-    assert "microscope binoculaire" in prompt.lower()
+    assert "correct_user_transcript" in prompt
 
     # Propose-only & link tools allowed; direct mutation still strictly blocked
     assert "propose_quote_update" in LIVE_VOICE_ALLOWED_TOOLS

@@ -75,6 +75,21 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "live_voice_admin_enabled": False,
     "live_voice_enabled_tenants": [],
     "agent_live_model": "gemini-2.5-flash-native-audio-preview-12-2025",
+    "live_voice_default_voice": "Kore",
+    "live_voice_silence_ms": 1400,
+    "live_voice_voices": [
+        {"id": "Kore", "label": "Kore (F)", "gender": "female"},
+        {"id": "Aoede", "label": "Aoede (F)", "gender": "female"},
+        {"id": "Puck", "label": "Puck (H)", "gender": "male"},
+        {"id": "Charon", "label": "Charon (H)", "gender": "male"},
+        {"id": "Fenrir", "label": "Fenrir (H)", "gender": "male"},
+    ],
+    "similarity_confidence_thresholds": {
+        "high_min_n": 6,
+        "high_min_sim": 55.0,
+        "medium_min_n": 3,
+        "medium_min_sim": 40.0,
+    },
     "price_in_per_1m": {
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,

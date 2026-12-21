@@ -83,6 +83,7 @@ def update_fact_register_from_context(
     analysis_digest: Optional[Dict[str, Any]] = None,
     bpde_count: int = 0,
     title: Optional[str] = None,
+    bpde_designations: Optional[List[str]] = None,
     user_message: Optional[str] = None,
 ) -> Dict[str, List[str]]:
     """Deterministically refresh confirmed/missing/contradiction buckets from grounded tool data."""
@@ -109,9 +110,21 @@ def update_fact_register_from_context(
                 f"Rapport signale BPDE absent alors que {bpde_n} lignes BOQ sont extraites — BPDE est DISPONIBLE.",
             )
 
-    # Detect title-vs-BOQ scope hint (e.g. "curage" mentioned in title)
-    if title and "curage" in title.lower():
-        _add_unique(reg["missing_info"], "Vérifier si l'opération 'curage' citée au titre est incluse dans un prix du BPDE")
+    # Generic title-vs-BOQ scope gap detection (reuses token extractor; zero hardcoded keywords)
+    if title and bpde_designations:
+        try:
+            from src.engine.award_similarity import extract_meaningful_tokens
+
+            title_tokens = extract_meaningful_tokens(title)
+            boq_tokens = extract_meaningful_tokens(" ".join(bpde_designations[:30]))
+            uncovered = [tok for tok in title_tokens if len(tok) >= 5 and tok not in boq_tokens][:3]
+            if uncovered:
+                _add_unique(
+                    reg["missing_info"],
+                    f"Vérifier la couverture BPDE des termes du titre : {', '.join(uncovered)}",
+                )
+        except Exception:
+            pass
 
     # Detect user-declared supplier/equipment/duration assertions (kept distinct from confirmed facts)
     if user_message:

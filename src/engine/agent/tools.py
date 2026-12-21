@@ -2028,6 +2028,53 @@ TOOL_REGISTRY["navigate_to_page"] = (
 )
 
 
+class StartOfferAnalysisArgs(_StrictArgs):
+    portal_id: Optional[int] = None
+
+
+async def _tool_start_offer_analysis(ctx: ToolContext, args: StartOfferAnalysisArgs) -> Dict[str, Any]:
+    """Trigger the real offer analysis run via UI action (typed chat or voice follow-up)."""
+    from src.engine.agent.analysis_bridge import load_latest_analysis_digest
+
+    pid = args.portal_id or ctx.portal_id
+    if not pid:
+        return {"ok": False, "status": "NO_OFFER", "error": "Aucune offre active."}
+    cta_info, cta_digest = await load_latest_analysis_digest(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        portal_id=int(pid),
+    )
+    if cta_digest is not None:
+        return {
+            "ok": True,
+            "status": "COMPLETED",
+            "portal_id": int(pid),
+            "verdict": cta_digest.get("verdict"),
+            "results_url": cta_info.get("results_url"),
+        }
+    ctx.pending_ui_actions.append({
+        "v": 1,
+        "type": "start_analysis",
+        "portal_id": int(pid),
+        "run_endpoint": cta_info.get("run_endpoint"),
+        "results_url": cta_info.get("results_url"),
+    })
+    return {
+        "ok": True,
+        "status": "TRIGGERED",
+        "portal_id": int(pid),
+        "run_endpoint": cta_info.get("run_endpoint"),
+        "results_url": cta_info.get("results_url"),
+    }
+
+
+TOOL_REGISTRY["start_offer_analysis"] = (
+    StartOfferAnalysisArgs,
+    "Launch the full offer analysis when the user asks to run/start/trigger it (including natural follow-ups like 'go ahead', 'do it', 'lance-la', 'lanceha'). Never claim analysis started unless this tool returns status='TRIGGERED'.",
+    _tool_start_offer_analysis,
+)
+
+
 def build_tool_schemas(tool_names: List[str]) -> List[Dict[str, Any]]:
     schemas: List[Dict[str, Any]] = []
     for name in tool_names:
