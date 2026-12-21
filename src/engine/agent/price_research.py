@@ -340,7 +340,7 @@ async def run_and_store_price_research(
     portal_id: int,
     query_ref: str,
     line_order: Optional[int] = None,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
     created_by_email: Optional[str] = None,
     search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:

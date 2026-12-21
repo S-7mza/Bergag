@@ -1,0 +1,26 @@
+version: "1.0"
+procedure_type: "bdc"
+verified: false
+note: "Indicatif — enrichir avec 3 à 5 entretiens de membres de commission d'ouverture."
+checks:
+  - id: "BDC-001"
+    category: "financial"
+    severity: "blocking"
+    title: "Devis chiffré conforme à l'avis d'achat"
+    match_doc_ids: ["DOC-SUB-DEVIS"]
+    rule_source: "DCE / Décret 2-22-431 (indicatif)"
+    fix: "Vérifier les quantités, prix unitaires HT/TTC et totaux avant dépôt."
+  - id: "BDC-002"
+    category: "form"
+    severity: "blocking"
+    title: "Signature électronique & dépôt portail"
+    match_doc_ids: ["DOC-SUB-ESIG"]
+    rule_source: "Arrêté 1692-23 (numéros d'articles à vérifier)"
+    fix: "Contrôler la validité du certificat de signature électronique avant clôture."
+  - id: "BDC-003"
+    category: "administrative"
+    severity: "major"
+    title: "Validité des attestations (fiscale, CNSS) avant date limite"
+    match_doc_ids: ["DOC-ELIG-FISC", "DOC-ELIG-CNSS"]
+    rule_source: "Rubric interne (indicatif)"
+    fix: "Télécharger des attestations à jour et enregistrer leur date d'expiration."

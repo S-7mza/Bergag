@@ -1,0 +1,33 @@
+version: "1.0"
+procedure_type: "ao"
+verified: false
+note: "Indicatif — enrichir avec 3 à 5 entretiens de membres de commission d'ouverture."
+checks:
+  - id: "AO-001"
+    category: "administrative"
+    severity: "blocking"
+    title: "Acte d'engagement conforme au modèle acheteur (P1 si présent)"
+    match_doc_ids: ["DOC-SUB-ACTE"]
+    rule_source: "DCE / Modèle officiel (indicatif)"
+    fix: "Utiliser le modèle officiel du DCE si fourni et vérifier montant en chiffres et lettres."
+  - id: "AO-002"
+    category: "administrative"
+    severity: "blocking"
+    title: "Déclaration sur l'honneur signée et complète"
+    match_doc_ids: ["DOC-SUB-DECL"]
+    rule_source: "DCE / Modèle officiel (indicatif)"
+    fix: "Renseigner tous les identifiants vérifiés (ICE, RC, CNSS, IF, patente)."
+  - id: "AO-003"
+    category: "financial"
+    severity: "blocking"
+    title: "Caution provisoire conforme (montant, bénéficiaire, lot)"
+    match_doc_ids: ["DOC-SUB-CAUTION"]
+    rule_source: "RC / DCE (indicatif)"
+    fix: "Confirmer le montant exigé par lot et la durée de validité."
+  - id: "AO-004"
+    category: "technical"
+    severity: "major"
+    title: "Dossier technique, références & moyens humains/matériels"
+    match_doc_ids: ["DOC-SUB-TECH"]
+    rule_source: "RC / CPS (indicatif)"
+    fix: "Joindre les attestations de bonne exécution et fiches techniques signées."

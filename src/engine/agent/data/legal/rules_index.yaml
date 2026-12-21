@@ -1,0 +1,188 @@
+# Dated Moroccan public procurement legal config & seed corpus (Slice 1B).
+#
+# Governance rules:
+# - NEVER encode unverified formulas, bounds, or article numbers as authoritative facts.
+# - Any rule with verified: false MUST be presented as "indicatif / à vérifier".
+# - Monthly "Law Watch" owner reviews BO / adala.justice.gov.ma / TGR and updates dates + flags.
+# - Do NOT encode "French RC often prevails" (unverified).
+
+law_watch_owner: "unassigned — assign before pilot GA"
+last_reviewed: "2026-12-20"
+
+entries:
+  - id: decret_2_22_431_main
+    source_id: decret_2_22_431
+    source_name: "Décret n° 2-22-431 relatif aux marchés publics (15 Chaabane 1444 / 8 mars 2023)"
+    article: "Date & entrée en vigueur"
+    section_title: "Adoption, publication et entrée en vigueur"
+    version: "1.0"
+    in_force_from: "2023-09-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "PRIMARY"
+    verified: true
+    verification_status: "VERIFIED"
+    reviewed_by: "hamza_initial_check"
+    reviewed_at: "2026-12-20"
+    topic_tags: ["decret", "2-22-431", "entree-en-vigueur", "ao", "bdc", "general"]
+    source_url: "https://newweb.ofppt.ma/sites/default/files/Decret_marches_publics_n_2_22_431_du_09_03_2023_Fr.pdf"
+    secondary_source_url: "https://medias24.com/2023/03/24/marches-publics-le-nouveau-decret-entrera-en-vigueur-en-septembre-2023/"
+    text: >-
+      Le Décret n° 2-22-431 relatif aux marchés publics est daté du 15 Chaabane 1444
+      (8 mars 2023), publié le 9 mars 2023, et est entré en vigueur le 1er septembre 2023.
+      Vérifier toute modification ultérieure ou projet de décret modificatif avant décision finale.
+
+  - id: bdc_ceiling_ttc_2023
+    source_id: decret_2_22_431
+    source_name: "Décret n° 2-22-431 — Plafond annuel BDC (rapporté)"
+    article: "Plafond BDC (à confirmer sur texte BO)"
+    section_title: "Plafond annuel des bons de commande"
+    version: "1.0"
+    in_force_from: "2023-09-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "PRIMARY"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    config_key: "bdc_ceiling_ttc"
+    config_value: 500000
+    topic_tags: ["bdc", "bon-de-commande", "plafond", "500000", "art91", "seuil"]
+    source_url: "https://fr.le360.ma/politique/marches-publics-le-plafond-des-bons-de-commande-releve-de-200000-a-500000-dirhams_DP67J5CJJVE3RONSKUA4YFNYWI/"
+    text: >-
+      Le plafond annuel des bons de commande (BDC) a été rapporté comme relevé de
+      200 000 MAD à 500 000 MAD TTC. Valeur conservée comme paramètre daté (indicatif) :
+      confirmer le périmètre exact (par ordonnateur, même nature, liste Annexe 4) sur le
+      texte officiel publié au Bulletin Officiel.
+
+  - id: publicity_40d_thresholds_arrete
+    source_id: arrete_publicite_40j
+    source_name: "Arrêté ministériel — Seuils de publicité 40 jours"
+    article: "Seuils de publicité"
+    section_title: "Montants déclenchant le délai de publicité de 40 jours"
+    version: "1.0"
+    in_force_from: "2026-04-09"
+    in_force_to: null
+    language: "ar"
+    authority_level: "PRIMARY"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    topic_tags: ["ao", "publicite", "40-jours", "delais", "seuils", "arrete"]
+    source_url: "https://adala.justice.gov.ma/api/uploads/2026/04/09/%D9%82%D8%B1%D8%A7%D8%B1%20%D9%84%D9%84%D9%88%D8%B2%D9%8A%D8%B1%20%D8%A7%D9%84%D9%85%D9%86%D8%AA%D8%AF%D8%A8%20%D9%84%D8%AF%D9%89%20%D9%88%D8%B2%D9%8A%D8%B1%D8%A9%20%D8%A7%D9%84%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF%20%D9%88%D8%A7%D9%84%D9%85%D8%A7%D9%84%D9%8A%D8%A9%20%D8%A7%D9%84%D9%85%D9%83%D9%84%D9%81.-1775728160051.pdf"
+    text: >-
+      Un arrêté du ministre délégué auprès de la ministre de l'Économie et des Finances
+      fixe les seuils de montant applicables à la publicité de 40 jours. Les montants exacts
+      doivent être extraits et vérifiés par un juriste avant tout calcul automatique.
+
+  - id: june_2026_draft_decree_watch
+    source_id: projet_decret_2026
+    source_name: "Veille — Projet de décret modifiant et complétant le Décret 2-22-431 (juin 2026)"
+    article: "Projet / non encore vérifié en vigueur"
+    section_title: "Évolution possible vers le moins-disant"
+    version: "1.0"
+    in_force_from: "2026-06-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "GUIDANCE"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    config_key: "ao_award_regime"
+    config_value: "mieux_disant"
+    topic_tags: ["ao", "reforme", "2026", "moins-disant", "mieux-disant", "veille", "attribution"]
+    source_url: "https://fr.hespress.com/478590-478590.html"
+    secondary_source_url: "https://fnh.ma/articles/marches-publics-nouvelles-regles-maroc"
+    text: >-
+      Un projet de décret modifiant et complétant le Décret n° 2-22-431 a été rapporté en
+      juin 2026, avec une orientation signalée vers la préférence au moins-disant par rapport
+      au mieux-disant. Statut exact à vérifier dans le Bulletin Officiel ; en attendant,
+      toujours vérifier le critère d'attribution stipulé dans le RC de la consultation.
+
+  - id: art44_reference_price_unverified
+    source_id: decret_2_22_431
+    source_name: "Décret n° 2-22-431 — Prix de référence & offres excessives/anormalement basses"
+    article: "Art. 44 (non vérifié)"
+    section_title: "Calcul du prix de référence et bornes"
+    version: "1.0"
+    in_force_from: "2023-09-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "INTERNAL_RULE"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    topic_tags: ["ao", "prix-reference", "art44", "anormalement-basse", "excessive", "calcul"]
+    source_url: null
+    text: >-
+      NON VÉRIFIÉ : la formule exacte du prix de référence et les seuils (ex. ±20 %) doivent
+      être confirmés sur le texte intégral du Décret n° 2-22-431 et ses éventuels amendements
+      avant d'être utilisés autrement qu'à titre purement indicatif.
+
+  - id: arrete_1692_23_unverified
+    source_id: arrete_1692_23
+    source_name: "Arrêté n° 1692-23 — Procédures électroniques (numéros d'articles non vérifiés)"
+    article: "À vérifier"
+    section_title: "Dépôt électronique et signature sur marchespublics.gov.ma"
+    version: "1.0"
+    in_force_from: "2023-09-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "SECONDARY"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    topic_tags: ["electronique", "signature", "portail", "tgr", "arrete", "1692-23", "bdc", "ao"]
+    source_url: "https://www.tgr.gov.ma"
+    text: >-
+      NON VÉRIFIÉ : les numéros d'articles exacts de l'Arrêté n° 1692-23 et les règles de
+      confirmation électronique (ex. 24h) doivent être confirmés sur le texte officiel avant
+      citation définitive. Vérifier systématiquement le mode de dépôt indiqué dans le RC/avis.
+
+  - id: subcontracting_and_annexe4_unverified
+    source_id: decret_2_22_431
+    source_name: "Décret n° 2-22-431 — Sous-traitance & Annexe 4 (non vérifiés)"
+    article: "À vérifier"
+    section_title: "Plafond de sous-traitance et liste Annexe 4"
+    version: "1.0"
+    in_force_from: "2023-09-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "INTERNAL_RULE"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    topic_tags: ["sous-traitance", "annexe-4", "bdc", "ao", "plafond"]
+    source_url: null
+    text: >-
+      NON VÉRIFIÉ : ni le plafond éventuel de sous-traitance (ex. 50 %) ni la référence exacte
+      de l'Annexe 4 ne sont confirmés dans cette base. Toujours signaler le statut à vérifier
+      et se référer au CPS/RC ainsi qu'au texte officiel.
+
+  - id: bilingual_rc_conflict_guidance
+    source_id: bergag_guidance
+    source_name: "Règle interne Bergag — Conflit RC bilingue (FR/AR) ou Loi vs DCE"
+    article: "Guidance interne"
+    section_title: "Gestion des divergences linguistiques et réglementaires"
+    version: "1.0"
+    in_force_from: "2026-12-20"
+    in_force_to: null
+    language: "fr"
+    authority_level: "GUIDANCE"
+    verified: true
+    verification_status: "VERIFIED"
+    reviewed_by: "hamza_initial_check"
+    reviewed_at: "2026-12-20"
+    topic_tags: ["bilingue", "arabe", "francais", "conflit", "rc", "dce", "eclaircissement"]
+    source_url: null
+    text: >-
+      En cas de divergence entre les versions arabe et française d'un RC/CPS, ou entre le DCE
+      et la réglementation, ne jamais supposer automatiquement qu'une langue prévaut. Citer
+      les deux passages, signaler l'ambiguïté et recommander une demande d'éclaircissement
+      écrite à l'acheteur public (ou un avis juridique) avant la date limite de dépôt.

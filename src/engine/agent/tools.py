@@ -1073,7 +1073,7 @@ async def _tool_research_product_price(ctx: ToolContext, args: PriceResearchTool
             portal_id=args.portal_id,
             query_ref=args.query_ref,
             line_order=args.line_order,
-            model=str(cfg.get("price_research_model") or "gemini-2.5-flash"),
+            model=str(cfg.get("price_research_model") or cfg.get("default_model") or "gemini-3.5-flash-lite"),
             created_by_email=None,
         )
         result["available"] = True
