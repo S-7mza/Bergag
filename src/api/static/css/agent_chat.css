@@ -50,7 +50,17 @@ html.light {
   transition: none !important;
 }
 
-/* Mobile 3-position non-modal split sheet (< 768px) */
+/* Hide desktop-only expand button below 1280px (safe regardless of Tailwind rebuild) */
+#bergag-agent-expand-btn {
+  display: none !important;
+}
+@media (min-width: 1280px) {
+  #bergag-agent-expand-btn {
+    display: inline-flex !important;
+  }
+}
+
+/* Mobile 3-position non-modal split sheet (< 768px) — true flush 20% / 80% & smooth transform motion */
 @media (max-width: 767px) {
   #bergag-agent-panel {
     top: auto !important;
@@ -60,32 +70,107 @@ html.light {
     width: 100vw !important;
     max-height: 100dvh;
     border-left: none;
-    border-top: 1px solid var(--ms-navy-border);
+    border-top: 1px solid rgba(16, 185, 129, 0.45);
     border-radius: 16px 16px 0 0;
-    box-shadow: 0 -10px 32px rgba(2, 6, 23, 0.38);
+    box-shadow: 0 -10px 32px rgba(2, 6, 23, 0.42);
     padding-top: 0 !important;
     overflow: hidden;
+    transform: translateY(0);
+    transition: height 300ms cubic-bezier(0.32, 0.72, 0, 1), transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease;
+  }
+  #bergag-agent-panel.ms-sheet-closed {
+    display: flex !important;
+    transform: translateY(104%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #bergag-agent-panel.ms-sheet-closed.hidden {
+    display: flex !important;
   }
 
+  /* Tighter stacked chrome so chat gets max breathing room */
+  #bergag-agent-header {
+    height: 48px !important;
+  }
+  #bergag-agent-context-bar {
+    height: 32px !important;
+  }
+  #bergag-agent-subtitle-text {
+    display: none !important;
+  }
+  #bergag-agent-subtitle-sep {
+    display: none !important;
+  }
+
+  /* High-contrast navy chrome (immune to html.light Slate overrides!) */
   #bergag-agent-sheet-handle {
-    background: var(--ms-navy);
-    color: var(--ms-navy-ink);
-    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    height: 42px;
+    background: #0f172a !important;
+    color: #f8fafc !important;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22) !important;
     touch-action: none;
     user-select: none;
   }
-
-  #bergag-agent-mobile-summary {
-    background: var(--ms-navy);
-    color: var(--ms-navy-ink);
-    border-bottom: 1px solid var(--ms-navy-border);
-    box-shadow: 0 6px 20px rgba(2, 6, 23, 0.35);
-    touch-action: none;
+  #bergag-agent-sheet-label {
+    color: #e2e8f0 !important;
+  }
+  #bergag-agent-sheet-arrow {
+    color: #34d399 !important;
+  }
+  #bergag-agent-sheet-ctx-btn {
+    background: #1e293b !important;
+    color: #6ee7b7 !important;
+    border: 1px solid rgba(52, 211, 153, 0.45) !important;
   }
 
+  #bergag-agent-mobile-summary {
+    height: 20dvh;
+    background: linear-gradient(180deg, #0b1222 0%, #0f172a 100%) !important;
+    color: #f8fafc !important;
+    border-bottom: 1px solid rgba(52, 211, 153, 0.4) !important;
+    box-shadow: 0 6px 20px rgba(2, 6, 23, 0.42);
+    touch-action: none;
+    display: flex !important;
+    flex-direction: column;
+    justify-content: center;
+    transform: translateY(0);
+    opacity: 1;
+    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease, height 220ms ease;
+  }
+  #bergag-agent-mobile-summary.ms-summary-closed,
+  #bergag-agent-mobile-summary.hidden {
+    display: flex !important;
+    transform: translateY(-104%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #bergag-agent-mobile-summary #bergag-summary-line1 {
+    color: #f8fafc !important;
+  }
+  #bergag-agent-mobile-summary #bergag-summary-line2 {
+    color: #cbd5e1 !important;
+  }
+  #bergag-agent-mobile-summary #bergag-summary-line3 {
+    color: #94a3b8 !important;
+  }
+  #bergag-agent-mobile-summary .ms-summary-cta {
+    color: #34d399 !important;
+  }
+  #bergag-agent-mobile-summary.is-compact {
+    height: auto !important;
+    padding-top: max(0.4rem, env(safe-area-inset-top)) !important;
+    padding-bottom: 0.4rem !important;
+  }
   #bergag-agent-mobile-summary.is-compact .ms-summary-extra {
     display: none !important;
   }
+}
+
+/* Deep-navy styling for analysis bar CTA (keeps green strictly for business decisions) */
+#bergag-agent-analysis-btn {
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(52, 211, 153, 0.45) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

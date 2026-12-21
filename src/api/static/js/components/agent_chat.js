@@ -394,9 +394,15 @@
       return;
     }
     if (currentAnalysisCta && currentAnalysisCta.status === "missing") {
-      sheetCtxBtn.textContent = "Lancer l'étude IA";
-      sheetCtxBtn.dataset.ctxAction = "autorun";
-      sheetCtxBtn.classList.remove("hidden");
+      // Avoid duplicate "Lancer" button when the analysis strip directly below already shows it
+      const stripVisible = analysisBar && !analysisBar.classList.contains("hidden");
+      if (stripVisible) {
+        sheetCtxBtn.classList.add("hidden");
+      } else {
+        sheetCtxBtn.textContent = "Lancer l'étude IA";
+        sheetCtxBtn.dataset.ctxAction = "autorun";
+        sheetCtxBtn.classList.remove("hidden");
+      }
       return;
     }
     if (vm && document.getElementById("annex-pricing-card")) {
@@ -410,36 +416,41 @@
 
   function applyMobileSheetGeometry() {
     if (window.innerWidth >= 768) {
-      mobileSummary?.classList.add("hidden");
+      mobileSummary?.classList.add("hidden", "ms-summary-closed");
+      panel.classList.remove("ms-sheet-closed");
       return;
     }
     const vv = window.visualViewport;
     const vh = Math.round(vv ? vv.height : window.innerHeight);
     const kbOpen = Boolean(vv && (window.innerHeight - vv.height) > 130);
-    if (mobileSheetState === "closed" || panel.classList.contains("hidden")) {
-      mobileSummary?.classList.add("hidden");
+    if (mobileSheetState === "closed" || panel.classList.contains("ms-sheet-closed")) {
+      mobileSummary?.classList.add("ms-summary-closed");
       return;
     }
     backdrop?.classList.add("hidden"); // Non-modal on mobile so the avis stays scrollable!
     if (mobileSheetState === "expanded") {
       setUnreadState(false);
       refreshMobileSummaryCard();
-      mobileSummary?.classList.remove("hidden");
+      mobileSummary?.classList.remove("hidden", "ms-summary-closed");
       mobileSummary?.classList.toggle("is-compact", kbOpen);
-      // iOS Safari visualViewport offsetTop compensation so summary stays pinned above shifted viewport
       if (mobileSummary) {
         mobileSummary.style.top = vv ? `${Math.max(0, Math.round(vv.offsetTop || 0))}px` : "0px";
       }
-      const sumH = mobileSummary ? mobileSummary.getBoundingClientRect().height : 0;
-      const targetH = kbOpen ? Math.max(220, vh - sumH) : Math.max(260, Math.min(Math.round(vh * 0.8), vh - sumH));
-      panel.style.height = `${targetH}px`;
+      // True flush 20% / 80% split with ZERO gap!
+      const sumH = kbOpen
+        ? (mobileSummary ? Math.round(mobileSummary.getBoundingClientRect().height) : 44)
+        : Math.round(vh * 0.2);
+      if (mobileSummary && !kbOpen) {
+        mobileSummary.style.height = `${sumH}px`;
+      }
+      panel.style.height = `${Math.max(240, vh - sumH)}px`;
       if (sheetArrow) sheetArrow.textContent = "▼";
       if (sheetLabel) sheetLabel.textContent = "Réduire vers l'avis";
       sheetToggleBtn?.setAttribute("aria-label", "Fermer vers l'avis complet");
     } else {
       // "split" (~50%)
-      mobileSummary?.classList.add("hidden");
-      const targetH = kbOpen ? Math.max(240, Math.round(vh * 0.72)) : Math.max(260, Math.round(vh * 0.5));
+      mobileSummary?.classList.add("ms-summary-closed");
+      const targetH = kbOpen ? Math.max(240, Math.round(vh * 0.72)) : Math.round(vh * 0.5);
       panel.style.height = `${targetH}px`;
       if (sheetArrow) sheetArrow.textContent = "▲";
       if (sheetLabel) sheetLabel.textContent = "Agrandir Moustashar";
@@ -453,8 +464,8 @@
     mobileSheetState = nextState;
     if (window.innerWidth < 768) {
       if (nextState === "closed") {
-        panel.classList.add("hidden");
-        mobileSummary?.classList.add("hidden");
+        panel.classList.add("ms-sheet-closed");
+        mobileSummary?.classList.add("ms-summary-closed");
         backdrop?.classList.add("hidden");
         try { sessionStorage.setItem("bergag_agent_open", "0"); } catch {}
         if (sheetHistoryPushed && opts.fromPopState !== true) {
@@ -463,14 +474,14 @@
         }
         return;
       }
-      panel.classList.remove("hidden");
+      panel.classList.remove("hidden", "ms-sheet-closed");
       if (prev === "closed" && opts.pushHistory !== false && !sheetHistoryPushed) {
         try {
           history.pushState({ bergagSheet: true }, "");
           sheetHistoryPushed = true;
         } catch {}
       }
-      applyMobileSheetGeometry();
+      requestAnimationFrame(() => applyMobileSheetGeometry());
     }
   }
 
@@ -543,9 +554,14 @@
     const wrap = document.createElement("div");
     wrap.id = "bergag-agent-empty";
     wrap.className = "py-6 space-y-4";
+    const vm = getOfferPageVm();
+    const isBdc = (vm?.tender?.source_type || currentAnalysisCta?.source_type || "").toLowerCase() === "bdc" || window.location.pathname.startsWith("/avis/");
+    const emptyHeading = portalId
+      ? (isBdc ? "Posez une question sur ce bon de commande" : "Posez une question sur cet appel d'offres")
+      : "Posez une question sur les marchés publics";
     wrap.innerHTML = `
       <div class="space-y-1">
-        <div class="text-sm font-semibold" style="color: var(--chat-text);">Posez une question sur cet appel d'offres</div>
+        <div class="text-sm font-semibold" style="color: var(--chat-text);">${escapeHtml(emptyHeading)}</div>
         <div class="text-xs" style="color: var(--chat-muted);">Dossier, quantités BPDE, prix ou réglementation marocaine (FR / AR / Darija).</div>
       </div>
       <div class="grid grid-cols-2 gap-2">
@@ -977,6 +993,7 @@
       analysisBtn.dataset.mode = "open";
       analysisBar.classList.remove("hidden");
     }
+    refreshSheetContextBtn();
   }
 
   function launchAnalysisAndOpen(cta) {
@@ -1551,7 +1568,7 @@
     if (portalChanged) {
       showContextSwitchBanner(prevPortalRaw || null, curPortalRaw || null);
     }
-    input?.focus();
+    if (window.innerWidth >= 768) input?.focus();
   }
 
   function closePanel(opts = {}) {
@@ -1749,7 +1766,7 @@
     if (e.key === "Escape" && !panel.classList.contains("hidden")) closePanel();
     if (e.key === "/" && !panel.classList.contains("hidden") && document.activeElement !== input && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
       e.preventDefault();
-      input?.focus();
+      if (window.innerWidth >= 768) input?.focus();
     }
   });
 

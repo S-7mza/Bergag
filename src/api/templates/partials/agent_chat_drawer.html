@@ -1,6 +1,6 @@
 <!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221a">
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221b">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261221a">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
@@ -52,8 +52,8 @@
           class="hidden md:hidden fixed top-0 inset-x-0 z-50 w-full text-left px-3.5 py-2.5 space-y-1 transition-all"
           style="padding-top: max(0.55rem, env(safe-area-inset-top));">
     <div class="flex items-center justify-between gap-2 text-xs font-bold">
-      <span id="bergag-summary-line1" class="truncate text-slate-100">Consultation</span>
-      <span class="text-[10px] font-semibold text-emerald-300 shrink-0">Voir l'avis ↗</span>
+      <span id="bergag-summary-line1" class="truncate">Consultation</span>
+      <span class="ms-summary-cta text-[10px] font-semibold shrink-0">Voir l'avis ↗</span>
     </div>
     <div id="bergag-summary-line2" class="ms-summary-extra text-[11px] font-mono tabular-nums text-slate-300 truncate"></div>
     <div id="bergag-summary-line3" class="ms-summary-extra text-[10.5px] font-mono tabular-nums text-slate-400 truncate"></div>
@@ -97,8 +97,8 @@
         <div class="min-w-0">
           <div class="text-[14px] font-bold tracking-tight leading-tight truncate" style="color: var(--chat-text);">MOUSTASHAR AI</div>
           <div class="flex items-center gap-1.5 text-[11px] leading-tight" style="color: var(--chat-muted);">
-            <span class="truncate">Votre conseiller marchés publics</span>
-            <span aria-hidden="true">·</span>
+            <span id="bergag-agent-subtitle-text" class="truncate">Votre conseiller marchés publics</span>
+            <span id="bergag-agent-subtitle-sep" aria-hidden="true">·</span>
             <span id="bergag-agent-status-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
             <span id="bergag-agent-status-text" class="shrink-0">Vérification…</span>
           </div>
@@ -263,4 +263,4 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221f" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221g" defer></script>
