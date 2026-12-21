@@ -39,6 +39,8 @@ htmlcov/
 # Logs & Storage
 *.log
 data/
+!src/engine/agent/data/
+!src/engine/agent/data/**
 logs/
 downloads/
 src/api/static/css/tailwind.min.css

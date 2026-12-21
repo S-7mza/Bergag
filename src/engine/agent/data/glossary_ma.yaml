@@ -1,0 +1,130 @@
+# Versioned Moroccan public procurement glossary (FR <-> AR <-> Darija <-> Arabizi).
+# Needs native-speaker review before pilot GA.
+
+version: "1.0"
+terms:
+  - term_fr: "bon de commande"
+    abbreviations: ["bdc"]
+    ar: ["سند الطلب", "سندات الطلب"]
+    darija: ["بون دو كوموند", "سند الطلب"]
+    latin: ["bon de commande", "bondcommand", "bdc"]
+    tags: ["bdc", "bon-de-commande"]
+
+  - term_fr: "appel d'offres"
+    abbreviations: ["ao", "aoo"]
+    ar: ["طلب العروض", "طلبات العروض"]
+    darija: ["أبيل دوفر", "طلب عروض"]
+    latin: ["appel d'offres", "appel doffre", "ao", "marche"]
+    tags: ["ao"]
+
+  - term_fr: "caution provisoire"
+    abbreviations: ["cp"]
+    ar: ["الضمان المؤقت", "ضمان مؤقت"]
+    darija: ["كوصيون", "ضمان مؤقت", "ضمانة"]
+    latin: ["caution", "caution provisoire", "daman moua9at", "damana", "kossion"]
+    tags: ["caution"]
+
+  - term_fr: "acte d'engagement"
+    abbreviations: ["ae"]
+    ar: ["عقد الالتزام"]
+    darija: ["أكت دونكاجمون", "التزام"]
+    latin: ["acte d'engagement", "acte engagement", "iltizam"]
+    tags: ["acte-engagement"]
+
+  - term_fr: "déclaration sur l'honneur"
+    abbreviations: ["dh"]
+    ar: ["التصريح بالشرف"]
+    darija: ["تصريح بالشرف"]
+    latin: ["declaration sur l'honneur", "tasrih b charaf"]
+    tags: ["declaration-honneur"]
+
+  - term_fr: "bordereau des prix"
+    abbreviations: ["bp", "bpde", "dpgf"]
+    ar: ["جدول الأثمان", "لائحة الأسعار"]
+    darija: ["بوردورو", "جدول الأثمان"]
+    latin: ["bordereau", "bpde", "dpgf", "jadwal atman"]
+    tags: ["bpde"]
+
+  - term_fr: "moins-disant"
+    ar: ["الأقل ثمنا", "أقل ثمن"]
+    darija: ["أقل ثمن", "موان ديزون"]
+    latin: ["moins disant", "a9al taman", "prix bas"]
+    tags: ["moins-disant", "attribution"]
+
+  - term_fr: "mieux-disant"
+    ar: ["الأفضل عرضا", "العرض الأفضل"]
+    darija: ["أحسن عرض", "ميو ديزون"]
+    latin: ["mieux disant", "a7san 3ard", "meilleur offre"]
+    tags: ["mieux-disant", "attribution"]
+
+  - term_fr: "délai de publicité"
+    ar: ["أجل الإشهار", "مدة الإشهار"]
+    darija: ["أجل الإشهار", "المدة"]
+    latin: ["delai", "publicite", "ajal ichhar", "40 jours"]
+    tags: ["publicite", "delais", "40-jours"]
+
+  - term_fr: "sous-traitance"
+    ar: ["المناولة", "التعاقد من الباطن"]
+    darija: ["سوطريطونص", "المناولة"]
+    latin: ["sous traitance", "soustraitance", "monawala"]
+    tags: ["sous-traitance"]
+
+  - term_fr: "groupement"
+    ar: ["تجمع", "تجمعات"]
+    darija: ["كروبمون", "تجمع"]
+    latin: ["groupement", "cotraitance", "tajamo3"]
+    tags: ["groupement"]
+
+  - term_fr: "visite des lieux"
+    ar: ["زيارة الأماكن", "معاينة"]
+    darija: ["فيزيت", "زيارة المكان"]
+    latin: ["visite des lieux", "ziyara", "visite"]
+    tags: ["visite"]
+
+  - term_fr: "échantillon"
+    ar: ["عينة", "عينات"]
+    darija: ["إيشونتيون", "عينة"]
+    latin: ["echantillon", "3ayina", "sample"]
+    tags: ["echantillon"]
+
+  - term_fr: "mainlevée"
+    ar: ["رفع اليد"]
+    darija: ["مانلوفي", "رفع اليد"]
+    latin: ["mainlevee", "raf3 lyad"]
+    tags: ["caution", "mainlevee"]
+
+  - term_fr: "infructueux"
+    ar: ["غير مثمر", "ملغى"]
+    darija: ["طاحت", "ما دازتش", "غير مثمر"]
+    latin: ["infructueux", "ghayr mothmir", "ma daztch"]
+    tags: ["infructueux"]
+
+  - term_fr: "attestation fiscale"
+    ar: ["الشهادة الجبائية", "الضرائب"]
+    darija: ["شهادة الضريبة", "لافاسكال"]
+    latin: ["attestation fiscale", "chahada daribiya", "fiscale"]
+    tags: ["fiscal", "attestation"]
+
+  - term_fr: "cnss"
+    ar: ["الضمان الاجتماعي", "سينيسيس"]
+    darija: ["لا سينيسيس", "سينيسيس"]
+    latin: ["cnss", "la cnss", "daman ijtima3i"]
+    tags: ["cnss", "attestation"]
+
+  - term_fr: "signature électronique"
+    ar: ["التوقيع الإلكتروني"]
+    darija: ["سينياتور إلكترونيك", "التوقيع الإلكتروني"]
+    latin: ["signature electronique", "esig", "taw9i3 electronique"]
+    tags: ["electronique", "signature"]
+
+  - term_fr: "demande d'éclaircissement"
+    ar: ["طلب توضيح"]
+    darija: ["طلب توضيح", "استفسار"]
+    latin: ["eclaircissement", "talab tawdih", "clarification"]
+    tags: ["eclaircissement"]
+
+  - term_fr: "prix de référence"
+    ar: ["الثمن المرجعي", "السعر المرجعي"]
+    darija: ["ثمن مرجعي", "بري دو ريفيرونس"]
+    latin: ["prix de reference", "taman marji3i", "art44", "anormalement basse"]
+    tags: ["prix-reference", "art44"]

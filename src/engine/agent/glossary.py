@@ -14,8 +14,13 @@ DEFAULT_GLOSSARY_PATH = Path(__file__).parent / "data" / "glossary_ma.yaml"
 @lru_cache(maxsize=4)
 def load_glossary(path: Optional[Path] = None) -> List[Dict[str, Any]]:
     target = path or DEFAULT_GLOSSARY_PATH
-    data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
-    return [t for t in (data.get("terms") or []) if isinstance(t, dict)]
+    try:
+        if not target.exists():
+            return []
+        data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+        return [t for t in (data.get("terms") or []) if isinstance(t, dict)]
+    except Exception:
+        return []
 
 
 def expand_query_terms(query: str, path: Optional[Path] = None) -> List[str]:

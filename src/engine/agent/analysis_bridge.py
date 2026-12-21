@@ -117,7 +117,19 @@ def build_analysis_opening_brief(
     buyer = opp.get("buyer") or "Acheteur public non précisé"
     ref = opp.get("reference") or f"#{portal_id}"
     city = opp.get("delivery_location") or "Lieu à confirmer"
-    deadline = opp.get("submission_deadline") or "À vérifier"
+    raw_deadline = opp.get("submission_deadline")
+    deadline = "À vérifier"
+    if raw_deadline:
+        try:
+            from datetime import datetime, timezone
+            from zoneinfo import ZoneInfo
+
+            dt_val = datetime.fromisoformat(str(raw_deadline).replace("Z", "+00:00"))
+            if dt_val.tzinfo is None:
+                dt_val = dt_val.replace(tzinfo=timezone.utc)
+            deadline = dt_val.astimezone(ZoneInfo("Africa/Casablanca")).strftime("%d/%m/%Y à %H:%M (heure du Maroc)")
+        except Exception:
+            deadline = str(raw_deadline)
     payment_days = opp.get("payment_terms_days")
     proc_label = "AO" if (source_type or "bdc").lower() == "ao" else "BDC"
 

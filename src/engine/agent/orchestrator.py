@@ -837,14 +837,14 @@ async def run_agent_turn(
                 line_items_count = int(sum_data["line_items_count"])
         if thread.portal_id is not None and "get_line_items" in tool_names:
             await _emit_status("bpde", "Lecture du bordereau (BPDE)…")
-            li_data = await _safe_preload("get_line_items", {"portal_id": thread.portal_id, "query": user_message}, "BPDE_LINE_ITEMS")
+            li_data = await _safe_preload("get_line_items", {"portal_id": thread.portal_id, "query": user_message[:160]}, "BPDE_LINE_ITEMS")
             if isinstance(li_data, dict) and li_data.get("total_rows") is not None:
                 line_items_count = int(li_data["total_rows"])
         if thread.portal_id is not None and "search_offer_documents" in tool_names:
             await _emit_status("dce", "Recherche dans les documents / OCR…")
             doc_data = await _safe_preload(
                 "search_offer_documents",
-                {"portal_id": thread.portal_id, "query": user_message, "top_k": 3},
+                {"portal_id": thread.portal_id, "query": user_message[:200], "top_k": 3},
                 "OFFER_DOCUMENTS_OCR",
             )
             if isinstance(doc_data, dict):
@@ -856,7 +856,7 @@ async def run_agent_turn(
                 ][:8]
         if (gate.needs_law_search or gate.intent == "law_qa") and "search_law" in tool_names:
             await _emit_status("law", "Vérification du cadre légal (Décret 2-22-431)…")
-            await _safe_preload("search_law", {"query": user_message, "top_k": 3}, "LAW_RESULTS")
+            await _safe_preload("search_law", {"query": user_message[:300], "top_k": 3}, "LAW_RESULTS")
         if _is_similarity_query(user_message) and (
             "find_similar_offers_and_awards" in tool_names
             or gate.intent in ("offer_qa", "pricing", "radar_qa", "mixed")

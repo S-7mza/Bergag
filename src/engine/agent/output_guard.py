@@ -49,6 +49,14 @@ _INTERNAL_TERM_RULES: List[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(?:moteur|engine)\s+(?:d['’]analyse\s+)?v\s?[23](?:\.\d+)?\b", re.IGNORECASE), "l'analyse"),
     (re.compile(r"\b(?:stage|étape|etape)\s*[0-9]\b(?=[^.\n]{0,40}(?:analys|gemini|v3|moteur))", re.IGNORECASE), "l'analyse"),
     (re.compile(r"\b(?:BergagReportV3|connaissance_marche|PRIX_INTERNES|schema_version|prompt[_ ]version)\b", re.IGNORECASE), "l'analyse"),
+    (re.compile(r"\bGO_WITH_CONDITIONS\b"), "GO sous conditions"),
+    (re.compile(r"\bGO_CONDITIONAL\b"), "GO sous conditions"),
+    (re.compile(r"\bREVIEW_REQUIRED\b"), "À vérifier"),
+    (re.compile(r"\bINSUFFICIENT_INFO\b"), "Données insuffisantes"),
+    (re.compile(r"\bANALYSIS_IN_PROGRESS\b"), "Analyse en cours"),
+    (re.compile(r"\bNOT_VERIFIED\b"), "non vérifié"),
+    (re.compile(r"\bSPEC_MISSING\b"), "pièce manquante"),
+    (re.compile(r"\bNO_GO\b"), "NO-GO"),
     (re.compile(r"\bv\s?3(?:\.0)?\b", re.IGNORECASE), ""),
 ]
 
