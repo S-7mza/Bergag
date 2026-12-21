@@ -182,18 +182,23 @@ def test_live_voice_slice35_ui_audio_and_global_base_include():
 async def test_live_voice_ws_auth_matches_resolve_user_signature_and_config_merge():
     from types import SimpleNamespace
     from src.api.routes.agent_live import _authenticate_ws
+    from src.engine.agent.live_voice import LIVE_VOICE_DEFAULT_MODEL, normalize_live_voice_model
     from src.engine.ai_runner import merge_runtime_config
+
+    assert normalize_live_voice_model("gemini-2.5-flash-native-audio-preview") == "gemini-2.5-flash-native-audio-preview-12-2025"
+    assert normalize_live_voice_model(None) == LIVE_VOICE_DEFAULT_MODEL
+    assert normalize_live_voice_model("custom-live-model") == "custom-live-model"
 
     # 1. merge_runtime_config MUST preserve all live_voice_* keys
     merged = merge_runtime_config({
         "live_voice_enabled": False,
         "live_voice_admin_enabled": True,
         "live_voice_enabled_tenants": ["t1"],
-        "agent_live_model": "gemini-2.5-flash-native-audio-preview",
+        "agent_live_model": "gemini-2.5-flash-native-audio-preview-12-2025",
     })
     assert merged["live_voice_admin_enabled"] is True
     assert merged["live_voice_enabled_tenants"] == ["t1"]
-    assert merged["agent_live_model"] == "gemini-2.5-flash-native-audio-preview"
+    assert merged["agent_live_model"] == "gemini-2.5-flash-native-audio-preview-12-2025"
     # Admin beta works even when global default live_voice_enabled is False
     assert is_live_voice_enabled(merged, tenant_id="other", is_platform_admin=True) is True
     assert is_live_voice_enabled(merged, tenant_id="other", is_platform_admin=False) is False

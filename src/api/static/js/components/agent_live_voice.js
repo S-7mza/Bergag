@@ -526,7 +526,9 @@
         }
       } else if (msg.type === "error") {
         userStopped = true;
-        appendLiveBubble("assistant", msg.message || "Session vocale interrompue.");
+        const baseMsg = msg.message || "Session vocale interrompue.";
+        const fullMsg = msg.detail ? `${baseMsg}\n(${msg.detail})` : baseMsg;
+        appendLiveBubble("assistant", fullMsg);
         await stopSession();
       }
     };

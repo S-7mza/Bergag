@@ -74,7 +74,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "live_voice_enabled": False,
     "live_voice_admin_enabled": False,
     "live_voice_enabled_tenants": [],
-    "agent_live_model": "gemini-2.5-flash-native-audio-preview",
+    "agent_live_model": "gemini-2.5-flash-native-audio-preview-12-2025",
     "price_in_per_1m": {
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,

@@ -34,6 +34,7 @@ from src.engine.agent.live_voice import (
     estimate_live_audio_cost_usd,
     execute_live_tool_call,
     is_live_voice_enabled,
+    normalize_live_voice_model,
     normalize_transcript_chunk,
 )
 from src.engine.ai_runner import load_ai_runtime_config
@@ -346,7 +347,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         else (getattr(user, "default_profile", None) or (allowed_profiles[0] if allowed_profiles else None))
     )
 
-    live_model = str(cfg.get("agent_live_model") or LIVE_VOICE_DEFAULT_MODEL)
+    live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
     system_prompt = build_live_voice_system_prompt(
@@ -368,7 +369,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         await websocket.close(code=4503)
         return
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     live_config = types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         system_instruction=system_prompt,
@@ -630,13 +631,17 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as exc:
-        logger.warning("[LiveVoice] session failed: %s: %s", type(exc).__name__, str(exc)[:240])
+        err_detail = f"{type(exc).__name__}: {str(exc)[:220]}"
+        logger.warning("[LiveVoice] session failed (model=%s): %s", live_model, err_detail)
         try:
-            await websocket.send_json({
+            payload = {
                 "type": "error",
                 "code": "LIVE_UNAVAILABLE",
                 "message": "Service vocal Live temporairement indisponible — vous pouvez continuer par écrit.",
-            })
+            }
+            if is_super:
+                payload["detail"] = f"[model={live_model}] {err_detail}"
+            await websocket.send_json(payload)
         except Exception:
             pass
     finally:

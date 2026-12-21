@@ -24,9 +24,20 @@ from src.engine.agent.tools import (
 
 logger = logging.getLogger(__name__)
 
-LIVE_VOICE_DEFAULT_MODEL = "gemini-2.5-flash-native-audio-preview"
+LIVE_VOICE_DEFAULT_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+LIVE_VOICE_LEGACY_ALIASES: Dict[str, str] = {
+    "gemini-2.5-flash-native-audio-preview": LIVE_VOICE_DEFAULT_MODEL,
+}
 LIVE_MAX_SESSION_SECONDS = 600
 LIVE_IDLE_TIMEOUT_SECONDS = 120
+
+
+def normalize_live_voice_model(raw_model: Optional[str]) -> str:
+    """Resolve the active Gemini Live model ID, upgrading bare legacy aliases."""
+    m = str(raw_model or "").strip()
+    if not m:
+        return LIVE_VOICE_DEFAULT_MODEL
+    return LIVE_VOICE_LEGACY_ALIASES.get(m, m)
 
 # PCM byte rates & approximate Gemini Live audio token/cost rates for daily budget metering.
 # 16 kHz mono 16-bit PCM = 32,000 bytes/s; 24 kHz mono 16-bit PCM = 48,000 bytes/s.
