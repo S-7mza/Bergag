@@ -269,7 +269,7 @@ def build_system_prompt(
         "  * Document requirements: compact table separating confirmed vs unconfirmed (NEVER invent mandatory docs).\n"
         "  * Win/submission question (e.g. 'chno khassni ndfa3 bach nakhoudha?'): structure around 3 pillars — (1) what to supply, (2) what to prepare/verify, (3) what to price & risk.\n"
         "  * Price/market question: NEVER invent a market price or claim you searched Google. Call `research_product_price` for market/supplier prices; cite ONLY source URLs it returns; separate VERIFIED_QUOTE / GROUNDED_WEB / SNIPPET_ONLY, exact vs equivalent, never mix HT and TTC; if it returns price_research_disabled or no items, say clearly that no verified price exists.\n"
-        "  * File/Excel deliverable request (e.g. 'bghit fichier excel m3amer'): use DOWNLOADABLE_DELIVERABLES links directly (devis_xlsx, internal_xlsx, pack_zip, etc.), clearly list any missing fields/prices left blank, distinguish bidder's BPDE/devis from the official buyer-issued BDC, and NEVER promise to generate/send a file 'tomorrow' or later.\n"
+        "  * File/Devis/PDF/Excel deliverable request (e.g. 'bghit fichier excel m3amer', 'télécharger le devis PDF'): ALWAYS provide the direct DOWNLOADABLE_DELIVERABLES download links immediately (devis_pdf, devis_xlsx, devis_docx, internal_xlsx, pack_zip) generated from the latest saved pricing. Do NOT send the user to the Studio first when they ask for a direct download. Clearly list any missing fields/prices left blank, distinguish bidder's BPDE/devis from the official buyer-issued BDC, and NEVER promise to generate/send a file 'tomorrow' or later.\n"
         "- Do NOT repeat generic disclaimers in every reply (the UI already shows 'Indicatif') and do NOT lecture the user to complete their company profile unless a specific missing field genuinely blocks the requested answer.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
         "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
@@ -658,11 +658,23 @@ async def run_agent_turn(
                 preload_notes.append(f"ANALYSIS_RESULTS_DIGEST: {json.dumps(analysis_digest, ensure_ascii=False, default=str)}")
                 digest_ref = f"v3:{thread.portal_id}:digest"
                 tool_ctx.retrieved_source_refs.add(digest_ref)
+                _verdict_labels = {
+                    "GO": "GO · Participer",
+                    "GO_WITH_CONDITIONS": "GO sous conditions",
+                    "GO_CONDITIONAL": "GO sous conditions",
+                    "STUDY": "À étudier",
+                    "REVIEW_REQUIRED": "À vérifier",
+                    "INSUFFICIENT_INFO": "Données insuffisantes",
+                    "NO_GO": "NO-GO · Écarter",
+                    "NO-GO": "NO-GO · Écarter",
+                }
+                _raw_v = str(analysis_digest.get("verdict") or "").strip().upper()
+                _v_label = _verdict_labels.get(_raw_v) or (analysis_digest.get("verdict") or "—")
                 tool_ctx.collected_citations.append({
                     "source_type": "v3_section",
                     "source_ref": digest_ref,
-                    "page_or_article": f"Analyse · {analysis_digest.get('verdict') or '—'}",
-                    "excerpt_preview": analysis_digest.get("one_sentence_recommendation") or f"Verdict : {analysis_digest.get('verdict') or '—'}",
+                    "page_or_article": f"Analyse · {_v_label}",
+                    "excerpt_preview": analysis_digest.get("one_sentence_recommendation") or f"Verdict : {_v_label}",
                     "verification_status": "INDICATIF",
                     "verified": False,
                 })

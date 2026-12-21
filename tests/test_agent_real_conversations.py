@@ -106,7 +106,7 @@ async def test_q3_excel_request_overrides_to_doc_generate_and_preloads_real_down
         captured = []
 
         async def _llm(**kwargs):
-            captured.append(kwargs["system_prompt"])
+            captured.append((kwargs["system_prompt"], kwargs["messages"][-1]["content"]))
             return {
                 "text": "Hada le fichier Excel brouillon: [Devis Excel](/api/dossier/550099/preparer/download/devis_xlsx)",
                 "model": "gemini-3.5-flash-lite",
@@ -125,11 +125,13 @@ async def test_q3_excel_request_overrides_to_doc_generate_and_preloads_real_down
         )
         assert res["gate"]["intent"] == "doc_generate"
         assert "get_available_deliverables" in res["tools_exposed"]
-        assert "DOWNLOADABLE_DELIVERABLES:" in captured[0]
-        assert "/api/dossier/550099/preparer/download/devis_xlsx" in captured[0]
-        assert "NEVER promise to generate/send a file 'tomorrow'" in captured[0]
-        assert "research_product_price" in captured[0]
-        assert "do NOT lecture the user to complete their company profile" in captured[0]
+        assert "DOWNLOADABLE_DELIVERABLES:" not in captured[0][0]
+        assert "DOWNLOADABLE_DELIVERABLES:" in captured[0][1]
+        assert "/api/dossier/550099/preparer/download/devis_pdf" in captured[0][1]
+        assert "/api/dossier/550099/preparer/download/devis_xlsx" in captured[0][1]
+        assert "NEVER promise to generate/send a file 'tomorrow'" in captured[0][0]
+        assert "research_product_price" in captured[0][0]
+        assert "do NOT lecture the user to complete their company profile" in captured[0][0]
         assert any(c["source_ref"] == "deliverables:550099" for c in res["citations"])
     finally:
         engine.dispose()

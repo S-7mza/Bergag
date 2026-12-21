@@ -292,11 +292,11 @@ def build_confirm_actions(
     elif intent == "doc_generate":
         actions.append({
             "v": 1,
-            "action_id": f"open_prep:{portal_id}",
+            "action_id": f"download_devis_pdf:{portal_id}",
             "kind": "navigate",
-            "label": "Ouvrir le Studio de préparation",
-            "description": "Générer le pack complet (.ZIP / .DOCX / .XLSX) avec vérification des pièces manquantes.",
-            "confirm_label": "Ouvrir le studio",
-            "target_url": f"/dossier/{portal_id}/preparer",
+            "label": "Télécharger le Devis PDF",
+            "description": "Téléchargement direct à partir du chiffrage enregistré (sans passer par le Studio).",
+            "confirm_label": "Télécharger PDF",
+            "target_url": f"/api/dossier/{portal_id}/preparer/download/devis_pdf?final=false",
         })
     return actions[:1]

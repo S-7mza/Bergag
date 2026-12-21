@@ -2800,8 +2800,15 @@ async def save_tender_pricing_override(
             "updated_by": user.email,
         }
 
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
+    tid = parse_tenant_uuid(getattr(user, "tenant_id", None))
     prep = (
-        await session.execute(select(TenderPreparation).where(TenderPreparation.portal_id == portal_id))
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tid,
+                TenderPreparation.portal_id == portal_id,
+            )
+        )
     ).scalar_one_or_none()
     if prep is None:
         init_payload = build_initial_preparation(
@@ -2810,6 +2817,7 @@ async def save_tender_pricing_override(
             dce_text_blob="",
         )
         prep = TenderPreparation(
+            tenant_id=tid,
             portal_id=portal_id,
             source_type=t_source,
             checklist=init_payload.get("checklist") or [],
@@ -2834,16 +2842,17 @@ async def save_tender_pricing_override(
     prep.updated_by = user.email
     await session.commit()
 
-    save_prep_fallback(portal_id, {
-        "portal_id": portal_id,
-        "source_type": t_source,
-        "checklist": prep.checklist,
-        "sourcing_items": prep.sourcing_items,
-        "profiles_needed": prep.profiles_needed,
-        "equipment_needed": prep.equipment_needed,
-        "analysis_meta": meta,
-        "notes": prep.notes or "",
-    })
+    with use_tenant_context(tid):
+        save_prep_fallback(portal_id, {
+            "portal_id": portal_id,
+            "source_type": t_source,
+            "checklist": prep.checklist,
+            "sourcing_items": prep.sourcing_items,
+            "profiles_needed": prep.profiles_needed,
+            "equipment_needed": prep.equipment_needed,
+            "analysis_meta": meta,
+            "notes": prep.notes or "",
+        })
 
     eff_margin = float(body.target_margin_pct) if body.target_margin_pct is not None else 25.0
     payload = _compute_tender_pricing_payload(

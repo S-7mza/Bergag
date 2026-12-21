@@ -32,7 +32,7 @@ from src.engine.agent.validator import run_deterministic_validator
 from src.models.agent import AgentKnowledgeGap
 from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
 from src.models.preparation import TenderPreparation
-from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender
+from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender, TenderChangeLog
 
 MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 
@@ -138,7 +138,7 @@ INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "pricing": ["get_line_items", "update_quote_pricing", "research_product_price", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "get_evidence_register", "search_offer_documents", "get_preparation_state"],
-    "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary"],
+    "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary", "propose_notification_watch"],
     "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state"],
     "mixed": ["get_offer_summary", "get_line_items", "update_quote_pricing", "search_law"],
@@ -184,6 +184,37 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
             dt = dt.replace(tzinfo=timezone.utc)
         deadline_local = dt.astimezone(MOROCCO_TZ).strftime("%Y-%m-%d %H:%M (%Z)")
 
+    recent_changes: List[Dict[str, Any]] = []
+    try:
+        chg_rows = (
+            await ctx.session.execute(
+                select(TenderChangeLog)
+                .where(TenderChangeLog.portal_id == args.portal_id)
+                .order_by(desc(TenderChangeLog.detected_at))
+                .limit(5)
+            )
+        ).scalars().all()
+        for ch in chg_rows:
+            recent_changes.append({
+                "field": ch.field_name,
+                "old_value": (ch.old_value or "")[:180] or None,
+                "new_value": (ch.new_value or "")[:180] or None,
+                "detected_at": ch.detected_at.isoformat() if ch.detected_at else None,
+            })
+        if recent_changes:
+            chg_ref = f"changelog:{args.portal_id}"
+            ctx.retrieved_source_refs.add(chg_ref)
+            ctx.collected_citations.append({
+                "source_type": "evidence",
+                "source_ref": chg_ref,
+                "page_or_article": f"Modifications détectées ({len(recent_changes)})",
+                "excerpt_preview": ", ".join(c["field"] for c in recent_changes),
+                "verification_status": "VERIFIED",
+                "verified": True,
+            })
+    except Exception:
+        recent_changes = []
+
     return {
         "found": True,
         "portal_id": tender.portal_id,
@@ -193,6 +224,7 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         "buyer": buyer_name,
         "deadline_casablanca": deadline_local,
         "status": tender.status,
+        "recent_changes": recent_changes,
         "active_lot": ctx.lot_num,
         "is_alloti": bool(getattr(ao, "is_alloti", False)) if ao is not None else False,
         "lots_count": int(getattr(ao, "lots_count", 0) or 0) if ao is not None else 0,
@@ -945,14 +977,15 @@ async def _tool_get_available_deliverables(ctx: ToolContext, args: OfferIdArgs) 
     meta_models = dict(((getattr(prep, "analysis_meta", None) or {}).get("dce_models")) or {}) if prep is not None else {}
 
     downloads = [
-        {"doc_type": "devis_xlsx", "label": "Devis / Bordereau Excel (brouillon)", "url": f"/api/dossier/{pid}/preparer/download/devis_xlsx"},
-        {"doc_type": "internal_xlsx", "label": "Calcul interne Excel (marges)", "url": f"/api/dossier/{pid}/preparer/download/internal_xlsx"},
-        {"doc_type": "devis_docx", "label": "Devis officiel DOCX", "url": f"/api/dossier/{pid}/preparer/download/devis_docx"},
-        {"doc_type": "declaration_docx", "label": "Déclaration sur l'honneur DOCX", "url": f"/api/dossier/{pid}/preparer/download/declaration_docx"},
-        {"doc_type": "acte_docx", "label": "Acte d'engagement DOCX", "url": f"/api/dossier/{pid}/preparer/download/acte_docx"},
-        {"doc_type": "technique_docx", "label": "Dossier technique DOCX", "url": f"/api/dossier/{pid}/preparer/download/technique_docx"},
-        {"doc_type": "rfq_docx", "label": "Demande de prix fournisseur DOCX", "url": f"/api/dossier/{pid}/preparer/download/rfq_docx"},
-        {"doc_type": "pack_zip", "label": "Dossier complet ZIP", "url": f"/api/dossier/{pid}/preparer/download/pack_zip"},
+        {"doc_type": "devis_pdf", "label": "Devis officiel PDF (chiffrage enregistré)", "url": f"/api/dossier/{pid}/preparer/download/devis_pdf?final=false"},
+        {"doc_type": "devis_xlsx", "label": "Devis / Bordereau Excel (chiffrage enregistré)", "url": f"/api/dossier/{pid}/preparer/download/devis_xlsx?final=false"},
+        {"doc_type": "devis_docx", "label": "Devis officiel DOCX (chiffrage enregistré)", "url": f"/api/dossier/{pid}/preparer/download/devis_docx?final=false"},
+        {"doc_type": "internal_xlsx", "label": "Calcul interne Excel (marges)", "url": f"/api/dossier/{pid}/preparer/download/internal_xlsx?final=false"},
+        {"doc_type": "declaration_docx", "label": "Déclaration sur l'honneur DOCX", "url": f"/api/dossier/{pid}/preparer/download/declaration_docx?final=false"},
+        {"doc_type": "acte_docx", "label": "Acte d'engagement DOCX", "url": f"/api/dossier/{pid}/preparer/download/acte_docx?final=false"},
+        {"doc_type": "technique_docx", "label": "Dossier technique DOCX", "url": f"/api/dossier/{pid}/preparer/download/technique_docx?final=false"},
+        {"doc_type": "rfq_docx", "label": "Demande de prix fournisseur DOCX", "url": f"/api/dossier/{pid}/preparer/download/rfq_docx?final=false"},
+        {"doc_type": "pack_zip", "label": "Dossier complet ZIP", "url": f"/api/dossier/{pid}/preparer/download/pack_zip?final=false"},
         {"doc_type": "export_bordereau", "label": "Export bordereau", "url": f"/api/tenders/{pid}/export-bordereau"},
         {"doc_type": "exec_pdf", "label": "Fiche exécutive PDF", "url": f"/api/tenders/{pid}/export-pdf?kind=exec"},
     ]
@@ -1133,6 +1166,45 @@ TOOL_REGISTRY["research_product_price"] = (
     PriceResearchToolArgs,
     "Supplier price evidence for a product reference in Morocco (cached or Google-grounded). Returns real source URLs only.",
     _tool_research_product_price,
+)
+
+
+class WatchProposalArgs(_StrictArgs):
+    name: str = Field(..., min_length=2, max_length=120)
+    include_keywords: List[str] = Field(default_factory=list, max_length=10)
+    regions: List[str] = Field(default_factory=list, max_length=6)
+    source_types: List[str] = Field(default_factory=lambda: ["bdc", "ao"], max_length=2)
+    max_estimation_mad: Optional[float] = Field(default=None, gt=0)
+    grouping_mode: str = Field(default="digest", pattern="^(instant|rollup|digest)$")
+
+
+async def _tool_propose_notification_watch(ctx: ToolContext, args: WatchProposalArgs) -> Dict[str, Any]:
+    """Propose a structured NotificationRule alert (NO direct DB write — requires user confirmation)."""
+    clean_types = [s.lower() for s in args.source_types if s.lower() in ("bdc", "ao")] or ["bdc", "ao"]
+    rule_payload = {
+        "name": args.name.strip()[:120],
+        "tier": "core",
+        "source_types": clean_types,
+        "include_keywords": [k.strip()[:60] for k in args.include_keywords if k.strip()][:10],
+        "regions": [r.strip()[:60] for r in args.regions if r.strip()][:6],
+        "max_estimation_mad": round(float(args.max_estimation_mad), 2) if args.max_estimation_mad is not None else None,
+        "channels": ["in_app", "email_digest"],
+        "grouping_mode": args.grouping_mode,
+        "is_active": True,
+    }
+    return {
+        "status": "proposed",
+        "requires_confirmation": True,
+        "target_endpoint": "/api/notifications/rules",
+        "rule_payload": rule_payload,
+        "note": "No watch has been created yet. Ask the user to confirm before saving in Notifications / Alertes.",
+    }
+
+
+TOOL_REGISTRY["propose_notification_watch"] = (
+    WatchProposalArgs,
+    "Propose a structured alert rule (NotificationRule) for user confirmation — never writes directly.",
+    _tool_propose_notification_watch,
 )
 
 

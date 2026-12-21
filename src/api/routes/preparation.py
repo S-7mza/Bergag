@@ -234,22 +234,30 @@ async def _persist_preparation(
 
 
 def _reconcile_pricing_override(state: Dict[str, Any]) -> None:
-    """Heals sourcing_items if analysis_meta['pricing_override'] has unsynced buy/sell prices."""
+    """Heals sourcing_items if analysis_meta['pricing_override'] has unsynced buy/sell/margin/tva values."""
     ov = (state.get("analysis_meta") or {}).get("pricing_override")
-    if not isinstance(ov, dict) or not ov.get("line_costs_ht"):
+    if not isinstance(ov, dict):
+        return
+    if not ov.get("line_costs_ht") and ov.get("target_margin_pct") is None and ov.get("tva_rate") is None:
         return
 
     raw_costs = {str(k): v for k, v in (ov.get("line_costs_ht") or {}).items()}
     s_items = state.get("sourcing_items") or []
     use_zero = len(s_items) == 1 and "0" in raw_costs
+    ov_margin = ov.get("target_margin_pct")
+    ov_tva = ov.get("tva_rate")
 
     for idx, si in enumerate(s_items):
         key = str(si.get("item_order") or (idx + 1))
         ov_buy = raw_costs.get(key) if key in raw_costs else (raw_costs.get("0") if use_zero else None)
-        if ov_buy is not None and float(ov_buy) > 0:
-            if abs(float(si.get("buy_price_ht") or 0) - float(ov_buy)) > 0.01 or float(si.get("sell_price_ht") or 0) <= 0:
-                state["sourcing_items"] = sync_pricing_override_to_sourcing(s_items, ov)
-                return
+        drift_buy = ov_buy is not None and float(ov_buy) > 0 and (
+            abs(float(si.get("buy_price_ht") or 0) - float(ov_buy)) > 0.01 or float(si.get("sell_price_ht") or 0) <= 0
+        )
+        drift_margin = ov_margin is not None and abs(float(si.get("margin_pct") or 0) - float(ov_margin)) > 0.05
+        drift_tva = ov_tva is not None and abs(float(si.get("tva_rate") or 0) - float(ov_tva)) > 0.05
+        if drift_buy or drift_margin or drift_tva:
+            state["sourcing_items"] = sync_pricing_override_to_sourcing(s_items, ov)
+            return
 
 
 async def _load_or_init_preparation(
@@ -550,7 +558,18 @@ async def download_preparation_document(
             media_type = xlsx_mime
         elif doc_type == "internal_xlsx":
             fname = f"Calcul_Interne_{portal_id}.xlsx"
-            content = generate_internal_pricing_xlsx(tender, state, company, final=final)
+            ev_items: List[Dict[str, Any]] = []
+            try:
+                from src.engine.agent.price_research import list_price_evidence
+                ev_payload = await list_price_evidence(
+                    session,
+                    tenant_id=uuid.UUID(str(getattr(user, "tenant_id"))),
+                    portal_id=portal_id,
+                )
+                ev_items = list(ev_payload.get("items") or [])
+            except Exception:
+                ev_items = []
+            content = generate_internal_pricing_xlsx(tender, state, company, final=final, price_evidence=ev_items)
             media_type = xlsx_mime
         elif doc_type == "devis_docx":
             fname = f"{lot_prefix}Devis_Officiel_{portal_id}.docx"
