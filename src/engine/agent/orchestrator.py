@@ -80,6 +80,15 @@ _NAV_PRICING_TARGET_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SIMILARITY_HINT_RE = re.compile(
+    r"\b(?:similair|comparable|attrib[uú]|attribu[ée]s?|cl[ôo]tur[ée]s?|historique|b7al|ch7al\s+tba3|tba3ou|fhal|m[ée]dian|concurrent|gagnant|similar|awarded|closed|مماثل|مشابه|المسندة|بشحال\s+تباع|صفقات\s+مشابهة|عروض\s+مشابهة)",
+    re.IGNORECASE,
+)
+
+
+def _is_similarity_query(user_message: str) -> bool:
+    return bool(_SIMILARITY_HINT_RE.search(user_message or ""))
+
 
 _LAUNCH_ANALYSIS_RE = re.compile(
     r"(?:^\s*|\b)(?:lance[rz]?|lancer|d[ée]marre[rz]?|start|run|execute|ex[ée]cute[rz]?|dir|bda|bghit(?:\s+n?dir)?|شغل|دير|ابدا|ابدأ)\b"
@@ -805,7 +814,7 @@ async def run_agent_turn(
                 )
 
         async def _safe_preload(tool_name: str, args: Dict[str, Any], label: str) -> Optional[Dict[str, Any]]:
-            if thread.portal_id is None and tool_name != "search_law":
+            if thread.portal_id is None and tool_name not in ("search_law", "find_similar_offers_and_awards"):
                 return None
             try:
                 async with _maybe_savepoint(session):
@@ -848,6 +857,17 @@ async def run_agent_turn(
         if (gate.needs_law_search or gate.intent == "law_qa") and "search_law" in tool_names:
             await _emit_status("law", "Vérification du cadre légal (Décret 2-22-431)…")
             await _safe_preload("search_law", {"query": user_message, "top_k": 3}, "LAW_RESULTS")
+        if _is_similarity_query(user_message) and (
+            "find_similar_offers_and_awards" in tool_names
+            or gate.intent in ("offer_qa", "pricing", "radar_qa", "mixed")
+        ):
+            await _emit_status("similarity", "Recherche d'offres similaires et prix attribués…")
+            sim_args: Dict[str, Any] = {"scope": "both", "limit": 6}
+            if thread.portal_id is not None:
+                sim_args["portal_id"] = thread.portal_id
+            else:
+                sim_args["query"] = user_message[:200]
+            await _safe_preload("find_similar_offers_and_awards", sim_args, "SIMILAR_OFFERS_AND_AWARDS")
 
         system_prompt = build_system_prompt(
             profile_card=profile_card,

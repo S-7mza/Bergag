@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import operator
 from pathlib import Path
 import re
@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.engine.agent.dce_indexer import chunk_dce_pages, search_tenant_dce_chunks
 from src.engine.agent.glossary import expand_query_terms
@@ -75,6 +76,17 @@ class LawSearchArgs(_StrictArgs):
 class SearchOffersArgs(_StrictArgs):
     query: str = Field(..., min_length=2, max_length=160)
     limit: int = Field(default=5, ge=1, le=8)
+
+
+class SimilarOffersArgs(_StrictArgs):
+    portal_id: Optional[int] = Field(default=None, description="Reference tender portal_id to match against.")
+    query: Optional[str] = Field(default=None, max_length=240, description="Keywords or subject when searching without a portal_id.")
+    scope: str = Field(default="both", pattern="^(active|closed_awards|both)$")
+    source_type: Optional[str] = Field(default=None, pattern="^(bdc|ao)$")
+    same_buyer_only: bool = Field(default=False)
+    min_similarity: float = Field(default=28.0, ge=10.0, le=95.0)
+    limit: int = Field(default=6, ge=1, le=12)
+    max_days_back: int = Field(default=540, ge=30, le=1825)
 
 
 class PricingScenarioArgs(_StrictArgs):
@@ -135,13 +147,13 @@ class UpdateQuotePricingArgs(_StrictArgs):
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "get_evidence_register", "search_law"],
-    "pricing": ["get_line_items", "update_quote_pricing", "research_product_price", "calc"],
+    "pricing": ["get_line_items", "find_similar_offers_and_awards", "update_quote_pricing", "research_product_price"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "get_evidence_register", "search_offer_documents", "get_preparation_state"],
-    "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary", "propose_notification_watch"],
+    "radar_qa": ["find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state"],
-    "mixed": ["get_offer_summary", "get_line_items", "update_quote_pricing", "search_law"],
+    "mixed": ["get_offer_summary", "get_line_items", "find_similar_offers_and_awards", "search_law"],
     "app_help": [],
     "smalltalk": [],
     "other": [],
@@ -1205,6 +1217,449 @@ TOOL_REGISTRY["propose_notification_watch"] = (
     WatchProposalArgs,
     "Propose a structured alert rule (NotificationRule) for user confirmation — never writes directly.",
     _tool_propose_notification_watch,
+)
+
+
+async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOffersArgs) -> Dict[str, Any]:
+    """Find similar active tenders AND closed awarded comparables with deterministic price corridors.
+
+    Designed as a single reusable contract for both typed chat and future Gemini Live audio sessions.
+    """
+    from src.engine.award_similarity import (
+        AwardSimilarityEngine,
+        _GENERIC_SINGLE_MATCH_WORDS,
+        _HIGH_SIGNAL_SHORT_TOKENS,
+        _stem_fr,
+        extract_bigrams,
+        extract_meaningful_tokens,
+    )
+    from src.engine.competitor_radar import classify_award_nature
+    from src.ingestion.utils import normalize_company_key
+
+    now_utc = datetime.now(timezone.utc)
+    ref_tender: Optional[Tender] = None
+    if args.portal_id is not None:
+        stmt = (
+            select(Tender)
+            .options(selectinload(Tender.line_items), selectinload(Tender.buyer))
+            .where(Tender.portal_id == int(args.portal_id))
+        )
+        ref_tender = (await ctx.session.execute(stmt)).scalar_one_or_none()
+        if ref_tender is None and not (args.query and args.query.strip()):
+            return {"found": False, "portal_id": int(args.portal_id), "matching_mode": "lexical_hybrid_ready"}
+
+    base_title = (args.query or "").strip() or (ref_tender.title if ref_tender else "")
+    if not base_title:
+        return {
+            "found": False,
+            "error": "Provide portal_id or query to search similar offers and awards.",
+            "matching_mode": "lexical_hybrid_ready",
+        }
+
+    ref_buyer_name = (
+        ref_tender.buyer.official_name
+        if ref_tender is not None and getattr(ref_tender, "buyer", None) is not None
+        else ""
+    )
+    ref_source_type = args.source_type or (
+        getattr(ref_tender, "source_type", None) if ref_tender is not None else None
+    )
+    ref_line_titles = (
+        [li.designation for li in (getattr(ref_tender, "line_items", None) or []) if getattr(li, "designation", None)]
+        if ref_tender is not None
+        else []
+    )
+    tender_tokens = extract_meaningful_tokens(base_title)
+    if len(tender_tokens) < 3 and ref_line_titles:
+        tender_tokens = list(dict.fromkeys(tender_tokens + extract_meaningful_tokens(" ".join(ref_line_titles[:6]))))
+    tender_bigrams = extract_bigrams(base_title)
+    buyer_norm = normalize_company_key(ref_buyer_name) if ref_buyer_name else ""
+    tender_nature = classify_award_nature(base_title)
+
+    specific_tokens = [
+        t for t in tender_tokens
+        if t not in _GENERIC_SINGLE_MATCH_WORDS and _stem_fr(t) not in _GENERIC_SINGLE_MATCH_WORDS
+    ]
+    search_keywords = sorted(
+        specific_tokens or tender_tokens,
+        key=lambda tok: (
+            1 if tok in _HIGH_SIGNAL_SHORT_TOKENS else 0,
+            1 if (tok not in _GENERIC_SINGLE_MATCH_WORDS and _stem_fr(tok) not in _GENERIC_SINGLE_MATCH_WORDS) else 0,
+            len(tok),
+        ),
+        reverse=True,
+    )[:6]
+
+    closed_awards_out: List[Dict[str, Any]] = []
+    estimation_comparables_out: List[Dict[str, Any]] = []
+    top_competitors_out: List[Dict[str, Any]] = []
+    price_corridor: Optional[Dict[str, Any]] = None
+    active_offers_out: List[Dict[str, Any]] = []
+
+    # 0. Optional query embedding for pgvector HNSW hybrid fusion (fails open to lexical if unavailable)
+    from src.config.settings import settings as _settings
+    from src.engine.embeddings import (
+        build_tender_embed_text,
+        embed_texts_async,
+        fetch_stored_tender_embedding,
+        hybrid_score,
+        vector_search_active_tenders,
+        vector_search_awards,
+    )
+
+    query_vec: Optional[List[float]] = None
+    if ref_tender is not None and not (args.query and args.query.strip()):
+        query_vec = await fetch_stored_tender_embedding(ctx.session, int(ref_tender.portal_id))
+    if query_vec is None and (_settings.gemini_api_key or "").strip():
+        embed_input = build_tender_embed_text(
+            title=base_title,
+            category=getattr(ref_tender, "main_category", None) if ref_tender is not None else None,
+            prestation_type=getattr(ref_tender, "prestation_type", None) if ref_tender is not None else None,
+            line_item_titles=ref_line_titles or None,
+        )
+        try:
+            vecs = await embed_texts_async([embed_input], task_type="RETRIEVAL_QUERY")
+            if vecs:
+                query_vec = vecs[0]
+        except Exception:
+            query_vec = None
+
+    award_cosine_hits: List[tuple[str, float]] = []
+    tender_cosine_hits: List[tuple[int, float]] = []
+    if query_vec:
+        if args.scope in ("closed_awards", "both"):
+            award_cosine_hits = await vector_search_awards(
+                ctx.session,
+                query_vec,
+                source_type=ref_source_type if ref_source_type in ("bdc", "ao") else None,
+                min_cosine=0.45,
+                limit=40,
+            )
+        if args.scope in ("active", "both"):
+            tender_cosine_hits = await vector_search_active_tenders(
+                ctx.session,
+                query_vec,
+                exclude_portal_id=int(ref_tender.portal_id) if ref_tender is not None else None,
+                source_type=ref_source_type if ref_source_type in ("bdc", "ao") else None,
+                now_utc=now_utc,
+                min_cosine=0.45,
+                limit=40,
+            )
+
+    award_cosine_map: Dict[str, float] = {aid: csim for aid, csim in award_cosine_hits}
+    tender_cosine_map: Dict[int, float] = {pid: csim for pid, csim in tender_cosine_hits}
+
+    # 1. Closed awarded comparables & price corridor (indicatif) — hybrid lexical + pgvector cosine fusion
+    if args.scope in ("closed_awards", "both"):
+        raw_sim: Dict[str, Any] = {}
+        vector_merged_awards: List[Dict[str, Any]] = []
+        if award_cosine_map:
+            import uuid as _uuid
+
+            parsed_ids = []
+            for aid in award_cosine_map:
+                try:
+                    parsed_ids.append(_uuid.UUID(aid))
+                except Exception:
+                    pass
+            vec_award_rows: List[Any] = []
+            if parsed_ids:
+                vec_award_rows = (
+                    await ctx.session.execute(select(Award).where(Award.id.in_(parsed_ids)))
+                ).scalars().all()
+            # Also pull lexical candidates to maximize exact-keyword recall
+            lex_award_rows: List[Any] = []
+            if search_keywords:
+                cutoff = now_utc - timedelta(days=int(args.max_days_back))
+                aw_filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
+                aw_stmt = (
+                    select(Award)
+                    .where(Award.status == "Attribué")
+                    .where(Award.published_at >= cutoff)
+                    .where(or_(*aw_filters))
+                )
+                if ref_source_type == "ao":
+                    aw_stmt = aw_stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
+                elif ref_source_type == "bdc":
+                    aw_stmt = aw_stmt.where(Award.amount_ttc > 0)
+                lex_award_rows = (
+                    await ctx.session.execute(aw_stmt.order_by(desc(Award.published_at)).limit(150))
+                ).scalars().all()
+
+            merged_by_id: Dict[str, Any] = {}
+            for row in list(vec_award_rows) + list(lex_award_rows):
+                merged_by_id[str(row.id)] = row
+
+            for aid_str, aw in merged_by_id.items():
+                aw_title = str(getattr(aw, "title_raw", "") or "")
+                aw_buyer = str(getattr(aw, "buyer_name_raw", "") or "")
+                lex_pct, same_b, m_terms = AwardSimilarityEngine.score_award_similarity(
+                    tender_tokens=tender_tokens,
+                    tender_bigrams=tender_bigrams,
+                    tender_buyer_norm=buyer_norm,
+                    award_title=aw_title,
+                    award_buyer=aw_buyer,
+                    published_at=getattr(aw, "published_at", None),
+                    now=now_utc,
+                    tender_nature=tender_nature,
+                )
+                cos_val = award_cosine_map.get(aid_str)
+                fused_pct = hybrid_score(lex_pct, cos_val)
+                if args.same_buyer_only and not same_b:
+                    continue
+                if fused_pct < float(args.min_similarity):
+                    continue
+                amt = float(getattr(aw, "amount_ttc", 0.0) or 0.0)
+                pub_dt = getattr(aw, "published_at", None)
+                vector_merged_awards.append({
+                    "reference": getattr(aw, "reference", None),
+                    "compound_ref_key": getattr(aw, "compound_ref_key", None),
+                    "title": aw_title[:160],
+                    "buyer_name": aw_buyer or "Organisme Public",
+                    "winner_name": getattr(aw, "winner_name", None),
+                    "amount_ttc_mad": round(amt, 2) if amt > 0 else None,
+                    "devis_received_count": getattr(aw, "devis_received_count", None),
+                    "award_date": pub_dt.strftime("%d/%m/%Y") if pub_dt is not None else "—",
+                    "similarity_pct": fused_pct,
+                    "lexical_pct": round(float(lex_pct), 1),
+                    "cosine_sim": round(float(cos_val), 3) if cos_val is not None else None,
+                    "same_buyer": bool(same_b),
+                    "matched_terms": m_terms,
+                })
+            vector_merged_awards.sort(key=lambda x: (x["similarity_pct"], 1 if x["same_buyer"] else 0), reverse=True)
+            closed_awards_out = vector_merged_awards[: args.limit]
+            priced = sorted(
+                (x["amount_ttc_mad"], x["similarity_pct"])
+                for x in vector_merged_awards
+                if x["amount_ttc_mad"] and x["amount_ttc_mad"] > 0
+            )
+            if priced:
+                from src.engine.award_similarity import _percentile
+
+                vals = [p[0] for p in priced]
+                w_sum = sum(p[1] for p in priced) or 1.0
+                w_avg = sum(p[0] * p[1] for p in priced) / w_sum
+                d_counts = [int(x["devis_received_count"]) for x in vector_merged_awards if x.get("devis_received_count")]
+                price_corridor = {
+                    "sample_size": len(vals),
+                    "confidence": "Haute" if len(vals) >= 6 else ("Moyenne" if len(vals) >= 3 else "Faible"),
+                    "is_estimation_benchmark": False,
+                    "min_mad": round(vals[0], 2),
+                    "p25_mad": round(_percentile(vals, 25), 2),
+                    "median_mad": round(_percentile(vals, 50), 2),
+                    "weighted_avg_mad": round(w_avg, 2),
+                    "p75_mad": round(_percentile(vals, 75), 2),
+                    "max_mad": round(vals[-1], 2),
+                    "avg_devis_count": round(sum(d_counts) / len(d_counts), 1) if d_counts else None,
+                    "competition_level": "Haute" if (d_counts and sum(d_counts) / len(d_counts) >= 6) else ("Modérée" if d_counts else "Inconnue"),
+                    "label": "indicatif — échantillon historique hybride (lexical + sémantique), ne constitue pas un devis fournisseur",
+                }
+        else:
+            if ref_tender is not None and not (args.query and args.query.strip()):
+                raw_sim = await AwardSimilarityEngine.find_similar_awards(
+                    session=ctx.session,
+                    tender=ref_tender,
+                    min_similarity=float(args.min_similarity),
+                    limit=int(args.limit),
+                )
+            elif search_keywords:
+                cutoff = now_utc - timedelta(days=int(args.max_days_back))
+                aw_filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
+                aw_stmt = (
+                    select(Award)
+                    .where(Award.status == "Attribué")
+                    .where(Award.published_at >= cutoff)
+                    .where(or_(*aw_filters))
+                )
+                if ref_source_type == "ao":
+                    aw_stmt = aw_stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
+                elif ref_source_type == "bdc":
+                    aw_stmt = aw_stmt.where(Award.amount_ttc > 0)
+                aw_stmt = aw_stmt.order_by(desc(Award.published_at)).limit(250)
+                candidates = (await ctx.session.execute(aw_stmt)).scalars().all()
+                raw_sim = AwardSimilarityEngine.analyze_candidates(
+                    tender_title=base_title,
+                    buyer_name=ref_buyer_name,
+                    line_item_titles=ref_line_titles,
+                    candidates=candidates,
+                    min_similarity=float(args.min_similarity),
+                    limit=int(args.limit),
+                    tender_source_type=ref_source_type or "bdc",
+                )
+
+            sim_rows = list(raw_sim.get("similar_awards") or [])
+            if args.same_buyer_only:
+                sim_rows = [r for r in sim_rows if r.get("same_buyer")]
+            for r in sim_rows[: args.limit]:
+                amt = float(r.get("amount_ttc") or 0.0)
+                closed_awards_out.append({
+                    "reference": r.get("reference"),
+                    "compound_ref_key": r.get("compound_ref_key"),
+                    "title": str(r.get("title") or "")[:160],
+                    "buyer_name": r.get("buyer_name"),
+                    "winner_name": r.get("winner_name"),
+                    "amount_ttc_mad": round(amt, 2) if amt > 0 else None,
+                    "devis_received_count": r.get("devis_received_count"),
+                    "award_date": r.get("published_at"),
+                    "similarity_pct": r.get("similarity_pct"),
+                    "same_buyer": bool(r.get("same_buyer")),
+                    "matched_terms": r.get("matched_terms") or [],
+                })
+
+            pe = raw_sim.get("price_estimation") or {}
+            if pe:
+                price_corridor = {
+                    "sample_size": int(pe.get("sample_size") or 0),
+                    "confidence": pe.get("confidence"),
+                    "is_estimation_benchmark": bool(pe.get("is_estimation_benchmark")),
+                    "min_mad": pe.get("min_mad"),
+                    "p25_mad": pe.get("p25_mad"),
+                    "median_mad": pe.get("median_mad"),
+                    "weighted_avg_mad": pe.get("weighted_avg_mad"),
+                    "p75_mad": pe.get("p75_mad"),
+                    "max_mad": pe.get("max_mad"),
+                    "avg_devis_count": pe.get("avg_devis_count"),
+                    "competition_level": pe.get("competition_level"),
+                    "label": "indicatif — échantillon historique comparable, ne constitue pas un devis fournisseur",
+                }
+            top_competitors_out = list(raw_sim.get("top_competitors") or [])[:5]
+            for est in (raw_sim.get("estimation_comparables") or [])[:5]:
+                estimation_comparables_out.append({
+                    "portal_id": est.get("portal_id"),
+                    "reference": est.get("reference"),
+                    "title": str(est.get("title") or "")[:140],
+                    "buyer_name": est.get("buyer_name"),
+                    "estimation_mad": est.get("estimation_mad"),
+                    "similarity_pct": est.get("similarity_pct"),
+                    "same_buyer": bool(est.get("same_buyer")),
+                    "published_at": est.get("published_at"),
+                })
+
+    # 2. Active similar open tenders — hybrid lexical + pgvector cosine fusion
+    if args.scope in ("active", "both") and (search_keywords or tender_cosine_map):
+        t_rows_by_pid: Dict[int, Any] = {}
+        if search_keywords:
+            t_filters = [Tender.title.ilike(f"%{kw}%") for kw in search_keywords]
+            t_stmt = (
+                select(Tender)
+                .options(selectinload(Tender.buyer))
+                .where(Tender.deadline_at >= now_utc)
+                .where(or_(*t_filters))
+            )
+            if ref_tender is not None:
+                t_stmt = t_stmt.where(Tender.portal_id != int(ref_tender.portal_id))
+            if ref_source_type in ("bdc", "ao"):
+                t_stmt = t_stmt.where(Tender.source_type == ref_source_type)
+            t_stmt = t_stmt.order_by(Tender.deadline_at.asc()).limit(200)
+            for r in (await ctx.session.execute(t_stmt)).scalars().all():
+                t_rows_by_pid[int(r.portal_id)] = r
+
+        missing_pids = [pid for pid in tender_cosine_map if pid not in t_rows_by_pid]
+        if missing_pids:
+            v_stmt = (
+                select(Tender)
+                .options(selectinload(Tender.buyer))
+                .where(Tender.portal_id.in_(missing_pids))
+                .where(Tender.deadline_at >= now_utc)
+            )
+            if ref_tender is not None:
+                v_stmt = v_stmt.where(Tender.portal_id != int(ref_tender.portal_id))
+            if ref_source_type in ("bdc", "ao"):
+                v_stmt = v_stmt.where(Tender.source_type == ref_source_type)
+            for r in (await ctx.session.execute(v_stmt)).scalars().all():
+                t_rows_by_pid[int(r.portal_id)] = r
+
+        closed_statuses = {"closed", "clôturé", "cloture", "cancelled", "annulé", "annule", "infructueux"}
+        scored_active: List[Dict[str, Any]] = []
+        for pid, cand in t_rows_by_pid.items():
+            st_low = str(getattr(cand, "status", "") or "").strip().lower()
+            if st_low in closed_statuses:
+                continue
+            cand_buyer = cand.buyer.official_name if getattr(cand, "buyer", None) is not None else ""
+            lex_pct, same_b, m_terms = AwardSimilarityEngine.score_award_similarity(
+                tender_tokens=tender_tokens,
+                tender_bigrams=tender_bigrams,
+                tender_buyer_norm=buyer_norm,
+                award_title=cand.title or "",
+                award_buyer=cand_buyer,
+                published_at=cand.published_at,
+                now=now_utc,
+                tender_nature=tender_nature,
+            )
+            cos_val = tender_cosine_map.get(pid)
+            sim_pct = hybrid_score(lex_pct, cos_val)
+            if args.same_buyer_only and not same_b:
+                continue
+            if sim_pct < float(args.min_similarity):
+                continue
+            dl = getattr(cand, "deadline_at", None)
+            dl_casa = dl.astimezone(MOROCCO_TZ).strftime("%d/%m/%Y %H:%M") if dl is not None else None
+            path_prefix = "ao" if str(getattr(cand, "source_type", "bdc")).lower() == "ao" else "avis"
+            entry: Dict[str, Any] = {
+                "portal_id": int(cand.portal_id),
+                "source_type": getattr(cand, "source_type", "bdc"),
+                "reference": getattr(cand, "reference", None),
+                "title": str(getattr(cand, "title", "") or "")[:160],
+                "buyer_name": cand_buyer or "Organisme Public",
+                "city": getattr(cand, "city", None) or getattr(cand, "normalized_city", None),
+                "deadline_at_casa": dl_casa,
+                "status": getattr(cand, "status", "active"),
+                "similarity_pct": sim_pct,
+                "lexical_pct": round(float(lex_pct), 1),
+                "same_buyer": bool(same_b),
+                "matched_terms": m_terms,
+                "url": f"/{path_prefix}/{int(cand.portal_id)}",
+            }
+            if cos_val is not None:
+                entry["cosine_sim"] = round(float(cos_val), 3)
+            scored_active.append(entry)
+        scored_active.sort(key=lambda x: (x["similarity_pct"], 1 if x["same_buyer"] else 0), reverse=True)
+        active_offers_out = scored_active[: args.limit]
+        for row in active_offers_out:
+            ctx.retrieved_source_refs.add(f"offer:{row['portal_id']}")
+
+    matching_mode = "hybrid_pgvector_cosine" if (award_cosine_hits or tender_cosine_hits) else "lexical_fallback"
+    ref_tag = f"similarity:{int(ref_tender.portal_id)}" if ref_tender is not None else f"similarity:query"
+    ctx.retrieved_source_refs.add(ref_tag)
+    n_awards = len(closed_awards_out)
+    n_active = len(active_offers_out)
+    med_txt = (
+        f" · Médiane attribuée {price_corridor['median_mad']:,.0f} MAD (n={price_corridor['sample_size']})"
+        if price_corridor and price_corridor.get("median_mad") and price_corridor.get("sample_size")
+        else ""
+    )
+    ctx.collected_citations.append({
+        "source_type": "similarity",
+        "source_ref": ref_tag,
+        "page_or_article": f"Comparables historiques & actifs ({n_awards} attribués, {n_active} actifs)",
+        "excerpt_preview": f"Mots-clés: {', '.join(search_keywords[:4])}{med_txt}".strip(),
+        "verification_status": "INDICATIF",
+        "verified": False,
+    })
+
+    return {
+        "found": bool(active_offers_out or closed_awards_out or estimation_comparables_out),
+        "matching_mode": matching_mode,
+        "vector_stats": {
+            "query_embedded": bool(query_vec),
+            "award_vector_hits": len(award_cosine_hits),
+            "active_vector_hits": len(tender_cosine_hits),
+        },
+        "reference_portal_id": int(ref_tender.portal_id) if ref_tender is not None else None,
+        "keywords_used": search_keywords,
+        "scope": args.scope,
+        "active_similar_offers": active_offers_out,
+        "closed_similar_awards": closed_awards_out,
+        "price_corridor": price_corridor,
+        "estimation_comparables": estimation_comparables_out,
+        "top_competitors": top_competitors_out,
+    }
+
+
+TOOL_REGISTRY["find_similar_offers_and_awards"] = (
+    SimilarOffersArgs,
+    "Find similar open/active tenders and closed awarded comparables with indicative price corridor (min/median/p75/max, sample size n) and winners.",
+    _tool_find_similar_offers_and_awards,
 )
 
 
