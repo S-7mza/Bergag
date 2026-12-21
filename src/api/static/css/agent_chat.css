@@ -445,6 +445,18 @@ html.light {
   box-shadow: 0 -8px 24px rgba(2, 6, 23, 0.25);
 }
 
+/* Anchor right-side drawer explicitly on tablet / intermediate desktop & desktop
+   so `inset-0` never pulls a fixed-width panel to the left edge if `md:left-auto` is absent/overridden. */
+@media (min-width: 768px) {
+  #bergag-agent-panel {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: auto !important;
+    right: 0 !important;
+  }
+}
+
 /* Docked layout on >= 1280px (no dimmed backdrop) */
 @media (min-width: 1280px) {
   body.bergag-agent-docked {
