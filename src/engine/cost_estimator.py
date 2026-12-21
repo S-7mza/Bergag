@@ -181,6 +181,35 @@ def _estimate_line_unit_cost(
     return 2500.0, 5000.0, 15000.0, "Poste non classifié (À sourcer)", "low", "Heuristique générique — saisir un coût fournisseur"
 
 
+def compute_selling_price_ht(
+    cost_ht: float,
+    margin_pct: float,
+    margin_basis: str = "markup",
+) -> Tuple[float, float, float]:
+    """Single canonical pricing math helper shared by CostEstimator, v3/economics, and AI runner.
+
+    Returns `(selling_price_ht, gross_margin_mad, equivalent_other_pct)`:
+    - `margin_basis in ("price", "selling_price")`: gross margin on selling price `cost / (1 - m)`.
+      `equivalent_other_pct` is the implied markup on cost.
+    - Otherwise (`"markup"`, `"markup_on_cost"`): markup on cost `cost * (1 + m)`.
+      `equivalent_other_pct` is the implied gross margin on selling price.
+    """
+    c = max(0.0, float(cost_ht or 0.0))
+    m_pct = float(margin_pct or 0.0)
+    m = m_pct / 100.0
+    basis_norm = str(margin_basis or "markup").strip().lower()
+    if basis_norm in ("price", "selling_price", "marge"):
+        m_clamped = max(-0.90, min(0.85, m))
+        sell_ht = round(c / (1.0 - m_clamped), 2) if c > 0 else 0.0
+        margin_mad = round(sell_ht - c, 2)
+        implied_markup_pct = round((m_clamped / (1.0 - m_clamped)) * 100.0, 2) if (1.0 - m_clamped) > 0 else 0.0
+        return sell_ht, margin_mad, implied_markup_pct
+    sell_ht = round(c * (1.0 + m), 2) if c > 0 else 0.0
+    margin_mad = round(sell_ht - c, 2)
+    implied_gm_pct = round((m_pct / (100.0 + m_pct)) * 100.0, 2) if (100.0 + m_pct) > 0 else 0.0
+    return sell_ht, margin_mad, implied_gm_pct
+
+
 class CostEstimator:
     """
     Produces transparent line-by-line & corridor pricing estimates for BDC and AO consultations.
@@ -198,6 +227,7 @@ class CostEstimator:
         default_logistics_mad: float = 1500.0,
         default_tva_rate: float = 20.0,
         saved_override: Optional[Dict[str, Any]] = None,
+        margin_basis: str = "markup",
     ) -> Dict[str, Any]:
         """
         Computes line-by-line cost estimates, HT cost range [min, base, max],
@@ -380,12 +410,17 @@ class CostEstimator:
             logistics_cost = float(default_logistics_mad)
 
         subtotal_ht = total_base_ht + logistics_cost
-        margin_factor = 1.0 + (margin_pct / 100.0)
         tva_factor = 1.0 + (tva_rate / 100.0)
+        basis_override = str((saved_override or {}).get("margin_basis") or margin_basis or "markup").strip().lower()
+        is_price_basis = basis_override in ("price", "selling_price", "marge")
 
+        selling_price_ht, gross_margin_mad, other_pct = compute_selling_price_ht(
+            subtotal_ht, margin_pct, margin_basis="price" if is_price_basis else "markup"
+        )
         floor_price_ttc = round(subtotal_ht * tva_factor, 2)
-        recommended_bid_ttc = round(subtotal_ht * margin_factor * tva_factor, 2)
-        gross_margin_mad = round(subtotal_ht * (margin_pct / 100.0), 2)
+        recommended_bid_ttc = round(selling_price_ht * tva_factor, 2)
+        markup_on_cost_pct = other_pct if is_price_basis else round(margin_pct, 2)
+        gross_margin_on_price_pct = round(margin_pct, 2) if is_price_basis else other_pct
 
         if any_user_override:
             estimation_source = "user_override"
@@ -416,11 +451,15 @@ class CostEstimator:
             "base_cost_ht": round(total_base_ht, 2),
             "cost_max_ht": round(total_max_ht, 2),
             "logistics_cost_mad": round(logistics_cost, 2),
+            "selling_price_ht": selling_price_ht,
             "tva_rate": round(tva_rate, 2),
             "floor_price_ttc": floor_price_ttc,
             "recommended_bid_ttc": recommended_bid_ttc,
             "gross_margin_mad": gross_margin_mad,
             "target_margin_pct": round(margin_pct, 2),
+            "margin_basis": "selling_price" if is_price_basis else "markup_on_cost",
+            "markup_on_cost_pct": markup_on_cost_pct,
+            "gross_margin_on_price_pct": gross_margin_on_price_pct,
             "statutory_cap_mad": statutory_cap,
             "is_within_statutory_cap": True if source_type == "ao" else (recommended_bid_ttc <= 500000.0),
             "estimation_source": estimation_source,

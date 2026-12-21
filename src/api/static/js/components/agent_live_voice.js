@@ -54,6 +54,7 @@
   const MAX_RECONNECTS = 2;
   let activeThreadId = null;
   let liveUserBubble = null;
+  let lastUserBubble = null;
   let liveAsstBubble = null;
   let sessionStartMs = 0;
   let maxSessionSeconds = 600;
@@ -198,6 +199,46 @@
       cancelAnimationFrame(meterRaf);
       meterRaf = null;
     }
+  }
+
+  function applyTranscriptCorrection(bubbleEl, original, corrected, reason) {
+    if (!bubbleEl || !corrected) return;
+    bubbleEl.textContent = corrected;
+    const wrap = bubbleEl.parentElement;
+    if (!wrap) return;
+    wrap.className = "flex flex-col items-end gap-1";
+    // Avoid duplicating the "!" badge if Gemini refines the correction a second time.
+    wrap.querySelector(".agent-transcript-orig-meta")?.remove();
+    const meta = document.createElement("div");
+    meta.className = "agent-transcript-orig-meta flex items-center gap-1.5 px-1";
+    const tooltip = reason
+      ? `Texte original : « ${original} » (${reason})`
+      : `Texte original : « ${original} »`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "agent-transcript-orig-btn";
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", "Voir le texte original entendu");
+    btn.title = tooltip;
+    btn.textContent = "!";
+    const pop = document.createElement("div");
+    pop.className = "agent-transcript-orig-pop hidden";
+    pop.dir = "auto";
+    pop.innerHTML = `<span class="opacity-70">Audio détecté :</span> « ${esc(original)} »${reason ? ` <span class="opacity-70">· ${esc(reason)}</span>` : ""}`;
+    btn.addEventListener("click", () => {
+      const open = pop.classList.contains("hidden");
+      pop.classList.toggle("hidden", !open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    const lbl = document.createElement("span");
+    lbl.className = "text-[10px]";
+    lbl.style.color = "var(--chat-muted)";
+    lbl.textContent = "Corrigé";
+    meta.appendChild(lbl);
+    meta.appendChild(btn);
+    wrap.appendChild(meta);
+    wrap.appendChild(pop);
+    if (msgContainer) msgContainer.scrollTop = msgContainer.scrollHeight;
   }
 
   function appendLiveBubble(role, initialText) {
@@ -532,6 +573,7 @@
       ws = null;
     }
     liveUserBubble = null;
+    lastUserBubble = null;
     liveAsstBubble = null;
   }
 
@@ -588,8 +630,12 @@
         setAvatarState("is-listening");
       } else if (msg.type === "transcript" && msg.text) {
         if (msg.role === "user") {
-          if (!liveUserBubble) liveUserBubble = appendLiveBubble("user", msg.text.replace(/^\s+/, ""));
-          else liveUserBubble.textContent = appendTranscriptChunk(liveUserBubble.textContent, msg.text);
+          if (!liveUserBubble) {
+            liveUserBubble = appendLiveBubble("user", msg.text.replace(/^\s+/, ""));
+            lastUserBubble = liveUserBubble;
+          } else {
+            liveUserBubble.textContent = appendTranscriptChunk(liveUserBubble.textContent, msg.text);
+          }
           if (msg.final) liveUserBubble = null;
         } else {
           if (!liveAsstBubble) liveAsstBubble = appendLiveBubble("assistant", msg.text.replace(/^\s+/, ""));
@@ -597,6 +643,11 @@
           if (msg.final) liveAsstBubble = null;
         }
         if (msgContainer) msgContainer.scrollTop = msgContainer.scrollHeight;
+      } else if (msg.type === "user_transcript_corrected" && msg.corrected) {
+        const target = liveUserBubble || lastUserBubble;
+        if (target) {
+          applyTranscriptCorrection(target, msg.original || target.textContent, msg.corrected, msg.reason || "");
+        }
       } else if (msg.type === "tool_start") {
         setAvatarState("is-thinking");
         setVoiceStatus(

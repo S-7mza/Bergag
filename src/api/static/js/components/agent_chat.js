@@ -795,9 +795,10 @@
     } catch {}
   }
 
-  function appendDecisionSuggestionCard(dec) {
+  function appendDecisionSuggestionCard(dec, targetEl = null) {
     if (!dec || !dec.suggest) return;
-    clearEmptyState();
+    if (!targetEl) clearEmptyState();
+    const host = targetEl || msgContainer;
     const labelMap = {
       go: "GO · Participer",
       go_with_conditions: "GO sous conditions",
@@ -824,13 +825,14 @@
       recordOverride("decision_suggestion", dec.suggest, "dismissed");
       card.remove();
     });
-    msgContainer.appendChild(card);
-    scrollToBottom(true);
+    host.appendChild(card);
+    if (!targetEl) scrollToBottom(true);
   }
 
-  function appendRiskFlags(flags) {
+  function appendRiskFlags(flags, targetEl = null) {
     if (!Array.isArray(flags) || !flags.length) return;
-    clearEmptyState();
+    if (!targetEl) clearEmptyState();
+    const host = targetEl || msgContainer;
     const high = flags.some((f) => f.severity === "high");
     const strip = document.createElement("div");
     strip.className = `agent-risk-strip ${high ? "severity-high" : ""} space-y-1.5`;
@@ -845,13 +847,14 @@
         `).join("")}
       </div>
     `;
-    msgContainer.appendChild(strip);
-    scrollToBottom(true);
+    host.appendChild(strip);
+    if (!targetEl) scrollToBottom(true);
   }
 
-  function appendEntityCards(cards) {
+  function appendEntityCards(cards, targetEl = null) {
     if (!Array.isArray(cards) || !cards.length) return;
-    clearEmptyState();
+    if (!targetEl) clearEmptyState();
+    const host = targetEl || msgContainer;
     const wrap = document.createElement("div");
     wrap.className = "space-y-2";
     wrap.innerHTML = cards.map((c) => {
@@ -873,9 +876,64 @@
         </div>
       `;
     }).join("");
-    msgContainer.appendChild(wrap);
-    scrollToBottom(true);
+    host.appendChild(wrap);
+    if (!targetEl) scrollToBottom(true);
   }
+
+  // Collapsible bottom CTA bar for analysis insights (Repère prix · Risques · Avis de Moustashar).
+  // Hidden by default so answers aren't spammed; auto-hides whenever the user sends a new message.
+  const insightsBar = document.getElementById("bergag-agent-insights-bar");
+  const insightsToggle = document.getElementById("bergag-agent-insights-toggle");
+  const insightsLabel = document.getElementById("bergag-agent-insights-label");
+  const insightsChevron = document.getElementById("bergag-agent-insights-chevron");
+  const insightsDrawer = document.getElementById("bergag-agent-insights-drawer");
+
+  function hideInsightsDrawer() {
+    if (!insightsDrawer) return;
+    insightsDrawer.classList.add("hidden");
+    insightsToggle?.setAttribute("aria-expanded", "false");
+    if (insightsChevron) insightsChevron.style.transform = "";
+  }
+
+  function resetInsightsBar() {
+    hideInsightsDrawer();
+    if (insightsDrawer) insightsDrawer.innerHTML = "";
+    insightsBar?.classList.add("hidden");
+  }
+
+  function setLatestInsights({ entity_cards = [], risk_flags = [], decision_suggestion = null } = {}) {
+    if (!insightsBar || !insightsDrawer) return;
+    const hasCards = Array.isArray(entity_cards) && entity_cards.length > 0;
+    const hasRisks = Array.isArray(risk_flags) && risk_flags.length > 0;
+    const hasDecision = Boolean(decision_suggestion && decision_suggestion.suggest);
+    if (!hasCards && !hasRisks && !hasDecision) return;
+
+    insightsDrawer.innerHTML = "";
+    if (hasCards) appendEntityCards(entity_cards, insightsDrawer);
+    if (hasRisks) appendRiskFlags(risk_flags, insightsDrawer);
+    if (hasDecision) appendDecisionSuggestionCard(decision_suggestion, insightsDrawer);
+
+    const bits = [];
+    if (hasCards) bits.push("prix");
+    if (hasRisks) bits.push(`${risk_flags.length} risque${risk_flags.length > 1 ? "s" : ""}`);
+    if (hasDecision) {
+      const shortMap = { go: "GO", go_with_conditions: "GO cond.", study: "À étudier", no_go: "NO-GO" };
+      bits.push(shortMap[decision_suggestion.suggest] || decision_suggestion.suggest);
+    }
+    if (insightsLabel) {
+      insightsLabel.textContent = `Synthèse analyse · ${bits.join(" · ")}`;
+    }
+    hideInsightsDrawer();
+    insightsBar.classList.remove("hidden");
+  }
+
+  insightsToggle?.addEventListener("click", () => {
+    if (!insightsDrawer) return;
+    const isClosed = insightsDrawer.classList.contains("hidden");
+    insightsDrawer.classList.toggle("hidden", !isClosed);
+    insightsToggle.setAttribute("aria-expanded", isClosed ? "true" : "false");
+    if (insightsChevron) insightsChevron.style.transform = isClosed ? "rotate(180deg)" : "";
+  });
 
   function appendConfirmActionCard(ca) {
     if (!ca || !ca.action_id) return;
@@ -1003,6 +1061,51 @@
     msgContainer.appendChild(div);
   }
 
+  function buildCitationChipsHtml(citations) {
+    if (!Array.isArray(citations) || !citations.length) return "";
+    // Group 3+ BPDE line citations into one smart summary pill (e.g. "BPDE · 11 lignes")
+    const bpdeItems = [];
+    const displayItems = [];
+    citations.forEach((c, idx) => {
+      const label = String(c.page_or_article || c.source_ref || "").trim();
+      const m = label.match(/^BPDE\s*[·•-]\s*ligne\s*(\d+)/i);
+      if (m) {
+        bpdeItems.push({ idx, line: Number(m[1]), label, cit: c });
+      } else {
+        displayItems.push({ kind: "single", idx, label, cit: c });
+      }
+    });
+    if (bpdeItems.length >= 3) {
+      const nums = bpdeItems.map((b) => b.line).sort((a, b) => a - b);
+      const first = String(nums[0]).padStart(2, "0");
+      const last = String(nums[nums.length - 1]).padStart(2, "0");
+      displayItems.push({
+        kind: "bpde_group",
+        label: `BPDE · ${bpdeItems.length} lignes (${first}–${last})`,
+        items: bpdeItems,
+      });
+    } else {
+      bpdeItems.forEach((b) => displayItems.push({ kind: "single", idx: b.idx, label: b.label, cit: b.cit }));
+    }
+
+    const MAX_VISIBLE = 2;
+    const renderItem = (it, extraClass = "") => {
+      if (it.kind === "bpde_group") {
+        const idxs = it.items.map((x) => x.idx).join(",");
+        return `<button type="button" class="agent-citation-chip agent-cit-group ${extraClass}" data-cidxs="${idxs}" title="Afficher les ${it.items.length} lignes BPDE">${escapeHtml(it.label)}</button>`;
+      }
+      return `<button type="button" class="agent-citation-chip agent-cit-trunc ${extraClass}" data-cidx="${it.idx}" title="${escapeHtml(it.label)}">${escapeHtml(it.label)}</button>`;
+    };
+
+    const hiddenItems = displayItems.slice(MAX_VISIBLE);
+    const visibleHtml = displayItems.slice(0, MAX_VISIBLE).map((it) => renderItem(it)).join("");
+    const hiddenHtml = hiddenItems.map((it) => renderItem(it, "agent-cit-extra hidden")).join("");
+    const moreBtn = hiddenItems.length
+      ? `<button type="button" class="agent-citation-chip agent-cit-more" data-more-count="${hiddenItems.length}" aria-expanded="false">+${hiddenItems.length}</button>`
+      : "";
+    return `<div class="agent-citations-row mt-2">${visibleHtml}${hiddenHtml}${moreBtn}</div>`;
+  }
+
   function appendMessage(msg, citations = [], opts = {}) {
     if (!msg) return;
     if (msg.hidden_billing_only) return;
@@ -1032,13 +1135,34 @@
     const isLast = Boolean(opts.isLast);
 
     if (msg.role === "user") {
+      const origTxt = msg.original_transcript ? String(msg.original_transcript) : "";
+      const corrReason = msg.transcript_correction_reason ? String(msg.transcript_correction_reason) : "";
+      const origTip = origTxt
+        ? `Texte original : « ${origTxt} »${corrReason ? ` (${corrReason})` : ""}`
+        : "";
+      const origBtnHtml = origTxt
+        ? `<button type="button" class="agent-transcript-orig-btn" aria-expanded="false" aria-label="Voir le texte original entendu" title="${escapeHtml(origTip)}">!</button>`
+        : "";
+      const origPopHtml = origTxt
+        ? `<div class="agent-transcript-orig-pop hidden" dir="auto"><span class="opacity-70">Audio détecté :</span> « ${escapeHtml(origTxt)} »${corrReason ? ` <span class="opacity-70">· ${escapeHtml(corrReason)}</span>` : ""}</div>`
+        : "";
+      const metaRow = (isVoice && tLabel) || origTxt
+        ? `<div class="flex items-center gap-1.5 px-1">${origTxt ? `<span class="text-[10px]" style="color: var(--chat-muted);">Corrigé</span>${origBtnHtml}` : ""}${isVoice && tLabel ? `<span class="text-[10px]" style="color: var(--chat-muted);">${escapeHtml(tLabel)}</span>` : ""}</div>`
+        : "";
       row.className = "flex flex-col items-end gap-0.5";
-      row.innerHTML = `<div class="agent-msg-user bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto">${formatCurrencyText(escapeHtml(msg.content))}</div>${isVoice && tLabel ? `<span class="text-[10px] px-1" style="color: var(--chat-muted);">${escapeHtml(tLabel)}</span>` : ""}`;
+      row.innerHTML = `<div class="agent-msg-user bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto">${formatCurrencyText(escapeHtml(msg.content))}</div>${metaRow}${origPopHtml}`;
+      const oBtn = row.querySelector(".agent-transcript-orig-btn");
+      const oPop = row.querySelector(".agent-transcript-orig-pop");
+      if (oBtn && oPop) {
+        oBtn.addEventListener("click", () => {
+          const open = oPop.classList.contains("hidden");
+          oPop.classList.toggle("hidden", !open);
+          oBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        });
+      }
     } else {
       row.className = `agent-msg-row flex items-start gap-2${isLast ? " is-last-assistant" : ""}`;
-      const citChipsHtml = citations.length
-        ? `<div class="mt-2 flex flex-wrap gap-1.5">${citations.map((c, i) => `<button type="button" class="agent-citation-chip" data-cidx="${i}">${escapeHtml(c.page_or_article || c.source_ref)}</button>`).join("")}</div>`
-        : "";
+      const citChipsHtml = buildCitationChipsHtml(citations);
       const hasGroundedData = citations.length > 0 || (Array.isArray(msg.voice_cards) && msg.voice_cards.length > 0) || /\d+\s*(MAD|DH|درهم|%)/i.test(msg.content || "");
       const isSubstantive = msg.status === "done" && (rawTrim.length > 40 || hasGroundedData);
       const confBadge = hasGroundedData
@@ -1073,8 +1197,27 @@
           ${(isSubstantive || (isVoice && tLabel)) ? `<div class="agent-msg-meta"><span class="inline-flex items-center gap-2">${confBadge}${voiceMeta}</span>${feedbackHtml}</div>` : ""}
         </div>
       `;
-      row.querySelectorAll(".agent-citation-chip").forEach((btn) => {
+      row.querySelectorAll(".agent-citation-chip[data-cidx]").forEach((btn) => {
         btn.addEventListener("click", () => openCitationSheet(citations[Number(btn.dataset.cidx)]));
+      });
+      row.querySelectorAll(".agent-cit-group").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idxs = String(btn.dataset.cidxs || "").split(",").filter(Boolean).map(Number);
+          if (idxs.length && citations[idxs[0]]) {
+            openCitationSheet(citations[idxs[0]]);
+          }
+        });
+      });
+      row.querySelectorAll(".agent-cit-more").forEach((moreBtn) => {
+        moreBtn.addEventListener("click", () => {
+          const wrap = moreBtn.closest(".agent-citations-row");
+          if (!wrap) return;
+          const expanded = moreBtn.getAttribute("aria-expanded") === "true";
+          wrap.querySelectorAll(".agent-cit-extra").forEach((el) => el.classList.toggle("hidden", expanded));
+          wrap.classList.toggle("is-expanded", !expanded);
+          moreBtn.setAttribute("aria-expanded", expanded ? "false" : "true");
+          moreBtn.textContent = expanded ? `+${moreBtn.dataset.moreCount}` : "Réduire";
+        });
       });
       row.querySelectorAll("[data-act]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -1464,6 +1607,7 @@
     offlineBar?.classList.add("hidden");
 
     lastUserPrompt = content;
+    hideInsightsDrawer();
     input.value = "";
     localStorage.removeItem(draftKey);
     autoGrowInput();
@@ -1587,9 +1731,13 @@
         appendErrorCard(gotErrorEvent);
       } else if (asstMsg) {
         appendMessage(asstMsg, turnCitations);
-        if (turnCards.length) appendEntityCards(turnCards);
-        if (turnRisks.length) appendRiskFlags(turnRisks);
-        if (turnDecision) appendDecisionSuggestionCard(turnDecision);
+        if (turnCards.length || turnRisks.length || turnDecision) {
+          setLatestInsights({
+            entity_cards: turnCards,
+            risk_flags: turnRisks,
+            decision_suggestion: turnDecision,
+          });
+        }
         turnConfirms.forEach((ca) => appendConfirmActionCard(ca));
         messageCount += 1;
         updateSourcesUI();
@@ -1625,12 +1773,14 @@
       const data = await res.json();
       const msgs = Array.isArray(data.messages) ? data.messages : [];
       if (!msgs.length) {
+        resetInsightsBar();
         renderEmptyState();
         return;
       }
       msgContainer.innerHTML = "";
       allCitations = [];
       let lastFollowups = null;
+      let latestInsights = null;
       let prevWasVoice = false;
       const lastAsstIdx = msgs.reduce((acc, m, idx) => (m.role === "assistant" ? idx : acc), -1);
       msgs.forEach((m, idx) => {
@@ -1646,9 +1796,16 @@
         }
         const ui = m.ui_cards && typeof m.ui_cards === "object" ? m.ui_cards : null;
         if (ui) {
-          if (Array.isArray(ui.entity_cards) && ui.entity_cards.length) appendEntityCards(ui.entity_cards);
-          if (Array.isArray(ui.risk_flags) && ui.risk_flags.length) appendRiskFlags(ui.risk_flags);
-          if (ui.decision_suggestion) appendDecisionSuggestionCard(ui.decision_suggestion);
+          const hasEC = Array.isArray(ui.entity_cards) && ui.entity_cards.length > 0;
+          const hasRF = Array.isArray(ui.risk_flags) && ui.risk_flags.length > 0;
+          const hasDS = Boolean(ui.decision_suggestion);
+          if (hasEC || hasRF || hasDS) {
+            latestInsights = {
+              entity_cards: hasEC ? ui.entity_cards : (latestInsights?.entity_cards || []),
+              risk_flags: hasRF ? ui.risk_flags : (latestInsights?.risk_flags || []),
+              decision_suggestion: hasDS ? ui.decision_suggestion : (latestInsights?.decision_suggestion || null),
+            };
+          }
           if (Array.isArray(ui.confirm_actions)) {
             ui.confirm_actions.forEach((ca) => appendConfirmActionCard(ca));
           }
@@ -1657,6 +1814,11 @@
           }
         }
       });
+      if (latestInsights) {
+        setLatestInsights(latestInsights);
+      } else {
+        resetInsightsBar();
+      }
       messageCount = msgs.length;
       updateSourcesUI();
       renderQuickFollowups(lastFollowups);
@@ -1925,6 +2087,7 @@
     updateSourcesUI();
     quickChips?.classList.add("hidden");
     msgContainer.innerHTML = "";
+    resetInsightsBar();
     renderEmptyState();
     await ensureThread(true);
   });

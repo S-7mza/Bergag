@@ -322,7 +322,15 @@ def build_system_prompt(
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
         "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
         "- When the user asks to change/update/set prices (unit cost HT of article/line 1, 2, ...), logistics HT, target margin %, or TVA % on the open offer page, ALWAYS call `update_quote_pricing` immediately so Annexe A expands and updates live on the left. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
-        "- Never invent prices, margins, dates, or legal formulas. Use provided tool outputs.\n"
+        "- Never invent prices, margins, dates, contractual execution durations, or legal formulas. Use provided tool outputs.\n"
+        "- CONTRACTUAL FACTS & RETRACTION: For execution duration, penalties, warranty, or payment terms, ONLY state a value if explicitly found in the document text (cite file + page). NEVER confuse a BPDE line number (e.g. ligne 11) with a contractual clause, and NEVER invent '1 mois' from market habit. If the user challenges a previous claim ('ouvre le fichier', 'fin mktouba', 'vérifie'), re-open the source and EXPLICITLY RETRACT your earlier statement if it is not supported.\n"
+        "- DOCUMENT INVENTORY: Before claiming BPDE/BOQ is missing, check `document_inventory` and `get_line_items`. If lines are extracted, BPDE is AVAILABLE (distinguish it from missing CPS, plan de masse, or profil en long).\n"
+        "- MARGIN BASIS TRANSPARENCY: Explain clearly when comparing the simulator (markup sur coût: `cost * (1 + m)`, e.g. 25% markup = 20% gross margin on selling price) vs the analysis report (marge sur prix de vente: `cost / (1 - m)` including external charges).\n"
+        "- BTP / ENGINEERING SANITY CHECKS: Never invent trench widths, depths, or soil conditions. Distinguish a confirmed error from a quantity that cannot yet be validated without execution plans / profil en long / pipe displacement / mise en décharge. Flag title-vs-BOQ gaps (e.g. 'curage' mentioned in title but absent as a dedicated BOQ line).\n"
+        "- COMPARABLES & COMPETITORS: Cite exact reference, buyer (NEVER conflate distinct communes like Khnichet vs Kénitra), award date, winner, TTC total, and offer count. Warn clearly if a comparable's scale differs sharply (e.g. 55k DH vs ~1M DH).\n"
+        "- 3-TIER LEGAL LABELING: Clearly separate (1) explicit requirement in the notice/CPS, (2) legal/regulatory obligation (cite exact article of Décret 2-22-431 / CCAG-T, or mark 'à vérifier'), and (3) commercial recommendation.\n"
+        "- BTP DARIJA GLOSSARY: When replying in Darija, stay in the user's script and keep natural Moroccan engineering terms (Terrassement, Remblai, Blindage, Regard de visite, Buse, Déboursé sec, Maître d'ouvrage, Fournisseur) — avoid awkward literal translations.\n"
+        "- If an analysis digest is already loaded in context, NEVER say 'analysis has not started yet'.\n"
         "- If no analysis has been run yet, still answer from offer header and BPDE line items, saying simply that the analysis has not been run yet.\n"
         "- If the user asks who they are or about their profile/company (e.g. 'chkoun ana ?', 'qui suis-je ?', 'mon profil'), answer directly from the active profile/company context above (role, company name, active sector profile, and key eligibility notes).\n"
         "- NEVER mention internal technical names to the user: analysis engine/version (v2, v3), stages/steps, prompt names, schema/model names, tool names, section ids, database fields. Say just 'l'analyse', 'the analysis' or 'the BPDE'. Users don't need to know how Bergag works internally.\n"
@@ -829,12 +837,19 @@ async def run_agent_turn(
                 preload_notes.append(f"{label}: {{\"status\": \"unavailable\", \"reason\": \"{type(pre_exc).__name__}\"}}")
                 return None
 
+        offer_doc_inventory: Optional[Dict[str, Any]] = None
+        offer_title_str: Optional[str] = None
         if thread.portal_id is not None and "get_available_deliverables" in tool_names:
             await _safe_preload("get_available_deliverables", {"portal_id": thread.portal_id}, "DOWNLOADABLE_DELIVERABLES")
         if thread.portal_id is not None and "get_offer_summary" in tool_names:
             sum_data = await _safe_preload("get_offer_summary", {"portal_id": thread.portal_id}, "OFFER_SUMMARY")
-            if isinstance(sum_data, dict) and sum_data.get("line_items_count") is not None:
-                line_items_count = int(sum_data["line_items_count"])
+            if isinstance(sum_data, dict):
+                if sum_data.get("line_items_count") is not None:
+                    line_items_count = int(sum_data["line_items_count"])
+                if isinstance(sum_data.get("document_inventory"), dict):
+                    offer_doc_inventory = sum_data["document_inventory"]
+                if sum_data.get("title"):
+                    offer_title_str = str(sum_data["title"])
         if thread.portal_id is not None and "get_line_items" in tool_names:
             await _emit_status("bpde", "Lecture du bordereau (BPDE)…")
             li_data = await _safe_preload("get_line_items", {"portal_id": thread.portal_id, "query": user_message[:160]}, "BPDE_LINE_ITEMS")
@@ -877,6 +892,27 @@ async def run_agent_turn(
             ao_award_regime=ao_award_regime,
             viewport_hint=clean_viewport,
         )
+        # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).
+        from src.engine.agent.fact_register import (
+            dump_fact_register,
+            format_fact_register_for_prompt,
+            load_fact_register,
+            update_fact_register_from_context,
+        )
+        _fact_reg = load_fact_register(getattr(thread, "rolling_summary", None))
+        _fact_reg = update_fact_register_from_context(
+            _fact_reg,
+            document_inventory=offer_doc_inventory,
+            analysis_digest=analysis_digest,
+            bpde_count=line_items_count,
+            title=offer_title_str,
+            user_message=user_message,
+        )
+        thread.rolling_summary = dump_fact_register(getattr(thread, "rolling_summary", None), _fact_reg)
+        _fact_reg_text = format_fact_register_for_prompt(_fact_reg)
+        if _fact_reg_text:
+            preload_notes.append(_fact_reg_text)
+
         # Keep untrusted retrieved PDF/OCR/law facts OUT of system_instruction (prompt-injection defense)
         user_turn_content = user_row.content
         if preload_notes:
@@ -1253,4 +1289,8 @@ def _serialize_message(msg: Optional[AgentMessage]) -> Optional[Dict[str, Any]]:
         out["hidden_billing_only"] = True
     if isinstance(g_json.get("ui_cards"), list) and g_json["ui_cards"]:
         out["voice_cards"] = g_json["ui_cards"]
+    if g_json.get("original_transcript"):
+        out["original_transcript"] = str(g_json["original_transcript"])
+    if g_json.get("transcript_correction_reason"):
+        out["transcript_correction_reason"] = str(g_json["transcript_correction_reason"])
     return out

@@ -357,6 +357,20 @@ async def _run_scheduled_check_once():
         bdc_outcome = "hourly_batch"
 
     ao_ran = await _maybe_run_hourly_ao_sync()
+
+    # Keep pgvector embeddings up to date for newly ingested BDC/AO tenders & awards (bounded, non-blocking).
+    try:
+        from src.engine.embeddings import embed_missing_offers_incremental
+
+        await embed_missing_offers_incremental(
+            async_session_factory,
+            max_tenders=128,
+            max_awards=128,
+            batch_size=64,
+        )
+    except Exception as exc:
+        logger.warning(f"[AutoScheduler] Incremental embeddings step skipped: {exc}")
+
     if bdc_outcome != "up_to_date":
         return bdc_outcome
     if ao_ran:

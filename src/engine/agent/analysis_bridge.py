@@ -22,11 +22,18 @@ from src.models.agent import AgentCitation, AgentMessage, AgentThread
 from src.models.ai_auto import AiAnalysisRun
 from src.models.tender import Tender
 
+_TRAVAUX_KW_RE = re.compile(
+    r"\b(travaux|assainissement|terrassement|remblai|d[ée]blai|tranch[ée]e|buses?|pehd|"
+    r"regard(?:s)?\s+de\s+visite|voirie|g[ée]nie\s+civil|btp|construction|r[ée]habilitation|"
+    r"renforcement|r[ée]seau\s+d['’][ée]gout|ma[çc]onnerie|b[ée]ton|curage|canalisation|"
+    r"plomberie|[ée]tanch[ée]it[ée]|reprofilage|goudronnage|enrob[ée])\b",
+    re.IGNORECASE,
+)
 _SERVICE_KW_RE = re.compile(
     r"\b(service|prestation|maintenance|entretien|nettoyage|gardiennage|s[ée]curit[ée]|"
     r"installation|d[ée]ploiement|formation|conseil|[ée]tude|audit|assistance|support|"
     r"h[ée]bergement|cloud|d[ée]veloppement|logiciel|infog[ée]rance|transport|location|"
-    r"restauration|r[ée]paration|travaux|r[ée]habilitation|construction)\b",
+    r"restauration|r[ée]paration)\b",
     re.IGNORECASE,
 )
 _PRODUCT_KW_RE = re.compile(
@@ -52,10 +59,19 @@ def classify_offer_scope(
     title: Optional[str],
     line_designations: Optional[List[str]] = None,
 ) -> Dict[str, str]:
-    """Classify whether the company must prepare a Product, a Service, or Both (Mixte)."""
+    """Classify whether the company must prepare Travaux/BTP, a Product, a Service, or Mixte."""
     cat_low = str(main_category or "").strip().lower()
-    blob = " ".join([str(title or ""), *(line_designations or [])[:30]])
-    has_srv = bool(_SERVICE_KW_RE.search(blob)) or any(k in cat_low for k in ("service", "travaux", "etude", "étude"))
+    title_str = str(title or "")
+    blob = " ".join([title_str, *(line_designations or [])[:30]])
+    travaux_hits = len(set(m.group(1).lower() for m in _TRAVAUX_KW_RE.finditer(blob)))
+    is_travaux_cat = any(k in cat_low for k in ("travaux", "btp", "assainissement", "voirie", "génie civil", "genie civil"))
+    if is_travaux_cat or travaux_hits >= 2 or re.search(r"\btravaux\b", title_str, re.IGNORECASE):
+        return {
+            "code": "TRAVAUX",
+            "label": "Travaux / BTP",
+        }
+
+    has_srv = bool(_SERVICE_KW_RE.search(blob)) or any(k in cat_low for k in ("service", "etude", "étude"))
     has_prd = bool(_PRODUCT_KW_RE.search(blob)) or ("fourniture" in cat_low)
 
     if has_prd and has_srv:

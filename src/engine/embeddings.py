@@ -359,3 +359,127 @@ async def upsert_award_embedding(
             "aid": str(award_id),
         },
     )
+
+
+async def embed_missing_offers_incremental(
+    session_factory: Any,
+    *,
+    max_tenders: int = 128,
+    max_awards: int = 128,
+    batch_size: int = 64,
+) -> Dict[str, Any]:
+    """Incrementally embed newly ingested public tenders & awards where `embedding IS NULL`.
+
+    Orders newest-first so freshly ingested hourly BDC/AO offers become semantically searchable
+    immediately even while any historical backfill completes. Safe no-op when API key or
+    pgvector DDL is missing.
+    """
+    if not (settings.gemini_api_key or "").strip():
+        return {"tenders": 0, "awards": 0, "skipped": "no_api_key"}
+
+    t_done = 0
+    a_done = 0
+    b_size = max(1, min(int(batch_size or 64), 100))
+
+    # 1. Newest tenders missing embedding
+    try:
+        while t_done < max(0, int(max_tenders)):
+            lim = min(b_size, int(max_tenders) - t_done)
+            async with session_factory() as session:
+                rows = (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT t.portal_id, t.title, t.main_category, t.prestation_type
+                            FROM tenders t
+                            WHERE t.embedding IS NULL
+                            ORDER BY t.portal_id DESC
+                            LIMIT :lim
+                            """
+                        ),
+                        {"lim": lim},
+                    )
+                ).all()
+                if not rows:
+                    break
+                pids = [int(r[0]) for r in rows]
+                li_rows = (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT tender_id, designation
+                            FROM line_items
+                            WHERE tender_id = ANY(:pids)
+                            ORDER BY tender_id ASC, item_order ASC
+                            """
+                        ),
+                        {"pids": pids},
+                    )
+                ).all()
+                items_by_pid: Dict[int, List[str]] = {}
+                for tid, desig in li_rows:
+                    lst = items_by_pid.setdefault(int(tid), [])
+                    if len(lst) < 6 and desig:
+                        lst.append(str(desig))
+
+                texts = [
+                    build_tender_embed_text(
+                        title=str(r[1] or ""),
+                        category=r[2],
+                        prestation_type=r[3],
+                        line_item_titles=items_by_pid.get(int(r[0])),
+                    )
+                    for r in rows
+                ]
+                vecs = await embed_texts_async(texts, task_type="RETRIEVAL_DOCUMENT")
+                for r, vec in zip(rows, vecs):
+                    await upsert_tender_embedding(session, int(r[0]), vec, model=EMBEDDING_MODEL)
+                await session.commit()
+                t_done += len(rows)
+                if len(rows) < lim:
+                    break
+    except Exception as exc:
+        logger.warning("[Embeddings] Incremental tender embed skipped (%s: %s)", type(exc).__name__, str(exc)[:180])
+
+    # 2. Newest awarded contracts missing embedding
+    try:
+        while a_done < max(0, int(max_awards)):
+            lim = min(b_size, int(max_awards) - a_done)
+            async with session_factory() as session:
+                rows = (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT id::text, title_raw, sector_slug, legal_nature_code
+                            FROM awards
+                            WHERE embedding IS NULL AND status = 'Attribué'
+                            ORDER BY published_at DESC, id ASC
+                            LIMIT :lim
+                            """
+                        ),
+                        {"lim": lim},
+                    )
+                ).all()
+                if not rows:
+                    break
+                texts = [
+                    build_award_embed_text(
+                        title_raw=str(r[1] or ""),
+                        sector_slug=r[2],
+                        legal_nature_code=r[3],
+                    )
+                    for r in rows
+                ]
+                vecs = await embed_texts_async(texts, task_type="RETRIEVAL_DOCUMENT")
+                for r, vec in zip(rows, vecs):
+                    await upsert_award_embedding(session, str(r[0]), vec, model=EMBEDDING_MODEL)
+                await session.commit()
+                a_done += len(rows)
+                if len(rows) < lim:
+                    break
+    except Exception as exc:
+        logger.warning("[Embeddings] Incremental award embed skipped (%s: %s)", type(exc).__name__, str(exc)[:180])
+
+    if t_done or a_done:
+        logger.info("[Embeddings] Incremental pass embedded tenders=%d awards=%d", t_done, a_done)
+    return {"tenders": t_done, "awards": a_done, "skipped": None}

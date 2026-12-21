@@ -1,5 +1,5 @@
 <!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221g">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261221i">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261221b">
 
 <div id="bergag-agent-root"
@@ -207,6 +207,23 @@
       <div id="bergag-agent-sources-list" class="space-y-2 text-xs"></div>
     </div>
 
+    <!-- Collapsible Analysis Summary Bar (Repère prix · Risques · Avis de Moustashar — hidden until toggled, auto-hides on next send) -->
+    <div id="bergag-agent-insights-bar"
+         class="hidden shrink-0 px-3.5 pt-2 pb-1 space-y-2"
+         style="background: var(--chat-surface); border-top: 1px solid var(--chat-border);">
+      <div class="flex items-center justify-center">
+        <button type="button"
+                id="bergag-agent-insights-toggle"
+                aria-expanded="false"
+                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors"
+                style="background: var(--chat-elevated); border-color: var(--chat-border); color: var(--chat-text);">
+          <span id="bergag-agent-insights-label">Synthèse analyse (prix · risques · avis)</span>
+          <svg id="bergag-agent-insights-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="transition-transform"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+      </div>
+      <div id="bergag-agent-insights-drawer" class="hidden max-h-[38vh] overflow-y-auto space-y-2 pb-1"></div>
+    </div>
+
     <!-- Quick follow-up chips row (shown only after first answer) -->
     <div id="bergag-agent-quick-chips"
          class="hidden shrink-0 px-3.5 pt-2 agent-chips-scroll"
@@ -319,5 +336,5 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261221p" defer></script>
-<script src="/static/js/components/agent_live_voice.js?v=20261221h" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221s" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20261221i" defer></script>

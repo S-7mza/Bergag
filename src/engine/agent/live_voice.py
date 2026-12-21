@@ -118,6 +118,7 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "calc",
     "propose_quote_update",
     "open_offer_action",
+    "correct_user_transcript",
 )
 
 
@@ -159,10 +160,15 @@ def build_live_voice_system_prompt(
         "2. NORMALISATION ASR DARIJA/FRANÇAIS : L'audio peut déformer les termes techniques français "
         "(ex: « بينير / بينكوير / ميكروسوفت » -> « microscope binoculaire », « لينا مكنش » -> « ENA Meknès », "
         "« رادار » -> « radar acheteur », « سيمولاسيون / سيون » -> « simulation chiffrage »). "
-        "Déduis le vrai mot-clé français avant d'appeler un outil au lieu de refuser.\n"
+        "Déduis le vrai mot-clé français avant d'appeler un outil au lieu de refuser. "
+        "Si la transcription contient clairement des mots mal entendus ou coupés, appelle `correct_user_transcript` "
+        "(avec `corrected_text` fidèle à l'intention de l'utilisateur et un bref `reason`) pour corriger sa bulle en direct "
+        "(le texte original reste consultable au clic sur « ! »). Ne l'appelle pas si le message est déjà clair.\n"
         "3. ANCRAGE & EXACTITUDE : Appelle TOUJOURS un outil avant de citer un prix, une quantité BPDE, une date limite, "
         "un article de loi, des KPIs acheteur ou une offre similaire / attribuée. N'invente JAMAIS de chiffre.\n"
-        "   - Le montant d'une attribution historique est un TOTAL attribué TTC, JAMAIS un « prix moyen ».\n"
+        "   - Le montant d'une attribution historique est un TOTAL attribué TTC, JAMAIS un « prix moyen ». Cite exactement l'acheteur sans confondre deux communes différentes (ex. Khnichet ≠ Kénitra).\n"
+        "   - DURÉES & CLAUSES CONTRACTUELLES : N'invente JAMAIS une durée d'exécution (ex. « 1 mois ») si elle n'est pas écrite explicitement dans les pièces, et ne confonds jamais le n° d'une ligne BPDE (ex. ligne 11) avec une clause. Si l'utilisateur conteste une réponse précédente, re-vérifie la source et rétracte-la clairement si elle n'est pas prouvée.\n"
+        "   - VOCABULAIRE BTP DARIJA : Garde les termes techniques d'ingénieurs marocains (Terrassement, Remblai, Blindage, Regard de visite, Buse, Déboursé sec, Maître d'ouvrage).\n"
         "   - `get_radar_kpis` porte sur un échantillon historique (pas forcément annuel) : cite exactement le `sample_count`, "
         "la médiane/moyenne de l'échantillon et les principaux attributaires/secteurs renvoyés.\n"
         "   - Si l'utilisateur demande la quantité d'une attribution historique comparable (ex: ENA Meknès), NE cite PAS "

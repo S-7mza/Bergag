@@ -376,3 +376,61 @@ def test_live_voice_history_cleanup_and_card_rehydration():
     css = Path("src/api/static/css/agent_chat.css").read_text(encoding="utf-8")
     assert ".agent-voice-divider" in css
     assert ".agent-feedback-bar" in css
+
+
+def test_live_voice_transcript_correction_tool_and_original_popover():
+    from types import SimpleNamespace
+    from src.engine.agent.live_voice import build_live_tool_declarations, build_live_voice_system_prompt
+    from src.engine.agent.orchestrator import _serialize_message
+
+    assert "correct_user_transcript" in LIVE_VOICE_ALLOWED_TOOLS
+    decls = {d["name"]: d for d in build_live_tool_declarations()}
+    assert "correct_user_transcript" in decls
+    props = (decls["correct_user_transcript"].get("parameters") or {}).get("properties") or {}
+    assert "corrected_text" in props
+    assert "tenant_id" not in props
+
+    prompt = build_live_voice_system_prompt(portal_id=434025, lot_num=None, active_profile_slug="lab")
+    assert "correct_user_transcript" in prompt
+
+    msg = SimpleNamespace(
+        id=uuid.uuid4(),
+        thread_id=uuid.uuid4(),
+        role="user",
+        content="قلب على ميكروسكوب binoculaire",
+        language="ar",
+        script="arabic",
+        viewport_hint=None,
+        status="done",
+        error_code=None,
+        model=None,
+        prompt_version=None,
+        input_tokens=0,
+        output_tokens=0,
+        thinking_tokens=0,
+        cached_tokens=0,
+        cost_usd=0.0,
+        latency_ms=0,
+        created_at=None,
+        gate_json={
+            "voice": True,
+            "original_transcript": "قلب على ميكروسوفت بينير",
+            "transcript_correction_reason": "Terme technique corrigé",
+        },
+    )
+    ser = _serialize_message(msg)
+    assert ser["original_transcript"] == "قلب على ميكروسوفت بينير"
+    assert ser["transcript_correction_reason"] == "Terme technique corrigé"
+
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert '"user_transcript_corrected"' in srv
+    assert "original_transcript" in srv
+
+    lv_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert "applyTranscriptCorrection" in lv_js
+    assert "user_transcript_corrected" in lv_js
+    assert "agent-transcript-orig-btn" in lv_js
+
+    chat_js = Path("src/api/static/js/components/agent_chat.js").read_text(encoding="utf-8")
+    assert "original_transcript" in chat_js
+    assert "agent-transcript-orig-pop" in chat_js

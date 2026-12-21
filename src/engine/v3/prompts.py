@@ -206,11 +206,21 @@ def build_manual_v3_context_block(
     files_skip = list((dce_bundle or {}).get("files_skipped") or [])
     read_names = [str(f.get("filename") or "piece") for f in files_inc]
     present_roles = " ".join(f"{f.get('role', '')} {f.get('filename', '')}" for f in files_inc).lower()
+    raw_texts = [str(f.get("text") or "") for f in files_inc if f.get("text")]
+    ocr_joined_low = " ".join(raw_texts)[:16000].lower()
+    try:
+        has_extracted_bpde = bool(getattr(tender, "line_items", None))
+    except Exception:
+        has_extracted_bpde = False
+    if not has_extracted_bpde:
+        has_extracted_bpde = any(tok in ocr_joined_low for tok in ("bordereau des prix", "détail estimatif", "bpde", "bpu"))
+
     missing_std = [
         lbl for lbl, tok in (("CPS", "cps"), ("RC", "rc"), ("BPDE", "bpde"), ("additif", "additif"))
-        if tok not in present_roles and not (is_bdc and lbl == "RC" and "avis" in present_roles)
+        if tok not in present_roles
+        and not (is_bdc and lbl == "RC" and "avis" in present_roles)
+        and not (lbl == "BPDE" and has_extracted_bpde)
     ]
-    raw_texts = [str(f.get("text") or "") for f in files_inc if f.get("text")]
     ocr_conflicts = _detect_ocr_year_conflicts(deadline_str, raw_texts)
 
     dce_sections: List[str] = []

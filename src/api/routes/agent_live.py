@@ -167,11 +167,14 @@ async def _persist_live_turn(
     audio_out_bytes: int,
     latency_ms: int = 0,
     interrupted: bool = False,
+    original_user_text: Optional[str] = None,
+    correction_reason: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Persist finalized voice turn messages, citations, and audio cost metering to PostgreSQL."""
     if thread_id is None:
         return None
     u_clean = (user_text or "").strip()
+    orig_clean = (original_user_text or "").strip()
     a_clean = (assistant_text or "").strip()
     sec_in = audio_in_bytes / float(LIVE_AUDIO_IN_BYTES_PER_SEC) if audio_in_bytes > 0 else 0.0
     sec_out = audio_out_bytes / float(LIVE_AUDIO_OUT_BYTES_PER_SEC) if audio_out_bytes > 0 else 0.0
@@ -187,6 +190,11 @@ async def _persist_live_turn(
     try:
         async with tenant_db_session(tenant_id=tenant_id) as session:
             if u_clean:
+                u_gate: Dict[str, Any] = {"voice": True, "audio_in_s": round(sec_in, 2)}
+                if orig_clean and orig_clean != u_clean:
+                    u_gate["original_transcript"] = orig_clean
+                    if correction_reason:
+                        u_gate["transcript_correction_reason"] = str(correction_reason)[:200]
                 u_msg = AgentMessage(
                     thread_id=thread_id,
                     tenant_id=tenant_id,
@@ -194,7 +202,7 @@ async def _persist_live_turn(
                     role="user",
                     content=u_clean,
                     status="done",
-                    gate_json={"voice": True, "audio_in_s": round(sec_in, 2)},
+                    gate_json=u_gate,
                     completed_at=now_utc,
                 )
                 session.add(u_msg)
@@ -406,6 +414,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
     # Per-turn transcript, visual-card, citation, and audio metering accumulators
     user_buf = ""
+    corrected_user_text: Optional[str] = None
+    correction_reason: Optional[str] = None
     asst_buf = ""
     turn_cards: List[Dict[str, Any]] = []
     turn_citations: List[Dict[str, Any]] = []
@@ -416,14 +426,20 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     turn_started_at = started_at
 
     async def _flush_turn(*, interrupted: bool = False, notify_client: bool = True) -> None:
-        nonlocal user_buf, asst_buf, turn_cards, turn_citations
+        nonlocal user_buf, corrected_user_text, correction_reason, asst_buf, turn_cards, turn_citations
         nonlocal turn_audio_in_bytes, turn_audio_out_bytes, turn_started_at
-        u_txt, a_txt = user_buf, asst_buf
+        raw_u_txt = user_buf
+        corr_u_txt = corrected_user_text
+        corr_reason = correction_reason
+        u_txt = corr_u_txt if (corr_u_txt and corr_u_txt.strip()) else raw_u_txt
+        a_txt = asst_buf
         cards_snap, cits_snap = list(turn_cards), list(turn_citations)
         in_b, out_b = turn_audio_in_bytes, turn_audio_out_bytes
         lat_ms = int((time.monotonic() - turn_started_at) * 1000.0)
         # Reset immediately so concurrent callbacks never double-bill.
         user_buf = ""
+        corrected_user_text = None
+        correction_reason = None
         asst_buf = ""
         turn_cards = []
         turn_citations = []
@@ -444,6 +460,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             audio_out_bytes=out_b,
             latency_ms=lat_ms,
             interrupted=interrupted,
+            original_user_text=raw_u_txt if (corr_u_txt and corr_u_txt.strip()) else None,
+            correction_reason=corr_reason,
         )
         if saved and notify_client:
             try:
@@ -507,7 +525,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     closed.set()
 
             async def _pump_gemini_to_client() -> None:
-                nonlocal last_activity, user_buf, asst_buf, turn_audio_out_bytes, total_audio_out_bytes
+                nonlocal last_activity, user_buf, corrected_user_text, correction_reason, asst_buf, turn_audio_out_bytes, total_audio_out_bytes
                 try:
                     # NOTE: In google-genai, `live_session.receive()` ends after each turn_complete.
                     # Loop until the WebSocket session closes so multi-turn conversation keeps working!
@@ -573,6 +591,27 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                     fname = str(getattr(fc, "name", "") or "")
                                     fargs = dict(getattr(fc, "args", None) or {})
                                     fcid = getattr(fc, "id", None)
+                                    if fname == "correct_user_transcript":
+                                        corr_txt = str(fargs.get("corrected_text") or "").strip()[:1000]
+                                        corr_rsn = str(fargs.get("reason") or "").strip()[:200] or None
+                                        orig_txt = user_buf.strip()
+                                        if corr_txt and corr_txt != orig_txt:
+                                            corrected_user_text = corr_txt
+                                            correction_reason = corr_rsn
+                                            await websocket.send_json({
+                                                "type": "user_transcript_corrected",
+                                                "original": orig_txt,
+                                                "corrected": corr_txt,
+                                                "reason": corr_rsn,
+                                            })
+                                        fn_responses.append(
+                                            types.FunctionResponse(
+                                                id=fcid,
+                                                name=fname,
+                                                response={"result": {"ok": True, "status": "applied_to_transcript"}},
+                                            )
+                                        )
+                                        continue
                                     await websocket.send_json({"type": "tool_start", "name": fname})
                                     out = await execute_live_tool_call(
                                         name=fname,

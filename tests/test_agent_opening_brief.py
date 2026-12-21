@@ -61,6 +61,68 @@ def test_classify_offer_scope_product_service_mixed():
         line_designations=["Serveur rack", "Déploiement et support 12 mois"],
     )["code"] == "MIXED"
     assert classify_offer_scope(main_category="", title="Lot divers X1")["code"] == "UNKNOWN"
+    # BDC 33/2026 (Assainissement Khnichet) MUST classify as TRAVAUX, never MIXED
+    btp = classify_offer_scope(
+        main_category="Travaux",
+        title="Travaux de curage et renforcement du réseau d'assainissement liquide à la Commune de Khnichet",
+        line_designations=[
+            "Fourniture et pose de conduites en PEHD DN 500",
+            "Terrassement en tranchée",
+            "Fourniture et pose de buse Ø1000",
+            "Construction de regards de visite",
+        ],
+    )
+    assert btp["code"] == "TRAVAUX"
+    assert "Travaux" in btp["label"]
+    # Even if main_category is misleadingly set to "Fournitures", BTP BOQ lines win
+    btp_auto = classify_offer_scope(
+        main_category="Fournitures",
+        title="Renforcement du réseau d'assainissement liquide",
+        line_designations=["Terrassement en tranchée", "Conduites en PEHD DN 500", "Regard de visite"],
+    )
+    assert btp_auto["code"] == "TRAVAUX"
+
+
+def test_bdc33_reliability_guards_in_prompts_tools_and_cost():
+    from pathlib import Path
+    from types import SimpleNamespace
+    from src.engine.cost_estimator import CostEstimator
+
+    # 1. prompts.py recognizes extracted BPDE line_items instead of falsely marking BPDE missing
+    pr_src = Path("src/engine/v3/prompts.py").read_text(encoding="utf-8")
+    assert "has_extracted_bpde" in pr_src
+
+    # 2. tools.py builds deterministic document_inventory and forbids confusing line 11 with a clause
+    tools_src = Path("src/engine/agent/tools.py").read_text(encoding="utf-8")
+    assert "document_inventory" in tools_src
+    assert "ligne 11" in tools_src
+
+    # 3. orchestrator.py & live_voice.py carry strict grounding, retraction, and BTP Darija rules
+    orch_src = Path("src/engine/agent/orchestrator.py").read_text(encoding="utf-8")
+    assert "CONTRACTUAL FACTS & RETRACTION" in orch_src
+    assert "MARGIN BASIS TRANSPARENCY" in orch_src
+    assert "3-TIER LEGAL LABELING" in orch_src
+    assert "Khnichet" in orch_src
+
+    lv_src = Path("src/engine/agent/live_voice.py").read_text(encoding="utf-8")
+    assert "Khnichet" in lv_src
+    assert "Regard de visite" in lv_src
+
+    # 4. CostEstimator exposes markup_on_cost_pct + gross_margin_on_price_pct (25% markup == 20% gross margin)
+    res = CostEstimator.estimate_tender(
+        portal_id=434114,
+        source_type="bdc",
+        title="Travaux assainissement Khnichet",
+        line_items=[SimpleNamespace(designation="Conduite PEHD DN 500", technical_specs="", quantity=10, unit="ml", item_order=1)],
+        default_logistics_mad=0.0,
+        target_margin_pct=25.0,
+        default_tva_rate=20.0,
+        saved_override={"line_costs_ht": {"1": 1000.0}, "logistics_cost_mad": 0.0, "target_margin_pct": 25.0, "tva_rate": 20.0},
+    )
+    assert res["margin_basis"] == "markup_on_cost"
+    assert res["markup_on_cost_pct"] == 25.0
+    assert res["gross_margin_on_price_pct"] == 20.0
+    assert res["selling_price_ht"] == 12500.0
 
 
 @pytest.mark.asyncio

@@ -592,3 +592,76 @@ html.light {
   font-size: 10px;
   opacity: 0.75;
 }
+
+/* Compact single-row citations on mobile (grouped BPDE + "+N" expander) */
+.agent-citations-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.agent-citations-row::-webkit-scrollbar {
+  display: none;
+}
+.agent-citations-row.is-expanded {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+.agent-citations-row .agent-citation-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  line-height: 1.45;
+}
+.agent-citations-row .agent-cit-trunc {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-citations-row .agent-cit-more {
+  font-weight: 700;
+  background: var(--chat-elevated);
+  border-color: var(--chat-border);
+  color: var(--chat-accent);
+}
+.agent-citations-row .agent-cit-group {
+  font-weight: 600;
+  border-color: rgba(16, 185, 129, 0.38);
+}
+
+/* Live transcript correction "!" badge + inline original-text popover */
+.agent-transcript-orig-btn {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--chat-warn, #f59e0b);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 120ms ease, background 120ms ease;
+}
+.agent-transcript-orig-btn:hover {
+  background: rgba(245, 158, 11, 0.28);
+  transform: scale(1.08);
+}
+.agent-transcript-orig-pop {
+  max-width: 85%;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: var(--chat-elevated);
+  border: 1px dashed rgba(245, 158, 11, 0.45);
+  color: var(--chat-muted);
+}

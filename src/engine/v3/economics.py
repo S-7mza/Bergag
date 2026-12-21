@@ -112,11 +112,10 @@ def compute_v3_economics_and_decision(
     full_cost = round(cost_likely + charges, 2)
 
     def _sell_ht(c: float, m: float) -> float:
-        if c <= 0:
-            return 0.0
-        if margin_basis in ("SELLING_PRICE", "PRICE"):
-            return round(c / (1.0 - m), 2)
-        return round(c * (1.0 + m), 2)
+        from src.engine.cost_estimator import compute_selling_price_ht
+
+        sell_ht, _, _ = compute_selling_price_ht(c, m * 100.0, margin_basis=margin_basis)
+        return sell_ht
 
     def _scn(c_base: float, m: float) -> Dict[str, Any]:
         c_full = round(c_base + charges, 2) if c_base > 0 else 0.0

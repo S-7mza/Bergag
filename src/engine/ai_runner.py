@@ -543,9 +543,10 @@ def compute_deterministic_economics(
     full_cost = round(cost_likely + total_charges, 2)
 
     def _sell_ht(cost: float, m: float) -> float:
-        if cost <= 0:
-            return 0.0
-        return round(cost / (1.0 - m) if margin_basis == "price" else cost * (1.0 + m), 2)
+        from src.engine.cost_estimator import compute_selling_price_ht
+
+        sell_ht, _, _ = compute_selling_price_ht(cost, m * 100.0, margin_basis=margin_basis)
+        return sell_ht
 
     scenarios = {
         "plancher": _sell_ht(full_cost, 0.10),

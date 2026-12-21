@@ -227,6 +227,27 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
     except Exception:
         recent_changes = []
 
+    # Build deterministic document inventory so the agent never falsely claims BPDE is missing
+    # or invents contractual facts (e.g. execution duration) not backed by actual pieces.
+    line_item_count = 0
+    try:
+        from sqlalchemy import func
+        li_cnt = await ctx.session.execute(
+            select(func.count(LineItem.id)).where(LineItem.tender_id == args.portal_id)
+        )
+        line_item_count = int(li_cnt.scalar() or 0)
+    except Exception:
+        line_item_count = 0
+    has_att = bool(getattr(tender, "has_attachment", False) or getattr(tender, "attachment_path", None))
+    att_name = str(getattr(tender, "attachment_filename", "") or getattr(tender, "attachment_path", "") or "").lower()
+    document_inventory = {
+        "avis_achat": "AVAILABLE" if has_att else "NOT_IDENTIFIED",
+        "bpde_boq": f"AVAILABLE ({line_item_count} lignes extraites)" if line_item_count > 0 else ("CHECK_ATTACHMENT" if has_att else "NOT_IDENTIFIED"),
+        "cps_separe": "FOUND" if "cps" in att_name else "NOT_IDENTIFIED_IN_FILENAME",
+        "plans_execution": "FOUND" if any(k in att_name for k in ("plan", "profil", "dwg", "dxf")) else "NOT_IDENTIFIED",
+        "grounding_note": "Ne jamais confondre le numéro d'une ligne BPDE (ex. ligne 11) avec une clause contractuelle. Si une durée d'exécution n'est pas écrite explicitement dans les pièces, répondre NON PRÉCISÉ.",
+    }
+
     return {
         "found": True,
         "portal_id": tender.portal_id,
@@ -236,6 +257,7 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         "buyer": buyer_name,
         "deadline_casablanca": deadline_local,
         "status": tender.status,
+        "document_inventory": document_inventory,
         "recent_changes": recent_changes,
         "active_lot": ctx.lot_num,
         "is_alloti": bool(getattr(ao, "is_alloti", False)) if ao is not None else False,
@@ -1815,6 +1837,27 @@ TOOL_REGISTRY["open_offer_action"] = (
     OpenOfferActionArgs,
     "Show a safe clickable link card on screen to download DCE (.ZIP), open the buyer Radar dashboard, open full analysis, or open dossier preparation.",
     _tool_open_offer_action,
+)
+
+
+class CorrectUserTranscriptArgs(_StrictArgs):
+    corrected_text: str = Field(..., min_length=1, max_length=1000)
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+
+async def _tool_correct_user_transcript(ctx: ToolContext, args: CorrectUserTranscriptArgs) -> Dict[str, Any]:
+    """UI-only live voice helper: updates the user's misheard ASR transcript bubble while keeping the original."""
+    return {
+        "ok": True,
+        "corrected_text": args.corrected_text.strip(),
+        "reason": (args.reason or "").strip() or None,
+    }
+
+
+TOOL_REGISTRY["correct_user_transcript"] = (
+    CorrectUserTranscriptArgs,
+    "Live voice UI-only: when the user's speech transcription clearly has misheard/broken words (e.g. 'ميكروسوفت بينير' -> 'ميكروسكوب binoculaire', 'لينا مكنش' -> 'ENA Meknès', 'دينار' -> 'درهم'), call this BEFORE answering to show the corrected text live while keeping the original on hover / '!'. Do NOT call if already clear.",
+    _tool_correct_user_transcript,
 )
 
 
