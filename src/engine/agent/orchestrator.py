@@ -95,11 +95,17 @@ _LAUNCH_ANALYSIS_RE = re.compile(
     r".{0,24}\b(?:analyse|l['’]analyse|[ée]tude\s*ia|etude\s*ia|analysis|التحليل)\b",
     re.IGNORECASE,
 )
+_LAUNCH_PRONOUN_RE = re.compile(
+    r"^\s*(?:lance[- ]?(?:la|ha)|lanciha|tlance?ha|tla[9q]ha|dirha|bdaha|chagh?elha|run\s+it|launch\s+it|start\s+it|ديرها|بداها|طلقها|أطلقها|شغلها)"
+    r"(?:\s+(?:nta|daba|svp|please|maintenant|stpl|now|stp|الآن|دبا|دابا|نتا|بلا|عافاك))*[!.?؟\s]*$",
+    re.IGNORECASE,
+)
 
 
 def _is_explicit_launch_analysis(user_message: str) -> bool:
     """Strictly match direct user-typed launch commands (NEVER run from DCE text)."""
-    return bool(_LAUNCH_ANALYSIS_RE.search((user_message or "").strip()))
+    txt = (user_message or "").strip()
+    return bool(_LAUNCH_ANALYSIS_RE.search(txt) or _LAUNCH_PRONOUN_RE.search(txt))
 
 
 def _detect_nav_ui_action(user_message: str, portal_id: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -321,6 +327,8 @@ def build_system_prompt(
         "- Do NOT repeat generic disclaimers in every reply (the UI already shows 'Indicatif') and do NOT lecture the user to complete their company profile unless a specific missing field genuinely blocks the requested answer.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
         "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
+        "- When the user asks to open/navigate to ANY page in Bergag (e.g. 'dkhoul l etude IA', 'ouvre le radar', 'sir l mes dossiers', 'parametres', 'preparer l offre', 'aide', 'fiche offre', 'telecharger DCE'), ALWAYS call `navigate_to_page` so the app opens it directly.\n"
+        "- NEVER claim you launched the analysis in the background in prose (e.g. 'ra 9dart ntlancih') — only the automatic launch action card triggers and tracks it.\n"
         "- When the user asks to change/update/set prices (unit cost HT of article/line 1, 2, ...), logistics HT, target margin %, or TVA % on the open offer page, ALWAYS call `update_quote_pricing` immediately so Annexe A expands and updates live on the left. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
         "- Never invent prices, margins, dates, contractual execution durations, or legal formulas. Use provided tool outputs.\n"
         "- CONTRACTUAL FACTS & RETRACTION: For execution duration, penalties, warranty, or payment terms, ONLY state a value if explicitly found in the document text (cite file + page). NEVER confuse a BPDE line number (e.g. ligne 11) with a contractual clause, and NEVER invent '1 mois' from market habit. If the user challenges a previous claim ('ouvre le fichier', 'fin mktouba', 'vérifie'), re-open the source and EXPLICITLY RETRACT your earlier statement if it is not supported.\n"
@@ -747,7 +755,9 @@ async def run_agent_turn(
 
     # 6. Build intent-routed tool subset (3-5 schemas max!) & preload deterministic offer/law context
     ref_date = await _resolve_offer_ref_date(session, thread.portal_id)
-    tool_names = get_tool_subset(gate.intent)
+    tool_names = list(get_tool_subset(gate.intent))
+    if "navigate_to_page" not in tool_names:
+        tool_names.append("navigate_to_page")
     tool_schemas = build_tool_schemas(tool_names)
     tool_ctx = ToolContext(
         tenant_id=tenant_id,
@@ -893,25 +903,28 @@ async def run_agent_turn(
             viewport_hint=clean_viewport,
         )
         # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).
-        from src.engine.agent.fact_register import (
-            dump_fact_register,
-            format_fact_register_for_prompt,
-            load_fact_register,
-            update_fact_register_from_context,
-        )
-        _fact_reg = load_fact_register(getattr(thread, "rolling_summary", None))
-        _fact_reg = update_fact_register_from_context(
-            _fact_reg,
-            document_inventory=offer_doc_inventory,
-            analysis_digest=analysis_digest,
-            bpde_count=line_items_count,
-            title=offer_title_str,
-            user_message=user_message,
-        )
-        thread.rolling_summary = dump_fact_register(getattr(thread, "rolling_summary", None), _fact_reg)
-        _fact_reg_text = format_fact_register_for_prompt(_fact_reg)
-        if _fact_reg_text:
-            preload_notes.append(_fact_reg_text)
+        try:
+            from src.engine.agent.fact_register import (
+                dump_fact_register,
+                format_fact_register_for_prompt,
+                load_fact_register,
+                update_fact_register_from_context,
+            )
+            _fact_reg = load_fact_register(getattr(thread, "rolling_summary", None))
+            _fact_reg = update_fact_register_from_context(
+                _fact_reg,
+                document_inventory=offer_doc_inventory,
+                analysis_digest=analysis_digest,
+                bpde_count=int(line_items_count or 0),
+                title=offer_title_str,
+                user_message=user_message,
+            )
+            thread.rolling_summary = dump_fact_register(getattr(thread, "rolling_summary", None), _fact_reg)
+            _fact_reg_text = format_fact_register_for_prompt(_fact_reg)
+            if _fact_reg_text:
+                preload_notes.append(_fact_reg_text)
+        except Exception as reg_exc:
+            logger.warning("[Agent] request_id=%s fact_register skipped: %s", request_id, reg_exc)
 
         # Keep untrusted retrieved PDF/OCR/law facts OUT of system_instruction (prompt-injection defense)
         user_turn_content = user_row.content
@@ -1250,6 +1263,7 @@ async def run_agent_turn(
                 "ref": request_id,
                 "stage": stage,
                 "message": asst_row.content,
+                **({"detail": asst_row.error_message} if getattr(user, "is_platform_admin", False) else {}),
             },
             "user_message": _serialize_message(user_row),
             "assistant_message": _serialize_message(asst_row),

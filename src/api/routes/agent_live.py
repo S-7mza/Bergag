@@ -705,6 +705,14 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                         lot_num=lot_num,
                                         session_factory=tenant_db_session,
                                     )
+                                    if out.get("ok") and fname == "navigate_to_page" and (out.get("result") or {}).get("url"):
+                                        nav_res = out["result"]
+                                        session_events["actions_executed"].append(f"Navigation → {nav_res.get('label') or nav_res['url']}")
+                                        await websocket.send_json({
+                                            "type": "navigate",
+                                            "url": nav_res["url"],
+                                            "label": nav_res.get("label") or nav_res["url"],
+                                        })
                                     if out.get("card"):
                                         turn_cards.append(out["card"])
                                         if out["card"].get("kind") == "similarity":

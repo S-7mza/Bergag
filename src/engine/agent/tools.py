@@ -229,15 +229,7 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
 
     # Build deterministic document inventory so the agent never falsely claims BPDE is missing
     # or invents contractual facts (e.g. execution duration) not backed by actual pieces.
-    line_item_count = 0
-    try:
-        from sqlalchemy import func
-        li_cnt = await ctx.session.execute(
-            select(func.count(LineItem.id)).where(LineItem.tender_id == args.portal_id)
-        )
-        line_item_count = int(li_cnt.scalar() or 0)
-    except Exception:
-        line_item_count = 0
+    line_item_count = len(items)
     has_att = bool(getattr(tender, "has_attachment", False) or getattr(tender, "attachment_path", None))
     att_name = str(getattr(tender, "attachment_filename", "") or getattr(tender, "attachment_path", "") or "").lower()
     document_inventory = {
@@ -1782,8 +1774,8 @@ async def _tool_propose_quote_update(ctx: ToolContext, args: UpdateQuotePricingA
         summary_parts.append(f"Logistique → {float(args.logistics_cost_mad):,.0f} DH HT")
     if args.target_margin_pct is not None:
         summary_parts.append(f"Marge → {float(args.target_margin_pct):.1f}%")
-    if args.tva_pct is not None:
-        summary_parts.append(f"TVA → {float(args.tva_pct):.0f}%")
+    if args.tva_rate is not None:
+        summary_parts.append(f"TVA → {float(args.tva_rate):.0f}%")
 
     if not summary_parts:
         return {"ok": False, "error": "Aucune valeur de chiffrage fournie."}
@@ -1799,8 +1791,8 @@ async def _tool_propose_quote_update(ctx: ToolContext, args: UpdateQuotePricingA
         proposed["logistics_cost_mad"] = round(float(args.logistics_cost_mad), 2)
     if args.target_margin_pct is not None:
         proposed["target_margin_pct"] = round(float(args.target_margin_pct), 2)
-    if args.tva_pct is not None:
-        proposed["tva_pct"] = round(float(args.tva_pct), 2)
+    if args.tva_rate is not None:
+        proposed["tva_rate"] = round(float(args.tva_rate), 2)
 
     return {
         "ok": True,
@@ -1936,6 +1928,103 @@ TOOL_REGISTRY["get_session_summary"] = (
     EmptyArgs,
     "Retrieve the factual live session event log (questions asked, tools run, actions executed, failures) before summarizing the conversation.",
     _tool_get_session_summary,
+)
+
+
+class NavigateToPageArgs(_StrictArgs):
+    page: Literal[
+        "offers",
+        "pipeline",
+        "radar",
+        "buyer_radar",
+        "competitor_radar",
+        "settings",
+        "help",
+        "offer_detail",
+        "analysis",
+        "preparation",
+        "download_dce",
+        "admin_ingestion",
+    ]
+    portal_id: Optional[int] = None
+    buyer_name: Optional[str] = Field(default=None, max_length=200)
+    company_name: Optional[str] = Field(default=None, max_length=200)
+
+
+async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> Dict[str, Any]:
+    """Allowlisted same-origin navigation tool for BOTH typed chat and Live Voice."""
+    from urllib.parse import quote
+
+    pid = args.portal_id or ctx.portal_id
+    page = args.page
+    url: Optional[str] = None
+    label: str = page
+
+    if page == "offers":
+        url, label = "/", "Offres"
+    elif page == "pipeline":
+        url, label = "/pipeline", "Mes Dossiers"
+    elif page == "radar":
+        url, label = "/radar", "Prix attribués & Concurrence (Radar)"
+    elif page == "settings":
+        url, label = "/tuner", "Paramètres de mon entreprise"
+    elif page == "help":
+        url, label = "/app/aide", "Aide"
+    elif page == "admin_ingestion":
+        if not ctx.is_platform_admin:
+            return {"ok": False, "error": "Accès réservé au super-administrateur."}
+        url, label = "/admin/ingestion", "Administration Ingestion"
+    elif page == "offer_detail":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant pour ouvrir la fiche d'offre."}
+        tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == int(pid)))).scalar_one_or_none()
+        prefix = "ao" if (tender and str(getattr(tender, "source_type", "")).lower() == "ao") else "avis"
+        url, label = f"/{prefix}/{int(pid)}", f"Fiche Offre #{int(pid)}"
+    elif page == "analysis":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant pour ouvrir l'étude IA."}
+        url, label = f"/dossier/{int(pid)}/analyse", f"Étude IA — Offre #{int(pid)}"
+    elif page == "preparation":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant pour ouvrir la préparation du dossier."}
+        url, label = f"/dossier/{int(pid)}/preparer", f"Préparer Offre #{int(pid)}"
+    elif page == "download_dce":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant pour télécharger le DCE."}
+        url, label = f"/api/tenders/{int(pid)}/attachment/download", f"Télécharger DCE #{int(pid)} (.ZIP)"
+    elif page == "buyer_radar":
+        bname = (args.buyer_name or "").strip()
+        if not bname and pid:
+            tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == int(pid)))).scalar_one_or_none()
+            if tender and getattr(tender, "buyer_id", None):
+                buyer = (await ctx.session.execute(select(Buyer).where(Buyer.id == tender.buyer_id))).scalar_one_or_none()
+                if buyer and getattr(buyer, "official_name", None):
+                    bname = str(buyer.official_name).strip()
+        if not bname:
+            return {"ok": False, "error": "Nom de l'acheteur introuvable."}
+        url, label = f"/radar/acheteur/{quote(bname, safe='')}", f"Radar Acheteur · {bname}"
+    elif page == "competitor_radar":
+        cname = (args.company_name or args.buyer_name or "").strip()
+        if not cname:
+            return {"ok": False, "error": "Nom du concurrent manquant."}
+        url, label = f"/radar/concurrent/{quote(cname, safe='')}", f"Radar Concurrent · {cname}"
+
+    if not url or not url.startswith("/"):
+        return {"ok": False, "error": "Destination non autorisée."}
+
+    ctx.pending_ui_actions.append({
+        "type": "navigate",
+        "url": url,
+        "label": label,
+        "auto": page != "download_dce",
+    })
+    return {"ok": True, "page": page, "url": url, "label": label, "status": "navigating"}
+
+
+TOOL_REGISTRY["navigate_to_page"] = (
+    NavigateToPageArgs,
+    "Navigate the user directly to ANY allowed page in Bergag (offers, pipeline, radar, buyer_radar, competitor_radar, settings, help, offer_detail, analysis, preparation, download_dce, admin_ingestion).",
+    _tool_navigate_to_page,
 )
 
 

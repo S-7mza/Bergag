@@ -1451,23 +1451,41 @@
     }, 1000);
 
     try {
+      const reqBody = activeProfileSlug ? { profile_name: activeProfileSlug } : {};
       const res = await fetch(cta.run_endpoint, {
         method: "POST",
         credentials: "same-origin",
         headers: authHeaders(true),
-        body: JSON.stringify({}),
+        body: JSON.stringify(reqBody),
       });
       const data = await res.json().catch(() => ({}));
       clearInterval(timer);
       activeAnalysisRun = false;
 
-      if (!res.ok) {
+      if (!res.ok || data.success === false) {
+        const reasonTitles = {
+          no_key: "Clé API IA non configurée",
+          disabled: "Analyse automatique désactivée",
+          quota: "Quota quotidien atteint",
+          spend_cap: "Plafond journalier atteint",
+          in_flight: "Analyse déjà en cours",
+          provider_error: "Le moteur IA n'a pas répondu",
+        };
+        const rCode = String(data.reason || "");
+        const canRetry = !["no_key", "disabled", "quota", "spend_cap"].includes(rCode);
         if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-rose-400";
-        if (titleEl) titleEl.textContent = "L'analyse n'a pas pu être lancée";
-        if (stepEl) stepEl.textContent = data.detail || `Erreur (${res.status}). Vous pouvez réessayer.`;
+        if (titleEl) titleEl.textContent = reasonTitles[rCode] || "L'analyse n'a pas pu être lancée";
+        if (stepEl) stepEl.textContent = data.detail || `Erreur (${res.status}). Vérifiez ou lancez en mode manuel.`;
         if (barEl) { barEl.style.width = "100%"; barEl.className = "h-full rounded-full bg-rose-500"; }
         if (actionsEl) {
-          actionsEl.innerHTML = `<button type="button" data-retry-run class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-600 text-slate-100">Réessayer</button>`;
+          let actHtml = "";
+          if (canRetry) {
+            actHtml += `<button type="button" data-retry-run class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 border border-slate-600 text-slate-100">Réessayer</button>`;
+          }
+          if (cta.results_url) {
+            actHtml += `<a href="${escapeHtml(cta.results_url)}" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center border" style="border-color: var(--chat-border); color: var(--chat-text);">Mode manuel →</a>`;
+          }
+          actionsEl.innerHTML = actHtml;
           actionsEl.classList.remove("hidden");
           actionsEl.querySelector("[data-retry-run]")?.addEventListener("click", () => {
             card.remove();
@@ -1478,22 +1496,27 @@
         return;
       }
 
+      const finalVerdict = data?.report?.decision?.verdict || data?.result?.decision?.verdict || data?.verdict || "";
       if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-emerald-400";
-      if (titleEl) titleEl.textContent = "✓ Analyse terminée";
-      if (stepEl) stepEl.textContent = "Verdict, risques et chiffrage disponibles.";
+      if (titleEl) titleEl.textContent = finalVerdict ? `✓ Analyse terminée (${finalVerdict})` : "✓ Analyse terminée";
+      if (stepEl) stepEl.textContent = "Actualisation de la page…";
       if (barEl) barEl.style.width = "100%";
       if (actionsEl && cta.results_url) {
         actionsEl.innerHTML = `<a href="${escapeHtml(cta.results_url)}" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Voir les résultats →</a>`;
         actionsEl.classList.remove("hidden");
       }
-      renderAnalysisBar({ ...cta, status: "ready", verdict: data?.report?.decision?.verdict || data?.verdict || "" });
+      renderAnalysisBar({ ...cta, status: "ready", verdict: finalVerdict });
       setMoustasharState("is-ready");
       if (panel.classList.contains("hidden") || (window.innerWidth < 768 && mobileSheetState === "closed")) {
         setUnreadState(true);
       }
-      if (threadId) {
-        setTimeout(() => loadThreadHistory(threadId), 400);
-      }
+      // Persist open drawer state and refresh the underlying offer page so new verdict/pricing appear immediately.
+      try {
+        persistOpenState(true);
+      } catch {}
+      setTimeout(() => {
+        try { location.reload(); } catch {}
+      }, 1200);
     } catch {
       clearInterval(timer);
       activeAnalysisRun = false;
@@ -1509,6 +1532,31 @@
     if (!action || typeof action !== "object") return;
     if (action.type === "start_analysis" && action.run_endpoint) {
       startAnalysisInline(action);
+      return;
+    }
+    if (action.type === "navigate" && action.url && String(action.url).startsWith("/")) {
+      const navUrl = String(action.url);
+      let cancelled = false;
+      clearEmptyState();
+      const navCard = document.createElement("div");
+      navCard.className = "rounded-xl p-2.5 border text-[11.5px] flex items-center justify-between gap-2";
+      navCard.style.background = "var(--chat-elevated)";
+      navCard.style.borderColor = "rgba(16,185,129,0.5)";
+      navCard.style.color = "var(--chat-text)";
+      navCard.innerHTML = `<span class="truncate font-medium">Ouverture : ${escapeHtml(action.label || navUrl)}</span>
+        <span class="flex items-center gap-1.5 shrink-0">
+          <button type="button" data-nav-cancel class="px-2 py-0.5 rounded border text-[10.5px]" style="border-color: var(--chat-border); color: var(--chat-muted);">Annuler</button>
+          <a href="${escapeHtml(navUrl)}" class="px-2 py-0.5 rounded text-[10.5px] font-semibold" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Ouvrir</a>
+        </span>`;
+      navCard.querySelector("[data-nav-cancel]")?.addEventListener("click", () => {
+        cancelled = true;
+        navCard.remove();
+      });
+      msgContainer.appendChild(navCard);
+      scrollToBottom(true);
+      if (action.auto !== false) {
+        setTimeout(() => { if (!cancelled) location.href = navUrl; }, 1100);
+      }
       return;
     }
     // Safe navigation-only split-sheet moves (NEVER triggers Je postule / saveCustomPricing)
@@ -1670,6 +1718,7 @@
       const dec = new TextDecoder();
       let buf = "";
       let asstMsg = null;
+      let pendingStartAnalysis = null;
       let turnFollowups = null;
       let turnDecision = null;
       const turnRisks = [];
@@ -1693,7 +1742,13 @@
         risk_flag: (d) => { if (d) turnRisks.push(d); },
         entity_card: (d) => { if (d) turnCards.push(d); },
         confirm_action: (d) => { if (d) turnConfirms.push(d); },
-        ui_action: (d) => { applyUiAction(d); },
+        ui_action: (d) => {
+          if (d && d.type === "start_analysis") {
+            pendingStartAnalysis = d;
+          } else {
+            applyUiAction(d);
+          }
+        },
         message: (d) => { asstMsg = d; },
         citation: (d) => {
           turnCitations.push(d);
@@ -1731,6 +1786,10 @@
         appendErrorCard(gotErrorEvent);
       } else if (asstMsg) {
         appendMessage(asstMsg, turnCitations);
+        if (pendingStartAnalysis) {
+          startAnalysisInline(pendingStartAnalysis);
+          pendingStartAnalysis = null;
+        }
         if (turnCards.length || turnRisks.length || turnDecision) {
           setLatestInsights({
             entity_cards: turnCards,

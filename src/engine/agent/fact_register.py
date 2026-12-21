@@ -88,8 +88,9 @@ def update_fact_register_from_context(
     """Deterministically refresh confirmed/missing/contradiction buckets from grounded tool data."""
     reg = {k: list(register.get(k) or []) for k in BUCKET_KEYS}
 
-    if bpde_count > 0:
-        _add_unique(reg["confirmed_facts"], f"BPDE/BOQ disponible ({bpde_count} lignes extraites)")
+    bpde_n = int(bpde_count or 0)
+    if bpde_n > 0:
+        _add_unique(reg["confirmed_facts"], f"BPDE/BOQ disponible ({bpde_n} lignes extraites)")
     if isinstance(document_inventory, dict):
         if str(document_inventory.get("cps_separe") or "").startswith("NOT_IDENTIFIED"):
             _add_unique(reg["missing_info"], "CPS séparé non identifié dans les pièces jointes")
@@ -102,10 +103,10 @@ def update_fact_register_from_context(
         if verdict:
             _add_unique(reg["decisions"], f"Verdict analyse actuel : {verdict}")
         blockers_txt = " ".join(str(b) for b in (analysis_digest.get("top_blockers") or [])).lower()
-        if bpde_count > 0 and "bpde" in blockers_txt and ("absen" in blockers_txt or "manqu" in blockers_txt):
+        if bpde_n > 0 and "bpde" in blockers_txt and ("absen" in blockers_txt or "manqu" in blockers_txt):
             _add_unique(
                 reg["contradictions"],
-                f"Rapport signale BPDE absent alors que {bpde_count} lignes BOQ sont extraites — BPDE est DISPONIBLE.",
+                f"Rapport signale BPDE absent alors que {bpde_n} lignes BOQ sont extraites — BPDE est DISPONIBLE.",
             )
 
     # Detect title-vs-BOQ scope hint (e.g. "curage" mentioned in title)

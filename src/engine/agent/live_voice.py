@@ -134,6 +134,7 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "set_voice_preference",
     "open_search_result",
     "get_session_summary",
+    "navigate_to_page",
 )
 
 
@@ -200,6 +201,7 @@ def build_live_voice_system_prompt(
         "(dis « رابط التحميل واجد على الشاشة » — ne prétends JAMAIS avoir téléchargé ou lu le fichier si tu n'as affiché qu'un lien).\n"
         "   - Si l'utilisateur demande « شكون ديما كيربح » ou « واش كيعطيو غير لشركة وحدة », appelle `get_radar_kpis` et cite les indicateurs "
         "de concentration (`competition_verdict`, `top_winner_share_pct`, `hhi_index`) sans jamais accuser de fraude.\n"
+        "   - Si l'utilisateur demande d'aller sur N'IMPORTE QUELLE page Bergag (Offres, Mes Dossiers, Radar, Radar acheteur/concurrent, Paramètres, Aide, Fiche offre, Étude IA, Préparation, Télécharger DCE, Admin), appelle `navigate_to_page`.\n"
         "   - Si l'utilisateur dit « حل العرض رقم N » / « باي N حله », appelle `open_search_result(index=N)`.\n"
         "   - Si l'utilisateur demande une voix d'homme / de femme (« صوت راجل » / « صوت بنت »), appelle `set_voice_preference`.\n"
         "   - Si l'utilisateur demande un résumé complet (« عطيني ملخص »), appelle `get_session_summary` avant de répondre.\n"
@@ -383,6 +385,7 @@ async def execute_live_tool_call(
         "search_offer_documents",
         "propose_quote_update",
         "open_offer_action",
+        "navigate_to_page",
     ):
         safe_args.setdefault("portal_id", int(portal_id))
 
