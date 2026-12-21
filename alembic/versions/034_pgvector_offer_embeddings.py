@@ -29,6 +29,10 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS embedding_model varchar(64);")
         op.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS embedded_at timestamptz;")
 
+    # Avoid Docker default 64MB /dev/shm exhaustion during parallel HNSW index builds.
+    op.execute("SET LOCAL max_parallel_maintenance_workers = 0;")
+    op.execute("SET LOCAL maintenance_work_mem = '32MB';")
+
     # HNSW cosine indexes for sub-15ms hybrid RAG retrieval across full archive
     op.execute(
         """
