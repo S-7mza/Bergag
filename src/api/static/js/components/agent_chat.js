@@ -49,7 +49,10 @@
   const newBtn = document.getElementById("bergag-agent-new-btn");
   const offlineBar = document.getElementById("bergag-agent-offline-bar");
   const mobileUnread = document.getElementById("bergag-agent-mobile-unread");
+  const unifiedUnread = document.getElementById("bergag-agent-unified-unread");
   const desktopUnread = document.getElementById("bergag-agent-desktop-unread");
+  const citShowInAvis = document.getElementById("bergag-cit-show-in-avis");
+  let hasUnreadAnswer = false;
   const mobileSummary = document.getElementById("bergag-agent-mobile-summary");
   const summaryLine1 = document.getElementById("bergag-summary-line1");
   const summaryLine2 = document.getElementById("bergag-summary-line2");
@@ -321,8 +324,15 @@
       parts2.push(`Marge HT ${Math.round(vm.calculatedGrossMargin).toLocaleString("fr-FR")}`);
     }
     const compMedian = Number(vm?.similarAwards?.price_estimation?.median_ttc || vm?.similarAwards?.price_estimation?.avg_ttc || 0);
+    const compCount = Number(vm?.similarAwards?.price_estimation?.sample_size || vm?.similarAwards?.count || 0);
     if (compMedian > 0) {
-      parts2.push(`Comparatif ~${Math.round(compMedian).toLocaleString("fr-FR")} (à vérifier)`);
+      parts2.push(`Comparatif ~${Math.round(compMedian).toLocaleString("fr-FR")}${compCount > 0 ? ` (n=${compCount})` : ""}`);
+      if (vm?.calculatedQuoteTtc > 0) {
+        const diffPct = Math.round(((compMedian - vm.calculatedQuoteTtc) / vm.calculatedQuoteTtc) * 100);
+        if (Math.abs(diffPct) >= 30) {
+          parts2.push(`⚠️ Écart ${diffPct > 0 ? "+" : ""}${diffPct}% (à vérifier)`);
+        }
+      }
     }
     if (summaryLine2) {
       summaryLine2.textContent = parts2.join(" · ");
@@ -330,6 +340,12 @@
     }
 
     const parts3 = [];
+    if (tender?.deadline_at) {
+      const daysLeft = Math.ceil((new Date(tender.deadline_at).getTime() - Date.now()) / 86400000);
+      if (Number.isFinite(daysLeft)) {
+        parts3.push(daysLeft >= 0 ? `Échéance J-${daysLeft}` : `Clôturé (J+${Math.abs(daysLeft)})`);
+      }
+    }
     if (tender?.match_score != null) parts3.push(`Pertinence ${Math.round(tender.match_score)}%`);
     if (tender?.xyz_evaluation?.priority_tier) parts3.push(String(tender.xyz_evaluation.priority_tier));
     if (summaryLine3) {
@@ -338,9 +354,33 @@
     }
   }
 
+  function resolveCitationTargetId(cit) {
+    const ref = String(cit?.source_ref || "").toLowerCase();
+    if (ref.startsWith("bpde:") || ref.startsWith("price:")) {
+      return document.getElementById("annex-pricing-card") ? "annex-pricing-card" : null;
+    }
+    if (ref.startsWith("offer:") || ref.startsWith("changelog:")) {
+      return document.getElementById("annex-pricing-card") ? "annex-pricing-card" : null;
+    }
+    return null;
+  }
+
+  function setUnreadState(unread) {
+    hasUnreadAnswer = Boolean(unread);
+    mobileUnread?.classList.toggle("hidden", !hasUnreadAnswer);
+    unifiedUnread?.classList.toggle("hidden", !hasUnreadAnswer);
+    desktopUnread?.classList.toggle("hidden", !hasUnreadAnswer);
+  }
+
   function refreshSheetContextBtn() {
     if (!sheetCtxBtn) return;
     const vm = getOfferPageVm();
+    if (hasUnreadAnswer && mobileSheetState === "split") {
+      sheetCtxBtn.textContent = "Réponse prête";
+      sheetCtxBtn.dataset.ctxAction = "expand";
+      sheetCtxBtn.classList.remove("hidden");
+      return;
+    }
     if (vm?.isPricingDirty) {
       sheetCtxBtn.textContent = "Voir le devis";
       sheetCtxBtn.dataset.ctxAction = "pricing";
@@ -382,9 +422,14 @@
     }
     backdrop?.classList.add("hidden"); // Non-modal on mobile so the avis stays scrollable!
     if (mobileSheetState === "expanded") {
+      setUnreadState(false);
       refreshMobileSummaryCard();
       mobileSummary?.classList.remove("hidden");
       mobileSummary?.classList.toggle("is-compact", kbOpen);
+      // iOS Safari visualViewport offsetTop compensation so summary stays pinned above shifted viewport
+      if (mobileSummary) {
+        mobileSummary.style.top = vv ? `${Math.max(0, Math.round(vv.offsetTop || 0))}px` : "0px";
+      }
       const sumH = mobileSummary ? mobileSummary.getBoundingClientRect().height : 0;
       const targetH = kbOpen ? Math.max(220, vh - sumH) : Math.max(260, Math.min(Math.round(vh * 0.8), vh - sumH));
       panel.style.height = `${targetH}px`;
@@ -571,6 +616,14 @@
       citDceLink.classList.remove("hidden");
     } else if (citDceLink) {
       citDceLink.classList.add("hidden");
+    }
+    const targetId = resolveCitationTargetId(cit);
+    if (targetId && citShowInAvis && window.innerWidth < 768) {
+      lastCitedTargetId = targetId;
+      citShowInAvis.dataset.targetId = targetId;
+      citShowInAvis.classList.remove("hidden");
+    } else if (citShowInAvis) {
+      citShowInAvis.classList.add("hidden");
     }
     citSheet.classList.remove("hidden");
   }
@@ -1223,9 +1276,8 @@
         messageCount += 1;
         updateSourcesUI();
         renderQuickFollowups(turnFollowups);
-        if (panel.classList.contains("hidden")) {
-          mobileUnread?.classList.remove("hidden");
-          desktopUnread?.classList.remove("hidden");
+        if (panel.classList.contains("hidden") || (window.innerWidth < 768 && mobileSheetState === "closed")) {
+          setUnreadState(true);
         }
       }
     } catch (e) {
@@ -1316,8 +1368,7 @@
   async function openPanel(initialMobileState = "expanded") {
     panel.classList.remove("hidden");
     backdrop.classList.toggle("hidden", window.innerWidth >= 1280 || window.innerWidth < 768);
-    mobileUnread?.classList.add("hidden");
-    desktopUnread?.classList.add("hidden");
+    setUnreadState(false);
     try { sessionStorage.setItem(OPEN_STATE_KEY, "1"); } catch {}
     if (window.innerWidth < 768) {
       setMobileSheetState(initialMobileState === "split" ? "split" : "expanded");
@@ -1413,7 +1464,10 @@
 
   sheetCtxBtn?.addEventListener("click", () => {
     const act = sheetCtxBtn.dataset.ctxAction;
-    if (act === "autorun" && currentAnalysisCta) {
+    if (act === "expand") {
+      setUnreadState(false);
+      setMobileSheetState("expanded");
+    } else if (act === "autorun" && currentAnalysisCta) {
       launchAnalysisAndOpen(currentAnalysisCta);
     } else if (act === "source" && lastCitedTargetId) {
       setMobileSheetState("split");
@@ -1423,6 +1477,24 @@
       if (vm && "accPricing" in vm) vm.accPricing = true;
       setMobileSheetState("split");
       setTimeout(() => document.getElementById("annex-pricing-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    }
+  });
+
+  citShowInAvis?.addEventListener("click", () => {
+    const tid = citShowInAvis.dataset.targetId || lastCitedTargetId;
+    citSheet?.classList.add("hidden");
+    if (tid) {
+      setMobileSheetState("split");
+      const vm = getOfferPageVm();
+      if (tid === "annex-pricing-card" && vm && "accPricing" in vm) vm.accPricing = true;
+      setTimeout(() => {
+        const el = document.getElementById(tid);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          el.classList.add("ring-2", "ring-emerald-400");
+          setTimeout(() => el.classList.remove("ring-2", "ring-emerald-400"), 2400);
+        }
+      }, 150);
     }
   });
 
@@ -1550,6 +1622,7 @@
   window.addEventListener("offline", () => offlineBar?.classList.remove("hidden"));
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", syncDockAndViewport);
+    window.visualViewport.addEventListener("scroll", syncDockAndViewport);
   }
 
   // Desktop left-edge resize drag (380px–640px)

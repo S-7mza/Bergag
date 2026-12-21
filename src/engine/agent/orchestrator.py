@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 import json
 import logging
+import re
 import secrets
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -68,6 +69,32 @@ async def _maybe_savepoint(session: AsyncSession):
             yield
     else:
         yield
+
+
+_NAV_VERB_RE = re.compile(
+    r"\b(?:montre|affiche|ouvre|aller\s+[àa]|show\s+me|open|werini|werrini|bghit\s+nchouf|chouf|وري|وريني|بين|افتح)\b",
+    re.IGNORECASE,
+)
+_NAV_PRICING_TARGET_RE = re.compile(
+    r"\b(?:prix|chiffrage|devis|bpde|bordereau|marge|tableau|lignes?|annexe\s*a|الثمن|التسعير|الجدول)\b",
+    re.IGNORECASE,
+)
+
+
+def _detect_nav_ui_action(user_message: str, portal_id: Optional[int]) -> Optional[Dict[str, Any]]:
+    """Emit a safe navigation-only split-sheet move when the user explicitly asks to view a section."""
+    if portal_id is None:
+        return None
+    msg = (user_message or "").strip()
+    if _NAV_VERB_RE.search(msg) and _NAV_PRICING_TARGET_RE.search(msg):
+        return {
+            "v": 1,
+            "type": "navigate_sheet",
+            "state": "split",
+            "target": "annex-pricing-card",
+            "portal_id": int(portal_id),
+        }
+    return None
 
 
 def _make_ref() -> str:
@@ -1002,6 +1029,11 @@ async def run_agent_turn(
         if hasattr(session, "commit"):
             await session.commit()
 
+        ui_actions_out = list(tool_ctx.pending_ui_actions)
+        nav_action = _detect_nav_ui_action(user_message, thread.portal_id)
+        if nav_action is not None:
+            ui_actions_out.append(nav_action)
+
         return {
             "replayed": False,
             "request_id": request_id,
@@ -1010,7 +1042,7 @@ async def run_agent_turn(
             "active_profile_slug": thread.active_profile_slug,
             "tools_exposed": tool_names,
             "tools_executed": tools_executed,
-            "ui_actions": list(tool_ctx.pending_ui_actions),
+            "ui_actions": ui_actions_out,
             "context_update": context_update,
             "decision_suggestion": decision_suggestion,
             "risk_flags": risk_flags,
