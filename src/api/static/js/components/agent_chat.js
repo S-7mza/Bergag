@@ -1467,8 +1467,9 @@
 
   let activeAnalysisRun = false;
 
-  async function startAnalysisInline(cta) {
+  async function startAnalysisInline(cta, opts) {
     if (!cta || !cta.run_endpoint || activeAnalysisRun) return;
+    const allowWithoutDce = Boolean(opts && opts.allowWithoutDce);
     activeAnalysisRun = true;
     clearEmptyState();
     setMoustasharState("is-researching");
@@ -1507,6 +1508,7 @@
 
     try {
       const reqBody = activeProfileSlug ? { profile_name: activeProfileSlug } : {};
+      if (allowWithoutDce) reqBody.allow_without_dce = true;
       const res = await fetch(cta.run_endpoint, {
         method: "POST",
         credentials: "same-origin",
@@ -1518,6 +1520,73 @@
       activeAnalysisRun = false;
 
       if (!res.ok || data.success === false) {
+        const rCode = String(data.reason || "");
+
+        // AO requires manual DCE download from TGR/Atexo + .ZIP upload before analysis.
+        if (rCode === "dce_missing") {
+          const uploadUrl = data.upload_endpoint || (cta.portal_id ? `/api/tenders/${cta.portal_id}/attachment/upload` : "");
+          const dceUrl = data.dce_url && /^https?:\/\//i.test(String(data.dce_url)) ? String(data.dce_url) : "";
+          if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-amber-400";
+          if (titleEl) titleEl.textContent = "Étape 1/2 · Dossier DCE (.ZIP) requis";
+          if (stepEl) {
+            stepEl.textContent = data.detail || "Téléchargez le .ZIP depuis TGR/Atexo puis importez-le ici pour analyser les pièces réelles (CPS, RC, BPDE).";
+          }
+          if (barEl) { barEl.classList.remove("animate-pulse"); barEl.style.width = "35%"; barEl.className = "h-full rounded-full bg-amber-400"; }
+          if (elapsedEl) elapsedEl.textContent = "AO";
+          if (actionsEl) {
+            let dceHtml = "";
+            if (dceUrl) {
+              dceHtml += `<a href="${escapeHtml(dceUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 border border-cyan-500/50 bg-cyan-500/15 text-cyan-200">📥 Télécharger DCE (TGR) ↗</a>`;
+            }
+            if (uploadUrl) {
+              dceHtml += `<label class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer" style="background: var(--chat-accent); color: var(--chat-accent-ink);">📤 Importer le .ZIP<input type="file" accept=".zip,application/zip" class="hidden" data-dce-upload-input></label>`;
+            }
+            dceHtml += `<button type="button" data-skip-dce class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border" style="border-color: var(--chat-border); color: var(--chat-muted);">Continuer sans DCE</button>`;
+            actionsEl.innerHTML = dceHtml;
+            actionsEl.classList.remove("hidden");
+
+            const fileInput = actionsEl.querySelector("[data-dce-upload-input]");
+            fileInput?.addEventListener("change", async (ev) => {
+              const file = ev.target && ev.target.files ? ev.target.files[0] : null;
+              if (!file) return;
+              if (stepEl) stepEl.textContent = `Import de « ${file.name} » et lancement OCR…`;
+              if (barEl) { barEl.style.width = "70%"; barEl.className = "h-full rounded-full bg-cyan-400 animate-pulse"; }
+              actionsEl.classList.add("hidden");
+              try {
+                const fd = new FormData();
+                fd.append("file", file);
+                const hdrs = authHeaders(false);
+                delete hdrs["Content-Type"];
+                const upRes = await fetch(uploadUrl, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: hdrs,
+                  body: fd,
+                });
+                const upData = await upRes.json().catch(() => ({}));
+                if (!upRes.ok) {
+                  throw new Error(upData.detail || `Erreur import (${upRes.status})`);
+                }
+                card.remove();
+                startAnalysisInline(cta);
+              } catch (err) {
+                if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-rose-400";
+                if (titleEl) titleEl.textContent = "Échec de l'import .ZIP";
+                if (stepEl) stepEl.textContent = (err && err.message) ? err.message : "Vérifiez que le fichier est une archive .ZIP valide.";
+                if (barEl) { barEl.style.width = "100%"; barEl.className = "h-full rounded-full bg-rose-500"; }
+                actionsEl.classList.remove("hidden");
+              }
+            });
+
+            actionsEl.querySelector("[data-skip-dce]")?.addEventListener("click", () => {
+              card.remove();
+              startAnalysisInline(cta, { allowWithoutDce: true });
+            });
+          }
+          setMoustasharState("is-idle");
+          return;
+        }
+
         const reasonTitles = {
           no_key: "Clé API IA non configurée",
           disabled: "Analyse automatique désactivée",
@@ -1526,7 +1595,6 @@
           in_flight: "Analyse déjà en cours",
           provider_error: "Le moteur IA n'a pas répondu",
         };
-        const rCode = String(data.reason || "");
         const canRetry = !["no_key", "disabled", "quota", "spend_cap"].includes(rCode);
         if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-rose-400";
         if (titleEl) titleEl.textContent = reasonTitles[rCode] || "L'analyse n'a pas pu être lancée";

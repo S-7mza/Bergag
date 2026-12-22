@@ -2108,7 +2108,9 @@ class StartOfferAnalysisArgs(_StrictArgs):
 
 async def _tool_start_offer_analysis(ctx: ToolContext, args: StartOfferAnalysisArgs) -> Dict[str, Any]:
     """Trigger the real offer analysis run via UI action (typed chat or voice follow-up)."""
+    from pathlib import Path
     from src.engine.agent.analysis_bridge import load_latest_analysis_digest
+    from src.models.tender import AoDetail
 
     pid = args.portal_id or ctx.portal_id
     if not pid:
@@ -2126,6 +2128,34 @@ async def _tool_start_offer_analysis(ctx: ToolContext, args: StartOfferAnalysisA
             "verdict": cta_digest.get("verdict"),
             "results_url": cta_info.get("results_url"),
         }
+
+    # Check if AO is missing its local DCE ZIP (Atexo/TGR requires manual download & upload).
+    source_type = None
+    dce_url = None
+    try:
+        t_row = (
+            await ctx.session.execute(
+                select(Tender.source_type, Tender.attachment_url).where(Tender.portal_id == int(pid))
+            )
+        ).first()
+        if t_row is not None:
+            source_type = (t_row[0] or "bdc").lower()
+            raw_att = t_row[1]
+            if source_type == "ao":
+                ao_dce = (
+                    await ctx.session.execute(select(AoDetail.dce_url).where(AoDetail.tender_id == int(pid)))
+                ).scalar_one_or_none()
+                if ao_dce:
+                    dce_url = str(ao_dce)
+                elif raw_att:
+                    raw_s = str(raw_att)
+                    dce_url = raw_s if raw_s.startswith("http") else f"https://www.marchespublics.gov.ma{raw_s}"
+    except Exception:
+        source_type = None
+
+    zip_path = Path("data/attachments") / f"tender_{int(pid)}.zip"
+    needs_dce = source_type == "ao" and not zip_path.exists()
+
     ctx.pending_ui_actions.append({
         "v": 1,
         "type": "start_analysis",
@@ -2133,6 +2163,19 @@ async def _tool_start_offer_analysis(ctx: ToolContext, args: StartOfferAnalysisA
         "run_endpoint": cta_info.get("run_endpoint"),
         "results_url": cta_info.get("results_url"),
     })
+    if needs_dce:
+        return {
+            "ok": True,
+            "status": "NEEDS_DCE",
+            "portal_id": int(pid),
+            "source_type": "ao",
+            "dce_url": dce_url,
+            "upload_endpoint": f"/api/tenders/{int(pid)}/attachment/upload",
+            "message": (
+                "Le dossier DCE (.ZIP) de cet Appel d'Offres n'est pas encore importé. "
+                "L'interface affiche l'étape 1 pour télécharger le ZIP depuis TGR/Atexo puis l'importer avant de lancer l'analyse."
+            ),
+        }
     return {
         "ok": True,
         "status": "TRIGGERED",

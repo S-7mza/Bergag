@@ -64,6 +64,7 @@ class AiAutoRunRequest(BaseModel):
     profile_name: Optional[str] = None
     target_margin_pct: float = Field(default=25.0, ge=0.0, le=100.0)
     force: bool = False
+    allow_without_dce: bool = False
     engine_version: Optional[str] = None
 
 
@@ -291,6 +292,13 @@ async def get_ai_auto_status(
     st = (t_row or "bdc").lower()
     model_preview = select_model(st, None, cfg)
 
+    cached_rj = cached.result_json if (cached and isinstance(cached.result_json, dict)) else {}
+    cached_verdict = (
+        (cached_rj.get("decision") or {}).get("verdict")
+        if isinstance(cached_rj.get("decision"), dict)
+        else cached_rj.get("verdict")
+    )
+
     return {
         "available": available,
         "enabled": policy["enabled"],
@@ -307,41 +315,9 @@ async def get_ai_auto_status(
         "cached_result_available": cached is not None,
         "cached_model": getattr(cached, "model", None) if cached else None,
         "cached_at": cached.created_at.isoformat() if cached and cached.created_at else None,
-    }
-
-
-@router.get("/api/tenders/{portal_id}/ai-auto/status")
-@router.get("/api/ao/{portal_id}/ai-auto/status")
-async def get_ai_auto_status(
-    portal_id: int,
-    session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
-) -> Dict[str, Any]:
-    """Return authoritative analysis state for `(tenant_id, portal_id)` (`completed` | `not_started`)."""
-    tenant_id = _resolve_tenant_uuid(user)
-    row = (
-        await session.execute(
-            select(AiAnalysisRun)
-            .where(
-                AiAnalysisRun.tenant_id == tenant_id,
-                AiAnalysisRun.portal_id == int(portal_id),
-                AiAnalysisRun.status == "ok",
-                AiAnalysisRun.result_json.is_not(None),
-            )
-            .order_by(desc(AiAnalysisRun.created_at))
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        return {"status": "not_started", "portal_id": int(portal_id)}
-    rj = row.result_json if isinstance(row.result_json, dict) else {}
-    verdict = (rj.get("decision") or {}).get("verdict") if isinstance(rj.get("decision"), dict) else rj.get("verdict")
-    return {
-        "status": "completed",
+        "status": "completed" if cached is not None else "not_started",
         "portal_id": int(portal_id),
-        "verdict": verdict,
-        "model": row.model,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "verdict": cached_verdict,
     }
 
 
@@ -419,6 +395,30 @@ async def run_ai_auto_analysis(
     zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
     if source_type != "ao":
         await _ensure_bdc_zip_cached(t, zip_path, session)
+    elif not zip_path.exists() and not payload.allow_without_dce:
+        # Atexo/TGR blocks automated AO DCE downloads (HTTP 433): ask the user to download & import
+        # the .ZIP first (or explicitly opt in to metadata-only analysis) before spending quota.
+        dce_url = None
+        if ao_detail is not None and getattr(ao_detail, "dce_url", None):
+            dce_url = str(ao_detail.dce_url)
+        elif getattr(t, "attachment_url", None):
+            raw_u = str(t.attachment_url)
+            dce_url = raw_u if raw_u.startswith("http") else f"https://www.marchespublics.gov.ma{raw_u}"
+        return {
+            "success": False,
+            "fallback": "manual",
+            "reason": "dce_missing",
+            "source_type": "ao",
+            "portal_id": int(portal_id),
+            "dce_url": dce_url,
+            "upload_endpoint": f"/api/tenders/{portal_id}/attachment/upload",
+            "detail": (
+                "Le dossier DCE (.ZIP) de cet Appel d'Offres n'est pas encore importé "
+                "(le portail TGR/Atexo bloque le téléchargement automatique). "
+                "Téléchargez-le puis importez-le ici pour analyser les pièces réelles (CPS, RC, BPDE)."
+            ),
+            "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+        }
     input_budget = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or (24000 if source_type == "ao" else 12000))
     dce_bundle = await asyncio.to_thread(
         extract_dce_texts_for_prompt, zip_path, max_chars=max(4000, input_budget), source_type=source_type
