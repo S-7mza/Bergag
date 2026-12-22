@@ -19,6 +19,7 @@
   const voiceMute = document.getElementById("bergag-agent-voice-mute");
   const voiceStop = document.getElementById("bergag-agent-voice-stop");
   const voiceMeter = document.getElementById("bergag-agent-voice-meter");
+  const copyAllBtn = document.getElementById("bergag-agent-copy-all-btn");
   const headerAvatar = document.getElementById("ms-header-avatar");
   const msgContainer = document.getElementById("bergag-agent-messages");
   const root = document.getElementById("bergag-agent-root");
@@ -49,12 +50,18 @@
   let isActive = false;
   let isMuted = false;
   let isSpeaking = false;
+  let lastSpeakingEndMs = 0;
+  const ECHO_TAIL_COOLDOWN_MS = 280;
+  const ECHO_BARGE_IN_RMS = 0.065;
   let userStopped = false;
   let reconnectAttempts = 0;
   const MAX_RECONNECTS = 2;
   let activeThreadId = null;
   let liveUserBubble = null;
   let lastUserBubble = null;
+  let userBubbleLocked = false;
+  let pendingVoiceSwitch = false;
+  let lastUserLang = "";
   let liveAsstBubble = null;
   let sessionStartMs = 0;
   let maxSessionSeconds = 600;
@@ -311,9 +318,17 @@
       }
       el.innerHTML = html;
     } else if (card.kind === "offer_summary") {
-      el.innerHTML = `<div class="font-semibold">${esc(card.title || "Offre")}</div>
+      const refBadge = card.reference ? ` · Réf. ${esc(card.reference)}` : "";
+      const pidBadge = card.portal_id ? `#${esc(card.portal_id)}` : "Offre active";
+      const estHtml = card.estimation_mad != null && Number(card.estimation_mad) > 0
+        ? ` · Est. <bdi dir="ltr" class="font-mono">${esc(Number(card.estimation_mad).toLocaleString("fr-FR"))} DH</bdi>`
+        : "";
+      el.innerHTML = `<div class="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-wide" style="color: var(--chat-accent);">
+          <span>Offre active · ${pidBadge}${refBadge}</span>
+        </div>
+        <div class="font-semibold line-clamp-2">${esc(card.title || "Offre")}</div>
         <div class="text-[11px]" style="color: var(--chat-muted);">
-          ${esc(card.buyer_name || "")}${card.deadline_at_casa ? " · Clôture " + esc(card.deadline_at_casa) : ""}
+          ${esc(card.buyer_name || "")}${card.deadline_at_casa ? " · Clôture " + esc(card.deadline_at_casa) : ""}${estHtml}
         </div>`;
     } else if (card.kind === "law" && Array.isArray(card.items)) {
       el.innerHTML =
@@ -434,6 +449,7 @@
       try { src.stop(); } catch {}
     }
     activeSources = [];
+    if (isSpeaking) lastSpeakingEndMs = performance.now();
     isSpeaking = false;
     if (playCtx) nextPlayTime = playCtx.currentTime;
   }
@@ -484,15 +500,77 @@
       activeSources = activeSources.filter((x) => x !== src);
       if (activeSources.length === 0) {
         isSpeaking = false;
+        lastSpeakingEndMs = performance.now();
         if (isActive && !isMuted) setAvatarState("is-listening");
       }
     };
   }
 
+  function chunkRms(float32Arr) {
+    let sum = 0;
+    for (let i = 0; i < float32Arr.length; i++) {
+      const v = float32Arr[i];
+      sum += v * v;
+    }
+    return float32Arr.length ? Math.sqrt(sum / float32Arr.length) : 0;
+  }
+
   function sendPcmChunk(float32Arr, sampleRate) {
     if (!ws || ws.readyState !== WebSocket.OPEN || isMuted) return;
+    // Soft half-duplex echo gate: suppress speaker bleed while assistant speaks (or right after),
+    // while still allowing intentional loud user interruptions (barge-in).
+    if (isSpeaking || (performance.now() - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
+      if (chunkRms(float32Arr) < ECHO_BARGE_IN_RMS) return;
+    }
     const b64 = floatTo16BitPCMBase64(float32Arr, sampleRate, 16000);
     ws.send(JSON.stringify({ type: "audio", data: b64 }));
+  }
+
+  async function copyConversation() {
+    if (!msgContainer) return false;
+    const lines = [];
+    for (const child of Array.from(msgContainer.children)) {
+      const userEl = child.querySelector(".agent-msg-user");
+      const asstEl = child.querySelector(".agent-msg-assistant");
+      if (userEl && userEl.textContent.trim()) {
+        lines.push(`Utilisateur : ${userEl.textContent.trim()}`);
+      } else if (asstEl && asstEl.textContent.trim()) {
+        lines.push(`Moustashar : ${asstEl.textContent.trim()}`);
+      } else {
+        const txt = (child.innerText || child.textContent || "").trim();
+        if (!txt) continue;
+        const isRight = child.classList.contains("justify-end") || child.classList.contains("items-end");
+        lines.push(`${isRight ? "Utilisateur" : "Moustashar"} : ${txt}`);
+      }
+    }
+    const payload = lines.join("\n\n");
+    if (!payload) return false;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(payload);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = payload;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch {}
+    }
+    if (copyAllBtn && ok) {
+      const prevTitle = copyAllBtn.title;
+      copyAllBtn.title = "Conversation copiée !";
+      copyAllBtn.style.color = "var(--chat-accent)";
+      setTimeout(() => {
+        copyAllBtn.title = prevTitle;
+        copyAllBtn.style.color = "";
+      }, 1800);
+    }
+    return ok;
   }
 
   async function setupMicPipeline() {
@@ -590,6 +668,7 @@
     }
     liveUserBubble = null;
     lastUserBubble = null;
+    userBubbleLocked = false;
     liveAsstBubble = null;
   }
 
@@ -612,6 +691,11 @@
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
+    if (pendingVoiceSwitch) {
+      params.set("voice_switched", "1");
+      if (lastUserLang) params.set("lang", lastUserLang);
+      pendingVoiceSwitch = false;
+    }
     const tok = window.BergagAPI && typeof window.BergagAPI.getToken === "function"
       ? window.BergagAPI.getToken()
       : "";
@@ -646,13 +730,28 @@
         setAvatarState("is-listening");
       } else if (msg.type === "transcript" && msg.text) {
         if (msg.role === "user") {
-          if (!liveUserBubble) {
-            liveUserBubble = appendLiveBubble("user", msg.text.replace(/^\s+/, ""));
-            lastUserBubble = liveUserBubble;
+          const cleaned = String(msg.text).replace(/<\s*(?:noise|music|laughter|silence|applause|cough|sigh|inaudible|unk|crosstalk)\s*>|\[\s*(?:noise|music|laughter|silence|applause|inaudible|bruit)\s*\]/gi, "").replace(/\s{2,}/g, " ");
+          if (!cleaned.trim()) {
+            if (msg.final) {
+              liveUserBubble = null;
+              userBubbleLocked = false;
+            }
           } else {
-            liveUserBubble.textContent = appendTranscriptChunk(liveUserBubble.textContent, msg.text);
+            if (/[\u0600-\u06FF]/.test(cleaned)) lastUserLang = "darija";
+            else if (!lastUserLang) lastUserLang = "fr";
+            if (!userBubbleLocked) {
+              if (!liveUserBubble) {
+                liveUserBubble = appendLiveBubble("user", cleaned.replace(/^\s+/, ""));
+                lastUserBubble = liveUserBubble;
+              } else {
+                liveUserBubble.textContent = appendTranscriptChunk(liveUserBubble.textContent, cleaned);
+              }
+            }
+            if (msg.final) {
+              liveUserBubble = null;
+              userBubbleLocked = false;
+            }
           }
-          if (msg.final) liveUserBubble = null;
         } else {
           if (!liveAsstBubble) liveAsstBubble = appendLiveBubble("assistant", msg.text.replace(/^\s+/, ""));
           else liveAsstBubble.textContent = appendTranscriptChunk(liveAsstBubble.textContent, msg.text);
@@ -663,6 +762,7 @@
         const target = liveUserBubble || lastUserBubble;
         if (target) {
           applyTranscriptCorrection(target, msg.original || target.textContent, msg.corrected, msg.reason || "");
+          userBubbleLocked = true;
         }
       } else if (msg.type === "set_voice" && msg.voice) {
         if (voiceSelect && voiceSelect.querySelector(`option[value="${msg.voice}"]`)) {
@@ -671,7 +771,11 @@
         try { localStorage.setItem(VOICE_STORAGE_KEY, msg.voice); } catch {}
         setVoiceStatus(`Changement de voix → ${msg.voice}…`);
         await stopSession();
+        pendingVoiceSwitch = true;
         await startSession();
+      } else if (msg.type === "copy_conversation") {
+        const copied = await copyConversation();
+        setVoiceStatus(copied ? "Conversation copiée ✓" : "Rien à copier");
       } else if (msg.type === "navigate" && msg.url && String(msg.url).startsWith("/")) {
         const navUrl = String(msg.url);
         let cancelled = false;
@@ -704,6 +808,7 @@
         setAvatarState(isSpeaking ? "is-speaking" : "is-listening");
       } else if (msg.type === "turn_complete") {
         liveUserBubble = null;
+        userBubbleLocked = false;
         liveAsstBubble = null;
         if (!isSpeaking) {
           setVoiceStatus("Écoute…");
@@ -789,10 +894,12 @@
   voiceBtn.addEventListener("click", startSession);
   voiceMute?.addEventListener("click", toggleMute);
   voiceStop?.addEventListener("click", stopSession);
+  copyAllBtn?.addEventListener("click", () => { copyConversation(); });
   voiceSelect?.addEventListener("change", async () => {
     try { localStorage.setItem(VOICE_STORAGE_KEY, voiceSelect.value); } catch {}
     if (isActive) {
       await stopSession();
+      pendingVoiceSwitch = true;
       await startSession();
     }
   });
@@ -804,6 +911,7 @@
       stopSession();
     }
   });
+  window.BergagAgentCopyConversation = copyConversation;
   window.BergagLiveVoice = {
     start: startSession,
     stop: stopSession,

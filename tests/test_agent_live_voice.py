@@ -521,3 +521,80 @@ def test_live_voice_taza434071_batches_1_to_4():
     assert 'msg.type === "set_voice"' in lv_js
     assert 'msg.type === "navigate"' in lv_js
     assert "HHI" in lv_js
+
+
+def test_live_voice_noise_filter_word_truncation_dedup_and_switch_confirm():
+    from src.engine.agent.live_voice import strip_asr_noise_tokens, truncate_word_boundary
+
+    assert strip_asr_noise_tokens("<noise>") == ""
+    assert strip_asr_noise_tokens("  <noise>  ").strip() == ""
+    assert strip_asr_noise_tokens("bonjour <noise> monde") == "bonjour monde"
+    assert strip_asr_noise_tokens("[bruit] شنو هي لا ليميت") == " شنو هي لا ليميت"
+
+    long_title = (
+        "Assistance technique pour la conception, le développement et la mise en service "
+        "d'une application informatique intégrée de gestion globale de la Cité Universitaire de Taza"
+    )
+    trunc = truncate_word_boundary(long_title, 140)
+    assert trunc.endswith("…")
+    assert not trunc.endswith(" d…")
+    card = build_visual_card_from_tool(
+        "get_offer_summary",
+        {"found": True, "portal_id": 434071, "reference": "65/2026", "title": long_title},
+    )
+    assert card["portal_id"] == 434071
+    assert card["title"].endswith("…")
+    assert card["title"].endswith("de la Cité…")
+
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert "strip_asr_noise_tokens" in srv
+    assert "shown_offer_summary_ids" in srv
+    assert "voice_switched" in srv
+    assert "send_client_content" in srv
+
+    lv_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert "userBubbleLocked" in lv_js
+    assert "pendingVoiceSwitch" in lv_js
+    assert 'params.set("voice_switched", "1")' in lv_js
+    assert "Offre active ·" in lv_js
+
+    tools_src = Path("src/engine/agent/tools.py").read_text(encoding="utf-8")
+    assert "ميكروسوفت بينير" not in tools_src
+    assert "لينا مكنش" not in tools_src
+
+
+def test_live_voice_echo_gate_copy_conv_award_sort_and_guardrails():
+    assert "copy_conversation" in LIVE_VOICE_ALLOWED_TOOLS
+
+    scard = build_visual_card_from_tool(
+        "find_similar_offers_and_awards",
+        {
+            "found": True,
+            "active_similar_offers": [],
+            "closed_similar_awards": [
+                {"reference": "A1", "title": "No amount 1", "amount_ttc_mad": None},
+                {"reference": "A2", "title": "With amount", "amount_ttc_mad": 438783},
+                {"reference": "A3", "title": "No amount 2", "amount_ttc_mad": 0},
+            ],
+        },
+    )
+    assert scard["closed_awards"][0]["reference"] == "A2"
+
+    prompt = build_live_voice_system_prompt(portal_id=434071, lot_num=None, active_profile_slug="it")
+    assert "search_offer_documents" in prompt
+    assert "signature électronique" in prompt.lower()
+    assert "remise sur coût unitaire" in prompt.lower()
+    assert "copy_conversation" in prompt
+
+    lv_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert "ECHO_BARGE_IN_RMS" in lv_js
+    assert "ECHO_TAIL_COOLDOWN_MS" in lv_js
+    assert "chunkRms" in lv_js
+    assert "copyConversation" in lv_js
+    assert 'msg.type === "copy_conversation"' in lv_js
+
+    drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
+    assert "bergag-agent-copy-all-btn" in drawer
+
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert 'fname == "copy_conversation"' in srv
