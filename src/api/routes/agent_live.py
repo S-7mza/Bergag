@@ -369,7 +369,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     voice_switched = str(qp.get("voice_switched") or "").strip() == "1"
     should_greet = str(qp.get("greet") or "").strip() == "1"
     voice_switch_lang = str(qp.get("lang") or "").strip().lower()[:8]
-    page_ctx = str(qp.get("page_ctx") or "").strip()[:180]
+    page_ctx = str(qp.get("page_ctx") or "").strip()[:320]
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
     system_prompt = build_live_voice_system_prompt(

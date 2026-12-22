@@ -950,7 +950,10 @@
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
     if (location.pathname && location.pathname !== "/") {
-      params.set("page_ctx", decodeURIComponent(location.pathname).slice(0, 180));
+      const fullPath = `${location.pathname}${location.search || ""}`;
+      let decoded = fullPath;
+      try { decoded = decodeURIComponent(fullPath); } catch (_) {}
+      params.set("page_ctx", decoded.slice(0, 320));
     }
     if (pendingVoiceSwitch) {
       params.set("voice_switched", "1");

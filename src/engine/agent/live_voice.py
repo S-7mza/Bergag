@@ -249,11 +249,43 @@ def build_live_voice_system_prompt(
     page_ctx: str = "",
 ) -> str:
     """Lean, speech-friendly system prompt enforcing tool grounding, fast turn-taking, and safe proposals."""
-    offer_ctx = (
-        f"Active tender portal_id={portal_id}" + (f", lot={lot_num}" if lot_num is not None else "")
-        if portal_id is not None
-        else "No specific tender selected (general dashboard session)."
-    )
+    from urllib.parse import parse_qs, unquote, urlsplit
+
+    parsed_ctx = ""
+    if page_ctx:
+        try:
+            sp = urlsplit(page_ctx)
+            path_dec = unquote(sp.path or "")
+            q = parse_qs(sp.query or "")
+            year_val = (q.get("b_year") or q.get("year") or [""])[0].strip()
+            if path_dec.startswith("/radar/acheteur/"):
+                buyer_name = path_dec[len("/radar/acheteur/"):].strip("/ ").strip()
+                if buyer_name:
+                    yr_note = f", year={year_val}" if year_val else ""
+                    parsed_ctx = (
+                        f"Active buyer on screen: « {buyer_name} »{yr_note} "
+                        f"(NO tender needed — when the user asks about this buyer/client, "
+                        f"call `query_radar_data` with this exact buyer name"
+                        + (f" and year={year_val}" if year_val else "")
+                        + ")."
+                    )
+            elif path_dec.startswith("/radar/concurrent/"):
+                comp_name = path_dec[len("/radar/concurrent/"):].strip("/ ").strip()
+                if comp_name:
+                    yr_note = f", year={year_val}" if year_val else ""
+                    parsed_ctx = (
+                        f"Active competitor on screen: « {comp_name} »{yr_note} "
+                        f"(call `query_radar_data` with this competitor name)."
+                    )
+        except Exception:
+            parsed_ctx = ""
+
+    if portal_id is not None:
+        offer_ctx = f"Active tender portal_id={portal_id}" + (f", lot={lot_num}" if lot_num is not None else "")
+    elif parsed_ctx:
+        offer_ctx = parsed_ctx
+    else:
+        offer_ctx = "No specific tender selected (general dashboard session)."
     page_note = f" | Current page: {page_ctx}" if page_ctx else ""
     prof_ctx = f"Sector profile: {active_profile_slug}." if active_profile_slug else "Sector profile: default."
     return (

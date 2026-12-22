@@ -655,3 +655,29 @@ def test_live_voice_phases_dsp_routing_greeting_and_digit_joining():
     assert "ms-phase-agent" in drawer
     assert "ms-phase-agent-think" in drawer
     assert "bergag-agent-voice-output" in drawer
+
+
+def test_live_voice_prompt_parses_active_buyer_and_year():
+    from src.engine.agent.live_voice import build_live_voice_system_prompt
+
+    prompt = build_live_voice_system_prompt(
+        portal_id=None,
+        lot_num=None,
+        active_profile_slug=None,
+        page_ctx="/radar/acheteur/ETABLISSEMENT%20AUTONOME%20DE%20CONTROLE%20ET%20DE%20COORDINATION%20DES%20EXPORTATIONS?b_year=2023",
+    )
+    assert "Active buyer on screen" in prompt
+    assert "ETABLISSEMENT AUTONOME DE CONTROLE ET DE COORDINATION DES EXPORTATIONS" in prompt
+    assert "year=2023" in prompt
+    assert "No specific tender selected" not in prompt
+    assert "query_radar_data" in prompt
+
+    comp_prompt = build_live_voice_system_prompt(
+        portal_id=None,
+        lot_num=None,
+        active_profile_slug=None,
+        page_ctx="/radar/concurrent/STE%20ATLAS%20SARL?b_year=2024",
+    )
+    assert "Active competitor on screen" in comp_prompt
+    assert "STE ATLAS SARL" in comp_prompt
+    assert "year=2024" in comp_prompt
