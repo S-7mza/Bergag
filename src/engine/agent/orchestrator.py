@@ -320,7 +320,7 @@ def build_system_prompt(
         "  * File/Devis/PDF/Excel deliverable request (e.g. 'bghit fichier excel m3amer', 'télécharger le devis PDF'): ALWAYS provide the direct DOWNLOADABLE_DELIVERABLES download links immediately (devis_pdf, devis_xlsx, devis_docx, internal_xlsx, pack_zip) generated from the latest saved pricing. Do NOT send the user to the Studio first when they ask for a direct download. Clearly list any missing fields/prices left blank, distinguish bidder's BPDE/devis from the official buyer-issued BDC, and NEVER promise to generate/send a file 'tomorrow' or later.\n"
         "- Do NOT repeat generic disclaimers in every reply (the UI already shows 'Indicatif') and do NOT lecture the user to complete their company profile unless a specific missing field genuinely blocks the requested answer.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
-        "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
+        "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. When the user writes in Darija or mentions a page/file (e.g. '2eme page', 'fo9Ach nlivrer'), call `search_offer_documents` with French procurement keywords (e.g. 'délai d'exécution livraison', 'garantie', 'fiche technique') or an empty query to read the full pages — NEVER claim you opened a PDF page in the browser if you only navigated to a web page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
         "- When the user asks to open/navigate to ANY page in Bergag, ALWAYS call `navigate_to_page` so the app opens it directly.\n"
         "- When the user asks to launch/start/run the offer analysis (including short follow-ups referring to a previous offer prompt), ALWAYS call `start_offer_analysis`. NEVER claim in prose that you launched the analysis unless that tool returned `status='TRIGGERED'`.\n"
         "- When the user asks to change/update/set prices (unit cost HT, logistics HT, target margin %, or TVA %) on the open offer page, ALWAYS call `update_quote_pricing` immediately. That tool creates a server-side confirmation card (`status='pending_confirmation'`) — NEVER claim the simulation is already saved or updated in Annexe A (and NEVER blame 'cache') until the user clicks Confirm on the card. Ask the user briefly to confirm the card on screen. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
@@ -852,6 +852,8 @@ async def run_agent_turn(
         tool_names.append("start_offer_analysis")
     if thread.portal_id is not None and "update_quote_pricing" not in tool_names:
         tool_names.append("update_quote_pricing")
+    if thread.portal_id is not None and "search_offer_documents" not in tool_names:
+        tool_names.append("search_offer_documents")
     tool_schemas = build_tool_schemas(tool_names)
     tool_ctx = ToolContext(
         tenant_id=tenant_id,
@@ -965,7 +967,7 @@ async def run_agent_turn(
             await _emit_status("dce", "Recherche dans les documents / OCR…")
             doc_data = await _safe_preload(
                 "search_offer_documents",
-                {"portal_id": thread.portal_id, "query": user_message[:200], "top_k": 3},
+                {"portal_id": thread.portal_id, "query": user_message[:200], "top_k": 5},
                 "OFFER_DOCUMENTS_OCR",
             )
             if isinstance(doc_data, dict):

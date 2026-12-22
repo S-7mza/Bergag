@@ -1049,7 +1049,7 @@ async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArg
             top_k=args.top_k,
             wrap_untrusted=True,
         )
-        if int(idx_res.get("indexed_count") or 0) > 0:
+        if int(idx_res.get("indexed_count") or 0) > 0 and (idx_res.get("matches") or []):
             res = {
                 "status": "ok",
                 "portal_id": int(args.portal_id),
