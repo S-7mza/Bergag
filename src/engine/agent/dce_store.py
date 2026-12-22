@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 from sqlalchemy import delete, select, text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.engine.agent.config_constants import AGENT_CREDIT_COSTS
 from src.engine.agent.dce_indexer import search_tenant_dce_chunks
 from src.engine.agent.glossary import expand_query_terms
 from src.engine.agent.sanitizer import wrap_untrusted_dce
@@ -486,7 +487,7 @@ async def build_requirements_matrix_cached(
     return {
         "status": "built",
         "portal_id": pid,
-        "credits_charged": 3,
+        "credits_charged": AGENT_CREDIT_COSTS["requirements_matrix"],
         "dce_sha256": dce_sha,
         "dropped_count": dropped,
         "created_run": created_run,

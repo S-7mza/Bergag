@@ -205,8 +205,10 @@ def validate_field_value(field: str, value: Any, sensitivity: str) -> Tuple[bool
             d, m, y = int(m_fr.group(1)), int(m_fr.group(2)), int(m_fr.group(3))
         else:
             return False, None, "Format de date invalide (attendu : JJ/MM/AAAA ou AAAA-MM-JJ)."
-        if not (2020 <= y <= 2035):
-            return False, None, f"Année {y} improbable (attendue entre 2020 et 2035)."
+        cur_year = datetime.now().year
+        min_year, max_year = cur_year - 5, cur_year + 10
+        if not (min_year <= y <= max_year):
+            return False, None, f"Année {y} improbable (attendue entre {min_year} et {max_year})."
         try:
             dt = datetime(y, m, d)
         except ValueError:

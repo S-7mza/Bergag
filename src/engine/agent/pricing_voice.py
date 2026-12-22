@@ -14,8 +14,14 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from src.engine.agent.config_constants import (
+    AGENT_CREDIT_COSTS,
+    ART91_DEFAULT_CEILING_TTC,
+    DEFAULT_MARGIN_PCT,
+    DEFAULT_TVA_RATE,
+)
+
 Q2 = Decimal("0.01")
-ART91_DEFAULT_CEILING_TTC = Decimal("500000.00")
 
 _FR_UNITS: Dict[str, int] = {
     "zero": 0, "zéro": 0,
@@ -326,7 +332,7 @@ def match_supplier_quote_lines(
     return {
         "proposed_lines": proposed,
         "unmatched_to_confirm": unmatched,
-        "estimated_credits": 2,
+        "estimated_credits": AGENT_CREDIT_COSTS["ingest_supplier_quote"],
         "risk_tier": 2,
     }
 

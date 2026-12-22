@@ -2282,7 +2282,8 @@ async def _tool_build_requirements_matrix(ctx: ToolContext, args: BuildRequireme
         force_rerun=bool(args.force_rerun),
     )
     if res.get("status") == "built":
-        res["credit_notice"] = "ça coûte 3 crédits, matrice enregistrée."
+        from src.engine.agent.config_constants import AGENT_CREDIT_COSTS
+        res["credit_notice"] = f"ça coûte {AGENT_CREDIT_COSTS['requirements_matrix']} crédits, matrice enregistrée."
     elif res.get("status") == "cached":
         res["credit_notice"] = "Matrice déjà en cache (0 crédit)."
     return res
@@ -2518,11 +2519,49 @@ async def _tool_update_company_field(ctx: ToolContext, args: UpdateCompanyFieldA
 
 async def _tool_prefill_document(ctx: ToolContext, args: PrefillDocumentArgs) -> Dict[str, Any]:
     from src.engine.agent.doc_session import prefill_document
+    from src.models.agent import DocumentDraft
+    from src.models.preparation import TenderPreparation
+
+    draft = None
+    try:
+        draft_uuid = uuid.UUID(str(args.session_id))
+        draft = (
+            await ctx.session.execute(
+                select(DocumentDraft).where(
+                    DocumentDraft.id == draft_uuid,
+                    DocumentDraft.tenant_id == ctx.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+    except ValueError:
+        draft = None
+
+    pid = int(draft.portal_id) if draft is not None else (int(ctx.portal_id) if ctx.portal_id is not None else None)
+    tender = None
+    prep_dict = None
+    if pid is not None:
+        tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+        prep_row = (
+            await ctx.session.execute(
+                select(TenderPreparation).where(
+                    TenderPreparation.tenant_id == ctx.tenant_id,
+                    TenderPreparation.portal_id == pid,
+                )
+            )
+        ).scalar_one_or_none()
+        if prep_row is not None:
+            prep_dict = {
+                "sourcing_items": list(prep_row.sourcing_items or []),
+                "analysis_meta": dict(prep_row.analysis_meta or {}),
+                "notes": prep_row.notes or "",
+            }
 
     return await prefill_document(
         ctx.session,
         tenant_id=ctx.tenant_id,
         session_id=args.session_id,
+        tender=tender,
+        prep=prep_dict,
     )
 
 
@@ -2617,12 +2656,31 @@ async def _load_prep_items_and_meta(ctx: ToolContext, portal_id: int) -> tuple[L
     return list(prep.sourcing_items or []), dict(prep.analysis_meta or {})
 
 
+async def _resolve_pricing_defaults(ctx: ToolContext, meta: Dict[str, Any]) -> tuple[float, float, float]:
+    """Resolve margin_pct, logistics_ht, tva_rate: analysis_meta -> company_details -> config defaults."""
+    from src.engine.agent.config_constants import DEFAULT_MARGIN_PCT, DEFAULT_TVA_RATE
+    from src.models.tenant import Tenant
+
+    margin = meta.get("target_margin_pct")
+    tva = meta.get("tva_rate")
+    logistics = meta.get("logistics_cost_mad", 0)
+    if margin is None or tva is None:
+        tenant = (await ctx.session.execute(select(Tenant).where(Tenant.id == ctx.tenant_id))).scalar_one_or_none()
+        details = dict(tenant.company_details or {}) if tenant is not None else {}
+        if margin is None:
+            margin = details.get("default_margin_pct", DEFAULT_MARGIN_PCT)
+        if tva is None:
+            tva = details.get("default_tva_rate", DEFAULT_TVA_RATE)
+    return float(margin), float(logistics or 0), float(tva)
+
+
 async def _tool_record_supplier_price(ctx: ToolContext, args: RecordSupplierPriceArgs) -> Dict[str, Any]:
     from src.engine.agent.actions import create_proposal, serialize_action
     from src.engine.agent.pricing_voice import build_supplier_price_proposal
 
     pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
     items, meta = await _load_prep_items_and_meta(ctx, pid)
+    margin_pct, logistics_ht, tva_rate = await _resolve_pricing_defaults(ctx, meta)
     try:
         prop_data = build_supplier_price_proposal(
             portal_id=pid,
@@ -2632,9 +2690,9 @@ async def _tool_record_supplier_price(ctx: ToolContext, args: RecordSupplierPric
             validity=args.validity,
             source=args.source or "voice",
             current_items=items,
-            margin_pct=meta.get("target_margin_pct", 25),
-            logistics_ht=meta.get("logistics_cost_mad", 0),
-            tva_rate=meta.get("tva_rate", 20),
+            margin_pct=margin_pct,
+            logistics_ht=logistics_ht,
+            tva_rate=tva_rate,
         )
     except ValueError as exc:
         return {"ok": False, "status": "invalid_amount", "error": str(exc)}
@@ -2666,6 +2724,7 @@ async def _tool_record_supplier_price(ctx: ToolContext, args: RecordSupplierPric
 
 
 async def _tool_ingest_supplier_quote(ctx: ToolContext, args: IngestSupplierQuoteArgs) -> Dict[str, Any]:
+    from src.engine.agent.config_constants import AGENT_CREDIT_COSTS
     from src.engine.agent.pricing_voice import match_supplier_quote_lines
 
     pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
@@ -2673,7 +2732,7 @@ async def _tool_ingest_supplier_quote(ctx: ToolContext, args: IngestSupplierQuot
     res = match_supplier_quote_lines(args.extracted_lines, items)
     res["portal_id"] = pid
     res["file_id"] = args.file_id
-    res["credit_notice"] = "Extraction devis fournisseur : environ 2 crédits."
+    res["credit_notice"] = f"Extraction devis fournisseur : environ {AGENT_CREDIT_COSTS['ingest_supplier_quote']} crédits."
     return res
 
 
@@ -2682,11 +2741,12 @@ async def _tool_price_whatif(ctx: ToolContext, args: PriceWhatIfArgs) -> Dict[st
 
     pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
     items, meta = await _load_prep_items_and_meta(ctx, pid)
+    margin_pct, logistics_ht, tva_rate = await _resolve_pricing_defaults(ctx, meta)
     return price_whatif(
         items,
-        current_margin_pct=meta.get("target_margin_pct", 25),
-        current_logistics_ht=meta.get("logistics_cost_mad", 0),
-        current_tva_rate=meta.get("tva_rate", 20),
+        current_margin_pct=margin_pct,
+        current_logistics_ht=logistics_ht,
+        current_tva_rate=tva_rate,
         new_margin_pct=args.margin_pct,
         new_unit_costs=args.unit_costs,
         new_logistics_ht=args.logistics,
@@ -2694,27 +2754,37 @@ async def _tool_price_whatif(ctx: ToolContext, args: PriceWhatIfArgs) -> Dict[st
 
 
 async def _tool_check_ceiling(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    from src.engine.agent.config_constants import ART91_DEFAULT_CEILING_TTC
     from src.engine.agent.pricing_voice import check_art91_ceiling, compute_quote_totals
 
     pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
     items, meta = await _load_prep_items_and_meta(ctx, pid)
+    if meta.get("art91_consumed_ttc") is None:
+        return {
+            "portal_id": pid,
+            "status": "unknown_consumed",
+            "credits_charged": 0,
+            "ceiling_ttc": float(meta.get("art91_ceiling_ttc", ART91_DEFAULT_CEILING_TTC)),
+            "consumed_ttc": None,
+            "spoken_summary": "Je n'ai pas encore le montant déjà consommé sur ce secteur pour calculer le reste du plafond Article 91.",
+        }
+    margin_pct, logistics_ht, tva_rate = await _resolve_pricing_defaults(ctx, meta)
     totals = compute_quote_totals(
         items,
-        margin_pct=meta.get("target_margin_pct", 25),
-        logistics_ht=meta.get("logistics_cost_mad", 0),
-        tva_rate=meta.get("tva_rate", 20),
+        margin_pct=margin_pct,
+        logistics_ht=logistics_ht,
+        tva_rate=tva_rate,
     )
-    consumed_ttc = meta.get("art91_consumed_ttc", 0)
-    ceiling_ttc = meta.get("art91_ceiling_ttc", 500000)
     return check_art91_ceiling(
         portal_id=pid,
         offer_total_ttc=totals["sell_ttc"],
-        consumed_ttc=consumed_ttc,
-        ceiling_ttc=ceiling_ttc,
+        consumed_ttc=meta["art91_consumed_ttc"],
+        ceiling_ttc=meta.get("art91_ceiling_ttc", ART91_DEFAULT_CEILING_TTC),
     )
 
 
 async def _tool_create_supplier_rfq(ctx: ToolContext, args: CreateSupplierRfqArgs) -> Dict[str, Any]:
+    from src.engine.agent.config_constants import is_mailer_configured
     from src.engine.agent.pricing_voice import create_supplier_rfq_draft
     from src.models.tenant import Tenant
 
@@ -2732,7 +2802,7 @@ async def _tool_create_supplier_rfq(ctx: ToolContext, args: CreateSupplierRfqArg
         lines=items,
         supplier_name=args.supplier_name,
         company=company,
-        mailer_available=False,
+        mailer_available=is_mailer_configured(),
     )
 
 
