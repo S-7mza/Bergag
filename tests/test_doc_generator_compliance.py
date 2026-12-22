@@ -586,7 +586,7 @@ def test_f16_g17_h18_cps_matrix_rfq_and_traceability_snapshot():
     token = create_session_token("admin@bergag.ma", "admin")
     saved_states = []
 
-    async def _fake_persist(pid, st, sess, updated_by=""):
+    async def _fake_persist(pid, st, sess, updated_by="", tenant_id=None):
         saved_states.append(st)
         return st
 

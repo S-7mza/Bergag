@@ -51,10 +51,15 @@
                             <span x-text="analyzing ? '⏳' : '🤖'"></span>
                             <span x-text="analyzing ? 'Extraction IA...' : (aiConfigured ? 'Analyser Exigences IA' : 'Extraire via Trame IA')"></span>
                         </button>
-                        <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_zip', `Dossier_Complet_${portalId}.zip`)" :disabled="!!downloading"
+                        <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_submission_zip', `Dossier_Soumission_Portail_${portalId}.zip`)" :disabled="!!downloading"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-500/15 text-emerald-300 text-xs font-semibold flex items-center gap-2">
                             <span>📦</span>
-                            <span>Dossier Complet (.ZIP)</span>
+                            <span>Pack Soumission Portail (.ZIP)</span>
+                        </button>
+                        <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_internal_zip', `Dossier_Interne_Confidentiel_${portalId}.zip`)" :disabled="!!downloading"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-500/15 text-amber-200 text-xs font-semibold flex items-center gap-2">
+                            <span>🔒</span>
+                            <span>Pack Interne Coûts &amp; RFQ (.ZIP)</span>
                         </button>
                         <button type="button" @click="headerMenuOpen = false; resetPreparation()"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-500/15 text-amber-300 text-xs font-semibold flex items-center gap-2">
@@ -561,12 +566,20 @@
                     <a href="/admin/profil-entreprise" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-[11px]">Profil Entreprise →</a>
                 </div>
 
-                <!-- Hero Actions First (Immediately reachable on mobile!) -->
+                <!-- Hero Actions First (External submission ZIP strictly separated from internal costing/RFQ!) -->
                 <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-950 border border-emerald-500/30">
-                    <button type="button" @click="downloadDoc('pack_zip', `Dossier_Complet_${portalId}.zip`)" :disabled="!!downloading"
-                            class="sm:order-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm">
-                        <span x-text="downloading === 'pack_zip' ? '⏳ Génération ZIP...' : '📦 Tout Télécharger en 1 ZIP (6 Docs)'"></span>
-                    </button>
+                    <div class="sm:order-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <button type="button" @click="downloadDoc('pack_internal_zip', `Dossier_Interne_Confidentiel_${portalId}.zip`)" :disabled="!!downloading"
+                                class="px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 disabled:opacity-60 text-amber-200 font-bold text-xs flex items-center justify-center gap-1.5"
+                                title="Confidentiel : calcul interne, marges, preuves de prix & demandes de devis fournisseurs">
+                            <span x-text="downloading === 'pack_internal_zip' ? '⏳ Interne...' : '🔒 Pack Interne (.ZIP)'"></span>
+                        </button>
+                        <button type="button" @click="downloadDoc('pack_submission_zip', `Dossier_Soumission_Portail_${portalId}.zip`)" :disabled="!!downloading"
+                                class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm"
+                                title="Pièces externes uniquement (aucun coût interne, marge ou RFQ)">
+                            <span x-text="downloading === 'pack_submission_zip' ? '⏳ Génération ZIP...' : '📦 Pack Soumission Portail (.ZIP)'"></span>
+                        </button>
+                    </div>
                     <button type="button" @click="markBiddedInPipeline()"
                             class="sm:order-1 px-4 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 font-bold text-xs">
                         📌 Synchroniser Montant vers Mes Dossiers

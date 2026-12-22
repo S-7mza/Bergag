@@ -847,8 +847,16 @@ def generate_complete_bid_pack_zip(
     prep: Dict[str, Any],
     company: Dict[str, Any],
     final: bool = False,
+    *,
+    include_internal: bool = True,
+    price_evidence: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
-    """Bundles all generated bid documents + checklist readiness report into a single .zip archive."""
+    """Bundles generated bid documents into a .zip archive.
+
+    When `include_internal=False` (external submission package), ONLY allowlisted
+    portal-safe files under `01_A_SOUMETTRE_PORTAIL/` are written — internal costing,
+    margins, price evidence, and supplier RFQs are strictly excluded.
+    """
     _assert_final_allowed("pack_zip", company, prep, final)
     validate_bid_pack_consistency(tender, prep, company)
     pid = getattr(tender, "portal_id", 0)
@@ -940,10 +948,61 @@ def generate_complete_bid_pack_zip(
         _put_portal(zf, f"05_DOSSIER_TECHNIQUE_CVS_MATERIEL_{pid}.docx", tech_doc)
         _put_portal(zf, f"05_DOSSIER_TECHNIQUE_CVS_MATERIEL_{pid}.pdf", _docx_bytes_to_pdf(tech_doc, f"Dossier_Technique_{pid}"))
 
-        zf.writestr(f"02_INTERNE/00_CHECKLIST_DOSSIER_{pid}.md", "\n".join(checklist_lines).encode("utf-8"))
-        zf.writestr(f"02_INTERNE/01_Calcul_Interne_{pid}.xlsx", generate_internal_pricing_xlsx(tender, prep, company, final=final))
-        zf.writestr(f"03_FOURNISSEURS/01_DEMANDE_PRIX_FOURNISSEURS_{pid}.docx", generate_rfq_fournisseur_docx(tender, prep, company, final=final))
+        if include_internal:
+            zf.writestr(f"02_INTERNE/00_CHECKLIST_DOSSIER_{pid}.md", "\n".join(checklist_lines).encode("utf-8"))
+            zf.writestr(
+                f"02_INTERNE/01_Calcul_Interne_{pid}.xlsx",
+                generate_internal_pricing_xlsx(tender, prep, company, final=final, price_evidence=price_evidence),
+            )
+            zf.writestr(
+                f"03_FOURNISSEURS/01_DEMANDE_PRIX_FOURNISSEURS_{pid}.docx",
+                generate_rfq_fournisseur_docx(tender, prep, company, final=final),
+            )
 
+    return buf.getvalue()
+
+
+def generate_internal_working_pack_zip(
+    tender: Any,
+    prep: Dict[str, Any],
+    company: Dict[str, Any],
+    final: bool = False,
+    *,
+    price_evidence: Optional[List[Dict[str, Any]]] = None,
+) -> bytes:
+    """Bundles internal-only costing, margins, price evidence, checklist notes, and supplier RFQs."""
+    pid = getattr(tender, "portal_id", 0)
+    readiness = compute_readiness(prep, company)
+    cm = get_consultation_mode(tender, prep)
+
+    checklist_lines = [
+        f"# DOSSIER INTERNE DE PRÉPARATION #{pid} — {getattr(tender, 'reference', '')}",
+        f"Mode : {cm['mode'].upper()} | Alloti : {'Oui' if cm['allotted'] else 'Non'} ({len(cm['lots'])} lot(s))",
+        f"Objet : {getattr(tender, 'title', '')}",
+        f"Confiance avant dépôt : {readiness['confidence_pct']}% ({'PRÊT' if readiness['is_ready_to_submit'] else 'INCOMPLET'})",
+        f"Total Chiffré HT : {format_mad(readiness['financials']['total_sell_ht'])} | TTC : {format_mad(readiness['financials']['total_sell_ttc'])}",
+        "",
+        "## ⚠️ CONFIDENTIEL — NE JAMAIS SOUMETTRE SUR LE PORTAIL",
+        "",
+    ]
+    for c in (prep.get("checklist") or []):
+        box = "x" if c.get("status") == "done" else " "
+        blk = " [BLOQUANT]" if c.get("blocking") else ""
+        checklist_lines.append(f"- [{box}] ({c.get('category', '').upper()}){blk} {c.get('title')}")
+        if str(c.get("notes") or "").strip():
+            checklist_lines.append(f"  Note : {c['notes'].strip()}")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"02_INTERNE/00_CHECKLIST_DOSSIER_{pid}.md", "\n".join(checklist_lines).encode("utf-8"))
+        zf.writestr(
+            f"02_INTERNE/01_Calcul_Interne_{pid}.xlsx",
+            generate_internal_pricing_xlsx(tender, prep, company, final=final, price_evidence=price_evidence),
+        )
+        zf.writestr(
+            f"03_FOURNISSEURS/01_DEMANDE_PRIX_FOURNISSEURS_{pid}.docx",
+            generate_rfq_fournisseur_docx(tender, prep, company, final=final),
+        )
     return buf.getvalue()
 
 

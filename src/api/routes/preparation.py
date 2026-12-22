@@ -471,7 +471,7 @@ async def get_tender_preparation(
         state = await _load_or_init_preparation(
             tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
         )
-        company = load_company_profile()
+        company = load_company_profile(tenant_id=current_user.tenant_id)
         readiness = compute_readiness(state, company)
         return {
             "success": True,
@@ -510,7 +510,7 @@ async def save_tender_preparation(
     saved = await _persist_preparation(
         portal_id, state, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
-    company = load_company_profile()
+    company = load_company_profile(tenant_id=current_user.tenant_id)
     readiness = compute_readiness(saved, company)
     return {
         "success": True,
@@ -560,7 +560,7 @@ async def analyze_tender_preparation(
     saved = await _persist_preparation(
         portal_id, merged, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
-    company = load_company_profile()
+    company = load_company_profile(tenant_id=current_user.tenant_id)
     readiness = compute_readiness(saved, company)
     return {
         "success": True,
@@ -598,7 +598,7 @@ async def import_preparation_json(
     saved = await _persist_preparation(
         portal_id, merged, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
-    company = load_company_profile()
+    company = load_company_profile(tenant_id=current_user.tenant_id)
     readiness = compute_readiness(saved, company)
     return {
         "success": True,
@@ -624,7 +624,7 @@ async def reset_tender_preparation(
     saved = await _persist_preparation(
         portal_id, fresh, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
-    company = load_company_profile()
+    company = load_company_profile(tenant_id=current_user.tenant_id)
     readiness = compute_readiness(saved, company)
     return {"success": True, "preparation": saved, "readiness": readiness}
 
@@ -642,7 +642,7 @@ async def sync_preparation_from_analysis(
     )
     v3_docs = await _load_latest_v3_documentation(session, current_user.tenant_id, portal_id)
     if not v3_docs:
-        company = load_company_profile()
+        company = load_company_profile(tenant_id=current_user.tenant_id)
         return {
             "success": True,
             "added": 0,
@@ -654,7 +654,7 @@ async def sync_preparation_from_analysis(
     saved = await _persist_preparation(
         portal_id, state, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
-    company = load_company_profile()
+    company = load_company_profile(tenant_id=current_user.tenant_id)
     readiness = compute_readiness(saved, company)
     return {
         "success": True,
@@ -681,7 +681,7 @@ async def download_preparation_document(
     state = await _load_or_init_preparation(
         tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
-    company = load_company_profile()
+    company = load_company_profile(tenant_id=current_user.tenant_id)
 
     docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -694,6 +694,20 @@ async def download_preparation_document(
     media_type: Optional[str] = None
     fname: Optional[str] = None
     eff_doc_type = doc_type
+
+    from src.engine.doc_generator import generate_internal_working_pack_zip
+
+    async def _load_ev_items() -> List[Dict[str, Any]]:
+        try:
+            from src.engine.agent.price_research import list_price_evidence
+            ev_payload = await list_price_evidence(
+                session,
+                tenant_id=uuid.UUID(str(getattr(current_user, "tenant_id"))),
+                portal_id=portal_id,
+            )
+            return list(ev_payload.get("items") or [])
+        except Exception:
+            return []
 
     try:
         if want_pdf and base_type in ("devis_docx", "declaration_docx", "acte_docx", "technique_docx"):
@@ -716,17 +730,7 @@ async def download_preparation_document(
             media_type = xlsx_mime
         elif doc_type == "internal_xlsx":
             fname = f"Calcul_Interne_{portal_id}.xlsx"
-            ev_items: List[Dict[str, Any]] = []
-            try:
-                from src.engine.agent.price_research import list_price_evidence
-                ev_payload = await list_price_evidence(
-                    session,
-                    tenant_id=uuid.UUID(str(getattr(current_user, "tenant_id"))),
-                    portal_id=portal_id,
-                )
-                ev_items = list(ev_payload.get("items") or [])
-            except Exception:
-                ev_items = []
+            ev_items = await _load_ev_items()
             content = generate_internal_pricing_xlsx(tender, state, company, final=final, price_evidence=ev_items)
             media_type = xlsx_mime
         elif doc_type == "devis_docx":
@@ -753,9 +757,19 @@ async def download_preparation_document(
             fname = f"Demande_Prix_Fournisseur_{portal_id}.docx"
             content = generate_rfq_fournisseur_docx(tender, state, company, item_id=item_id, final=final)
             media_type = docx_mime
+        elif doc_type == "pack_submission_zip":
+            fname = f"Dossier_Soumission_Portail_{portal_id}.zip"
+            content = generate_complete_bid_pack_zip(tender, state, company, final=final, include_internal=False)
+            media_type = "application/zip"
+        elif doc_type == "pack_internal_zip":
+            fname = f"Dossier_Interne_Confidentiel_{portal_id}.zip"
+            ev_items = await _load_ev_items()
+            content = generate_internal_working_pack_zip(tender, state, company, final=final, price_evidence=ev_items)
+            media_type = "application/zip"
         elif doc_type == "pack_zip":
             fname = f"Dossier_Complet_Soumission_{portal_id}.zip"
-            content = generate_complete_bid_pack_zip(tender, state, company, final=final)
+            ev_items = await _load_ev_items()
+            content = generate_complete_bid_pack_zip(tender, state, company, final=final, include_internal=True, price_evidence=ev_items)
             media_type = "application/zip"
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
@@ -776,7 +790,7 @@ async def download_preparation_document(
         final=final,
         lot_num=lot_num,
     )
-    await _persist_preparation(portal_id, state, session, updated_by=current_user.email)
+    await _persist_preparation(portal_id, state, session, updated_by=current_user.email, tenant_id=current_user.tenant_id)
     return Response(
         content=content,
         media_type=media_type,
