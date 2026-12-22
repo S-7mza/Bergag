@@ -1742,6 +1742,120 @@
     }
   }
 
+  function appendActionProposalCard(prop) {
+    if (!prop || !prop.id) return;
+    const card = document.createElement("div");
+    card.className = "agent-proposal-card space-y-2";
+    card.style.borderColor = "rgba(245, 158, 11, 0.55)";
+    card.style.borderLeftWidth = "3px";
+    const summary = prop.spoken_summary || "Confirmer la modification du chiffrage (Annexe A)";
+    const p = prop.payload || {};
+    const chips = [];
+    if (p.line_costs_ht && typeof p.line_costs_ht === "object") {
+      for (const [k, v] of Object.entries(p.line_costs_ht)) {
+        if (v != null) chips.push(`Ligne ${k} → ${Number(v).toLocaleString("fr-FR")} DH HT`);
+      }
+    }
+    if (p.logistics_cost_mad != null) chips.push(`Logistique → ${Number(p.logistics_cost_mad).toLocaleString("fr-FR")} DH HT`);
+    if (p.target_margin_pct != null) chips.push(`Marge → ${Number(p.target_margin_pct)}%`);
+    if (p.tva_rate != null) chips.push(`TVA → ${Number(p.tva_rate)}%`);
+    const chipsHtml = chips.length
+      ? `<div class="flex flex-wrap gap-1">${chips.map((c) => `<span class="px-1.5 py-0.5 rounded-md font-mono text-[10.5px] border" style="background: var(--chat-elevated); border-color: var(--chat-border); color: var(--chat-text);">${escapeHtml(c)}</span>`).join("")}</div>`
+      : "";
+    card.innerHTML = `
+      <div class="text-xs font-bold flex items-center gap-1.5" style="color: #fbbf24;">
+        <span>⚡</span><span>Confirmation requise — Annexe A</span>
+      </div>
+      <div class="text-[11.5px] leading-relaxed" style="color: var(--chat-text);">${escapeHtml(summary)}</div>
+      ${chipsHtml}
+      <div class="flex flex-wrap items-center gap-2 pt-1" data-prop-actions>
+        <button type="button" data-prop-confirm
+                class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold"
+                style="background: var(--chat-accent); color: var(--chat-accent-ink);">
+          ✓ Confirmer &amp; appliquer
+        </button>
+        <button type="button" data-prop-reject
+                class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs border"
+                style="border-color: var(--chat-border); color: var(--chat-muted);">
+          Annuler
+        </button>
+      </div>`;
+    msgContainer.appendChild(card);
+    scrollToBottom(true);
+
+    const actionsRow = card.querySelector("[data-prop-actions]");
+    const confirmBtn = card.querySelector("[data-prop-confirm]");
+    const rejectBtn = card.querySelector("[data-prop-reject]");
+
+    confirmBtn?.addEventListener("click", async () => {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Application…";
+      try {
+        const res = await fetch(`/api/agent/actions/${encodeURIComponent(prop.id)}/confirm`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: authHeaders(true),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.detail || data.error || `Erreur (${res.status})`);
+        }
+        const appliedPayload = (data.action && data.action.payload) ? data.action.payload : p;
+        if ((prop.kind || (data.action && data.action.kind)) === "update_pricing" && appliedPayload) {
+          await applyUiAction({
+            type: "update_pricing",
+            ...appliedPayload,
+            expand_annex_a: true,
+            save: false,
+          });
+        }
+        if (actionsRow) {
+          actionsRow.innerHTML = `<span class="text-[11px] font-semibold" style="color: #34d399;">✓ Appliqué dans Annexe A</span>
+            <button type="button" data-prop-undo class="px-2 py-0.5 rounded-md text-[10.5px] border" style="border-color: var(--chat-border); color: var(--chat-muted);">↺ Annuler</button>`;
+          actionsRow.querySelector("[data-prop-undo]")?.addEventListener("click", async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            btn.textContent = "Annulation…";
+            try {
+              const uRes = await fetch(`/api/agent/actions/${encodeURIComponent(prop.id)}/undo`, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: authHeaders(true),
+              });
+              const uData = await uRes.json().catch(() => ({}));
+              if (uRes.ok && uData.ok !== false) {
+                actionsRow.innerHTML = `<span class="text-[11px]" style="color: var(--chat-muted);">↺ Modification annulée — actualisation…</span>`;
+                setTimeout(() => { try { location.reload(); } catch {} }, 600);
+              } else {
+                btn.disabled = false;
+                btn.textContent = "↺ Annuler";
+              }
+            } catch {
+              btn.disabled = false;
+              btn.textContent = "↺ Annuler";
+            }
+          });
+        }
+      } catch (err) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "✓ Confirmer & appliquer";
+        showActionNotice(err?.message || "Impossible d'appliquer la modification.", "error");
+      }
+    });
+
+    rejectBtn?.addEventListener("click", async () => {
+      rejectBtn.disabled = true;
+      try {
+        await fetch(`/api/agent/actions/${encodeURIComponent(prop.id)}/reject`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: authHeaders(true),
+        });
+      } catch {}
+      card.innerHTML = `<div class="text-[11px]" style="color: var(--chat-muted);">Proposition annulée — aucune valeur modifiée.</div>`;
+    });
+  }
+
   async function applyUiAction(action) {
     if (!action || typeof action !== "object") return;
     if (action.type === "start_analysis") {
@@ -1969,6 +2083,8 @@
       let pendingStartAnalysis = null;
       let turnFollowups = null;
       let turnDecision = null;
+      let turnActionProposals = [];
+      let turnAppliedPricing = [];
       const turnRisks = [];
       const turnCards = [];
       const turnConfirms = [];
@@ -1990,6 +2106,21 @@
         risk_flag: (d) => { if (d) turnRisks.push(d); },
         entity_card: (d) => { if (d) turnCards.push(d); },
         confirm_action: (d) => { if (d) turnConfirms.push(d); },
+        action_proposed: (d) => { if (d && d.id) turnActionProposals.push(d); },
+        action_applied: (d) => {
+          if (d && d.kind === "update_pricing" && d.payload) {
+            turnAppliedPricing.push(d.payload);
+          }
+        },
+        action_rejected: () => {
+          showActionNotice("Modification annulée — aucune valeur changée.", "info");
+        },
+        action_undone: (d) => {
+          if (d && d.kind === "update_pricing") {
+            showActionNotice("Modification annulée — actualisation de Annexe A…", "info");
+            setTimeout(() => { try { location.reload(); } catch {} }, 600);
+          }
+        },
         ui_action: (d) => {
           if (d && d.type === "start_analysis") {
             pendingStartAnalysis = d;
@@ -2046,6 +2177,15 @@
           });
         }
         turnConfirms.forEach((ca) => appendConfirmActionCard(ca));
+        turnActionProposals.forEach((prop) => appendActionProposalCard(prop));
+        for (const pPayload of turnAppliedPricing) {
+          applyUiAction({
+            type: "update_pricing",
+            ...pPayload,
+            expand_annex_a: true,
+            save: false,
+          });
+        }
         messageCount += 1;
         updateSourcesUI();
         renderQuickFollowups(turnFollowups);
