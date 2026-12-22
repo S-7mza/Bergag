@@ -57,6 +57,8 @@
   let isSpeaking = false;
   let lastSpeakingEndMs = 0;
   let lastUserSpeechMs = 0;
+  let userSpeechStartMs = 0;
+  let sentEndTurnForUtterance = false;
   let noiseFloorRms = 0.006;
   let currentPhase = "idle";
   let pendingGreet = false;
@@ -686,6 +688,10 @@
     } else {
       const uiThreshold = Math.max(0.007, Math.min(0.035, noiseFloorRms * 2.2));
       if (rms >= uiThreshold) {
+        if (!userSpeechStartMs || sentEndTurnForUtterance) {
+          userSpeechStartMs = nowMs;
+          sentEndTurnForUtterance = false;
+        }
         lastUserSpeechMs = nowMs;
         // Allow returning from local "Traitement…" hangover if the user keeps speaking!
         if (currentPhase !== "user_speaking" && !inServerTool && currentPhase !== "greeting") {
@@ -695,6 +701,13 @@
       } else {
         noiseFloorRms = Math.max(0.002, Math.min(0.015, noiseFloorRms * 0.94 + rms * 0.06));
         if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
+          // Gentle server-side VAD flush once per utterance (>= 300ms speech) so Gemini never hangs right after greeting.
+          const spokeMs = userSpeechStartMs ? (lastUserSpeechMs - userSpeechStartMs) : 0;
+          if (!sentEndTurnForUtterance && spokeMs >= 300 && ws && ws.readyState === WebSocket.OPEN) {
+            sentEndTurnForUtterance = true;
+            try { ws.send(JSON.stringify({ type: "end_turn" })); } catch {}
+          }
+          userSpeechStartMs = 0;
           setVoicePhase("thinking", "Traitement…");
           scheduleThinkingFallback();
         }
@@ -856,6 +869,8 @@
     clearThinkingFallback();
     inServerTool = false;
     pendingSpokenActionId = null;
+    userSpeechStartMs = 0;
+    sentEndTurnForUtterance = false;
     flushPlayback();
     if (micNode) {
       try { micNode.disconnect(); } catch {}

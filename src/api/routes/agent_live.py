@@ -405,17 +405,25 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     }
     if hasattr(types, "ThinkingConfig"):
         live_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-    # Tune VAD for snappy turn-taking without cutting Darija speakers off too early.
+    # Tune VAD for responsive onset & clean turn commits right after greeting or short pauses.
     if hasattr(types, "RealtimeInputConfig") and hasattr(types, "AutomaticActivityDetection"):
         try:
-            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 850)
-            silence_ms = max(600, min(3000, silence_ms))
-            aad = types.AutomaticActivityDetection(silence_duration_ms=silence_ms)
+            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 700)
+            silence_ms = max(500, min(3000, silence_ms))
+            aad_kwargs: Dict[str, Any] = {
+                "silence_duration_ms": silence_ms,
+                "prefix_padding_ms": 120,
+            }
+            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_HIGH"):
+                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_HIGH
+            if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_HIGH"):
+                aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_HIGH
+            aad = types.AutomaticActivityDetection(**aad_kwargs)
             live_kwargs["realtime_input_config"] = types.RealtimeInputConfig(
                 automatic_activity_detection=aad
             )
-        except Exception:
-            pass
+        except Exception as vad_exc:
+            logger.warning("[LiveVoice] VAD config skipped: %s: %s", type(vad_exc).__name__, str(vad_exc)[:120])
     live_config = types.LiveConnectConfig(**live_kwargs)
 
     started_at = time.monotonic()
@@ -669,7 +677,9 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 turn_complete=True,
                             )
                         elif mtype == "end_turn":
-                            await live_session.send_realtime_input(audio_stream_end=True)
+                            logger.info("[LiveVoice][diag] client end_turn portal=%s turn_bytes=%d", portal_id, turn_audio_in_bytes)
+                            if turn_audio_in_bytes > 0:
+                                await live_session.send_realtime_input(audio_stream_end=True)
                 except WebSocketDisconnect:
                     closed.set()
                 except Exception as exc:
@@ -691,6 +701,16 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             if closed.is_set():
                                 return
                             last_activity = time.monotonic()
+
+                            go_away = getattr(resp, "go_away", None)
+                            if go_away is not None:
+                                logger.warning("[LiveVoice][diag] go_away portal=%s detail=%s", portal_id, str(go_away)[:180])
+                            vad_sig = getattr(resp, "voice_activity_detection_signal", None) or getattr(resp, "voice_activity", None)
+                            if vad_sig is not None:
+                                logger.info("[LiveVoice][diag] vad portal=%s sig=%s", portal_id, str(vad_sig)[:120])
+                            tc_cancel = getattr(resp, "tool_call_cancellation", None)
+                            if tc_cancel is not None:
+                                logger.info("[LiveVoice][diag] tool_call_cancelled portal=%s detail=%s", portal_id, str(tc_cancel)[:160])
 
                             sc = getattr(resp, "server_content", None)
                             if sc is not None:
