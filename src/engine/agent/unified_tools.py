@@ -6,7 +6,8 @@ Text Chat full access to:
   `buyer_detail` with year/Art. 91 cap, `competitors_ranking`, `competitor_detail`,
   `seasonality`, `sector_overview`, `ao_awards`, `data_quality`, `award_detail`).
 - Every BDC/AO dossier surface (`overview`, `ai_analysis`, `preparation`, `ao_detail`,
-  `deliverables`, `search_tenders`).
+  `deliverables`, `search_tenders`, `profile_matches`, `studies`, `pipeline`,
+  `outcomes`, `notifications`, `recent_changes`, `company_profiles`).
 """
 
 from __future__ import annotations
@@ -94,17 +95,31 @@ class GetDossierDataArgs(BaseModel):
         "ao_detail",
         "deliverables",
         "search_tenders",
-    ] = Field(description="Which BDC/AO dossier section or search view to read.")
+        "profile_matches",
+        "studies",
+        "pipeline",
+        "outcomes",
+        "notifications",
+        "recent_changes",
+        "company_profiles",
+    ] = Field(description="Which BDC/AO dossier section, live DB view, or search to read.")
     portal_id: Optional[int] = Field(default=None, description="Defaults to active tender when omitted.")
-    query: Optional[str] = Field(default=None, max_length=200, description="Keyword/buyer/city for search_tenders.")
+    query: Optional[str] = Field(default=None, max_length=200, description="Keyword/buyer/city/action filter.")
     source_type: Literal["all", "bdc", "ao"] = Field(default="all")
     status: Literal["active", "closed", "all"] = Field(default="active")
     section: Optional[str] = Field(
         default=None,
         max_length=64,
-        description="Optional AI analysis section (verdict, pricing, risks, documents, qa, executive_summary).",
+        description="Optional AI analysis section (verdict, pricing, risks, documents, qa, executive_summary, sourcing, legal).",
     )
     limit: int = Field(default=6, ge=1, le=15)
+
+
+_PRONOUN_ENTITY_QUERIES = {
+    "this", "this buyer", "this client", "this competitor", "current", "current buyer",
+    "ce client", "cet acheteur", "ce concurrent", "cette entreprise", "lui", "elle",
+    "had l'entreprise", "had acheteur", "هاد المشتري", "هاد الشركة", "هاد الكليان", "هادا",
+}
 
 
 async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str, Any]:
@@ -115,8 +130,23 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
     view = args.view
     st = args.source_type or "all"
     q = (args.query or "").strip() or None
+    yr = args.year
+    rc = getattr(ctx, "radar_context", None) or {}
+    if isinstance(rc, dict) and rc:
+        rc_kind = rc.get("page_kind")
+        rc_entity = (rc.get("entity_name") or "").strip() or None
+        is_pronoun = bool(q and q.lower() in _PRONOUN_ENTITY_QUERIES)
+        if view == "buyer_detail" and rc_kind == "radar_buyer" and rc_entity and (not q or is_pronoun):
+            q = rc_entity
+        elif view == "competitor_detail" and rc_kind == "radar_competitor" and rc_entity and (not q or is_pronoun):
+            q = rc_entity
+        if yr is None and rc.get("year") and view in ("buyer_detail", "competitor_detail", "buyers_ranking", "competitors_ranking", "opportunities"):
+            yr = int(rc["year"])
+        if st == "all" and rc.get("source_type") in ("bdc", "ao"):
+            st = rc["source_type"]
+
     lim = max(1, min(20, int(args.limit)))
-    ref = f"radar:{view}:{st}:{args.year or 'all'}:{(q or '')[:40]}"
+    ref = f"radar:{view}:{st}:{yr or 'all'}:{(q or '')[:40]}"
     ctx.retrieved_source_refs.add(ref)
 
     buyer_radar = BuyerRadar(ctx.session)
@@ -144,7 +174,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         if view == "opportunities":
             from src.engine.radar_opportunities import get_radar_opportunities
             eff_st = "ao" if st == "ao" else "bdc"
-            eff_mode = args.mode or ("year" if args.year else "rolling")
+            eff_mode = args.mode or ("year" if yr else "rolling")
             eff_level = args.level or "sector"
             win_m = 6 if args.window_months <= 6 else (24 if args.window_months >= 24 else 12)
             # Load active profile if available
@@ -162,7 +192,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                     source_type=eff_st,
                     window_months=win_m,
                     mode=eff_mode,
-                    year=args.year,
+                    year=yr,
                     level=eff_level,
                     scope="profile" if active_profile is not None else "all",
                     search_query=q,
@@ -190,7 +220,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "view": view,
                 "source_type": eff_st,
                 "mode": eff_mode,
-                "year": args.year,
+                "year": yr,
                 "level": eff_level,
                 "niches": niches,
                 "meta": {k: (res.get("meta") or {}).get(k) for k in ("total_awards", "window_months", "scope", "computed_at")},
@@ -217,7 +247,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         if view == "buyers_ranking":
             eff_st = st if st in ("bdc", "ao") else "bdc"
             res = await buyer_radar.get_buyer_spending_velocity(
-                year=args.year,
+                year=yr,
                 months=args.months,
                 buyer_keyword=q,
                 nature=args.nature,
@@ -229,7 +259,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(items),
                 "view": view,
                 "source_type": eff_st,
-                "year": args.year,
+                "year": yr,
                 "buyers": _trim_dict_list(items, lim, ["buyer_name", "total_mad", "bdc_count", "contracts_count", "ytd_spend_mad", "cap_pct", "remaining_cap_mad", "alert_level", "avg_devis"]),
                 "radar_url": "/radar",
                 "label": "indicatif",
@@ -240,7 +270,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 return {"found": False, "view": view, "error": "Précisez le nom de l'acheteur dans `query`."}
             dossier = await buyer_radar.get_buyer_dossier(
                 buyer_name=q,
-                year=args.year,
+                year=yr,
                 source_type=st,
             )
             top_w_clean = [
@@ -250,8 +280,8 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             ctx.collected_citations.append({
                 "source_type": "radar",
                 "source_ref": ref,
-                "page_or_article": f"Radar Acheteur · {q[:48]}" + (f" ({args.year})" if args.year else ""),
-                "excerpt_preview": f"Dossier acheteur {dossier.get('buyer_name') or q} (type={st}, année={args.year or 'toutes'}).",
+                "page_or_article": f"Radar Acheteur · {q[:48]}" + (f" ({yr})" if yr else ""),
+                "excerpt_preview": f"Dossier acheteur {dossier.get('buyer_name') or q} (type={st}, année={yr or 'toutes'}).",
                 "verification_status": "INDICATIF",
                 "verified": False,
             })
@@ -260,7 +290,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "view": view,
                 "buyer_name": dossier.get("buyer_name") or q,
                 "source_type": st,
-                "year": args.year,
+                "year": yr,
                 "summary": dossier.get("summary") or dossier.get("kpis"),
                 "art91_cap": dossier.get("art91") or dossier.get("art91_status") or dossier.get("cap_status"),
                 "concentration": dossier.get("concentration"),
@@ -278,7 +308,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             rows = await comp_radar.get_top_competitors(
                 limit=lim,
                 title_keyword=q,
-                year=args.year,
+                year=yr,
                 months=args.months,
                 nature=args.nature,
                 source_type=st,
@@ -288,7 +318,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(items),
                 "view": view,
                 "source_type": st,
-                "year": args.year,
+                "year": yr,
                 "competitors": _trim_dict_list(items, lim, ["winner_name", "total_wins", "wins_count", "total_mad", "avg_mad", "avg_devis", "distinct_buyers", "top_sector"]),
                 "radar_url": "/radar",
                 "label": "indicatif",
@@ -299,7 +329,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 return {"found": False, "view": view, "error": "Précisez le nom du concurrent dans `query`."}
             prof = await comp_radar.get_competitor_profile(
                 winner_name=q,
-                year=args.year,
+                year=yr,
                 months=args.months,
                 nature=args.nature,
                 source_type=st,
@@ -309,7 +339,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "view": view,
                 "winner_name": prof.get("winner_name") or q,
                 "source_type": st,
-                "year": args.year,
+                "year": yr,
                 "kpis": prof.get("kpis") or prof.get("summary"),
                 "yearly_breakdown": _trim_dict_list(prof.get("yearly_breakdown") or prof.get("by_year"), 6),
                 "top_buyers": _trim_dict_list(prof.get("top_buyers") or prof.get("buyers"), 6),
@@ -323,7 +353,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             res = await buyer_radar.get_seasonality_radar(
                 nature=args.nature,
                 title_keyword=q,
-                year=args.year,
+                year=yr,
                 months=args.months,
                 source_type=st,
                 date_basis="award",
@@ -332,7 +362,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(res),
                 "view": view,
                 "source_type": st,
-                "year": args.year,
+                "year": yr,
                 "peak_months": res.get("peak_months") if isinstance(res, dict) else None,
                 "monthly": _trim_dict_list((res.get("monthly") if isinstance(res, dict) else []) or [], 12),
                 "by_year": _trim_dict_list((res.get("by_year") if isinstance(res, dict) else []) or [], 6),
@@ -344,7 +374,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             eff_st = st if st in ("bdc", "ao") else "bdc"
             res = await comp_radar.get_sector_market_overview(
                 title_keyword=q,
-                year=args.year,
+                year=yr,
                 months=args.months,
                 source_type=eff_st,
             )
@@ -353,7 +383,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(sectors),
                 "view": view,
                 "source_type": eff_st,
-                "year": args.year,
+                "year": yr,
                 "sectors": _trim_dict_list(sectors, lim, ["sector", "label", "count", "total_mad", "avg_ticket", "median_mad", "avg_devis"]),
                 "radar_url": "/radar",
                 "label": "indicatif",
@@ -362,7 +392,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         if view == "ao_awards":
             res = await comp_radar.get_ao_awards(
                 title_keyword=q,
-                year=args.year,
+                year=yr,
                 months=args.months,
                 nature=args.nature,
                 limit=lim,
@@ -371,7 +401,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             return {
                 "found": bool(items),
                 "view": view,
-                "year": args.year,
+                "year": yr,
                 "summary": (res.get("summary") if isinstance(res, dict) else None),
                 "awards": _trim_dict_list(items, lim, ["id", "reference", "title_raw", "buyer_name_raw", "winner_name", "amount_ttc", "published_at", "sector_slug"]),
                 "radar_url": "/radar",
@@ -439,6 +469,260 @@ async def tool_get_dossier_data(ctx: Any, args: GetDossierDataArgs) -> Dict[str,
         ]
         return {"found": bool(results), "view": view, "count": len(results), "offers": results}
 
+    # ── New live DB views that work with or without an active portal_id ──
+    if view == "company_profiles":
+        try:
+            from src.models.profile import CompanyProfile
+            stmt = select(CompanyProfile).where(CompanyProfile.tenant_id == ctx.tenant_id)
+            if args.status == "active":
+                stmt = stmt.where(CompanyProfile.is_active.is_(True))
+            stmt = stmt.order_by(CompanyProfile.profile_name).limit(lim)
+            rows = (await ctx.session.execute(stmt)).scalars().all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "count": len(rows),
+                "profiles": [
+                    {
+                        "id": str(p.id),
+                        "profile_name": p.profile_name,
+                        "profile_slug": p.profile_slug,
+                        "parent_slug": p.parent_slug,
+                        "is_active": bool(p.is_active),
+                    }
+                    for p in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] company_profiles failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
+    if view == "notifications":
+        try:
+            from src.models.notification import Notification
+            stmt = select(Notification).where(Notification.tenant_id == ctx.tenant_id, Notification.archived_at.is_(None))
+            if getattr(ctx, "user_email", None):
+                stmt = stmt.where(Notification.user_email == ctx.user_email)
+            if pid is not None:
+                stmt = stmt.where(Notification.portal_id == pid)
+            if args.query:
+                qpat = f"%{args.query.strip()}%"
+                stmt = stmt.where(or_(Notification.title.ilike(qpat), Notification.body.ilike(qpat), Notification.category.ilike(qpat)))
+            if args.status == "active":
+                stmt = stmt.where(Notification.is_read.is_(False))
+            stmt = stmt.order_by(desc(Notification.created_at)).limit(lim)
+            rows = (await ctx.session.execute(stmt)).scalars().all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "count": len(rows),
+                "notifications": [
+                    {
+                        "priority": n.priority,
+                        "category": n.category,
+                        "event_type": n.event_type,
+                        "portal_id": int(n.portal_id) if n.portal_id is not None else None,
+                        "title": (n.title or "")[:140],
+                        "body": (n.body or "")[:200],
+                        "is_read": bool(n.is_read),
+                        "action_url": n.action_url,
+                        "created_at": n.created_at.isoformat() if getattr(n, "created_at", None) else None,
+                    }
+                    for n in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] notifications failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
+    if view == "pipeline":
+        try:
+            from src.models.profile import UserTenderAction
+            stmt = (
+                select(UserTenderAction, Tender.reference, Tender.title, Tender.source_type, Tender.deadline_at)
+                .outerjoin(Tender, UserTenderAction.tender_id == Tender.portal_id)
+                .where(UserTenderAction.tenant_id == ctx.tenant_id)
+            )
+            if pid is not None:
+                stmt = stmt.where(UserTenderAction.tender_id == pid)
+            if args.query:
+                stmt = stmt.where(UserTenderAction.action.ilike(f"%{args.query.strip()}%"))
+            stmt = stmt.order_by(desc(UserTenderAction.actioned_at)).limit(lim)
+            rows = (await ctx.session.execute(stmt)).all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "count": len(rows),
+                "actions": [
+                    {
+                        "portal_id": int(a.tender_id),
+                        "source_type": st_val,
+                        "reference": ref_val,
+                        "title": (t_title or "")[:120],
+                        "action": a.action,
+                        "rejection_reason": a.rejection_reason,
+                        "user_notes": (a.user_notes or "")[:200] if a.user_notes else None,
+                        "user_email": a.user_email,
+                        "actioned_at": a.actioned_at.isoformat() if a.actioned_at else None,
+                        "deadline_at": dl.isoformat() if dl else None,
+                    }
+                    for a, ref_val, t_title, st_val, dl in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] pipeline failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
+    if view == "recent_changes":
+        try:
+            from src.models.tender import TenderChangeLog
+            stmt = select(TenderChangeLog)
+            if pid is not None:
+                stmt = stmt.where(TenderChangeLog.portal_id == pid)
+            if args.query:
+                qpat = f"%{args.query.strip()}%"
+                stmt = stmt.where(or_(TenderChangeLog.field_name.ilike(qpat), TenderChangeLog.new_value.ilike(qpat)))
+            stmt = stmt.order_by(desc(TenderChangeLog.detected_at)).limit(lim)
+            rows = (await ctx.session.execute(stmt)).scalars().all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "portal_id": pid,
+                "count": len(rows),
+                "changes": [
+                    {
+                        "portal_id": int(c.portal_id),
+                        "field_name": c.field_name,
+                        "old_value": (c.old_value or "")[:160] if c.old_value else None,
+                        "new_value": (c.new_value or "")[:160] if c.new_value else None,
+                        "detected_at": c.detected_at.isoformat() if c.detected_at else None,
+                    }
+                    for c in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] recent_changes failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
+    if view == "outcomes":
+        try:
+            from src.models.tender import TenderOutcome
+            stmt = (
+                select(TenderOutcome, Tender.reference, Tender.title, Tender.source_type)
+                .outerjoin(Tender, TenderOutcome.tender_id == Tender.portal_id)
+            )
+            if pid is not None:
+                stmt = stmt.where(TenderOutcome.tender_id == pid)
+            elif args.query:
+                qpat = f"%{args.query.strip()}%"
+                stmt = stmt.where(or_(TenderOutcome.outcome_status.ilike(qpat), TenderOutcome.winner_name.ilike(qpat), Tender.title.ilike(qpat)))
+            stmt = stmt.order_by(desc(TenderOutcome.last_checked_at)).limit(lim)
+            rows = (await ctx.session.execute(stmt)).all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "count": len(rows),
+                "outcomes": [
+                    {
+                        "portal_id": int(o.tender_id),
+                        "source_type": st_val,
+                        "reference": ref_val,
+                        "title": (t_title or "")[:120],
+                        "outcome_status": o.outcome_status,
+                        "winner_name": o.winner_name,
+                        "awarded_amount_ttc": float(o.awarded_amount_ttc) if o.awarded_amount_ttc is not None else None,
+                        "devis_count": o.devis_count,
+                        "awarded_at": o.awarded_at.isoformat() if o.awarded_at else None,
+                        "cancellation_mode": o.cancellation_mode,
+                        "cancellation_reason": (o.cancellation_reason or "")[:200] if o.cancellation_reason else None,
+                    }
+                    for o, ref_val, t_title, st_val in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] outcomes failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
+    if view == "studies":
+        try:
+            from src.models.tenant import TenderStudy
+            stmt = select(TenderStudy).where(TenderStudy.tenant_id == ctx.tenant_id)
+            if pid is not None:
+                stmt = stmt.where(TenderStudy.portal_id == pid)
+            if args.query:
+                stmt = stmt.where(TenderStudy.study_status.ilike(f"%{args.query.strip()}%"))
+            stmt = stmt.order_by(desc(TenderStudy.updated_at)).limit(lim)
+            rows = (await ctx.session.execute(stmt)).scalars().all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "count": len(rows),
+                "studies": [
+                    {
+                        "portal_id": int(s.portal_id),
+                        "source_type": s.source_type,
+                        "study_status": s.study_status,
+                        "ai_diagnosis": s.ai_diagnosis if isinstance(s.ai_diagnosis, dict) else None,
+                        "study_markdown_preview": (s.study_markdown or "")[:600] if s.study_markdown else None,
+                        "created_by_email": s.created_by_email,
+                    }
+                    for s in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] studies failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
+    if view == "profile_matches":
+        try:
+            from src.models.profile import CompanyProfile, ProfileMatch
+            stmt = (
+                select(ProfileMatch, CompanyProfile.profile_name, CompanyProfile.profile_slug, Tender.reference, Tender.title)
+                .outerjoin(CompanyProfile, ProfileMatch.profile_id == CompanyProfile.id)
+                .outerjoin(Tender, ProfileMatch.tender_id == Tender.portal_id)
+                .where(ProfileMatch.tenant_id == ctx.tenant_id)
+            )
+            if pid is not None:
+                stmt = stmt.where(ProfileMatch.tender_id == pid)
+            else:
+                if args.status == "active":
+                    stmt = stmt.where(Tender.status == "active")
+                if args.source_type in ("bdc", "ao"):
+                    stmt = stmt.where(Tender.source_type == args.source_type)
+            if args.query:
+                qpat = f"%{args.query.strip()}%"
+                stmt = stmt.where(or_(CompanyProfile.profile_name.ilike(qpat), CompanyProfile.profile_slug.ilike(qpat), Tender.title.ilike(qpat)))
+            stmt = stmt.order_by(desc(ProfileMatch.overall_score)).limit(lim)
+            rows = (await ctx.session.execute(stmt)).all()
+            return {
+                "found": bool(rows),
+                "view": view,
+                "portal_id": pid,
+                "count": len(rows),
+                "matches": [
+                    {
+                        "portal_id": int(m.tender_id),
+                        "reference": ref_val,
+                        "title": (t_title or "")[:120],
+                        "profile_name": pname,
+                        "profile_slug": pslug,
+                        "overall_score": float(m.overall_score) if m.overall_score is not None else None,
+                        "coverage_score": float(m.coverage_score) if m.coverage_score is not None else None,
+                        "semantic_score": float(m.semantic_score) if m.semantic_score is not None else None,
+                        "feasibility_score": float(m.feasibility_score) if m.feasibility_score is not None else None,
+                        "commercial_score": float(m.commercial_score) if m.commercial_score is not None else None,
+                        "ai_matching_rate": float(m.ai_matching_rate) if m.ai_matching_rate is not None else None,
+                        "recommendation": m.decision_recommendation,
+                        "red_flags": list(m.red_flags or [])[:5],
+                        "reasoning_preview": (m.llm_reasoning or "")[:240] if m.llm_reasoning else None,
+                    }
+                    for m, pname, pslug, ref_val, t_title in rows
+                ],
+            }
+        except Exception as exc:
+            logger.warning("[get_dossier_data] profile_matches failed: %s", type(exc).__name__)
+            return {"found": False, "view": view, "error": str(exc)[:140]}
+
     if pid is None:
         return {"found": False, "view": view, "error": "Aucune offre active (`portal_id` manquant)."}
 
@@ -455,15 +739,18 @@ async def tool_get_dossier_data(ctx: Any, args: GetDossierDataArgs) -> Dict[str,
             ).scalar_one_or_none()
             if run is None:
                 return None
-            # Try loading latest v3 report payload via existing helper if available
             from src.engine.agent.orchestrator import load_latest_analysis_digest
             _cta, digest = await load_latest_analysis_digest(ctx.session, tenant_id=ctx.tenant_id, portal_id=pid)
+            rjson = run.result_json if isinstance(run.result_json, dict) else {}
             return {
                 "run_id": str(run.id),
                 "status": getattr(run, "status", None),
                 "model": getattr(run, "model", None),
+                "schema_version": getattr(run, "schema_version", None),
                 "created_at": run.created_at.isoformat() if getattr(run, "created_at", None) else None,
                 "digest": digest,
+                "available_sections": sorted(rjson.keys())[:24] if rjson else [],
+                "_result_json": rjson,
             }
         except Exception as exc:
             logger.debug("[get_dossier_data] ai_analysis lookup failed: %s", type(exc).__name__)
@@ -620,11 +907,20 @@ async def tool_get_dossier_data(ctx: Any, args: GetDossierDataArgs) -> Dict[str,
         ai = await _load_ai_summary()
         if ai is None:
             return {"found": False, "view": view, "portal_id": pid, "status": "not_run_yet", "results_url": f"/dossier/{pid}/analyse"}
-        if args.section and isinstance(ai.get("digest"), dict):
+        rjson = ai.pop("_result_json", {}) or {}
+        if args.section:
             sec = args.section.strip().lower()
-            d = ai["digest"]
-            matched = {k: v for k, v in d.items() if sec in k.lower()}
+            matched: Dict[str, Any] = {}
+            if isinstance(ai.get("digest"), dict):
+                matched.update({k: v for k, v in ai["digest"].items() if sec in k.lower()})
+            if isinstance(rjson, dict):
+                for k, v in rjson.items():
+                    if sec in k.lower() and k not in matched:
+                        import json as _json
+                        raw_s = _json.dumps(v, ensure_ascii=False, default=str)
+                        matched[k] = v if len(raw_s) <= 2400 else raw_s[:2400] + "…"
             if matched:
+                ctx.retrieved_source_refs.add(f"v3:{pid}:{sec}")
                 return {"found": True, "view": view, "portal_id": pid, "section": sec, "data": matched}
         ctx.retrieved_source_refs.add(f"v3:{pid}:digest")
         return {"found": True, "view": view, "portal_id": pid, "ai_analysis": ai, "results_url": f"/dossier/{pid}/analyse"}

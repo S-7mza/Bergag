@@ -146,14 +146,26 @@ def build_opening_greeting_prompt(
     portal_id: Optional[int],
     hour_casa: int = 12,
     lang_hint: str = "",
+    radar_context: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build a concise opening-greeting directive using Casablanca time of day."""
     salutation = "Bonjour" if 5 <= int(hour_casa) < 18 else "Bonsoir"
-    offer_clause = (
-        "Ask briefly how you can help with this active tender (do NOT read the numeric portal_id aloud and do NOT summarize the offer yet)."
-        if portal_id is not None
-        else "Ask briefly how you can help with Moroccan public procurement today."
-    )
+    rc_entity = (radar_context or {}).get("entity_name") if isinstance(radar_context, dict) else None
+    rc_kind = (radar_context or {}).get("page_kind") if isinstance(radar_context, dict) else None
+    rc_year = (radar_context or {}).get("year") if isinstance(radar_context, dict) else None
+    if rc_entity and rc_kind == "radar_buyer":
+        yr_note = f" (année {rc_year})" if rc_year else ""
+        offer_clause = (
+            f"Ask briefly how you can help analyze buyer « {rc_entity} »{yr_note}"
+            + (" alongside the pinned offer." if portal_id is not None else ".")
+        )
+    elif rc_entity and rc_kind == "radar_competitor":
+        yr_note = f" (année {rc_year})" if rc_year else ""
+        offer_clause = f"Ask briefly how you can help analyze competitor « {rc_entity} »{yr_note}."
+    elif portal_id is not None:
+        offer_clause = "Ask briefly how you can help with this active tender (do NOT read the numeric portal_id aloud and do NOT summarize the offer yet)."
+    else:
+        offer_clause = "Ask briefly how you can help with Moroccan public procurement today."
     lang_clause = (
         f"Preferred register: {lang_hint}."
         if lang_hint
@@ -248,50 +260,29 @@ def build_live_voice_system_prompt(
     active_profile_slug: Optional[str],
     ao_award_regime: str = "mieux_disant",
     page_ctx: str = "",
+    radar_context: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Lean, speech-friendly system prompt enforcing tool grounding, fast turn-taking, and safe proposals."""
-    from urllib.parse import parse_qs, unquote, urlsplit
+    from src.engine.agent.radar_context import (
+        format_radar_context_for_prompt,
+        parse_radar_page_context,
+    )
 
-    parsed_ctx = ""
-    if page_ctx:
-        try:
-            sp = urlsplit(page_ctx)
-            path_dec = unquote(sp.path or "")
-            q = parse_qs(sp.query or "")
-            year_val = (q.get("b_year") or q.get("year") or [""])[0].strip()
-            if path_dec.startswith("/radar/acheteur/"):
-                buyer_name = path_dec[len("/radar/acheteur/"):].strip("/ ").strip()
-                if buyer_name:
-                    yr_note = f", year={year_val}" if year_val else ""
-                    parsed_ctx = (
-                        f"Active buyer on screen: « {buyer_name} »{yr_note} "
-                        f"(NO tender needed — when the user asks about this buyer/client, "
-                        f"call `query_radar_data` with this exact buyer name"
-                        + (f" and year={year_val}" if year_val else "")
-                        + ")."
-                    )
-            elif path_dec.startswith("/radar/concurrent/"):
-                comp_name = path_dec[len("/radar/concurrent/"):].strip("/ ").strip()
-                if comp_name:
-                    yr_note = f", year={year_val}" if year_val else ""
-                    parsed_ctx = (
-                        f"Active competitor on screen: « {comp_name} »{yr_note} "
-                        f"(call `query_radar_data` with this competitor name)."
-                    )
-        except Exception:
-            parsed_ctx = ""
+    eff_radar_ctx = radar_context if radar_context is not None else parse_radar_page_context(page_ctx)
+    radar_block = format_radar_context_for_prompt(eff_radar_ctx, pinned_portal_id=portal_id)
 
     if portal_id is not None:
         offer_ctx = f"Active tender portal_id={portal_id}" + (f", lot={lot_num}" if lot_num is not None else "")
-    elif parsed_ctx:
-        offer_ctx = parsed_ctx
+    elif radar_block:
+        offer_ctx = "Radar screen active"
     else:
         offer_ctx = "No specific tender selected (general dashboard session)."
     page_note = f" | Current page: {page_ctx}" if page_ctx else ""
+    radar_note = f"\n{radar_block}" if radar_block else ""
     prof_ctx = f"Sector profile: {active_profile_slug}." if active_profile_slug else "Sector profile: default."
     return (
         "Tu es MOUSTASHAR AI, conseiller audio expert en marchés publics marocains (BDC & AO, Décret n° 2-22-431).\n"
-        f"CONTEXTE: {offer_ctx}{page_note} | {prof_ctx} | Régime: {ao_award_regime}.\n"
+        f"CONTEXTE: {offer_ctx}{page_note} | {prof_ctx} | Régime: {ao_award_regime}.{radar_note}\n"
         "RÈGLES:\n"
         "1. LANGUE & BRÉVETÉ : Garde la langue et le registre de l'utilisateur "
         "(darija marocaine en script arabe — y compris excuses et confirmations — sans basculer en français ni arabe classique ; "
@@ -501,6 +492,7 @@ async def execute_live_tool_call(
     thread_id: Optional[uuid.UUID] = None,
     language: str = "fr",
     is_platform_admin: bool = False,
+    radar_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Execute one Gemini Live function call safely against tenant-scoped DB session."""
     if name not in LIVE_VOICE_ALLOWED_TOOLS:
@@ -546,6 +538,7 @@ async def execute_live_tool_call(
                 thread_id=thread_id,
                 language=language or "fr",
                 is_platform_admin=bool(is_platform_admin),
+                radar_context=radar_context,
             )
             result = await execute_tool(name, safe_args, ctx)
             card = build_visual_card_from_tool(name, result)

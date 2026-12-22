@@ -1446,12 +1446,19 @@
 
   async function ensureThread(forceNew = false) {
     if (threadId && !forceNew) return threadId;
+    let effPid = portalId;
+    if (!effPid && isSupportingPage(location.pathname)) {
+      try {
+        const rawP = sessionStorage.getItem(PINNED_PORTAL_KEY);
+        if (rawP && Number.isFinite(Number(rawP)) && Number(rawP) > 0) effPid = Number(rawP);
+      } catch {}
+    }
     const res = await fetch("/api/agent/threads", {
       method: "POST",
       credentials: "same-origin",
       headers: authHeaders(true),
       body: JSON.stringify({
-        portal_id: portalId,
+        portal_id: effPid,
         lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
         active_profile_slug: activeProfileSlug || null,
       }),
@@ -2058,6 +2065,7 @@
           viewport_hint: window.innerWidth < 768 ? "mobile" : "desktop",
           active_profile_slug: activeProfileSlug || null,
           lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
+          page_ctx: `${location.pathname}${location.search || ""}`.slice(0, 500),
         }),
       });
       if (!res.ok) {
@@ -2280,6 +2288,103 @@
 
   const OPEN_STATE_KEY = "bergag_agent_open";
   const LAST_PORTAL_KEY = "bergag_agent_last_portal_id";
+  const PINNED_PORTAL_KEY = "bergag_agent_pinned_portal_id";
+
+  function isSupportingPage(pathname) {
+    const p = String(pathname || "");
+    return /^\/(radar|pipeline|notifications|tuner|comparateur|offres)(\/|$)/.test(p);
+  }
+
+  function getCurrentPageCtx() {
+    return `${location.pathname}${location.search || ""}`.slice(0, 500);
+  }
+
+  function formatPageChipLabel(pageCtx) {
+    try {
+      const u = new URL(pageCtx, location.origin);
+      const p = decodeURIComponent(u.pathname || "");
+      const mBuyer = p.match(/^\/radar\/acheteur\/([^/]+)/i);
+      if (mBuyer) {
+        const yr = u.searchParams.get("b_year") || u.searchParams.get("year");
+        const nm = mBuyer[1].length > 26 ? mBuyer[1].slice(0, 25) + "…" : mBuyer[1];
+        return `Acheteur · ${nm}${yr ? " · " + yr : ""}`;
+      }
+      const mComp = p.match(/^\/radar\/concurrent\/([^/]+)/i);
+      if (mComp) {
+        const yr = u.searchParams.get("c_year") || u.searchParams.get("year");
+        const nm = mComp[1].length > 26 ? mComp[1].slice(0, 25) + "…" : mComp[1];
+        return `Concurrent · ${nm}${yr ? " · " + yr : ""}`;
+      }
+      if (p.startsWith("/radar")) return "Radar";
+      return "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function renderDualContextChips(pinnedPid, pageCtx) {
+    if (!msgContainer) return;
+    let bar = msgContainer.parentElement && msgContainer.parentElement.querySelector("[data-dual-ctx-bar]");
+    const pageLabel = formatPageChipLabel(pageCtx);
+    const hasPinned = Boolean(pinnedPid);
+    if (!hasPinned && !pageLabel) {
+      if (bar) bar.remove();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.setAttribute("data-dual-ctx-bar", "1");
+      bar.className = "px-3 py-1.5 flex flex-wrap items-center gap-1.5 text-[11px] shrink-0 border-b";
+      bar.style.cssText = "border-color: var(--chat-border); background: var(--chat-elevated);";
+      msgContainer.parentElement.insertBefore(bar, msgContainer);
+    }
+    bar.innerHTML = "";
+    if (hasPinned) {
+      const chip = document.createElement("span");
+      chip.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium";
+      chip.style.cssText = "background: rgba(16,185,129,0.14); color: var(--chat-accent); border: 1px solid rgba(16,185,129,0.35);";
+      chip.textContent = `Offre #${pinnedPid}`;
+      if (isSupportingPage(location.pathname)) {
+        const unpin = document.createElement("button");
+        unpin.type = "button";
+        unpin.setAttribute("aria-label", "Détacher l'offre");
+        unpin.title = "Détacher l'offre et passer en discussion générale";
+        unpin.className = "ml-0.5 leading-none opacity-80 hover:opacity-100";
+        unpin.textContent = "×";
+        unpin.onclick = () => {
+          try {
+            sessionStorage.removeItem(PINNED_PORTAL_KEY);
+            sessionStorage.setItem(LAST_PORTAL_KEY, "");
+          } catch (_) {}
+          threadId = null;
+          if (window.BergagLiveVoice && window.BergagLiveVoice.setThreadId) {
+            window.BergagLiveVoice.setThreadId(null);
+          }
+          renderDualContextChips(null, getCurrentPageCtx());
+          openPanel();
+        };
+        chip.appendChild(unpin);
+      }
+      bar.appendChild(chip);
+    }
+    if (pageLabel) {
+      const pChip = document.createElement("span");
+      pChip.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium truncate max-w-[260px]";
+      pChip.style.cssText = "background: rgba(59,130,246,0.12); color: var(--chat-text); border: 1px solid rgba(59,130,246,0.32);";
+      pChip.textContent = pageLabel;
+      pChip.title = pageLabel;
+      bar.appendChild(pChip);
+    }
+  }
+
+  window.addEventListener("bergag:radar-context", (e) => {
+    const nextCtx = (e && e.detail && e.detail.page_ctx) || getCurrentPageCtx();
+    let pinned = portalId || null;
+    if (!pinned && isSupportingPage(location.pathname)) {
+      try { pinned = sessionStorage.getItem(PINNED_PORTAL_KEY) || null; } catch (_) {}
+    }
+    renderDualContextChips(pinned, nextCtx);
+  });
 
   function showContextSwitchBanner(prevPortalId, curPortalId) {
     if (!msgContainer) return;
@@ -2329,21 +2434,36 @@
     loadHealth();
     await loadAgentContext();
 
-    // Detect navigation between different Avis / AO / general pages
+    // Dual-Context continuity: keep pinned offer thread when navigating to supporting pages (Radar, Pipeline, etc.)
     let prevPortalRaw = null;
-    try { prevPortalRaw = sessionStorage.getItem(LAST_PORTAL_KEY); } catch {}
-    const curPortalRaw = portalId ? String(portalId) : "";
-    const portalChanged = prevPortalRaw !== null && prevPortalRaw !== curPortalRaw;
-    try { sessionStorage.setItem(LAST_PORTAL_KEY, curPortalRaw); } catch {}
+    let pinnedRaw = null;
+    try {
+      prevPortalRaw = sessionStorage.getItem(LAST_PORTAL_KEY);
+      pinnedRaw = sessionStorage.getItem(PINNED_PORTAL_KEY);
+    } catch {}
+    const onSupportingPage = isSupportingPage(location.pathname);
+    let effectivePortalId = portalId ? String(portalId) : "";
+    if (portalId) {
+      pinnedRaw = String(portalId);
+      try { sessionStorage.setItem(PINNED_PORTAL_KEY, pinnedRaw); } catch {}
+    } else if (onSupportingPage && pinnedRaw) {
+      effectivePortalId = String(pinnedRaw);
+    } else if (!onSupportingPage) {
+      pinnedRaw = null;
+      try { sessionStorage.removeItem(PINNED_PORTAL_KEY); } catch {}
+    }
+    const portalChanged = prevPortalRaw !== null && prevPortalRaw !== effectivePortalId;
+    try { sessionStorage.setItem(LAST_PORTAL_KEY, effectivePortalId); } catch {}
     if (portalChanged) {
       threadId = null;
       allCitations = [];
       messageCount = 0;
     }
+    renderDualContextChips(effectivePortalId || null, getCurrentPageCtx());
 
     // Always restore latest thread (whether analysis is ready, missing, or general chat)
     try {
-      const q = portalId ? `?portal_id=${portalId}` : "";
+      const q = effectivePortalId ? `?portal_id=${encodeURIComponent(effectivePortalId)}` : "";
       const listRes = await fetch(`/api/agent/threads${q}`, {
         credentials: "same-origin",
         headers: authHeaders(),
@@ -2351,8 +2471,8 @@
       if (listRes.ok) {
         const listData = await listRes.json();
         const threads = Array.isArray(listData.threads) ? listData.threads : [];
-        const matched = portalId
-          ? threads.find((t) => String(t.portal_id) === String(portalId))
+        const matched = effectivePortalId
+          ? threads.find((t) => String(t.portal_id) === String(effectivePortalId))
           : threads.find((t) => !t.portal_id);
         if (matched) {
           threadId = matched.id;
@@ -2374,7 +2494,7 @@
     } catch {}
 
     if (portalChanged) {
-      showContextSwitchBanner(prevPortalRaw || null, curPortalRaw || null);
+      showContextSwitchBanner(prevPortalRaw || null, effectivePortalId || null);
     }
     if (window.innerWidth >= 768) input?.focus();
   }

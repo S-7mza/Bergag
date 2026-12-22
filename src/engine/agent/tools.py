@@ -64,6 +64,7 @@ class ToolContext:
     collected_citations: List[Dict[str, Any]] = field(default_factory=list)
     pending_ui_actions: List[Dict[str, Any]] = field(default_factory=list)
     pending_proposals: List[Dict[str, Any]] = field(default_factory=list)
+    radar_context: Optional[Dict[str, Any]] = None
 
 
 class _StrictArgs(BaseModel):
@@ -182,11 +183,17 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         return {"found": False, "portal_id": args.portal_id}
 
     buyer_name = None
+    buyer_slug = None
+    buyer_city = None
     if getattr(tender, "buyer_id", None):
         b = (await ctx.session.execute(select(Buyer).where(Buyer.id == tender.buyer_id))).scalar_one_or_none()
-        buyer_name = getattr(b, "official_name", None) if b is not None else None
+        if b is not None:
+            buyer_name = getattr(b, "official_name", None)
+            buyer_slug = getattr(b, "slug", None)
+            buyer_city = getattr(b, "city", None)
 
     ao = (await ctx.session.execute(select(AoDetail).where(AoDetail.tender_id == args.portal_id))).scalar_one_or_none()
+    aw = (await ctx.session.execute(select(Award).where(Award.tender_id == args.portal_id).limit(1))).scalar_one_or_none()
     items = (await ctx.session.execute(select(LineItem).where(LineItem.tender_id == args.portal_id).order_by(LineItem.item_order))).scalars().all()
 
     ref = f"offer:{args.portal_id}"
@@ -238,18 +245,66 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
     except Exception:
         recent_changes = []
 
-    # Build deterministic document inventory so the agent never falsely claims BPDE is missing
-    # or invents contractual facts (e.g. execution duration) not backed by actual pieces.
+    # Build deterministic document inventory using real DB columns (`attachment_available`, `attachment_url`)
+    # plus cached local archive presence so the agent never falsely claims attachments/BPDE are missing.
     line_item_count = len(items)
-    has_att = bool(getattr(tender, "has_attachment", False) or getattr(tender, "attachment_path", None))
-    att_name = str(getattr(tender, "attachment_filename", "") or getattr(tender, "attachment_path", "") or "").lower()
+    local_zip = Path("data/attachments") / f"tender_{int(args.portal_id)}.zip"
+    has_local_zip = local_zip.exists()
+    att_url = getattr(tender, "attachment_url", None)
+    has_att = bool(getattr(tender, "attachment_available", False) or att_url or has_local_zip)
+    att_name = str(att_url or (local_zip.name if has_local_zip else "")).lower()
+    zip_members: List[str] = []
+    if has_local_zip:
+        try:
+            with zipfile.ZipFile(local_zip, "r") as zf:
+                zip_members = [Path(n).name for n in zf.namelist()[:20] if not n.endswith("/")]
+        except Exception:
+            zip_members = []
+    members_joined = " ".join(m.lower() for m in zip_members) + " " + att_name
     document_inventory = {
         "avis_achat": "AVAILABLE" if has_att else "NOT_IDENTIFIED",
+        "local_archive_ready": has_local_zip,
+        "archive_files": zip_members[:10],
         "bpde_boq": f"AVAILABLE ({line_item_count} lignes extraites)" if line_item_count > 0 else ("CHECK_ATTACHMENT" if has_att else "NOT_IDENTIFIED"),
-        "cps_separe": "FOUND" if "cps" in att_name else "NOT_IDENTIFIED_IN_FILENAME",
-        "plans_execution": "FOUND" if any(k in att_name for k in ("plan", "profil", "dwg", "dxf")) else "NOT_IDENTIFIED",
+        "cps_separe": "FOUND" if "cps" in members_joined else "NOT_IDENTIFIED_IN_FILENAME",
+        "rc_separe": "FOUND" if any(k in members_joined for k in ("rc", "reglement", "règlement")) else "NOT_IDENTIFIED_IN_FILENAME",
+        "plans_execution": "FOUND" if any(k in members_joined for k in ("plan", "profil", "dwg", "dxf")) else "NOT_IDENTIFIED",
         "grounding_note": "Ne jamais confondre le numéro d'une ligne BPDE (ex. ligne 11) avec une clause contractuelle. Si une durée d'exécution n'est pas écrite explicitement dans les pièces, répondre NON PRÉCISÉ.",
     }
+
+    pub_local = None
+    if getattr(tender, "published_at", None) is not None:
+        pdt = tender.published_at
+        if pdt.tzinfo is None:
+            pdt = pdt.replace(tzinfo=timezone.utc)
+        pub_local = pdt.astimezone(ZoneInfo("Africa/Casablanca")).strftime("%d/%m/%Y")
+
+    ao_summary = None
+    if ao is not None:
+        ao_summary = {
+            "procedure_type": ao.procedure_type,
+            "procedure_label": ao.procedure_label,
+            "attribution_mode": ao.attribution_mode,
+            "contract_form": ao.contract_form,
+            "is_alloti": bool(ao.is_alloti),
+            "lots_count": int(ao.lots_count or 0),
+            "is_offre_spontanee": bool(ao.is_offre_spontanee),
+            "visite_obligatoire": bool(ao.visite_obligatoire),
+            "visite_date": ao.visite_date,
+            "references_requises": list(ao.references_requises or [])[:6],
+            "dce_status": ao.dce_status,
+            "dce_url": ao.dce_url,
+        }
+
+    award_summary = None
+    if aw is not None:
+        award_summary = {
+            "status": aw.status,
+            "winner_name": aw.winner_name,
+            "amount_ttc_mad": float(aw.amount_ttc) if getattr(aw, "amount_ttc", None) is not None else None,
+            "devis_received_count": getattr(aw, "devis_received_count", None),
+            "published_at": aw.published_at.isoformat() if getattr(aw, "published_at", None) else None,
+        }
 
     return {
         "found": True,
@@ -257,9 +312,19 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         "source_type": tender.source_type,
         "reference": tender.reference,
         "title": tender.title,
+        "main_category": getattr(tender, "main_category", None),
+        "prestation_type": getattr(tender, "prestation_type", None),
+        "execution_location": getattr(tender, "execution_location", None),
+        "city": getattr(tender, "normalized_city", None) or buyer_city,
+        "region": getattr(tender, "normalized_region", None),
         "buyer": buyer_name,
+        "buyer_slug": buyer_slug,
+        "published_casablanca": pub_local,
         "deadline_casablanca": deadline_local,
         "status": tender.status,
+        "attachment_available": bool(getattr(tender, "attachment_available", False)),
+        "attachment_url": att_url,
+        "offer_url": f"/{'ao' if (tender.source_type or '').lower() == 'ao' else 'avis'}/{int(tender.portal_id)}",
         "document_inventory": document_inventory,
         "recent_changes": recent_changes,
         "active_lot": ctx.lot_num,
@@ -271,6 +336,8 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
             if (ao and getattr(ao, "caution_provisoire_mad", None) is not None)
             else None
         ),
+        "ao_detail": ao_summary,
+        "award": award_summary,
         "line_items_count": len(items),
         "line_items_preview": [
             {"n": idx, "designation": (it.designation or "")[:100], "qty": float(it.quantity or 0), "unit": it.unit}

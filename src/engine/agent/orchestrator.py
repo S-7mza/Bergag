@@ -293,7 +293,11 @@ def build_system_prompt(
     lot_num: Optional[int],
     ao_award_regime: str,
     viewport_hint: Optional[str],
+    radar_ctx: Optional[Dict[str, Any]] = None,
+    pinned_buyer_name: Optional[str] = None,
 ) -> str:
+    from src.engine.agent.radar_context import format_radar_context_for_prompt
+
     style_line = (
         "Format concisely for MOBILE screens: short bullets, direct answer first, avoid wide tables."
         if viewport_hint == "mobile"
@@ -304,13 +308,23 @@ def build_system_prompt(
         if portal_id is not None
         else "Active offer: none (general Moroccan procurement thread)."
     )
+    radar_block = format_radar_context_for_prompt(
+        radar_ctx,
+        pinned_portal_id=portal_id,
+        pinned_buyer_name=pinned_buyer_name,
+    )
+    context_lines = [
+        f"CONTEXT:\n- {offer_ctx}\n- Current award regime config (watch flag): {ao_award_regime}\n"
+        "- Maintain the conversation language/script consistently unless the user explicitly switches."
+    ]
+    if radar_block:
+        context_lines.append(radar_block)
     return "\n\n".join([
         "You are Moustashar AI, Bergag's Moroccan public procurement advisor (BDC & AO). "
         "Your answers are strictly 'indicatif' and never constitute binding legal advice.",
         format_profile_card_for_prompt(profile_card),
         build_language_style_instruction(gate.language, gate.script),
-        f"CONTEXT:\n- {offer_ctx}\n- Current award regime config (watch flag): {ao_award_regime}\n"
-        "- Maintain the conversation language/script consistently unless the user explicitly switches.",
+        "\n".join(context_lines),
         "GROUNDING, ADAPTIVE STRUCTURE & DELIVERABLES:\n"
         "- Start substantive answers with ONE direct lead sentence answering the user's real goal (not repeating the prompt).\n"
         "- Adapt layout to the user's intent:\n"
@@ -458,6 +472,7 @@ async def run_agent_turn(
     quick_action_id: Optional[str] = None,
     viewport_hint: Optional[str] = None,
     requested_profile_slug: Optional[str] = None,
+    page_ctx: Optional[str] = None,
     classifier_fn: Optional[Callable[[str, str], Awaitable[Dict[str, Any]]]] = None,
     llm_fn: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
     on_status: Optional[Callable[[str, str], Awaitable[None]]] = None,
@@ -853,6 +868,10 @@ async def run_agent_turn(
         tool_names.append("start_offer_analysis")
     if thread.portal_id is not None and "update_quote_pricing" not in tool_names:
         tool_names.append("update_quote_pricing")
+    from src.engine.agent.radar_context import parse_radar_page_context
+    radar_ctx = parse_radar_page_context(page_ctx)
+    if radar_ctx and "query_radar_data" not in tool_names:
+        tool_names.append("query_radar_data")
     if thread.portal_id is not None and "search_offer_documents" not in tool_names:
         tool_names.append("search_offer_documents")
     tool_schemas = build_tool_schemas(tool_names)
@@ -869,6 +888,7 @@ async def run_agent_turn(
         is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
         thread_id=thread.id,
         language=gate.language,
+        radar_context=radar_ctx,
     )
 
     stage = "context"
@@ -993,6 +1013,17 @@ async def run_agent_turn(
                 sim_args["query"] = user_message[:200]
             await _safe_preload("find_similar_offers_and_awards", sim_args, "SIMILAR_OFFERS_AND_AWARDS")
 
+        if radar_ctx and radar_ctx.get("page_kind") in ("radar_buyer", "radar_competitor") and radar_ctx.get("entity_name"):
+            _r_args: Dict[str, Any] = {
+                "view": radar_ctx["default_view"],
+                "query": radar_ctx["entity_name"],
+                "source_type": radar_ctx.get("source_type") or "all",
+            }
+            if radar_ctx.get("year"):
+                _r_args["year"] = int(radar_ctx["year"])
+            await _safe_preload("query_radar_data", _r_args, "ACTIVE_RADAR_CONTEXT_DATA")
+
+        pinned_buyer_name = (sum_data or {}).get("buyer_name") if isinstance(sum_data, dict) else None
         system_prompt = build_system_prompt(
             profile_card=profile_card,
             gate=gate,
@@ -1000,6 +1031,8 @@ async def run_agent_turn(
             lot_num=thread.lot_num,
             ao_award_regime=ao_award_regime,
             viewport_hint=clean_viewport,
+            radar_ctx=radar_ctx,
+            pinned_buyer_name=pinned_buyer_name,
         )
         # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).
         try:

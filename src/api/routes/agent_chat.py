@@ -55,6 +55,7 @@ class MessageCreateRequest(BaseModel):
     viewport_hint: Optional[str] = Field(default=None, pattern="^(mobile|desktop)$")
     active_profile_slug: Optional[str] = Field(default=None, max_length=128)
     lot_num: Optional[int] = None
+    page_ctx: Optional[str] = Field(default=None, max_length=512)
 
 
 class FeedbackCreateRequest(BaseModel):
@@ -506,8 +507,11 @@ async def send_agent_message_sse(
                         "viewport_hint": payload.viewport_hint,
                         "requested_profile_slug": payload.active_profile_slug,
                     }
-                    if "on_status" in inspect.signature(run_agent_turn).parameters:
+                    _turn_params = inspect.signature(run_agent_turn).parameters
+                    if "on_status" in _turn_params:
                         kwargs["on_status"] = _on_status
+                    if "page_ctx" in _turn_params:
+                        kwargs["page_ctx"] = payload.page_ctx
                     return await run_agent_turn(run_session, **kwargs)
             except Exception:
                 logger.exception("Unhandled error in send_agent_message_sse thread_id=%s", thread_id)

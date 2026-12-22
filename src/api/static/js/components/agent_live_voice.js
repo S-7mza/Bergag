@@ -944,16 +944,19 @@
     const lotSel = document.getElementById("bergag-agent-lot-select");
     const profSel = document.getElementById("bergag-agent-profile-select");
     const params = new URLSearchParams();
-    if (portalId) params.set("portal_id", portalId);
+    let pinnedPid = null;
+    try { pinnedPid = sessionStorage.getItem("bergag_agent_pinned_portal_id"); } catch (_) {}
+    const effPortalId = portalId || pinnedPid;
+    if (effPortalId) params.set("portal_id", effPortalId);
     if (lotSel && lotSel.value) params.set("lot_num", lotSel.value);
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
-    if (location.pathname && location.pathname !== "/") {
+    if (location.pathname) {
       const fullPath = `${location.pathname}${location.search || ""}`;
       let decoded = fullPath;
       try { decoded = decodeURIComponent(fullPath); } catch (_) {}
-      params.set("page_ctx", decoded.slice(0, 320));
+      params.set("page_ctx", decoded.slice(0, 500));
     }
     if (pendingVoiceSwitch) {
       params.set("voice_switched", "1");
@@ -1230,6 +1233,15 @@
     if (isActive && e.target && e.target.closest && e.target.closest("[data-agent-close]")) {
       stopSession();
     }
+  });
+  window.addEventListener("bergag:radar-context", (e) => {
+    const raw = (e && e.detail && e.detail.page_ctx) || `${location.pathname}${location.search || ""}`;
+    if (!raw || !ws || ws.readyState !== WebSocket.OPEN) return;
+    let decoded = raw;
+    try { decoded = decodeURIComponent(raw); } catch (_) {}
+    try {
+      ws.send(JSON.stringify({ type: "page_context", page_ctx: decoded.slice(0, 500) }));
+    } catch (_) {}
   });
   window.BergagAgentCopyConversation = copyConversation;
   window.BergagLiveVoice = {

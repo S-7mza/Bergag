@@ -753,6 +753,9 @@ function radarPage() {
                 } else {
                     window.history.pushState({ BergagRadar: true }, '', nextUrl);
                 }
+                window.dispatchEvent(new CustomEvent('bergag:radar-context', {
+                    detail: { page_ctx: nextUrl },
+                }));
             } catch (e) {}
         },
 

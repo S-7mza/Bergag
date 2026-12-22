@@ -369,7 +369,12 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     voice_switched = str(qp.get("voice_switched") or "").strip() == "1"
     should_greet = str(qp.get("greet") or "").strip() == "1"
     voice_switch_lang = str(qp.get("lang") or "").strip().lower()[:8]
-    page_ctx = str(qp.get("page_ctx") or "").strip()[:320]
+    page_ctx = str(qp.get("page_ctx") or "").strip()[:512]
+    from src.engine.agent.radar_context import (
+        format_radar_context_for_prompt,
+        parse_radar_page_context,
+    )
+    radar_context = parse_radar_page_context(page_ctx)
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
     system_prompt = build_live_voice_system_prompt(
@@ -378,6 +383,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         active_profile_slug=active_profile,
         ao_award_regime=ao_award_regime,
         page_ctx=page_ctx,
+        radar_context=radar_context,
     )
 
     try:
@@ -634,6 +640,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     portal_id=portal_id,
                     hour_casa=hour_casa,
                     lang_hint=voice_switch_lang,
+                    radar_context=radar_context,
                 )
                 try:
                     await websocket.send_json({"type": "phase", "phase": "greeting"})
@@ -647,6 +654,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             async def _pump_client_to_gemini() -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
                 nonlocal diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms
+                nonlocal page_ctx, radar_context
                 try:
                     while not closed.is_set():
                         raw = await websocket.receive_text()
@@ -698,6 +706,18 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             logger.info("[LiveVoice][diag] client end_turn portal=%s turn_bytes=%d", portal_id, turn_audio_in_bytes)
                             if turn_audio_in_bytes > 0:
                                 await live_session.send_realtime_input(audio_stream_end=True)
+                        elif mtype == "page_context" and msg.get("page_ctx"):
+                            new_pctx = str(msg["page_ctx"]).strip()[:512]
+                            if new_pctx and new_pctx != page_ctx:
+                                page_ctx = new_pctx
+                                radar_context = parse_radar_page_context(page_ctx)
+                                ctx_note = format_radar_context_for_prompt(radar_context, pinned_portal_id=portal_id)
+                                if ctx_note:
+                                    logger.info("[LiveVoice] live page_context updated portal=%s ctx=%s", portal_id, page_ctx[:120])
+                                    await live_session.send_client_content(
+                                        turns={"role": "user", "parts": [{"text": f"[SYSTEM EVENT: Left pane filter/page changed.\n{ctx_note}\nDo NOT speak yet; apply on the next user question.]"}]},
+                                        turn_complete=False,
+                                    )
                 except WebSocketDisconnect:
                     closed.set()
                 except Exception as exc:
@@ -958,6 +978,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                                 thread_id=thread_id,
                                                 language=voice_switch_lang or "fr",
                                                 is_platform_admin=is_super,
+                                                radar_context=radar_context,
                                             ),
                                             timeout=15.0,
                                         )
