@@ -19,6 +19,7 @@ import uuid
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.engine.agent.voice_confirm import spell_digits_grouped
 from src.models.agent import AgentAction
@@ -170,7 +171,13 @@ async def _apply_update_pricing_handler(
     ).scalar_one_or_none()
 
     if prep is None:
-        tender = (await session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+        tender = (
+            await session.execute(
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.portal_id == pid)
+            )
+        ).scalar_one_or_none()
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == pid))).scalar_one_or_none()
         if tender is None:
             raise ValueError(f"Consultation #{pid} introuvable.")

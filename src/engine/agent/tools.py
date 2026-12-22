@@ -2300,7 +2300,11 @@ async def _tool_detect_dce_conflicts(ctx: ToolContext, args: OfferIdArgs) -> Dic
     chunks = await get_indexed_dce_chunks(ctx.session, tenant_id=ctx.tenant_id, portal_id=pid)
 
     tender = (
-        await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))
+        await ctx.session.execute(
+            select(Tender)
+            .options(selectinload(Tender.line_items))
+            .where(Tender.portal_id == pid)
+        )
     ).scalar_one_or_none()
     change_rows = (
         await ctx.session.execute(
@@ -2368,7 +2372,11 @@ async def _tool_suggest_decision(ctx: ToolContext, args: OfferIdArgs) -> Dict[st
 
     chunks = await get_indexed_dce_chunks(ctx.session, tenant_id=ctx.tenant_id, portal_id=pid)
     tender = (
-        await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))
+        await ctx.session.execute(
+            select(Tender)
+            .options(selectinload(Tender.line_items))
+            .where(Tender.portal_id == pid)
+        )
     ).scalar_one_or_none()
     change_rows = (
         await ctx.session.execute(select(TenderChangeLog).where(TenderChangeLog.portal_id == pid))
