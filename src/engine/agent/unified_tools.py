@@ -469,6 +469,75 @@ async def tool_get_dossier_data(ctx: Any, args: GetDossierDataArgs) -> Dict[str,
             logger.debug("[get_dossier_data] ai_analysis lookup failed: %s", type(exc).__name__)
             return None
 
+    async def _load_annexe_a_sim(saved_override: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        try:
+            from src.engine.cost_estimator import CostEstimator
+            from src.models.tender import LineItem
+
+            t = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+            if t is None:
+                return None
+            li_rows = list(
+                (
+                    await ctx.session.execute(
+                        select(LineItem).where(LineItem.tender_id == pid).order_by(LineItem.item_order)
+                    )
+                ).scalars().all()
+            )
+            t_source = getattr(t, "source_type", "bdc") or "bdc"
+            ao_est = None
+            if t_source == "ao":
+                ao_row = (await ctx.session.execute(select(AoDetail).where(AoDetail.tender_id == pid))).scalar_one_or_none()
+                if ao_row and ao_row.estimation_mad is not None and float(ao_row.estimation_mad) > 0:
+                    ao_est = float(ao_row.estimation_mad)
+            est = CostEstimator.estimate_tender(
+                portal_id=pid,
+                source_type=t_source,
+                title=t.title or "",
+                line_items=li_rows,
+                ao_estimation_mad=ao_est,
+                target_margin_pct=25.0,
+                default_logistics_mad=1500.0,
+                default_tva_rate=20.0,
+                saved_override=saved_override,
+            )
+            return {
+                "estimation_source": est.get("estimation_source"),
+                "is_sourced": est.get("is_sourced"),
+                "confidence": est.get("confidence"),
+                "cost_min_ht": est.get("cost_min_ht"),
+                "base_cost_ht": est.get("base_cost_ht"),
+                "cost_max_ht": est.get("cost_max_ht"),
+                "logistics_cost_mad": est.get("logistics_cost_mad"),
+                "cost_total_ht": round(float(est.get("base_cost_ht") or 0) + float(est.get("logistics_cost_mad") or 0), 2),
+                "target_margin_pct": est.get("target_margin_pct"),
+                "tva_rate": est.get("tva_rate"),
+                "floor_price_ttc": est.get("floor_price_ttc"),
+                "selling_price_ht": est.get("selling_price_ht"),
+                "recommended_bid_ttc": est.get("recommended_bid_ttc"),
+                "gross_margin_mad": est.get("gross_margin_mad"),
+                "line_estimates": [
+                    {
+                        "item_order": le.get("item_order"),
+                        "designation": (le.get("designation") or "")[:120],
+                        "unit": le.get("unit"),
+                        "quantity": le.get("quantity"),
+                        "unit_min_ht": le.get("unit_min_ht"),
+                        "unit_cost_ht": le.get("unit_cost_ht"),
+                        "unit_max_ht": le.get("unit_max_ht"),
+                        "line_total_ht": le.get("line_total_ht"),
+                        "category": le.get("category"),
+                        "rationale": le.get("rationale"),
+                        "is_overridden": le.get("is_overridden"),
+                    }
+                    for le in (est.get("line_estimates") or [])[:15]
+                ],
+                "warnings": est.get("warnings") or [],
+            }
+        except Exception as exc:
+            logger.debug("[get_dossier_data] annexe_a simulation failed: %s", type(exc).__name__)
+            return None
+
     async def _load_prep() -> Optional[Dict[str, Any]]:
         prep = (
             await ctx.session.execute(
@@ -476,14 +545,30 @@ async def tool_get_dossier_data(ctx: Any, args: GetDossierDataArgs) -> Dict[str,
                 .where(TenderPreparation.tenant_id == ctx.tenant_id, TenderPreparation.portal_id == pid)
             )
         ).scalar_one_or_none()
+        meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+        annexe_a = await _load_annexe_a_sim(meta.get("pricing_override"))
         if prep is None:
-            return None
+            if annexe_a is None:
+                return None
+            return {
+                "source_type": annexe_a.get("source_type") or "bdc",
+                "pricing_override": None,
+                "annexe_a_simulation": annexe_a,
+                "checklist_total": 0,
+                "checklist_done": 0,
+                "checklist_preview": [],
+                "sourcing_items": [],
+                "profiles_count": 0,
+                "equipment_count": 0,
+                "notes": "",
+                "updated_by": None,
+            }
         chk = list(prep.checklist or [])
         done_cnt = sum(1 for c in chk if isinstance(c, dict) and c.get("status") == "done")
-        meta = dict(prep.analysis_meta or {})
         return {
             "source_type": prep.source_type,
             "pricing_override": meta.get("pricing_override"),
+            "annexe_a_simulation": annexe_a,
             "checklist_total": len(chk),
             "checklist_done": done_cnt,
             "checklist_preview": [

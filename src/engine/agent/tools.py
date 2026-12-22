@@ -351,18 +351,68 @@ async def _tool_get_preparation_state(ctx: ToolContext, args: OfferIdArgs) -> Di
         TenderPreparation.portal_id == args.portal_id,
     )
     prep = (await ctx.session.execute(stmt)).scalar_one_or_none()
-    if prep is None:
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    annexe_a = None
+    try:
+        from src.engine.cost_estimator import CostEstimator
+
+        tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == args.portal_id))).scalar_one_or_none()
+        if tender is not None:
+            li_rows = list(
+                (
+                    await ctx.session.execute(
+                        select(LineItem).where(LineItem.tender_id == args.portal_id).order_by(LineItem.item_order)
+                    )
+                ).scalars().all()
+            )
+            t_source = getattr(tender, "source_type", "bdc") or "bdc"
+            est = CostEstimator.estimate_tender(
+                portal_id=args.portal_id,
+                source_type=t_source,
+                title=tender.title or "",
+                line_items=li_rows,
+                saved_override=meta.get("pricing_override"),
+            )
+            annexe_a = {
+                "estimation_source": est.get("estimation_source"),
+                "cost_min_ht": est.get("cost_min_ht"),
+                "base_cost_ht": est.get("base_cost_ht"),
+                "cost_max_ht": est.get("cost_max_ht"),
+                "logistics_cost_mad": est.get("logistics_cost_mad"),
+                "target_margin_pct": est.get("target_margin_pct"),
+                "tva_rate": est.get("tva_rate"),
+                "floor_price_ttc": est.get("floor_price_ttc"),
+                "recommended_bid_ttc": est.get("recommended_bid_ttc"),
+                "gross_margin_mad": est.get("gross_margin_mad"),
+                "line_estimates": [
+                    {
+                        "item_order": le.get("item_order"),
+                        "unit": le.get("unit"),
+                        "quantity": le.get("quantity"),
+                        "unit_min_ht": le.get("unit_min_ht"),
+                        "unit_cost_ht": le.get("unit_cost_ht"),
+                        "unit_max_ht": le.get("unit_max_ht"),
+                        "rationale": le.get("rationale"),
+                    }
+                    for le in (est.get("line_estimates") or [])[:15]
+                ],
+            }
+    except Exception as exc:
+        logger.debug("Annexe A simulation unavailable for portal_id=%s: %s", args.portal_id, type(exc).__name__)
+
+    if prep is None and annexe_a is None:
         return {"found": False, "portal_id": args.portal_id}
     ref = f"prep:{args.portal_id}"
     ctx.retrieved_source_refs.add(ref)
-    checklist = prep.checklist or []
+    checklist = (prep.checklist or []) if prep is not None else []
     done_cnt = sum(1 for c in checklist if isinstance(c, dict) and c.get("done"))
     return {
         "found": True,
         "checklist_done": done_cnt,
         "checklist_total": len(checklist),
-        "sourcing_items_count": len(prep.sourcing_items or []),
-        "notes_preview": (prep.notes or "")[:300],
+        "sourcing_items_count": len((prep.sourcing_items or []) if prep is not None else []),
+        "notes_preview": ((prep.notes or "")[:300]) if prep is not None else "",
+        "annexe_a_simulation": annexe_a,
     }
 
 
