@@ -412,14 +412,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             aad_kwargs: Dict[str, Any] = {"silence_duration_ms": silence_ms}
             if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_LOW"):
                 aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_LOW
-            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_LOW"):
-                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_LOW
-            try:
-                aad_kwargs["prefix_padding_ms"] = 240
-                aad = types.AutomaticActivityDetection(**aad_kwargs)
-            except Exception:
-                aad_kwargs.pop("prefix_padding_ms", None)
-                aad = types.AutomaticActivityDetection(**aad_kwargs)
+            aad = types.AutomaticActivityDetection(**aad_kwargs)
             live_kwargs["realtime_input_config"] = types.RealtimeInputConfig(
                 automatic_activity_detection=aad
             )

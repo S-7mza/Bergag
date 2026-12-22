@@ -649,30 +649,32 @@
     const rms = chunkRms(float32Arr);
     const nowMs = performance.now();
 
-    // Soft half-duplex echo gate: suppress speaker bleed while assistant speaks (or right after),
-    // while still allowing intentional loud user interruptions (barge-in).
+    // Update UI phase indicator from real mic level — NEVER drop silence frames from Gemini's stream,
+    // because Gemini's server-side VAD needs continuous trailing silence to detect end-of-speech!
     if (isSpeaking || (nowMs - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
-      if (rms < ECHO_BARGE_IN_RMS) return;
+      if (rms < ECHO_BARGE_IN_RMS) {
+        // Send digital silence instead of dropping frames so playback echo never triggers self-replies.
+        const silentBuf = new Float32Array(float32Arr.length);
+        const b64s = floatTo16BitPCMBase64(silentBuf, sampleRate, 16000);
+        ws.send(JSON.stringify({ type: "audio", data: b64s }));
+        return;
+      }
       lastUserSpeechMs = nowMs;
     } else {
-      // Adaptive noise-floor gate with 320ms hangover tail so word endings are never clipped.
-      const threshold = Math.max(0.012, Math.min(0.055, noiseFloorRms * 2.5));
-      if (rms >= threshold) {
+      const uiThreshold = Math.max(0.007, Math.min(0.035, noiseFloorRms * 2.2));
+      if (rms >= uiThreshold) {
         lastUserSpeechMs = nowMs;
         if (currentPhase !== "user_speaking" && currentPhase !== "thinking" && currentPhase !== "greeting") {
           setVoicePhase("user_speaking");
         }
       } else {
-        // Slowly adapt noise floor only during non-speech frames.
-        noiseFloorRms = Math.max(0.003, Math.min(0.03, noiseFloorRms * 0.94 + rms * 0.06));
-        if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS) {
-          if (currentPhase === "user_speaking") {
-            setVoicePhase("thinking", "Traitement…");
-          }
-          return;
+        noiseFloorRms = Math.max(0.002, Math.min(0.015, noiseFloorRms * 0.94 + rms * 0.06));
+        if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
+          setVoicePhase("thinking", "Traitement…");
         }
       }
     }
+
     const b64 = floatTo16BitPCMBase64(float32Arr, sampleRate, 16000);
     ws.send(JSON.stringify({ type: "audio", data: b64 }));
   }
@@ -731,8 +733,8 @@
       try { await audioCtx.resume(); } catch {}
     }
     const source = audioCtx.createMediaStreamSource(micStream);
-    // Speech-band DSP chain: remove hum/rumble (<90Hz), prevent >7.2kHz aliasing before 16kHz resample,
-    // and gently stabilize quiet vs loud speech on mobile microphones.
+    // Clean speech-band filtering: remove hum/rumble (<90Hz) and prevent >7.2kHz aliasing before 16kHz resample.
+    // Avoid DynamicsCompressor so soft speech vs noise SNR stays natural for Gemini's VAD.
     const highpass = audioCtx.createBiquadFilter();
     highpass.type = "highpass";
     highpass.frequency.value = 90;
@@ -743,22 +745,14 @@
     lowpass.frequency.value = 7200;
     lowpass.Q.value = 0.7;
 
-    const compressor = audioCtx.createDynamicsCompressor();
-    compressor.threshold.value = -28;
-    compressor.knee.value = 20;
-    compressor.ratio.value = 3;
-    compressor.attack.value = 0.005;
-    compressor.release.value = 0.15;
-
     source.connect(highpass);
     highpass.connect(lowpass);
-    lowpass.connect(compressor);
-    dspNodes = [highpass, lowpass, compressor];
+    dspNodes = [highpass, lowpass];
 
     micAnalyser = audioCtx.createAnalyser();
     micAnalyser.fftSize = 64;
     micFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
-    compressor.connect(micAnalyser);
+    lowpass.connect(micAnalyser);
 
     // Preferred: off-main-thread AudioWorkletNode (no stutter, no speaker feedback).
     if (audioCtx.audioWorklet && typeof AudioWorkletNode === "function") {
@@ -788,7 +782,7 @@
         await audioCtx.audioWorklet.addModule(workletUrl);
         const node = new AudioWorkletNode(audioCtx, "bergag-pcm-capture");
         node.port.onmessage = (ev) => sendPcmChunk(ev.data, audioCtx.sampleRate);
-        compressor.connect(node);
+        lowpass.connect(node);
         micNode = node;
         return;
       } catch {
@@ -800,7 +794,7 @@
     proc.onaudioprocess = (ae) => sendPcmChunk(ae.inputBuffer.getChannelData(0), audioCtx.sampleRate);
     silentGain = audioCtx.createGain();
     silentGain.gain.value = 0; // Mute mic path to speakers to prevent echo!
-    compressor.connect(proc);
+    lowpass.connect(proc);
     proc.connect(silentGain);
     silentGain.connect(audioCtx.destination);
     micNode = proc;
