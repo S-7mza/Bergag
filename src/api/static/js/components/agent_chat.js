@@ -1752,6 +1752,24 @@
       startAnalysisInline(action);
       return;
     }
+    if (action.type === "open_doc" && action.url && String(action.url).startsWith("/") && !String(action.url).startsWith("//")) {
+      const docUrl = String(action.url);
+      const label = `${action.file_name || "Document"}${action.page ? ` · p.${action.page}` : ""}`;
+      clearEmptyState();
+      const docCard = document.createElement("div");
+      docCard.className = "rounded-xl p-2.5 border text-[11.5px] flex items-center justify-between gap-2";
+      docCard.style.background = "var(--chat-elevated)";
+      docCard.style.borderColor = "rgba(56,189,248,0.45)";
+      docCard.style.color = "var(--chat-text)";
+      docCard.innerHTML = `<span class="truncate font-medium">📄 ${escapeHtml(label)}</span>
+        <a href="${escapeHtml(docUrl)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded text-[10.5px] font-semibold shrink-0" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Ouvrir</a>`;
+      msgContainer.appendChild(docCard);
+      scrollToBottom(true);
+      try {
+        window.dispatchEvent(new CustomEvent("bergag:open-doc", { detail: { portal_id: action.portal_id, file_name: action.file_name, page: action.page, highlight_text: action.highlight_text, url: docUrl } }));
+      } catch (_) {}
+      return;
+    }
     if (action.type === "navigate" && action.url && String(action.url).startsWith("/")) {
       const navUrl = String(action.url);
       let cancelled = false;

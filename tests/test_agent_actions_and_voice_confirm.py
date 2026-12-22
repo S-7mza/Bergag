@@ -218,7 +218,7 @@ def test_tools_logger_calc_decimal_and_subsets():
     assert "calc" in INTENT_TOOL_SUBSETS["pricing"]
     assert "calc" in INTENT_TOOL_SUBSETS["mixed"]
     assert "calc" in INTENT_TOOL_SUBSETS["doc_edit"]
-    assert "get_v3_section" in INTENT_TOOL_SUBSETS["dce_clause"]
+    assert "detect_dce_conflicts" in INTENT_TOOL_SUBSETS["dce_clause"]
     assert INTENT_TOOL_SUBSETS["app_help"] == ["navigate_to_page", "start_offer_analysis"]
 
 

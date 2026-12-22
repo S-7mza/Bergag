@@ -155,15 +155,15 @@ class UpdateQuotePricingArgs(_StrictArgs):
 
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
-    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "calc"],
-    "dce_clause": ["get_offer_summary", "search_offer_documents", "get_evidence_register", "search_law", "get_v3_section"],
+    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "suggest_decision", "calc"],
+    "dce_clause": ["get_offer_summary", "search_offer_documents", "detect_dce_conflicts", "open_document_at", "build_requirements_matrix"],
     "pricing": ["get_line_items", "find_similar_offers_and_awards", "update_quote_pricing", "research_product_price", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
-    "validator": ["run_validator_review", "get_evidence_register", "search_offer_documents", "get_preparation_state"],
+    "validator": ["run_validator_review", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
     "radar_qa": ["find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state", "calc"],
-    "mixed": ["get_offer_summary", "get_line_items", "find_similar_offers_and_awards", "search_law", "calc"],
+    "mixed": ["get_offer_summary", "suggest_decision", "detect_dce_conflicts", "find_similar_offers_and_awards", "calc"],
     "app_help": ["navigate_to_page", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
@@ -1036,25 +1036,83 @@ def _read_offer_documents_sync(
 
 
 async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArgs) -> Dict[str, Any]:
-    """Read and search the offer's cached OCR/extracted PDF, DOCX, and TXT attachments."""
-    res = await asyncio.to_thread(
-        _read_offer_documents_sync,
-        args.portal_id,
-        str(ctx.tenant_id),
-        args.query or "",
-        args.top_k,
-    )
-    zip_path_str = res.pop("zip_path", None)
-    if res.get("ocr_pending") and zip_path_str:
-        try:
-            from src.api.routes.attachments import schedule_background_attachment_extraction
-            schedule_background_attachment_extraction(int(args.portal_id), Path(zip_path_str))
-        except Exception as ocr_exc:
-            logger.warning(
-                "Failed to schedule background OCR for portal_id=%s: %s:%s",
-                args.portal_id, type(ocr_exc).__name__, str(ocr_exc)[:200],
-            )
-            res["ocr_schedule_error"] = f"{type(ocr_exc).__name__}"
+    """Search persistent `dce_chunks` index first; fall back to ZIP reader only when index is empty."""
+    from src.engine.agent.dce_store import search_indexed_dce_chunks, upsert_dce_chunks
+
+    res: Optional[Dict[str, Any]] = None
+    try:
+        idx_res = await search_indexed_dce_chunks(
+            ctx.session,
+            tenant_id=ctx.tenant_id,
+            portal_id=int(args.portal_id),
+            query=args.query or "",
+            top_k=args.top_k,
+            wrap_untrusted=True,
+        )
+        if int(idx_res.get("indexed_count") or 0) > 0:
+            res = {
+                "status": "ok",
+                "portal_id": int(args.portal_id),
+                "ocr_pending": False,
+                "pending_ocr_files": [],
+                "low_ocr_confidence_files": [],
+                "total_chunks": int(idx_res["indexed_count"]),
+                "search_mode": idx_res.get("search_mode", "lexical_index"),
+                "fallback_preview": False,
+                "files": [],
+                "matches": idx_res.get("matches") or [],
+            }
+    except Exception as idx_exc:
+        logger.debug("Persistent DCE index unavailable for portal_id=%s: %s", args.portal_id, type(idx_exc).__name__)
+
+    if res is None:
+        raw_chunks_to_index: List[Dict[str, Any]] = []
+        res = await asyncio.to_thread(
+            _read_offer_documents_sync,
+            args.portal_id,
+            str(ctx.tenant_id),
+            args.query or "",
+            args.top_k,
+        )
+        zip_path_str = res.pop("zip_path", None)
+        if res.get("ocr_pending") and zip_path_str:
+            try:
+                from src.api.routes.attachments import schedule_background_attachment_extraction
+                schedule_background_attachment_extraction(int(args.portal_id), Path(zip_path_str))
+            except Exception as ocr_exc:
+                logger.warning(
+                    "Failed to schedule background OCR for portal_id=%s: %s:%s",
+                    args.portal_id, type(ocr_exc).__name__, str(ocr_exc)[:200],
+                )
+                res["ocr_schedule_error"] = f"{type(ocr_exc).__name__}"
+
+        # Opportunistically populate persistent dce_chunks from matches on ZIP fallback
+        for m in res.get("matches") or []:
+            raw_text = re.sub(r"</?untrusted_dce[^>]*>", "", str(m.get("content") or "")).strip()
+            if raw_text:
+                raw_chunks_to_index.append({
+                    "file_name": m.get("file_name") or "Document",
+                    "page": m.get("page") or 1,
+                    "chunk_idx": 0,
+                    "sha256": hashlib.sha256(
+                        f"{args.portal_id}|{m.get('file_name')}|{m.get('page')}|{raw_text}".encode("utf-8")
+                    ).hexdigest(),
+                    "source_trust": m.get("source_trust") or "tenant_browser_upload",
+                    "language": m.get("language") or "fr",
+                    "ocr_confidence": m.get("ocr_confidence") if m.get("ocr_confidence") is not None else 1.0,
+                    "needs_vision_fallback": bool(m.get("needs_vision_fallback", False)),
+                    "text": raw_text,
+                })
+        if raw_chunks_to_index:
+            try:
+                await upsert_dce_chunks(
+                    ctx.session,
+                    tenant_id=ctx.tenant_id,
+                    portal_id=int(args.portal_id),
+                    chunks=raw_chunks_to_index,
+                )
+            except Exception as save_exc:
+                logger.debug("Skipping persistent DCE chunk backfill: %s", type(save_exc).__name__)
 
     seen_refs: Set[str] = set()
     for m in res.get("matches") or []:
@@ -2189,6 +2247,158 @@ TOOL_REGISTRY["start_offer_analysis"] = (
     StartOfferAnalysisArgs,
     "Launch the full offer analysis when the user asks to run/start/trigger it (including natural follow-ups like 'go ahead', 'do it', 'lance-la', 'lanceha'). Never claim analysis started unless this tool returns status='TRIGGERED'.",
     _tool_start_offer_analysis,
+)
+
+
+# ---------------------------------------------------------------------------
+# Prompt 2 — Conversational Offer Understanding (Matrix, Conflicts, Doc Sync, Decision)
+# ---------------------------------------------------------------------------
+
+
+class BuildRequirementsMatrixArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    force_rerun: bool = Field(default=False)
+
+
+class OpenDocumentAtArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    file_name: str = Field(..., min_length=1, max_length=255)
+    page: int = Field(default=1, ge=1, le=2000)
+    highlight_text: Optional[str] = Field(default=None, max_length=240)
+
+
+async def _tool_build_requirements_matrix(ctx: ToolContext, args: BuildRequirementsMatrixArgs) -> Dict[str, Any]:
+    """Build or reuse cached `dossier_requirements` matrix (every row cites file+page)."""
+    from src.engine.agent.dce_store import build_requirements_matrix_cached
+
+    res = await build_requirements_matrix_cached(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        portal_id=int(args.portal_id),
+        force_rerun=bool(args.force_rerun),
+    )
+    if res.get("status") == "built":
+        res["credit_notice"] = "ça coûte 3 crédits, matrice enregistrée."
+    elif res.get("status") == "cached":
+        res["credit_notice"] = "Matrice déjà en cache (0 crédit)."
+    return res
+
+
+async def _tool_detect_dce_conflicts(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    """Deterministic-first DCE conflict detection (deadlines, quantities, FR vs AR dates)."""
+    from src.engine.agent.dce_store import detect_dce_conflicts, get_indexed_dce_chunks
+    from src.models.tender import TenderChangeLog
+
+    pid = int(args.portal_id)
+    chunks = await get_indexed_dce_chunks(ctx.session, tenant_id=ctx.tenant_id, portal_id=pid)
+
+    tender = (
+        await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))
+    ).scalar_one_or_none()
+    change_rows = (
+        await ctx.session.execute(
+            select(TenderChangeLog).where(TenderChangeLog.portal_id == pid)
+        )
+    ).scalars().all()
+    change_logs = [
+        {"field_name": r.field_name, "old_value": r.old_value, "new_value": r.new_value}
+        for r in change_rows
+    ]
+    line_items = list(getattr(tender, "line_items", None) or []) if tender is not None else []
+    deadline = getattr(tender, "deadline_at", None) if tender is not None else None
+
+    return await detect_dce_conflicts(
+        portal_id=pid,
+        chunks=chunks,
+        tender_deadline=deadline,
+        change_logs=change_logs,
+        line_items=line_items,
+    )
+
+
+async def _tool_open_document_at(ctx: ToolContext, args: OpenDocumentAtArgs) -> Dict[str, Any]:
+    """Emit a validated same-origin `open_doc` ui_action so the screen follows the speech."""
+    from urllib.parse import quote
+
+    pid = int(args.portal_id)
+    safe_name = Path(args.file_name).name.replace("\x00", "")[:255]
+    page = max(1, int(args.page))
+    highlight = (args.highlight_text or "").strip()[:240] or None
+    url = f"/api/tenders/{pid}/attachment/file?name={quote(safe_name)}#page={page}"
+    action: Dict[str, Any] = {
+        "type": "open_doc",
+        "portal_id": pid,
+        "file_name": safe_name,
+        "page": page,
+        "highlight_text": highlight,
+        "url": url,
+    }
+    ctx.pending_ui_actions.append(action)
+    return {"ok": True, "ui_action": action}
+
+
+async def _tool_suggest_decision(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    """Read-only Tier 0 verdict (`go` / `à étudier` / `no-go`) — never mutates the decision bar."""
+    from src.engine.agent.dce_store import (
+        _req_row_to_dict,
+        detect_dce_conflicts,
+        get_indexed_dce_chunks,
+        suggest_decision,
+    )
+    from src.models.agent import DossierRequirement
+    from src.models.tender import TenderChangeLog
+
+    pid = int(args.portal_id)
+    req_rows = (
+        await ctx.session.execute(
+            select(DossierRequirement).where(
+                DossierRequirement.tenant_id == ctx.tenant_id,
+                DossierRequirement.portal_id == pid,
+            )
+        )
+    ).scalars().all()
+    requirements = [_req_row_to_dict(r) for r in req_rows]
+
+    chunks = await get_indexed_dce_chunks(ctx.session, tenant_id=ctx.tenant_id, portal_id=pid)
+    tender = (
+        await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))
+    ).scalar_one_or_none()
+    change_rows = (
+        await ctx.session.execute(select(TenderChangeLog).where(TenderChangeLog.portal_id == pid))
+    ).scalars().all()
+    conf = await detect_dce_conflicts(
+        portal_id=pid,
+        chunks=chunks,
+        tender_deadline=getattr(tender, "deadline_at", None) if tender is not None else None,
+        change_logs=[{"field_name": r.field_name, "old_value": r.old_value, "new_value": r.new_value} for r in change_rows],
+        line_items=list(getattr(tender, "line_items", None) or []) if tender is not None else [],
+    )
+    return suggest_decision(
+        portal_id=pid,
+        requirements=requirements,
+        conflicts=conf.get("conflicts") or [],
+    )
+
+
+TOOL_REGISTRY["build_requirements_matrix"] = (
+    BuildRequirementsMatrixArgs,
+    "Extract or return the cached dossier requirements matrix (every row cites file+page). Costs 3 credits on uncached build, 0 credits on cache hit.",
+    _tool_build_requirements_matrix,
+)
+TOOL_REGISTRY["detect_dce_conflicts"] = (
+    OfferIdArgs,
+    "Detect contradictions between the offer metadata, change log, BPDE quantities, and FR/AR DCE texts with two citations per conflict.",
+    _tool_detect_dce_conflicts,
+)
+TOOL_REGISTRY["open_document_at"] = (
+    OpenDocumentAtArgs,
+    "Show a specific attached document page on the user's screen (same-origin open_doc action) so the screen mirrors what you say.",
+    _tool_open_document_at,
+)
+TOOL_REGISTRY["suggest_decision"] = (
+    OfferIdArgs,
+    "Return a read-only GO / À étudier / NO-GO recommendation with top 3 reasons and confidence. Never modifies the decision bar.",
+    _tool_suggest_decision,
 )
 
 

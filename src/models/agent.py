@@ -24,7 +24,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models.base import Base, TimestampMixin
@@ -32,6 +32,12 @@ from src.models.tenant import DEFAULT_TENANT_ID
 
 # Portable JSON type (JSONB in PostgreSQL, JSON in SQLite test environments)
 JSONType = JSON().with_variant(JSONB, "postgresql")
+TSVType = Text().with_variant(TSVECTOR(), "postgresql")
+try:
+    from pgvector.sqlalchemy import Vector as _PgVector
+    EmbeddingType = JSON().with_variant(_PgVector(768), "postgresql")
+except Exception:
+    EmbeddingType = JSONType
 
 
 class AgentThread(Base, TimestampMixin):
@@ -321,3 +327,72 @@ class AgentAction(Base, TimestampMixin):
     spoken_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True)
+
+
+class DceChunk(Base, TimestampMixin):
+    """Persistent, tenant-isolated chunk index for cached/OCR'd DCE documents.
+
+    Populated once per `(tenant_id, portal_id, sha256)` so subsequent searches
+    and conflict/matrix checks query SQL full-text + optional pgvector instead
+    of re-reading and re-chunking the ZIP archive on every turn.
+    """
+
+    __tablename__ = "dce_chunks"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "portal_id", "sha256", name="uq_dce_chunks_tenant_portal_sha"),
+        Index("idx_dce_chunks_tenant_portal", "tenant_id", "portal_id"),
+        Index("idx_dce_chunks_portal_file_page", "portal_id", "file_name", "page"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    page: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    chunk_idx: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    language: Mapped[str] = mapped_column(String(16), default="fr", nullable=False)
+    ocr_confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    needs_vision_fallback: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    source_trust: Mapped[str] = mapped_column(String(32), default="tenant_browser_upload", nullable=False)
+    tsv: Mapped[Optional[str]] = mapped_column(TSVType, nullable=True)
+    embedding: Mapped[Optional[Any]] = mapped_column(EmbeddingType, nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class DossierRequirement(Base, TimestampMixin):
+    """Structured requirements matrix row extracted from DCE documents with mandatory citation."""
+
+    __tablename__ = "dossier_requirements"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "portal_id", "req_id", name="uq_dossier_req_tenant_portal_req"),
+        Index("idx_dossier_req_tenant_portal", "tenant_id", "portal_id"),
+        Index("idx_dossier_req_dce_sha", "tenant_id", "portal_id", "dce_sha256"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    req_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    # eliminatory | mandatory | optional | info
+    req_class: Mapped[str] = mapped_column("class", String(24), default="mandatory", nullable=False)
+    source_file: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_page: Mapped[int] = mapped_column(Integer, nullable=False)
+    # ok | to_prove | missing | unknown
+    status: Mapped[str] = mapped_column(String(24), default="unknown", nullable=False)
+    evidence_ref: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    created_run: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    dce_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
