@@ -33,6 +33,7 @@ function offerAnalysisPage(portalId) {
         activeTab: 'synthesis', // synthesis | documents | pricing | risks | audit
         qaFilter: 'all',
         expandedQa: {},
+        expandedDocGuide: {},
         auditView: 'sections', // sections | markdown | json
         openSectionId: 'executive_decision',
 
@@ -259,8 +260,132 @@ function offerAnalysisPage(portalId) {
 
         get qaList() {
             const all = Array.isArray(this.report?.questions_and_answers) ? this.report.questions_and_answers : [];
-            if (this.qaFilter === 'all') return all;
-            return all.filter((q) => (q.related_section || '') === this.qaFilter);
+            const filtered = this.qaFilter === 'all' ? all : all.filter((q) => (q.related_section || '') === this.qaFilter);
+            return filtered.map((q) => this.humanizeQa(q));
+        },
+
+        humanizeQa(q) {
+            if (!q || typeof q !== 'object') return q;
+            const id = String(q.question_id || '').toUpperCase();
+            let sa = String(q.short_answer || '').trim();
+            let da = String(q.detailed_answer || '').trim();
+
+            const matchMap = {
+                oui: 'Oui — aligné avec le profil',
+                partiel: 'Partiel — vérification ou partenaire conseillé',
+                non: 'Non — hors périmètre actuel (partenaire requis)',
+                unknown: 'À vérifier selon votre profil',
+            };
+            const confMap = {
+                HIGH: 'Confiance : Élevée',
+                MEDIUM: 'Confiance : Moyenne',
+                LOW: 'Confiance : Faible',
+                INSUFFICIENT: 'Confiance : Insuffisante',
+            };
+
+            if (id === 'Q02' && ['GO', 'GO_WITH_CONDITIONS', 'STUDY', 'NO_GO'].includes(sa.toUpperCase())) {
+                sa = this.verdictLabel(sa);
+            } else if (id === 'Q03' && confMap[sa.toUpperCase()]) {
+                sa = confMap[sa.toUpperCase()];
+            } else if (id === 'Q04' && /^\d+$/.test(sa)) {
+                sa = sa === '0' ? 'À vérifier dans l’avis' : `${sa} document${Number(sa) > 1 ? 's' : ''} obligatoire${Number(sa) > 1 ? 's' : ''}`;
+            } else if (id === 'Q05' && /^\d+$/.test(sa)) {
+                sa = sa === '0' ? 'Aucun' : `${sa} document${Number(sa) > 1 ? 's' : ''} conditionnel${Number(sa) > 1 ? 's' : ''}`;
+            } else if (id === 'Q06' && /^\d+$/.test(sa)) {
+                sa = sa === '0' ? 'Aucune manquante' : `${sa} pièce${Number(sa) > 1 ? 's' : ''} à récupérer`;
+            } else if (id === 'Q07' && matchMap[sa.toLowerCase()]) {
+                sa = matchMap[sa.toLowerCase()];
+            } else if (id === 'Q08' && /^\d+$/.test(sa)) {
+                sa = sa === '0' ? 'Aucun devis urgent' : `${sa} devis prioritaire${Number(sa) > 1 ? 's' : ''}`;
+            } else if (id === 'Q12' && sa && da && sa === da) {
+                sa = 'Action prioritaire';
+            }
+
+            // Humanize common inline technical tokens for historical saved reports.
+            sa = sa.replace(/\bMAD\b/g, 'DH').replace(/(\d),(\d{3})/g, '$1 $2');
+            da = da
+                .replace(/Base de marge\s*:\s*PRICE\s*\(([^)]+)\)/gi, 'Marge sur prix de vente ($1)')
+                .replace(/Base de marge\s*:\s*COST\s*\(([^)]+)\)/gi, "Marge sur coût d'achat ($1)")
+                .replace(/P\(gain\)\s*réf\./gi, 'Chances de gain')
+                .replace(/−\s*prép\./gi, '− coût préparation')
+                .replace(/\bL(\d+)\s*\(/g, 'Ligne $1 (')
+                .replace(/\bMAD\b/g, 'DH')
+                .replace(/Profil actif\s*:\s*([a-z0-9_]+)/gi, (_, slug) => `Profil actif : ${slug.replace(/_/g, ' ')}`)
+                .replace(/(\d),(\d{3})/g, '$1 $2');
+
+            return { ...q, short_answer: sa, detailed_answer: da };
+        },
+
+        toggleDocGuide(key) {
+            this.expandedDocGuide[key] = !this.expandedDocGuide[key];
+        },
+
+        getDocGuide(doc) {
+            const name = String(doc?.document_name || '').toLowerCase();
+            const pid = this.portalId;
+            const dl = (type, label) => ({ url: `/api/dossier/${pid}/preparer/download/${type}`, label });
+
+            if (/d[eé]claration\s+sur\s+l.?honneur/.test(name)) {
+                return {
+                    what: "Engagement légal attestant la régularité de votre entreprise (non-exclusion, exactitude des informations).",
+                    contents: "Dénomination sociale, ICE, RC, CNSS, identifiant fiscal, capital, adresse et signataire habilité.",
+                    how: "Formulaire conforme au modèle officiel, daté, cacheté et signé (signature électronique qualifiée si dépôt sur marchespublics.gov.ma).",
+                    trap: "Omettre la date, le cachet, la signature du représentant légal ou utiliser un modèle périmé.",
+                    templates: [dl('declaration_pdf', 'Modèle PDF'), dl('declaration_docx', 'Modèle DOCX')],
+                };
+            }
+            if (/acte\s+d.?engagement/.test(name) || /bpde|bordereau|d[eé]tail\s+estimatif/.test(name)) {
+                return {
+                    what: "Offre financière officielle : votre engagement ferme sur le montant total (HT, TVA, TTC) et les prix unitaires.",
+                    contents: "Prix unitaires HT par ligne, totaux calculés, montant global en chiffres ET en lettres, délai de livraison/exécution.",
+                    how: "Remplir le BPDE exact du RC sans modifier les quantités ni les désignations. Signer électroniquement ou manuellement selon le RC.",
+                    trap: "Écart arithmétique entre prix unitaire × quantité et total, différence chiffres/lettres, ou case prix laissée vide.",
+                    templates: [dl('acte_pdf', 'Acte PDF'), dl('acte_docx', 'Acte DOCX'), dl('devis_xlsx', 'BPDE Excel'), dl('devis_pdf', 'Devis PDF')],
+                };
+            }
+            if (/dossier\s+administratif/.test(name)) {
+                return {
+                    what: "Preuve de l'existence légale, des pouvoirs du signataire et de la régularité fiscale/sociale.",
+                    contents: "Déclaration sur l'honneur, pouvoirs du signataire (statuts/PV), récépissé de cautionnement provisoire, attestations fiscale (< 1 an) et CNSS (< 1 an), extrait RC.",
+                    how: "Copies scannées lisibles en PDF (éviter les photos floues). Vérifier la date de validité de chaque attestation avant le dépôt.",
+                    trap: "Attestation CNSS ou fiscale expirée (> 1 an), pouvoir du signataire absent si ce n'est pas le gérant unique.",
+                    templates: [dl('declaration_pdf', 'Déclaration PDF'), dl('declaration_docx', 'Déclaration DOCX')],
+                };
+            }
+            if (/dossier\s+technique|r[eé]f[eé]rence|m[eé]thodologie|cv/.test(name)) {
+                return {
+                    what: "Preuve de votre capacité technique et de votre expérience sur des prestations similaires.",
+                    contents: "Note de moyens humains/techniques, CV signés de l'équipe clé, attestations de référence signées par les clients (objet, montant, année), diplômes/certifications exigés au RC.",
+                    how: "Regrouper en un PDF structuré avec sommaire. Chaque référence doit comporter une attestation client vérifiable (pas seulement une facture).",
+                    trap: "Références non justifiées par une attestation signée, CV non signés ou profil ne répondant pas aux années d'expérience exigées.",
+                    templates: [dl('technique_pdf', 'Dossier PDF'), dl('technique_docx', 'Dossier DOCX')],
+                };
+            }
+            if (/caution/.test(name)) {
+                return {
+                    what: "Garantie bancaire provisoire (exigée pour les AO et parfois selon RC) couvrant la validité de votre offre.",
+                    contents: "Montant exact indiqué dans l'avis/RC, référence exacte de la consultation, nom de l'acheteur et durée de validité conforme.",
+                    how: "Demander à votre banque (ou dépôt électronique sur marchespublics.gov.ma via cautionnement dématérialisé) au moins 48–72h avant la clôture.",
+                    trap: "Montant inférieur même de 1 DH, erreur sur le numéro de consultation, ou caution demandée trop tard auprès de la banque.",
+                    templates: [],
+                };
+            }
+            if (/cps|rc|additif/.test(name)) {
+                return {
+                    what: "Pièce contractuelle officielle publiée par l'acheteur (définit les clauses techniques, pénalités et règles de jugement).",
+                    contents: "À lire intégralement avant de chiffrer ; certains RC exigent le paraphe/signature de chaque page.",
+                    how: "Télécharger la dernière version (incluant tout additif/rectificatif) depuis marchespublics.gov.ma.",
+                    trap: "Chiffrer sur une ancienne version sans intégrer un additif ou oublier de parapher/signer si le RC le demande.",
+                    templates: [],
+                };
+            }
+            return {
+                what: "Pièce requise pour sécuriser la conformité et l'évaluation de votre offre.",
+                contents: "Vérifier l'intitulé exact, la forme exigée et les annexes éventuelles dans le RC / Avis d'achat.",
+                how: "Fournir un document PDF lisible, daté et signé par le représentant légal (ou cachet électronique selon mode de dépôt).",
+                trap: "Document manquant, périmé, illisible ou non signé.",
+                templates: [dl('devis_pdf', 'Devis PDF'), dl('declaration_pdf', 'Déclaration PDF')],
+            };
         },
 
         get qaCategories() {
@@ -666,8 +791,36 @@ function offerAnalysisPage(portalId) {
                     xhr.send(fd);
                 });
                 if (!data) throw new Error("Réponse vide du serveur.");
+                // Poll real OCR status briefly so scanned PDFs are extracted before auto-rerunning the analysis.
+                const maxWaitMs = 60000;
+                const pollStart = Date.now();
+                this.dceUploadPhase = 'Extraction & OCR des pièces (CPS, RC, BPDE)…';
+                while (Date.now() - pollStart < maxWaitMs) {
+                    try {
+                        const ocrRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/ocr-status`);
+                        if (!ocrRes || !ocrRes.ok) break;
+                        const ocr = await ocrRes.json();
+                        const tot = Number(ocr.files_total || 0);
+                        const ready = Number(ocr.files_ready || 0);
+                        const chars = Number(ocr.chars_extracted || 0);
+                        if (tot > 0) {
+                            const pct = Math.min(100, Math.round((ready / tot) * 100));
+                            this.dceUploadPct = pct;
+                            this.dceUploadPhase = ocr.status === 'running'
+                                ? `Extraction & OCR : ${ready}/${tot} doc.…`
+                                : `Extraction prête (${ready}/${tot} doc.) — lancement IA…`;
+                            this.dceUploadMeta = chars > 0
+                                ? `${(chars >= 1000 ? (Math.round(chars / 100) / 10 + 'k') : chars)} car. extraits`
+                                : 'Lecture en cours…';
+                        }
+                        if (ocr.status !== 'running') break;
+                    } catch {
+                        break;
+                    }
+                    await new Promise((r) => setTimeout(r, 2000));
+                }
                 this.dceModalOpen = false;
-                Alpine.store('app')?.showToast?.('DCE importé — lancement de l’analyse…', 'success');
+                Alpine.store('app')?.showToast?.('DCE prêt — relance automatique de l’analyse complète…', 'success');
                 await this.runAnalysis(true, false);
             } catch (err) {
                 this.dceUploadError = err?.message || "Impossible d'importer l'archive .ZIP.";

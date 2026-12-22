@@ -109,32 +109,55 @@ def build_v3_report(
             "decision_impact": verdict,
         })
 
+    _verdict_fr = {
+        "GO": "GO — Participer",
+        "GO_WITH_CONDITIONS": "GO sous conditions — À sécuriser",
+        "STUDY": "À approfondir",
+        "NO_GO": "NO-GO — Ne pas répondre en l'état",
+    }
+    _conf_fr = {"HIGH": "Élevée", "MEDIUM": "Moyenne", "LOW": "Faible", "INSUFFICIENT": "Insuffisante"}
+    _match_fr = {
+        "oui": "Oui — aligné avec le profil",
+        "partiel": "Partiel — vérification ou partenaire conseillé",
+        "non": "Non — hors périmètre actuel (partenaire requis)",
+    }
+    _margin_basis_fr = {
+        "PRICE": "Marge sur prix de vente",
+        "SELLING_PRICE": "Marge sur prix de vente",
+        "COST": "Marge sur coût d'achat",
+        "MARKUP": "Marge sur coût d'achat",
+    }
+
+    def _fmt_dh(val: float, decimals: int = 2) -> str:
+        s = f"{float(val or 0):,.{decimals}f}"
+        return s.replace(",", " ").replace(".", ",") + " DH"
+
+    sub_docs = documentation.get("submission_documents") or []
+    cond_docs = documentation.get("conditional_eligibility_documents") or []
+    margin_label = _margin_basis_fr.get(str(economics.get("margin_basis") or "").upper(), "Marge appliquée")
+    profile_label = str(profile_name or "Non précisé").replace("_", " ").strip()
+    match_raw = str(gate.get("profile_match") or "").lower()
+    match_label = _match_fr.get(match_raw, "À vérifier selon votre profil")
+
     qna = [
         ("Q01", "Quel est l'objet de cette opportunité ?", title, f"Consultation {reference or portal_id} publiée par {buyer_name}.", "opportunity"),
-        ("Q02", "Devons-nous participer ?", verdict, one_liner, "executive_decision"),
-        ("Q03", "Pourquoi ce verdict ?", conf, " · ".join(reasons) if reasons else one_liner, "executive_decision"),
-        ("Q04", "Quels documents sont obligatoires au dépôt ?", str(len(documentation.get("submission_documents") or [])), ", ".join(d["document_name"] for d in (documentation.get("submission_documents") or [])) or "À vérifier dans l'avis.", "documentation"),
-        ("Q05", "Quels documents sont conditionnels ?", str(len(documentation.get("conditional_eligibility_documents") or [])), ", ".join(d["document_name"] for d in (documentation.get("conditional_eligibility_documents") or [])) or "Aucun identifié.", "documentation"),
-        ("Q06", "Quelles pièces manquent aujourd'hui ?", str(len(gaps)), ", ".join(gaps) if gaps else "Aucune pièce majeure manquante détectée.", "documentation"),
-        ("Q07", "Notre profil est-il éligible ?", str(gate.get("profile_match") or "UNKNOWN"), f"Profil actif : {profile_name or 'Non précisé'}.", "eligibility"),
-        ("Q08", "Combien de devis fournisseurs sont prioritaires ?", str(len(crit_quotes)), ", ".join(f"L{q['line_id']} ({q['cost_exposure_mad']:,.0f} DH)" for q in crit_quotes[:5]) or "Aucun devis critique en attente.", "sourcing"),
-        ("Q09", "Quel est le coût complet estimé HT ?", f"{bal['full_cost_ht']:,.2f} MAD", f"Achat probable {bal['purchase_cost_ht']:,.2f} + charges {bal['external_charges_ht']:,.2f} MAD HT.", "financial_analysis"),
-        ("Q10", "Quel prix de vente HT / TTC est recommandé ?", f"{bal['selling_price_ht']:,.2f} / {bal['selling_price_ttc']:,.2f} MAD", f"Base de marge : {economics['margin_basis']} ({economics['target_margin_pct']}%).", "financial_analysis"),
-        ("Q11", "Quelle est l'espérance de gain (EV) ?", f"{economics['expected_value']:,.2f} MAD", f"P(gain) réf. {economics['win_probability']*100:.1f}% × marge {bal['margin_amount']:,.0f} − prép. {economics['preparation_cost']:,.0f} MAD.", "financial_analysis"),
-        ("Q12", "Quelle est la prochaine action urgente ?", most_urgent, most_urgent, "action_plan"),
+        ("Q02", "Devons-nous participer ?", _verdict_fr.get(verdict, verdict), one_liner, "executive_decision"),
+        ("Q03", "Pourquoi ce verdict ?", f"Confiance : {_conf_fr.get(conf, conf)}", " · ".join(reasons) if reasons else one_liner, "executive_decision"),
+        ("Q04", "Quels documents sont obligatoires au dépôt ?", f"{len(sub_docs)} document(s) obligatoire(s)" if sub_docs else "À vérifier dans l'avis", ", ".join(d["document_name"] for d in sub_docs) or "Consultez l'avis ou le RC.", "documentation"),
+        ("Q05", "Quels documents sont conditionnels ?", f"{len(cond_docs)} document(s) conditionnel(s)" if cond_docs else "Aucun", ", ".join(d["document_name"] for d in cond_docs) or "Aucun identifié dans les pièces lues.", "documentation"),
+        ("Q06", "Quelles pièces manquent aujourd'hui ?", f"{len(gaps)} pièce(s) à récupérer" if gaps else "Aucune manquante", ", ".join(gaps) if gaps else "Aucune pièce majeure manquante détectée.", "documentation"),
+        ("Q07", "Notre profil est-il éligible ?", match_label, f"Profil actif : {profile_label}.", "eligibility"),
+        ("Q08", "Combien de devis fournisseurs sont prioritaires ?", f"{len(crit_quotes)} devis prioritaire(s)" if crit_quotes else "Aucun devis urgent", ", ".join(f"Ligne {q['line_id']} ({_fmt_dh(q['cost_exposure_mad'], 0)})" for q in crit_quotes[:5]) or "Aucun devis critique en attente.", "sourcing"),
+        ("Q09", "Quel est le coût complet estimé HT ?", f"{_fmt_dh(bal['full_cost_ht'])} HT", f"Achat probable {_fmt_dh(bal['purchase_cost_ht'])} + charges {_fmt_dh(bal['external_charges_ht'])} HT.", "financial_analysis"),
+        ("Q10", "Quel prix de vente HT / TTC est recommandé ?", f"{_fmt_dh(bal['selling_price_ht'])} HT · {_fmt_dh(bal['selling_price_ttc'])} TTC", f"{margin_label} ({str(economics['target_margin_pct']).replace('.', ',')} %).", "financial_analysis"),
+        ("Q11", "Quelle est l'espérance de gain (EV) ?", _fmt_dh(economics["expected_value"]), f"Chances de gain {str(round(economics['win_probability']*100, 1)).replace('.', ',')} % × marge {_fmt_dh(bal['margin_amount'], 0)} − préparation {_fmt_dh(economics['preparation_cost'], 0)}.", "financial_analysis"),
+        ("Q12", "Quelle est la prochaine action urgente ?", "Action prioritaire", most_urgent, "action_plan"),
     ]
     questions_and_answers = [
         {"question_id": qid, "question": q, "short_answer": sa, "detailed_answer": da, "evidence": [], "confidence": conf, "related_section": sec}
         for qid, q, sa, da, sec in qna
     ]
 
-    _verdict_fr = {
-        "GO": "GO — Participer",
-        "GO_WITH_CONDITIONS": "GO sous conditions — À sécuriser",
-        "STUDY": "À approfondir (STUDY)",
-        "NO_GO": "NO-GO — Ne pas répondre en l'état",
-    }
-    _conf_fr = {"HIGH": "Élevée", "MEDIUM": "Moyenne", "LOW": "Faible", "INSUFFICIENT": "Insuffisante"}
     _proc_fr = {
         "BDC_ART_91": "Bon de Commande (Décret 2-22-431, Art. 91)",
         "AO_OUVERT": "Appel d'Offres Ouvert",
@@ -146,11 +169,6 @@ def build_v3_report(
         "PHYSICAL": "Dépôt physique (sous pli fermé)",
         "MIXED_CHECK_NOTICE": "Mixte — vérifier l'avis exact",
         "UNKNOWN": "Non précisé dans les pièces lues (à vérifier)",
-    }
-    _match_fr = {
-        "oui": "Oui — aligné avec le profil",
-        "partiel": "Partiel — vérification ou partenaire conseillé",
-        "non": "Non — hors périmètre actuel (partenaire requis)",
     }
     _risk_fr = {"faible": "Faible", "moyen": "Moyen", "eleve": "Élevé", "CRITICAL": "Critique", "HIGH": "Élevé", "MEDIUM": "Moyen", "LOW": "Faible"}
     _ready_fr = {

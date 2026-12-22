@@ -1470,6 +1470,7 @@
   async function startAnalysisInline(cta, opts) {
     if (!cta || !cta.run_endpoint || activeAnalysisRun) return;
     const allowWithoutDce = Boolean(opts && opts.allowWithoutDce);
+    const forceRerun = Boolean(opts && opts.force);
     activeAnalysisRun = true;
     clearEmptyState();
     setMoustasharState("is-researching");
@@ -1509,6 +1510,7 @@
     try {
       const reqBody = activeProfileSlug ? { profile_name: activeProfileSlug } : {};
       if (allowWithoutDce) reqBody.allow_without_dce = true;
+      if (forceRerun) reqBody.force = true;
       const res = await fetch(cta.run_endpoint, {
         method: "POST",
         credentials: "same-origin",
@@ -1625,8 +1627,38 @@
                   };
                   xhr.send(fd);
                 });
+                // Wait briefly for background OCR so scanned PDFs are ready before auto-rerunning analysis.
+                const pidForOcr = cta.portal_id || (uploadUrl.match(/\/tenders\/(\d+)\//) || [])[1];
+                if (pidForOcr) {
+                  const pollStart = Date.now();
+                  while (Date.now() - pollStart < 60000) {
+                    try {
+                      const ocrRes = await fetch(`/api/tenders/${pidForOcr}/attachment/ocr-status`, {
+                        credentials: "same-origin",
+                        headers: authHeaders(false),
+                      });
+                      if (!ocrRes.ok) break;
+                      const ocr = await ocrRes.json();
+                      const tot = Number(ocr.files_total || 0);
+                      const ready = Number(ocr.files_ready || 0);
+                      const chars = Number(ocr.chars_extracted || 0);
+                      if (tot > 0) {
+                        const pct = Math.min(100, Math.round((ready / tot) * 100));
+                        if (barEl) barEl.style.width = `${Math.max(5, pct)}%`;
+                        if (elapsedEl) elapsedEl.textContent = `${pct}%`;
+                        if (titleEl) titleEl.textContent = ocr.status === "running" ? `Extraction & OCR : ${ready}/${tot} doc.…` : `Extraction prête (${ready}/${tot})`;
+                        if (stepEl) stepEl.textContent = chars > 0 ? `${chars >= 1000 ? (Math.round(chars / 100) / 10 + "k") : chars} car. extraits — relance IA ensuite…` : "Lecture des pièces…";
+                      }
+                      if (ocr.status !== "running") break;
+                    } catch {
+                      break;
+                    }
+                    await new Promise((r) => setTimeout(r, 2000));
+                  }
+                }
                 card.remove();
-                startAnalysisInline(cta);
+                activeAnalysisRun = false;
+                startAnalysisInline(cta, { force: true });
               } catch (err) {
                 if (dotEl) dotEl.className = "w-2 h-2 rounded-full bg-rose-400";
                 if (titleEl) titleEl.textContent = "Échec de l'import .ZIP";

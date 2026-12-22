@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261222b"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261222d"></script>
 {% endblock %}
 
 {% block content %}
@@ -531,8 +531,32 @@
                                             </thead>
                                             <tbody class="divide-y divide-slate-800/70">
                                                 <template x-for="(doc, dIdx) in grp.items" :key="grp.key + '-' + dIdx">
-                                                    <tr class="hover:bg-slate-800/30">
-                                                        <td class="px-3 py-2.5 font-semibold text-slate-100" x-text="doc.document_name"></td>
+                                                    <tr class="hover:bg-slate-800/30 align-top">
+                                                        <td class="px-3 py-2.5 space-y-1.5">
+                                                            <div class="flex flex-wrap items-center gap-2">
+                                                                <span class="font-semibold text-slate-100" x-text="doc.document_name"></span>
+                                                                <button type="button"
+                                                                        @click="toggleDocGuide(grp.key + '-' + dIdx)"
+                                                                        class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-[10px] font-semibold whitespace-nowrap">
+                                                                    <span x-text="expandedDocGuide[grp.key + '-' + dIdx] ? '▾ Masquer guide' : 'ℹ️ Guide &amp; modèle'"></span>
+                                                                </button>
+                                                            </div>
+                                                            <div x-show="expandedDocGuide[grp.key + '-' + dIdx]" x-cloak
+                                                                 class="mt-1.5 p-2.5 rounded-xl bg-slate-950 border border-indigo-500/30 text-[11px] space-y-1.5">
+                                                                <p class="text-slate-200"><strong class="text-indigo-300">Rôle :</strong> <span x-text="getDocGuide(doc).what"></span></p>
+                                                                <p class="text-slate-300"><strong class="text-cyan-300">Contenu requis :</strong> <span x-text="getDocGuide(doc).contents"></span></p>
+                                                                <p class="text-slate-300"><strong class="text-emerald-300">Comment préparer :</strong> <span x-text="getDocGuide(doc).how"></span></p>
+                                                                <p class="text-rose-200"><strong class="text-rose-300">Piège éliminatoire :</strong> <span x-text="getDocGuide(doc).trap"></span></p>
+                                                                <div x-show="getDocGuide(doc).templates.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
+                                                                    <span class="text-[10px] font-semibold text-slate-400">Modèles pré-remplis :</span>
+                                                                    <template x-for="tpl in getDocGuide(doc).templates" :key="tpl.url">
+                                                                        <a :href="tpl.url" target="_blank" rel="noopener"
+                                                                           class="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1"
+                                                                           x-text="'⬇ ' + tpl.label"></a>
+                                                                    </template>
+                                                                </div>
+                                                            </div>
+                                                        </td>
                                                         <td class="px-3 py-2.5 text-slate-400" x-text="partyLabel(doc.responsible_party)"></td>
                                                         <td class="px-3 py-2.5 text-slate-300" x-text="reqStatusLabel(doc.requirement_status)"></td>
                                                         <td class="px-3 py-2.5 text-right">
