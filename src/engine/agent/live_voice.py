@@ -192,6 +192,8 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "update_checklist",
     "set_reminder",
     "find_similar_offers_and_awards",
+    "query_radar_data",
+    "get_dossier_data",
     "search_law",
     "get_radar_kpis",
     "calc",
@@ -206,15 +208,15 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
 )
 
 
-# Lean default tool set sent to Gemini Live for low latency & accurate tool calling (14 core tools).
-# Keeps payload ~6k chars (~1.5k tok) instead of 34 tools / 13.5k chars (~3.4k tok).
+# Lean default tool set sent to Gemini Live for low latency & full BDC/AO/Radar coverage (15 core tools).
 LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "get_offer_summary",
     "get_line_items",
     "search_offer_documents",
+    "get_dossier_data",
     "find_similar_offers_and_awards",
+    "query_radar_data",
     "search_law",
-    "get_radar_kpis",
     "calc",
     "propose_quote_update",
     "open_offer_action",
@@ -272,8 +274,9 @@ def build_live_voice_system_prompt(
         "Montants historiques = TOTAL TTC indicatif (jamais « prix moyen ») ; cite le `sample_count` et ne confonds pas deux acheteurs. "
         "Si une quantité d'attribution historique manque dans l'archive, dis-le (ne cite pas celle de l'offre active). "
         "Pour les prix/offres similaires appelle `find_similar_offers_and_awards` ; "
-        "pour la concentration acheteur (« شكون ديما كيربح ») appelle `get_radar_kpis` et cite `competition_verdict`, "
-        "`top_winner_share_pct` et `hhi_index` sans accuser de fraude.\n"
+        "pour TOUTE page Radar (opportunités, acheteurs, Art. 91, année précise ex. 2023, concurrents, saisonnalité, secteurs, AO attribués, qualité) "
+        "appelle `query_radar_data` (cite `competition_verdict`, `top_winner_share_pct` et `hhi_index` sans accuser de fraude) ; "
+        "pour l'analyse IA, la préparation/Annexe A, les lots/caution AO, les exports ou rechercher d'autres BDC/AO, appelle `get_dossier_data`.\n"
         "3. ACTIONS (LECTURE SEULE / PROPOSE-ONLY) : "
         "Pour modifier un prix/marge/logistique/TVA dans l'Annexe A, appelle `propose_quote_update`, "
         "lis exactement `spoken_summary`, demande « Je confirme ? » et ARRÊTE-TOI (ne dis jamais que c'est appliqué avant `ACTION_APPLIED`). "
@@ -432,6 +435,13 @@ def _summarize_tool_for_ui(tool_name: str, data: Dict[str, Any]) -> str:
         n = data.get("sample_count", 0)
         med = data.get("median_award_mad_sample") or data.get("avg_award_mad_sample")
         return f"Radar: {n} attrib. (médiane {med:,.0f} MAD)" if med else f"Radar: {n} attrib."
+    if tool_name == "query_radar_data":
+        v = str(data.get("view") or "radar")
+        yr = f" {data['year']}" if data.get("year") else ""
+        return f"Radar · {v}{yr}" if data.get("found") else f"Radar · {v} (aucune donnée)"
+    if tool_name == "get_dossier_data":
+        v = str(data.get("view") or "dossier")
+        return f"Dossier · {v}" if data.get("found") else f"Dossier · {v} (non disponible)"
     if tool_name == "propose_quote_update":
         return "Proposition prête — confirmez à l'écran"
     if tool_name == "open_offer_action":
@@ -477,6 +487,7 @@ async def execute_live_tool_call(
         "get_offer_summary",
         "get_line_items",
         "search_offer_documents",
+        "get_dossier_data",
         "find_similar_offers_and_awards",
         "propose_quote_update",
         "open_offer_action",

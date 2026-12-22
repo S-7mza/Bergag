@@ -156,15 +156,15 @@ class UpdateQuotePricingArgs(_StrictArgs):
 
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
-    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "suggest_decision", "calc"],
+    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "get_dossier_data", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "detect_dce_conflicts", "open_document_at", "build_requirements_matrix"],
-    "pricing": ["record_supplier_price", "price_whatif", "check_ceiling", "find_similar_offers_and_awards", "calc"],
+    "pricing": ["record_supplier_price", "price_whatif", "find_similar_offers_and_awards", "query_radar_data", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
-    "radar_qa": ["find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
+    "radar_qa": ["query_radar_data", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
-    "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state", "calc"],
-    "mixed": ["get_offer_summary", "suggest_decision", "detect_dce_conflicts", "find_similar_offers_and_awards", "calc"],
+    "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_dossier_data", "get_offer_summary", "calc"],
+    "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "find_similar_offers_and_awards", "calc"],
     "app_help": ["navigate_to_page", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
@@ -1093,15 +1093,20 @@ async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArg
                 res["ocr_schedule_error"] = f"{type(ocr_exc).__name__}"
 
         # Opportunistically populate persistent dce_chunks from matches on ZIP fallback
+        _per_page_idx: Dict[tuple[str, int], int] = {}
         for m in res.get("matches") or []:
             raw_text = re.sub(r"</?untrusted_dce[^>]*>", "", str(m.get("content") or "")).strip()
             if raw_text:
+                _fname = m.get("file_name") or "Document"
+                _page = max(1, int(m.get("page") or 1))
+                _cidx = _per_page_idx.get((_fname, _page), 0)
+                _per_page_idx[(_fname, _page)] = _cidx + 1
                 raw_chunks_to_index.append({
-                    "file_name": m.get("file_name") or "Document",
-                    "page": m.get("page") or 1,
-                    "chunk_idx": 0,
+                    "file_name": _fname,
+                    "page": _page,
+                    "chunk_idx": _cidx,
                     "sha256": hashlib.sha256(
-                        f"{args.portal_id}|{m.get('file_name')}|{m.get('page')}|{raw_text}".encode("utf-8")
+                        f"{args.portal_id}|{_fname}|{_page}|{_cidx}|{raw_text}".encode("utf-8")
                     ).hexdigest(),
                     "source_trust": m.get("source_trust") or "tenant_browser_upload",
                     "language": m.get("language") or "fr",
@@ -3002,6 +3007,29 @@ TOOL_REGISTRY["set_reminder"] = (
     "Propose a Tier 1 Casablanca-time reminder (default: deadline minus 24h), idempotent.",
     _tool_set_reminder,
 )
+
+
+def _register_unified_tools() -> None:
+    from src.engine.agent.unified_tools import (
+        GetDossierDataArgs,
+        QueryRadarDataArgs,
+        tool_get_dossier_data,
+        tool_query_radar_data,
+    )
+
+    TOOL_REGISTRY["query_radar_data"] = (
+        QueryRadarDataArgs,
+        "Read any Radar/Analytics page (market_pulse, opportunities, buyers_ranking, active_buyers, buyer_detail with year & Art.91 cap, competitors_ranking, competitor_detail, seasonality, sector_overview, ao_awards, data_quality, award_detail).",
+        tool_query_radar_data,
+    )
+    TOOL_REGISTRY["get_dossier_data"] = (
+        GetDossierDataArgs,
+        "Read any BDC/AO dossier data (overview, ai_analysis, preparation/Annexe A, ao_detail lots/caution/visite, deliverables links, search_tenders across active & closed offers).",
+        tool_get_dossier_data,
+    )
+
+
+_register_unified_tools()
 
 
 def build_tool_schemas(tool_names: List[str]) -> List[Dict[str, Any]]:

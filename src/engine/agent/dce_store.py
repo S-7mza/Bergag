@@ -195,7 +195,40 @@ async def get_indexed_dce_chunks(
         .order_by(DceChunk.file_name.asc(), DceChunk.page.asc(), DceChunk.chunk_idx.asc())
     )
     rows = (await session.execute(stmt)).scalars().all()
-    return [_chunk_row_to_dict(r) for r in rows]
+    if rows:
+        return [_chunk_row_to_dict(r) for r in rows]
+    # Disk OCR fallback when PostgreSQL dce_chunks has not been backfilled yet for this offer.
+    try:
+        import asyncio
+        import re
+        from src.engine.agent.tools import _read_offer_documents_sync
+
+        res = await asyncio.to_thread(_read_offer_documents_sync, int(portal_id), str(tid), "", 24)
+        fallback: List[Dict[str, Any]] = []
+        per_page: Dict[tuple[str, int], int] = {}
+        for m in res.get("matches") or []:
+            raw_text = re.sub(r"</?untrusted_dce[^>]*>", "", str(m.get("content") or "")).strip()
+            if not raw_text:
+                continue
+            fname = str(m.get("file_name") or "Document")
+            page = max(1, int(m.get("page") or 1))
+            cidx = per_page.get((fname, page), 0)
+            per_page[(fname, page)] = cidx + 1
+            fallback.append({
+                "id": f"disk:{portal_id}:{fname}:{page}:{cidx}",
+                "portal_id": int(portal_id),
+                "file_name": fname,
+                "page": page,
+                "chunk_idx": cidx,
+                "text": raw_text,
+                "language": str(m.get("language") or "fr"),
+                "ocr_confidence": float(m.get("ocr_confidence") if m.get("ocr_confidence") is not None else 1.0),
+                "needs_vision_fallback": bool(m.get("needs_vision_fallback", False)),
+                "source_trust": str(m.get("source_trust") or "tenant_browser_upload"),
+            })
+        return fallback
+    except Exception:
+        return []
 
 
 async def search_indexed_dce_chunks(
