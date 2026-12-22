@@ -400,6 +400,10 @@ async def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
     return _LOCAL_JOBS.get(job_id)
 
 
+_ACTIVE_JOBS_CACHE: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
+_ACTIVE_JOBS_CACHE_TTL = 3.0
+
+
 async def list_active_jobs(
     max_age_seconds: int = 1200,
     tenant_id: Optional[object] = None,
@@ -408,6 +412,10 @@ async def list_active_jobs(
     """Lists recent queued/in-progress jobs filtered by caller tenant_id unless platform admin."""
     now_ts = time.time()
     filter_tid = str(tenant_id) if (tenant_id is not None and not is_platform_admin) else None
+    cache_key = f"{filter_tid or 'all'}:{int(is_platform_admin)}:{int(max_age_seconds)}"
+    cached = _ACTIVE_JOBS_CACHE.get(cache_key)
+    if cached and (time.monotonic() - cached[0]) < _ACTIVE_JOBS_CACHE_TTL:
+        return [dict(x) for x in cached[1]]
 
     def _is_fresh_active(rec: Any) -> bool:
         if not isinstance(rec, dict) or rec.get("status") not in ("queued", "in_progress"):
@@ -435,11 +443,11 @@ async def list_active_jobs(
         try:
             cursor = 0
             while True:
-                cursor, keys = await r.scan(cursor=cursor, match="bergag:job:*", count=100)
+                cursor, keys = await r.scan(cursor=cursor, match="bergag:job:*", count=500)
                 if keys:
                     values = await r.mget(keys)
                     for raw in values:
-                        if not raw:
+                        if not raw or ('"queued"' not in raw and '"in_progress"' not in raw):
                             continue
                         try:
                             rec = json.loads(raw)
@@ -455,7 +463,9 @@ async def list_active_jobs(
         finally:
             await r.aclose()
 
-    return sorted(by_id.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)[:8]
+    result = sorted(by_id.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)[:8]
+    _ACTIVE_JOBS_CACHE[cache_key] = (time.monotonic(), result)
+    return [dict(x) for x in result]
 
 
 async def enqueue_job(

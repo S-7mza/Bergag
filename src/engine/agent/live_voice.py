@@ -244,6 +244,7 @@ def build_live_voice_system_prompt(
     lot_num: Optional[int],
     active_profile_slug: Optional[str],
     ao_award_regime: str = "mieux_disant",
+    page_ctx: str = "",
 ) -> str:
     """Lean, speech-friendly system prompt enforcing tool grounding, fast turn-taking, and safe proposals."""
     offer_ctx = (
@@ -251,10 +252,11 @@ def build_live_voice_system_prompt(
         if portal_id is not None
         else "No specific tender selected (general dashboard session)."
     )
+    page_note = f" | Current page: {page_ctx}" if page_ctx else ""
     prof_ctx = f"Sector profile: {active_profile_slug}." if active_profile_slug else "Sector profile: default."
     return (
         "Tu es MOUSTASHAR AI, conseiller audio expert en marchés publics marocains (BDC & AO, Décret n° 2-22-431).\n"
-        f"CONTEXTE: {offer_ctx} | {prof_ctx} | Régime: {ao_award_regime}.\n"
+        f"CONTEXTE: {offer_ctx}{page_note} | {prof_ctx} | Régime: {ao_award_regime}.\n"
         "RÈGLES:\n"
         "1. LANGUE & BRÉVETÉ : Garde la langue et le registre de l'utilisateur "
         "(darija marocaine en script arabe — y compris excuses et confirmations — sans basculer en français ni arabe classique ; "

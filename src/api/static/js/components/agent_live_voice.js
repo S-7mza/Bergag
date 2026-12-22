@@ -69,7 +69,8 @@
   let dspNodes = [];
   const ECHO_TAIL_COOLDOWN_MS = 220;
   const ECHO_BARGE_IN_RMS = 0.018;
-  const GATE_HANGOVER_MS = 550;
+  const GATE_HANGOVER_MS = 900;
+  const LOCAL_THINKING_DELAY_MS = 1600;
   const THINKING_FALLBACK_MS = 6000;
   let inServerTool = false;
   let thinkingFallbackTimer = null;
@@ -716,12 +717,16 @@
         }
       } else {
         noiseFloorRms = Math.max(0.002, Math.min(0.015, noiseFloorRms * 0.94 + rms * 0.06));
-        if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
-          // Do NOT send audio_stream_end mid-conversation — Gemini's AutomaticActivityDetection
-          // handles turn boundaries naturally without clipping words or creating '.' fragments.
-          userSpeechStartMs = 0;
-          setVoicePhase("thinking", "Traitement…");
-          scheduleThinkingFallback();
+        const silenceMs = nowMs - lastUserSpeechMs;
+        if (silenceMs > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
+          // Stay quietly in "listening" during short pauses instead of flashing "Traitement…"
+          // mid-sentence. Only show "Traitement…" on real server tool calls or long (>1.6s) wait.
+          const spokeMs = userSpeechStartMs ? (lastUserSpeechMs - userSpeechStartMs) : 0;
+          if (spokeMs >= 350 && silenceMs >= LOCAL_THINKING_DELAY_MS) {
+            userSpeechStartMs = 0;
+            setVoicePhase("thinking", "Traitement…");
+            scheduleThinkingFallback();
+          }
         }
       }
     }
@@ -944,6 +949,9 @@
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
+    if (location.pathname && location.pathname !== "/") {
+      params.set("page_ctx", decodeURIComponent(location.pathname).slice(0, 180));
+    }
     if (pendingVoiceSwitch) {
       params.set("voice_switched", "1");
       if (lastUserLang) params.set("lang", lastUserLang);
@@ -992,7 +1000,8 @@
         if (msg.role === "user") {
           diagInTr += 1;
           const cleaned = String(msg.text).replace(/<\s*(?:noise|music|laughter|silence|applause|cough|sigh|inaudible|unk|crosstalk)\s*>|\[\s*(?:noise|music|laughter|silence|applause|inaudible|bruit)\s*\]/gi, "").replace(/\s{2,}/g, " ");
-          if (!cleaned.trim()) {
+          const strippedCheck = cleaned.replace(/[.,!?;:،؛؟…\s]+/g, "");
+          if (!strippedCheck) {
             if (msg.final) {
               liveUserBubble = null;
               userBubbleLocked = false;
