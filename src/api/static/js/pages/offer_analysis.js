@@ -18,6 +18,12 @@ function offerAnalysisPage(portalId) {
         historyOpen: false,
         metaOpen: false,
         nogoModalOpen: false,
+        dceModalOpen: false,
+        dceModalUrl: '',
+        dceModalUploadEndpoint: '',
+        dceModalDetail: '',
+        dceUploading: false,
+        dceUploadError: '',
         showFullTitle: false,
         versionHistory: [],
 
@@ -606,7 +612,44 @@ function offerAnalysisPage(portalId) {
             this.expandedQa[qid] = !this.expandedQa[qid];
         },
 
-        async runAnalysis(force = false) {
+        async uploadDceAndRun(event) {
+            const file = event?.target?.files?.[0];
+            if (!file || this.dceUploading) return;
+            this.dceUploading = true;
+            this.dceUploadError = '';
+            try {
+                const fd = new FormData();
+                fd.append('file', file);
+                const endpoint = this.dceModalUploadEndpoint || `/api/tenders/${this.portalId}/attachment/upload`;
+                const token = window.BergagAPI?.getToken?.() || '';
+                const headers = token ? { Authorization: `Bearer ${token}` } : {};
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers,
+                    body: fd,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    throw new Error(data.detail || `Erreur import (${res.status})`);
+                }
+                this.dceModalOpen = false;
+                Alpine.store('app')?.showToast?.('DCE importé — lancement de l’analyse…', 'success');
+                await this.runAnalysis(true, false);
+            } catch (err) {
+                this.dceUploadError = err?.message || "Impossible d'importer l'archive .ZIP.";
+            } finally {
+                this.dceUploading = false;
+                if (event?.target) event.target.value = '';
+            }
+        },
+
+        async continueWithoutDce() {
+            this.dceModalOpen = false;
+            await this.runAnalysis(false, true);
+        },
+
+        async runAnalysis(force = false, allowWithoutDce = false) {
             if (this.running) return;
             this.startRunProgressTimer('Analyse avant-vente en cours (pièces → éligibilité → prix → synthèse)…');
             try {
@@ -615,10 +658,21 @@ function offerAnalysisPage(portalId) {
                     profile_name: activeProfile,
                     target_margin_pct: Number(this.targetMarginPct || 25),
                     force: Boolean(force),
+                    allow_without_dce: Boolean(allowWithoutDce),
                     engine_version: 'v3',
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || !data.success) {
+                    if (data && data.reason === 'dce_missing') {
+                        this.dceModalUrl = (data.dce_url && /^https?:\/\//i.test(String(data.dce_url)))
+                            ? String(data.dce_url)
+                            : (this.tender?.ao_detail?.dce_url || '');
+                        this.dceModalUploadEndpoint = data.upload_endpoint || `/api/tenders/${this.portalId}/attachment/upload`;
+                        this.dceModalDetail = data.detail || "Téléchargez le dossier DCE (.ZIP) depuis TGR/Atexo puis importez-le ici pour analyser les pièces réelles (CPS, RC, BPDE).";
+                        this.dceUploadError = '';
+                        this.dceModalOpen = true;
+                        return;
+                    }
                     const msg = data.detail || "Impossible de lancer l'analyse automatique.";
                     Alpine.store('app')?.showToast?.(msg, 'warning');
                     return;

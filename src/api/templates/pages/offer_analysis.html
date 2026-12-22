@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261221b"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261222a"></script>
 {% endblock %}
 
 {% block content %}
@@ -942,6 +942,58 @@
                     </section>
                 </div>
             </template>
+        </div>
+    </template>
+
+    <!-- AO DCE Download & Upload Modal (triggered when /ai-auto/run returns reason === 'dce_missing') -->
+    <template x-teleport="body">
+        <div x-show="dceModalOpen" x-cloak
+             @keydown.escape.window="if (!dceUploading) dceModalOpen = false"
+             class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-hidden"
+             style="z-index: 99990;">
+            <div @click.outside="if (!dceUploading) dceModalOpen = false"
+                 class="w-full max-w-lg rounded-2xl bg-[#0d111a] border border-amber-500/40 shadow-2xl overflow-hidden">
+                <div class="px-4 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-amber-300">📥</span>
+                        <span class="text-xs sm:text-sm font-black text-white truncate">Étape 1/2 · Dossier DCE (.ZIP) requis</span>
+                    </div>
+                    <button type="button" :disabled="dceUploading" @click="dceModalOpen = false"
+                            class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold disabled:opacity-50">✕</button>
+                </div>
+
+                <div class="p-4 space-y-3 text-xs text-slate-300">
+                    <p class="leading-relaxed" x-text="dceModalDetail"></p>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <a x-show="dceModalUrl" :href="dceModalUrl" target="_blank" rel="noopener noreferrer"
+                           class="min-h-[42px] px-3 py-2 rounded-xl border border-cyan-500/50 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors">
+                            <span>📥</span>
+                            <span>Télécharger DCE (TGR) ↗</span>
+                        </a>
+                        <label class="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                               :class="[dceModalUrl ? '' : 'sm:col-span-2', dceUploading ? 'opacity-60 pointer-events-none' : '']">
+                            <span x-text="dceUploading ? '⏳ Import &amp; OCR…' : '📤 Importer le .ZIP DCE'"></span>
+                            <input type="file" accept=".zip,application/zip" class="hidden" :disabled="dceUploading" @change="uploadDceAndRun($event)">
+                        </label>
+                    </div>
+
+                    <div x-show="dceUploadError" x-cloak
+                         class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[11px]"
+                         x-text="dceUploadError"></div>
+                </div>
+
+                <div class="px-4 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" :disabled="dceUploading" @click="dceModalOpen = false"
+                            class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold disabled:opacity-50">
+                        Fermer
+                    </button>
+                    <button type="button" :disabled="dceUploading" @click="continueWithoutDce()"
+                            class="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-300 text-xs font-semibold disabled:opacity-50">
+                        Continuer sans DCE (métadonnées seules)
+                    </button>
+                </div>
+            </div>
         </div>
     </template>
 </div>
