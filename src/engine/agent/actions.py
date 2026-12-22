@@ -66,6 +66,18 @@ def build_spoken_summary(kind: str, diff: Dict[str, Any], lang: str = "fr") -> s
         if l.startswith("ar") or l.startswith("dar"):
             return f"حفظ {fld} في ملف الشركة بالقيمة {spoken_val}."
         return f"Enregistrer {fld} dans le profil entreprise avec la valeur {spoken_val}."
+    if kind == "set_decision":
+        dec = str(diff.get("decision") or "")
+        rsn = str(diff.get("reason") or "")
+        return f"Enregistrer votre décision « {dec} »" + (f" ({rsn})." if rsn else ".")
+    if kind == "update_checklist":
+        item = str(diff.get("item") or "point")
+        done = "terminé" if diff.get("done") else "à faire"
+        return f"Mettre « {item} » comme {done} dans la checklist."
+    if kind == "set_reminder":
+        txt = str(diff.get("text") or "rappel")
+        wh = str(diff.get("when") or "24h avant clôture")
+        return f"Programmer un rappel le {wh} : {txt}."
     if kind == "update_pricing":
         if diff.get("total_ht_after") is not None or any(
             isinstance(ch, dict) and ch.get("before") is not None for ch in (diff.get("lines") or {}).values()
@@ -129,7 +141,7 @@ def build_spoken_summary(kind: str, diff: Dict[str, Any], lang: str = "fr") -> s
 
 
 def _risk_tier_for_kind(kind: str, payload: Dict[str, Any]) -> int:
-    if kind in ("update_pricing", "update_company_field"):
+    if kind in ("update_pricing", "update_company_field", "set_decision"):
         return 2
     if kind in ("delete_item", "send_email", "submit_bid"):
         return 3
@@ -290,14 +302,82 @@ async def _undo_update_company_field_handler(
     )
 
 
+async def _apply_set_decision_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.submission_audit import apply_set_decision
+
+    p = action.payload_json or {}
+    return await apply_set_decision(
+        session,
+        tenant_id=action.tenant_id,
+        portal_id=int(p.get("portal_id") or 0),
+        user_id=action.user_id,
+        decision=str(p.get("decision") or ""),
+        reason=str(p.get("reason") or ""),
+        suggested_decision=p.get("suggested_decision"),
+        suggested_confidence=p.get("suggested_confidence"),
+    )
+
+
+async def _undo_set_decision_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.submission_audit import undo_set_decision
+
+    return await undo_set_decision(session, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
+async def _apply_update_checklist_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.submission_audit import apply_update_checklist
+
+    p = action.payload_json or {}
+    return await apply_update_checklist(
+        session,
+        tenant_id=action.tenant_id,
+        portal_id=int(p.get("portal_id") or 0),
+        item=str(p.get("item") or ""),
+        done=bool(p.get("done", True)),
+    )
+
+
+async def _undo_update_checklist_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.submission_audit import undo_update_checklist
+
+    return await undo_update_checklist(session, tenant_id=action.tenant_id, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
+async def _apply_set_reminder_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.submission_audit import apply_set_reminder
+
+    p = action.payload_json or {}
+    return await apply_set_reminder(
+        session,
+        tenant_id=action.tenant_id,
+        portal_id=int(p.get("portal_id") or 0),
+        user_id=action.user_id,
+        when=p.get("when"),
+        text=str(p.get("text") or ""),
+        deadline_at=p.get("deadline_at"),
+    )
+
+
+async def _undo_set_reminder_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.submission_audit import undo_set_reminder
+
+    return await undo_set_reminder(session, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
 ActionHandler = Callable[[AsyncSession, AgentAction], Awaitable[Tuple[Dict[str, Any], Dict[str, Any]]]]
 ACTION_HANDLERS: Dict[str, ActionHandler] = {
     "update_pricing": _apply_update_pricing_handler,
     "update_company_field": _apply_update_company_field_handler,
+    "set_decision": _apply_set_decision_handler,
+    "update_checklist": _apply_update_checklist_handler,
+    "set_reminder": _apply_set_reminder_handler,
 }
 UNDO_HANDLERS: Dict[str, Callable[[AsyncSession, AgentAction], Awaitable[Dict[str, Any]]]] = {
     "update_pricing": _undo_update_pricing_handler,
     "update_company_field": _undo_update_company_field_handler,
+    "set_decision": _undo_set_decision_handler,
+    "update_checklist": _undo_update_checklist_handler,
+    "set_reminder": _undo_set_reminder_handler,
 }
 
 

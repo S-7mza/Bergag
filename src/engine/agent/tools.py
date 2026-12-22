@@ -2763,6 +2763,163 @@ TOOL_REGISTRY["create_supplier_rfq"] = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Prompt 5 — Pre-Submission Audit, Pack Builder, Decisions, Checklist & Reminders
+# ---------------------------------------------------------------------------
+
+
+class PreSubmissionAuditArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    only_check_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class SetDecisionArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    decision: str = Field(..., min_length=2, max_length=32)
+    reason: str = Field(default="", max_length=600)
+
+
+class UpdateChecklistArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    item: str = Field(..., min_length=1, max_length=300)
+    done: bool = Field(default=True)
+
+
+class SetReminderArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    when: Optional[str] = Field(default=None, max_length=64)
+    text: str = Field(..., min_length=1, max_length=400)
+
+
+async def _tool_pre_submission_audit(ctx: ToolContext, args: PreSubmissionAuditArgs) -> Dict[str, Any]:
+    from src.engine.agent.dce_store import _req_row_to_dict
+    from src.engine.agent.submission_audit import run_pre_submission_audit
+    from src.models.agent import DossierRequirement
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    items, meta = await _load_prep_items_and_meta(ctx, pid)
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+    req_rows = (
+        await ctx.session.execute(
+            select(DossierRequirement).where(
+                DossierRequirement.tenant_id == ctx.tenant_id,
+                DossierRequirement.portal_id == pid,
+            )
+        )
+    ).scalars().all()
+    return run_pre_submission_audit(
+        portal_id=pid,
+        deadline_at=getattr(tender, "deadline_at", None) if tender is not None else None,
+        bordereau_lines=items,
+        evidence_items=list(meta.get("evidence_items") or []),
+        required_docs=[_req_row_to_dict(r) for r in req_rows],
+        files=list(meta.get("submission_files") or []),
+        only_check_id=args.only_check_id,
+    )
+
+
+async def _tool_build_submission_pack(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    from src.engine.agent.submission_audit import build_submission_pack_zip
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    _, meta = await _load_prep_items_and_meta(ctx, pid)
+    return build_submission_pack_zip(portal_id=pid, files=list(meta.get("submission_files") or []))
+
+
+async def _tool_set_decision(ctx: ToolContext, args: SetDecisionArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    if ctx.thread_id is None:
+        return {"ok": False, "status": "no_thread", "error": "Aucune conversation active pour enregistrer la proposition."}
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="set_decision",
+        risk_tier=2,
+        payload={"portal_id": pid, "decision": args.decision, "reason": args.reason},
+        diff={"decision": args.decision, "reason": args.reason},
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {"ok": True, "status": "pending_confirmation", "action_id": ser["id"], "spoken_summary": ser["spoken_summary"], "diff": ser["diff"]}
+
+
+async def _tool_update_checklist(ctx: ToolContext, args: UpdateChecklistArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    if ctx.thread_id is None:
+        return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="update_checklist",
+        risk_tier=1,
+        payload={"portal_id": pid, "item": args.item, "done": bool(args.done)},
+        diff={"item": args.item, "done": bool(args.done)},
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {"ok": True, "status": "pending_confirmation", "action_id": ser["id"], "spoken_summary": ser["spoken_summary"], "diff": ser["diff"]}
+
+
+async def _tool_set_reminder(ctx: ToolContext, args: SetReminderArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+    from src.engine.agent.submission_audit import compute_default_reminder_time
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+    deadline_at = getattr(tender, "deadline_at", None) if tender is not None else None
+    when_iso = args.when or compute_default_reminder_time(deadline_at).isoformat()
+    if ctx.thread_id is None:
+        return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="set_reminder",
+        risk_tier=1,
+        payload={"portal_id": pid, "when": when_iso, "text": args.text, "deadline_at": deadline_at.isoformat() if deadline_at else None},
+        diff={"when": when_iso, "text": args.text},
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {"ok": True, "status": "pending_confirmation", "action_id": ser["id"], "spoken_summary": ser["spoken_summary"], "diff": ser["diff"]}
+
+
+TOOL_REGISTRY["pre_submission_audit"] = (
+    PreSubmissionAuditArgs,
+    "Deterministic pre-submission audit (indicatif only). Returns blockers first, max 3 at a time, with fix proposals and explicit not_checked list.",
+    _tool_pre_submission_audit,
+)
+TOOL_REGISTRY["build_submission_pack"] = (
+    OfferIdArgs,
+    "Order and name dossier files by portal upload slot and produce a ZIP manifest.",
+    _tool_build_submission_pack,
+)
+TOOL_REGISTRY["set_decision"] = (
+    SetDecisionArgs,
+    "Propose a Tier 2 decision (go / à étudier / no-go) with reason. Never auto-selects.",
+    _tool_set_decision,
+)
+TOOL_REGISTRY["update_checklist"] = (
+    UpdateChecklistArgs,
+    "Propose a Tier 1 update to the dossier checklist in TenderPreparation.",
+    _tool_update_checklist,
+)
+TOOL_REGISTRY["set_reminder"] = (
+    SetReminderArgs,
+    "Propose a Tier 1 Casablanca-time reminder (default: deadline minus 24h), idempotent.",
+    _tool_set_reminder,
+)
+
+
 def build_tool_schemas(tool_names: List[str]) -> List[Dict[str, Any]]:
     schemas: List[Dict[str, Any]] = []
     for name in tool_names:

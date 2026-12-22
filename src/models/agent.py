@@ -420,3 +420,63 @@ class DocumentDraft(Base, TimestampMixin):
     fields_json: Mapped[Dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     # in_progress | ready | generated | draft_clarification
     status: Mapped[str] = mapped_column(String(32), default="in_progress", nullable=False)
+
+
+class DossierDecision(Base, TimestampMixin):
+    """User-recorded GO/À étudier/NO-GO decision alongside the agent's last suggestion."""
+
+    __tablename__ = "dossier_decisions"
+    __table_args__ = (
+        Index("idx_dossier_decisions_tenant_portal", "tenant_id", "portal_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    suggested_decision: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    suggested_confidence: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+
+
+class DossierReminder(Base, TimestampMixin):
+    """Idempotent Casablanca-time dossier reminder delivered via in-app notification / email digest."""
+
+    __tablename__ = "dossier_reminders"
+    __table_args__ = (
+        Index("idx_dossier_reminders_tenant_portal", "tenant_id", "portal_id"),
+        Index("idx_dossier_reminders_due", "status", "remind_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    remind_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), default="in_app_and_digest", nullable=False)
+    # scheduled | delivered | cancelled
+    status: Mapped[str] = mapped_column(String(24), default="scheduled", nullable=False)
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
