@@ -712,11 +712,15 @@ def safe_eval_arithmetic(expr: str) -> float:
         lambda m: f"{m.group(1)} ({m.group(2)}/100)",
         cleaned,
     )
-    # 2) `<expr> + <num>%` or `<expr> - <num>%` -> `(<expr>) * (1 +/- <num>/100)`
-    pct_add_sub = re.match(r"^(.*?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%\s*$", cleaned)
-    if pct_add_sub and pct_add_sub.group(1).strip():
-        lhs, op_ch, pct_val = pct_add_sub.group(1).strip(), pct_add_sub.group(2), pct_add_sub.group(3)
-        cleaned = f"({lhs}) * (1 {op_ch} ({pct_val}/100))"
+    # 2) Iteratively rewrite chained `<lhs> + <num>%` or `<lhs> - <num>%` left-to-right
+    #    e.g. "1000+20%+10%" -> "((1000) * (1 + (20/100))) * (1 + (10/100))" -> 1320.0
+    _chain_pat = re.compile(r"^(.+?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%(.*)$")
+    for _ in range(10):
+        m_ch = _chain_pat.match(cleaned)
+        if not m_ch or not m_ch.group(1).strip():
+            break
+        lhs, op_ch, pct_val, rest = m_ch.group(1).strip(), m_ch.group(2), m_ch.group(3), m_ch.group(4)
+        cleaned = f"(({lhs}) * (1 {op_ch} ({pct_val}/100))){rest}"
     # 3) Standalone `<num>%` -> `(<num>/100)`
     cleaned = re.sub(r"(\d+(?:\.\d+)?)\s*%", lambda m: f"({m.group(1)}/100)", cleaned)
 
@@ -3056,6 +3060,97 @@ TOOL_REGISTRY["set_reminder"] = (
     SetReminderArgs,
     "Propose a Tier 1 Casablanca-time reminder (default: deadline minus 24h), idempotent.",
     _tool_set_reminder,
+)
+
+
+class CostScenarioArgs(_StrictArgs):
+    mode: str = Field(
+        ...,
+        description="One of: service_cost, product_cost, margin_vs_markup, adjust, ht_to_ttc, ttc_to_ht, reverse_budget",
+    )
+    effort_jh: Optional[float] = Field(default=None, ge=0)
+    tjm_ht: Optional[float] = Field(default=None, ge=0)
+    quantity: Optional[float] = Field(default=None, ge=0)
+    unit_buy_ht: Optional[float] = Field(default=None, ge=0)
+    amount: Optional[float] = Field(default=None, ge=0)
+    cost_ht: Optional[float] = Field(default=None, ge=0)
+    pct: Optional[float] = Field(default=None)
+    basis: str = Field(default="markup", description="markup (on cost) or margin (on selling price)")
+    delta_pct: Optional[float] = Field(default=None)
+    delta_abs: Optional[float] = Field(default=None)
+    logistics_ht: float = Field(default=0.0, ge=0)
+    transport_ht: float = Field(default=0.0, ge=0)
+    licenses_ht: float = Field(default=0.0, ge=0)
+    travel_ht: float = Field(default=0.0, ge=0)
+    subcontract_ht: float = Field(default=0.0, ge=0)
+    import_pct: float = Field(default=0.0, ge=0)
+    warranty_pct: float = Field(default=0.0, ge=0)
+    risk_pct: float = Field(default=0.0, ge=0)
+    tva_rate: float = Field(default=20.0, ge=0, le=50)
+
+
+async def _tool_compute_cost_scenario(ctx: ToolContext, args: CostScenarioArgs) -> Dict[str, Any]:
+    """Read-only exact Decimal calculator for service/product costing, margin vs markup, adjustments & reverse budget."""
+    from src.engine import pricing_math as pm
+
+    mode = (args.mode or "").strip().lower()
+    if mode == "service_cost":
+        res = pm.cost_service(
+            effort_jh=args.effort_jh or 0,
+            tjm_ht=args.tjm_ht or 0,
+            licenses_ht=args.licenses_ht,
+            travel_ht=args.travel_ht,
+            subcontract_ht=args.subcontract_ht,
+            risk_pct=args.risk_pct,
+        )
+    elif mode == "product_cost":
+        res = pm.cost_product(
+            quantity=args.quantity or 0,
+            unit_buy_ht=args.unit_buy_ht or 0,
+            transport_ht=args.transport_ht,
+            import_pct=args.import_pct,
+            warranty_pct=args.warranty_pct,
+            risk_pct=args.risk_pct,
+        )
+    elif mode == "margin_vs_markup":
+        c = args.cost_ht if args.cost_ht is not None else (args.amount or 0)
+        p = args.pct if args.pct is not None else 25.0
+        mk = pm.compute_sell_from_cost(c, p, basis="markup")
+        mg = pm.compute_sell_from_cost(c, p, basis="margin")
+        return {
+            "ok": True,
+            "mode": mode,
+            "as_markup_on_cost": {k: float(v) if hasattr(v, "quantize") else v for k, v in mk.items()},
+            "as_gross_margin_on_price": {k: float(v) if hasattr(v, "quantize") else v for k, v in mg.items()},
+        }
+    elif mode == "adjust":
+        res = pm.adjust_amount(args.amount or args.cost_ht or 0, delta_pct=args.delta_pct, delta_abs=args.delta_abs)
+    elif mode == "ht_to_ttc":
+        res = pm.ht_to_ttc(args.amount or args.cost_ht or 0, tva_rate=args.tva_rate)
+    elif mode == "ttc_to_ht":
+        res = pm.ttc_to_ht(args.amount or 0, tva_rate=args.tva_rate)
+    elif mode == "reverse_budget":
+        res = pm.reverse_from_budget_ttc(
+            budget_ttc=args.amount or 0,
+            target_pct=args.pct if args.pct is not None else 25.0,
+            basis=args.basis,
+            tva_rate=args.tva_rate,
+            logistics_ht=args.logistics_ht,
+        )
+    else:
+        return {"ok": False, "error": f"Mode inconnu : {mode}"}
+
+    return {
+        "ok": True,
+        "mode": mode,
+        **{k: float(v) if hasattr(v, "quantize") else v for k, v in res.items()},
+    }
+
+
+TOOL_REGISTRY["compute_cost_scenario"] = (
+    CostScenarioArgs,
+    "Exact Decimal calculator for service_cost (J/H*TJM), product_cost (qty*PU+fees), margin_vs_markup, adjust (+X%/+X DH), ht_to_ttc, ttc_to_ht, and reverse_budget.",
+    _tool_compute_cost_scenario,
 )
 
 

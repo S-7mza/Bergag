@@ -188,26 +188,13 @@ def compute_selling_price_ht(
 ) -> Tuple[float, float, float]:
     """Single canonical pricing math helper shared by CostEstimator, v3/economics, and AI runner.
 
-    Returns `(selling_price_ht, gross_margin_mad, equivalent_other_pct)`:
-    - `margin_basis in ("price", "selling_price")`: gross margin on selling price `cost / (1 - m)`.
-      `equivalent_other_pct` is the implied markup on cost.
-    - Otherwise (`"markup"`, `"markup_on_cost"`): markup on cost `cost * (1 + m)`.
-      `equivalent_other_pct` is the implied gross margin on selling price.
+    Delegates to `src/engine/pricing_math.py::compute_sell_from_cost` (exact Decimal).
     """
-    c = max(0.0, float(cost_ht or 0.0))
-    m_pct = float(margin_pct or 0.0)
-    m = m_pct / 100.0
-    basis_norm = str(margin_basis or "markup").strip().lower()
-    if basis_norm in ("price", "selling_price", "marge"):
-        m_clamped = max(-0.90, min(0.85, m))
-        sell_ht = round(c / (1.0 - m_clamped), 2) if c > 0 else 0.0
-        margin_mad = round(sell_ht - c, 2)
-        implied_markup_pct = round((m_clamped / (1.0 - m_clamped)) * 100.0, 2) if (1.0 - m_clamped) > 0 else 0.0
-        return sell_ht, margin_mad, implied_markup_pct
-    sell_ht = round(c * (1.0 + m), 2) if c > 0 else 0.0
-    margin_mad = round(sell_ht - c, 2)
-    implied_gm_pct = round((m_pct / (100.0 + m_pct)) * 100.0, 2) if (100.0 + m_pct) > 0 else 0.0
-    return sell_ht, margin_mad, implied_gm_pct
+    from src.engine.pricing_math import compute_sell_from_cost
+
+    res = compute_sell_from_cost(cost_ht, margin_pct, basis=margin_basis)
+    other_pct = res["markup_pct"] if res["basis"] == "margin" else res["margin_on_price_pct"]
+    return float(res["sell_ht"]), float(res["margin_mad"]), float(other_pct)
 
 
 class CostEstimator:

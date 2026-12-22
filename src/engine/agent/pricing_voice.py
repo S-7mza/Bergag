@@ -122,8 +122,11 @@ def compute_quote_totals(
     margin_pct: Any = 25,
     logistics_ht: Any = 0,
     tva_rate: Any = 20,
+    margin_basis: str = "markup",
 ) -> Dict[str, Any]:
-    """Compute exact Decimal totals (HT, TTC, margin, gross margin) matching Bergag's quote editor."""
+    """Compute exact Decimal totals delegating to canonical `pricing_math.py`."""
+    from src.engine.pricing_math import compute_sell_from_cost, ht_to_ttc
+
     subtotal_ht = Decimal("0.00")
     for it in items or []:
         qty = _d(it.get("quantity") if it.get("quantity") is not None else it.get("qty"), "0")
@@ -135,21 +138,22 @@ def compute_quote_totals(
     mg_pct = _q(_d(margin_pct, "0"))
     tv_rate = _q(_d(tva_rate, "20"))
 
-    gross_margin_mad = _q(cost_total_ht * mg_pct / Decimal("100"))
-    sell_ht = _q(cost_total_ht + gross_margin_mad)
-    tva_mad = _q(sell_ht * tv_rate / Decimal("100"))
-    sell_ttc = _q(sell_ht + tva_mad)
+    sell = compute_sell_from_cost(cost_total_ht, mg_pct, basis=margin_basis)
+    ttc_res = ht_to_ttc(sell["sell_ht"], tva_rate=tv_rate)
 
     return {
         "subtotal_cost_ht": subtotal_ht,
         "logistics_ht": log_ht,
         "cost_total_ht": cost_total_ht,
         "margin_pct": mg_pct,
-        "gross_margin_mad": gross_margin_mad,
-        "sell_ht": sell_ht,
-        "tva_rate": tv_rate,
-        "tva_mad": tva_mad,
-        "sell_ttc": sell_ttc,
+        "margin_basis": sell["basis"],
+        "markup_pct": sell["markup_pct"],
+        "margin_on_price_pct": sell["margin_on_price_pct"],
+        "gross_margin_mad": sell["margin_mad"],
+        "sell_ht": sell["sell_ht"],
+        "tva_rate": ttc_res["tva_rate"],
+        "tva_mad": ttc_res["tva_mad"],
+        "sell_ttc": ttc_res["ttc"],
     }
 
 
@@ -403,8 +407,8 @@ def price_whatif(
     return {
         "read_only": True,
         "credits_charged": 0,
-        "current": {k: float(v) for k, v in current.items()},
-        "simulated": {k: float(v) for k, v in simulated.items()},
+        "current": {k: float(v) if isinstance(v, Decimal) else v for k, v in current.items()},
+        "simulated": {k: float(v) if isinstance(v, Decimal) else v for k, v in simulated.items()},
         "delta": {
             "sell_ht": float(delta_ht),
             "sell_ttc": float(delta_ttc),

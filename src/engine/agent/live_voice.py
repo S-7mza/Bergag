@@ -191,6 +191,7 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "set_decision",
     "update_checklist",
     "set_reminder",
+    "compute_cost_scenario",
     "find_similar_offers_and_awards",
     "query_radar_data",
     "get_dossier_data",
