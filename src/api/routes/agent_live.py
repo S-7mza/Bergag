@@ -468,6 +468,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     diag_chunks_in = 0
     diag_silent_in = 0
     diag_last_rms = 0.0
+    diag_win_max_rms = 0.0
     diag_in_tr = 0
     diag_out_audio = 0
     diag_turns = 0
@@ -645,7 +646,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
             async def _pump_client_to_gemini() -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
-                nonlocal diag_chunks_in, diag_silent_in, diag_last_rms
+                nonlocal diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms
                 try:
                     while not closed.is_set():
                         raw = await websocket.receive_text()
@@ -673,13 +674,16 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             diag_chunks_in += 1
                             chunk_rms = _quick_pcm16_rms(pcm)
                             diag_last_rms = chunk_rms
+                            if chunk_rms > diag_win_max_rms:
+                                diag_win_max_rms = chunk_rms
                             if chunk_rms < 0.0005:
                                 diag_silent_in += 1
                             if diag_chunks_in in (1, 25) or (diag_chunks_in % 250 == 0):
                                 logger.info(
-                                    "[LiveVoice][diag] portal=%s chunks_in=%d silent_in=%d last_rms=%.4f bytes_in=%d in_tr=%d out_audio=%d turns=%d",
-                                    portal_id, diag_chunks_in, diag_silent_in, diag_last_rms, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
+                                    "[LiveVoice][diag] portal=%s chunks_in=%d silent_in=%d last_rms=%.4f max_rms=%.4f bytes_in=%d in_tr=%d out_audio=%d turns=%d",
+                                    portal_id, diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
                                 )
+                                diag_win_max_rms = 0.0
                             await live_session.send_realtime_input(
                                 audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
                             )

@@ -817,12 +817,12 @@
     // Avoid DynamicsCompressor so soft speech vs noise SNR stays natural for Gemini's VAD.
     const highpass = audioCtx.createBiquadFilter();
     highpass.type = "highpass";
-    highpass.frequency.value = 90;
+    highpass.frequency.value = 70;
     highpass.Q.value = 0.7;
 
     const lowpass = audioCtx.createBiquadFilter();
     lowpass.type = "lowpass";
-    lowpass.frequency.value = 7200;
+    lowpass.frequency.value = 7600;
     lowpass.Q.value = 0.7;
 
     source.connect(highpass);
@@ -1195,13 +1195,9 @@
       channelCount: 1,
     };
     try {
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: { ...baseAudioConstraints, voiceIsolation: true },
-        });
-      } catch {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
-      }
+      // Avoid voiceIsolation: true — on Windows/Android Chrome it frequently crushes soft
+      // Darija/French speech down below Gemini VAD thresholds when stacked with noiseSuppression.
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
     } catch {
       setUiActive(false);
       appendLiveBubble("assistant", "Autorisez l'accès au microphone pour utiliser le mode vocal.");
