@@ -31,6 +31,7 @@ from src.engine.agent.live_voice import (
     LIVE_VOICE_DEFAULT_MODEL,
     build_live_tool_declarations,
     build_live_voice_system_prompt,
+    build_opening_greeting_prompt,
     estimate_live_audio_cost_usd,
     execute_live_tool_call,
     is_live_voice_enabled,
@@ -365,6 +366,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
     live_voice = normalize_live_voice_name(qp.get("voice") or cfg.get("agent_live_voice"))
     voice_switched = str(qp.get("voice_switched") or "").strip() == "1"
+    should_greet = str(qp.get("greet") or "").strip() == "1"
     voice_switch_lang = str(qp.get("lang") or "").strip().lower()[:8]
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
@@ -410,8 +412,16 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             aad_kwargs: Dict[str, Any] = {"silence_duration_ms": silence_ms}
             if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_LOW"):
                 aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_LOW
+            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_LOW"):
+                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_LOW
+            try:
+                aad_kwargs["prefix_padding_ms"] = 240
+                aad = types.AutomaticActivityDetection(**aad_kwargs)
+            except Exception:
+                aad_kwargs.pop("prefix_padding_ms", None)
+                aad = types.AutomaticActivityDetection(**aad_kwargs)
             live_kwargs["realtime_input_config"] = types.RealtimeInputConfig(
-                automatic_activity_detection=types.AutomaticActivityDetection(**aad_kwargs)
+                automatic_activity_detection=aad
             )
         except Exception:
             pass
@@ -539,6 +549,25 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     )
                 except Exception as exc:
                     logger.debug("[LiveVoice] voice-switch greeting failed: %s", type(exc).__name__)
+            elif should_greet:
+                try:
+                    from zoneinfo import ZoneInfo
+                    hour_casa = datetime.now(ZoneInfo("Africa/Casablanca")).hour
+                except Exception:
+                    hour_casa = datetime.now(timezone.utc).hour
+                greet_hint = build_opening_greeting_prompt(
+                    portal_id=portal_id,
+                    hour_casa=hour_casa,
+                    lang_hint=voice_switch_lang,
+                )
+                try:
+                    await websocket.send_json({"type": "phase", "phase": "greeting"})
+                    await live_session.send_client_content(
+                        turns={"role": "user", "parts": [{"text": greet_hint}]},
+                        turn_complete=True,
+                    )
+                except Exception as exc:
+                    logger.debug("[LiveVoice] opening greeting failed: %s", type(exc).__name__)
 
             async def _pump_client_to_gemini() -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes

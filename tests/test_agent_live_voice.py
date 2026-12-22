@@ -598,3 +598,39 @@ def test_live_voice_echo_gate_copy_conv_award_sort_and_guardrails():
 
     srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
     assert 'fname == "copy_conversation"' in srv
+
+
+def test_live_voice_phases_dsp_routing_greeting_and_digit_joining():
+    from src.engine.agent.live_voice import build_opening_greeting_prompt, normalize_transcript_chunk
+
+    # Consecutive digits stay joined (never "1 0%" or "435 037")
+    assert normalize_transcript_chunk("1", "0%") == "10%"
+    assert normalize_transcript_chunk("435", "037") == "435037"
+    assert normalize_transcript_chunk("شو", "ف") == "شوف"
+    assert normalize_transcript_chunk("bonjour", "monde") == "bonjour monde"
+
+    # Opening greeting adapts to Casablanca time of day and avoids speaking numeric portal_id
+    g_day = build_opening_greeting_prompt(portal_id=435037, hour_casa=10)
+    assert "Salam" in g_day and "Bonjour" in g_day
+    assert "435037" not in g_day
+    g_eve = build_opening_greeting_prompt(portal_id=None, hour_casa=21)
+    assert "Bonsoir" in g_eve
+
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert "START_SENSITIVITY_LOW" in srv
+    assert "build_opening_greeting_prompt" in srv
+    assert '"greet"' in srv
+    assert '"phase": "greeting"' in srv
+
+    lv_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert "highpass" in lv_js and "lowpass" in lv_js and "createDynamicsCompressor" in lv_js
+    assert "GATE_HANGOVER_MS" in lv_js and "noiseFloorRms" in lv_js
+    assert "audioSession" in lv_js and "setSinkId" in lv_js
+    assert "setVoicePhase" in lv_js and "user_speaking" in lv_js and "agent_speaking" in lv_js
+    assert 'params.set("greet", "1")' in lv_js
+
+    drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
+    assert "ms-phase-user" in drawer
+    assert "ms-phase-agent" in drawer
+    assert "ms-phase-agent-think" in drawer
+    assert "bergag-agent-voice-output" in drawer

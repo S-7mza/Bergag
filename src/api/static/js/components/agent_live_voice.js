@@ -18,7 +18,12 @@
   const voiceSelect = document.getElementById("bergag-agent-voice-select");
   const voiceMute = document.getElementById("bergag-agent-voice-mute");
   const voiceStop = document.getElementById("bergag-agent-voice-stop");
+  const voiceOutputBtn = document.getElementById("bergag-agent-voice-output");
   const voiceMeter = document.getElementById("bergag-agent-voice-meter");
+  const phaseUserPill = document.getElementById("ms-phase-user");
+  const phaseAgentPill = document.getElementById("ms-phase-agent");
+  const phaseAgentSpeaker = document.getElementById("ms-phase-agent-speaker");
+  const phaseAgentThink = document.getElementById("ms-phase-agent-think");
   const copyAllBtn = document.getElementById("bergag-agent-copy-all-btn");
   const headerAvatar = document.getElementById("ms-header-avatar");
   const msgContainer = document.getElementById("bergag-agent-messages");
@@ -51,8 +56,18 @@
   let isMuted = false;
   let isSpeaking = false;
   let lastSpeakingEndMs = 0;
+  let lastUserSpeechMs = 0;
+  let noiseFloorRms = 0.006;
+  let currentPhase = "idle";
+  let pendingGreet = false;
+  let playDestNode = null;
+  let playAudioEl = null;
+  let availableOutputs = [];
+  let selectedOutputIdx = 0;
+  let dspNodes = [];
   const ECHO_TAIL_COOLDOWN_MS = 280;
   const ECHO_BARGE_IN_RMS = 0.065;
+  const GATE_HANGOVER_MS = 320;
   let userStopped = false;
   let reconnectAttempts = 0;
   const MAX_RECONNECTS = 2;
@@ -86,6 +101,10 @@
     // Keep Arabic script fragments joined (Gemini emits Arabic sub-word chunks without spaces).
     const lastCh = existing[existing.length - 1];
     const firstCh = chunk[0];
+    // Keep consecutive digits joined (Gemini often splits "1"+"0"+"%" or "435"+"037").
+    if (/[0-9]/.test(lastCh) && /[0-9]/.test(firstCh)) {
+      return existing + chunk;
+    }
     if (/[\u0600-\u06FF]/.test(lastCh) && /[\u0600-\u06FF]/.test(firstCh)) {
       return existing + chunk;
     }
@@ -104,6 +123,62 @@
 
   function setVoiceStatus(text) {
     if (voiceStatus) voiceStatus.textContent = text;
+  }
+
+  function setVoicePhase(phase, customLabel) {
+    currentPhase = phase || "listening";
+    const LABELS = {
+      connecting: "Connexion vocale…",
+      greeting: "Moustashar vous salue…",
+      listening: "À vous de parler…",
+      user_speaking: "Vous parlez…",
+      thinking: "Réflexion / recherche…",
+      agent_speaking: "Moustashar répond…",
+      muted: "Micro coupé",
+    };
+    setVoiceStatus(customLabel || LABELS[currentPhase] || "Écoute…");
+
+    const resetPill = (el) => {
+      if (!el) return;
+      el.style.borderColor = "var(--chat-border)";
+      el.style.color = "var(--chat-muted)";
+      el.style.background = "transparent";
+      el.style.opacity = "0.6";
+    };
+    resetPill(phaseUserPill);
+    resetPill(phaseAgentPill);
+    phaseAgentSpeaker?.classList.remove("hidden");
+    phaseAgentThink?.classList.add("hidden");
+
+    if (currentPhase === "user_speaking" && phaseUserPill) {
+      phaseUserPill.style.borderColor = "rgba(16,185,129,0.75)";
+      phaseUserPill.style.color = "#34d399";
+      phaseUserPill.style.background = "rgba(16,185,129,0.16)";
+      phaseUserPill.style.opacity = "1";
+      setAvatarState("is-listening");
+    } else if (currentPhase === "muted" && phaseUserPill) {
+      phaseUserPill.style.borderColor = "rgba(244,63,94,0.65)";
+      phaseUserPill.style.color = "#fb7185";
+      phaseUserPill.style.background = "rgba(244,63,94,0.12)";
+      phaseUserPill.style.opacity = "1";
+      setAvatarState("is-idle");
+    } else if ((currentPhase === "thinking" || currentPhase === "connecting") && phaseAgentPill) {
+      phaseAgentPill.style.borderColor = "rgba(245,158,11,0.75)";
+      phaseAgentPill.style.color = "#fbbf24";
+      phaseAgentPill.style.background = "rgba(245,158,11,0.14)";
+      phaseAgentPill.style.opacity = "1";
+      phaseAgentSpeaker?.classList.add("hidden");
+      phaseAgentThink?.classList.remove("hidden");
+      setAvatarState("is-thinking");
+    } else if ((currentPhase === "agent_speaking" || currentPhase === "greeting") && phaseAgentPill) {
+      phaseAgentPill.style.borderColor = "rgba(6,182,212,0.8)";
+      phaseAgentPill.style.color = "#22d3ee";
+      phaseAgentPill.style.background = "rgba(6,182,212,0.16)";
+      phaseAgentPill.style.opacity = "1";
+      setAvatarState("is-speaking");
+    } else {
+      setAvatarState("is-listening");
+    }
   }
 
   function setAvatarState(state) {
@@ -151,7 +226,7 @@
       for (const t of micStream.getAudioTracks()) t.enabled = !isMuted;
     }
     updateMuteUi();
-    setVoiceStatus(isMuted ? "Micro coupé" : "Écoute…");
+    setVoicePhase(isMuted ? "muted" : "listening");
   }
 
   function startTimer() {
@@ -424,11 +499,16 @@
   function floatTo16BitPCMBase64(float32Arr, inSampleRate, outSampleRate = 16000) {
     let data = float32Arr;
     if (inSampleRate !== outSampleRate) {
+      // Anti-aliasing boxcar-averaged downsampler (prevents consonant aliasing on 48kHz -> 16kHz).
       const ratio = inSampleRate / outSampleRate;
-      const newLen = Math.round(float32Arr.length / ratio);
+      const newLen = Math.max(1, Math.floor(float32Arr.length / ratio));
       const resampled = new Float32Array(newLen);
       for (let i = 0; i < newLen; i++) {
-        resampled[i] = float32Arr[Math.min(float32Arr.length - 1, Math.floor(i * ratio))];
+        const start = Math.floor(i * ratio);
+        const end = Math.min(float32Arr.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += float32Arr[j];
+        resampled[i] = sum / (end - start);
       }
       data = resampled;
     }
@@ -455,23 +535,72 @@
   }
 
   function ensurePlaybackContext() {
+    // Prefer iOS 17+ duplex audio session so speaker output doesn't fall into quiet earpiece routing.
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== "play-and-record") {
+        navigator.audioSession.type = "play-and-record";
+      }
+    } catch {}
     if (!playCtx || playCtx.state === "closed") {
       const AC = window.AudioContext || window.webkitAudioContext;
-      try {
-        playCtx = new AC({ sampleRate: 24000 });
-      } catch {
-        playCtx = new AC();
-      }
+      // Use native hardware sample rate so mobile browsers stay aligned with mic capture & AEC;
+      // createBuffer(1, len, 24000) triggers high-quality native playback interpolation.
+      playCtx = new AC();
       playAnalyser = playCtx.createAnalyser();
       playAnalyser.fftSize = 64;
       playFreqData = new Uint8Array(playAnalyser.frequencyBinCount);
-      playAnalyser.connect(playCtx.destination);
+      if (
+        typeof HTMLMediaElement !== "undefined" &&
+        typeof HTMLMediaElement.prototype.setSinkId === "function" &&
+        typeof playCtx.createMediaStreamDestination === "function"
+      ) {
+        try {
+          playDestNode = playCtx.createMediaStreamDestination();
+          playAnalyser.connect(playDestNode);
+          playAudioEl = document.createElement("audio");
+          playAudioEl.autoplay = true;
+          playAudioEl.playsInline = true;
+          playAudioEl.srcObject = playDestNode.stream;
+          playAudioEl.play().catch(() => {});
+          refreshAudioOutputs();
+        } catch {
+          playDestNode = null;
+          playAudioEl = null;
+          playAnalyser.connect(playCtx.destination);
+        }
+      } else {
+        playAnalyser.connect(playCtx.destination);
+      }
       nextPlayTime = playCtx.currentTime;
     }
     if (playCtx.state === "suspended") {
       playCtx.resume().catch(() => {});
     }
+    if (playAudioEl && playAudioEl.paused) {
+      playAudioEl.play().catch(() => {});
+    }
     return playCtx;
+  }
+
+  async function refreshAudioOutputs() {
+    if (!voiceOutputBtn || !playAudioEl || typeof playAudioEl.setSinkId !== "function") return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      availableOutputs = devices.filter((d) => d.kind === "audiooutput");
+      voiceOutputBtn.classList.toggle("hidden", availableOutputs.length < 2);
+    } catch {}
+  }
+
+  async function cycleAudioOutput() {
+    if (!playAudioEl || typeof playAudioEl.setSinkId !== "function" || availableOutputs.length < 2) return;
+    selectedOutputIdx = (selectedOutputIdx + 1) % availableOutputs.length;
+    const dev = availableOutputs[selectedOutputIdx];
+    try {
+      await playAudioEl.setSinkId(dev.deviceId);
+      const shortLabel = (dev.label || `Sortie ${selectedOutputIdx + 1}`).split("(")[0].trim().slice(0, 14);
+      if (voiceOutputBtn) voiceOutputBtn.textContent = `🔊 ${shortLabel}`;
+    } catch {}
   }
 
   function enqueueAudio24k(base64Pcm) {
@@ -495,13 +624,13 @@
     nextPlayTime = startAt + buf.duration;
     activeSources.push(src);
     isSpeaking = true;
-    setAvatarState("is-speaking");
+    setVoicePhase("agent_speaking");
     src.onended = () => {
       activeSources = activeSources.filter((x) => x !== src);
       if (activeSources.length === 0) {
         isSpeaking = false;
         lastSpeakingEndMs = performance.now();
-        if (isActive && !isMuted) setAvatarState("is-listening");
+        if (isActive && !isMuted) setVoicePhase("listening");
       }
     };
   }
@@ -517,10 +646,32 @@
 
   function sendPcmChunk(float32Arr, sampleRate) {
     if (!ws || ws.readyState !== WebSocket.OPEN || isMuted) return;
+    const rms = chunkRms(float32Arr);
+    const nowMs = performance.now();
+
     // Soft half-duplex echo gate: suppress speaker bleed while assistant speaks (or right after),
     // while still allowing intentional loud user interruptions (barge-in).
-    if (isSpeaking || (performance.now() - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
-      if (chunkRms(float32Arr) < ECHO_BARGE_IN_RMS) return;
+    if (isSpeaking || (nowMs - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
+      if (rms < ECHO_BARGE_IN_RMS) return;
+      lastUserSpeechMs = nowMs;
+    } else {
+      // Adaptive noise-floor gate with 320ms hangover tail so word endings are never clipped.
+      const threshold = Math.max(0.012, Math.min(0.055, noiseFloorRms * 2.5));
+      if (rms >= threshold) {
+        lastUserSpeechMs = nowMs;
+        if (currentPhase !== "user_speaking" && currentPhase !== "thinking" && currentPhase !== "greeting") {
+          setVoicePhase("user_speaking");
+        }
+      } else {
+        // Slowly adapt noise floor only during non-speech frames.
+        noiseFloorRms = Math.max(0.003, Math.min(0.03, noiseFloorRms * 0.94 + rms * 0.06));
+        if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS) {
+          if (currentPhase === "user_speaking") {
+            setVoicePhase("thinking", "Traitement…");
+          }
+          return;
+        }
+      }
     }
     const b64 = floatTo16BitPCMBase64(float32Arr, sampleRate, 16000);
     ws.send(JSON.stringify({ type: "audio", data: b64 }));
@@ -580,10 +731,34 @@
       try { await audioCtx.resume(); } catch {}
     }
     const source = audioCtx.createMediaStreamSource(micStream);
+    // Speech-band DSP chain: remove hum/rumble (<90Hz), prevent >7.2kHz aliasing before 16kHz resample,
+    // and gently stabilize quiet vs loud speech on mobile microphones.
+    const highpass = audioCtx.createBiquadFilter();
+    highpass.type = "highpass";
+    highpass.frequency.value = 90;
+    highpass.Q.value = 0.7;
+
+    const lowpass = audioCtx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.value = 7200;
+    lowpass.Q.value = 0.7;
+
+    const compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -28;
+    compressor.knee.value = 20;
+    compressor.ratio.value = 3;
+    compressor.attack.value = 0.005;
+    compressor.release.value = 0.15;
+
+    source.connect(highpass);
+    highpass.connect(lowpass);
+    lowpass.connect(compressor);
+    dspNodes = [highpass, lowpass, compressor];
+
     micAnalyser = audioCtx.createAnalyser();
     micAnalyser.fftSize = 64;
     micFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
-    source.connect(micAnalyser);
+    compressor.connect(micAnalyser);
 
     // Preferred: off-main-thread AudioWorkletNode (no stutter, no speaker feedback).
     if (audioCtx.audioWorklet && typeof AudioWorkletNode === "function") {
@@ -613,7 +788,7 @@
         await audioCtx.audioWorklet.addModule(workletUrl);
         const node = new AudioWorkletNode(audioCtx, "bergag-pcm-capture");
         node.port.onmessage = (ev) => sendPcmChunk(ev.data, audioCtx.sampleRate);
-        source.connect(node);
+        compressor.connect(node);
         micNode = node;
         return;
       } catch {
@@ -625,7 +800,7 @@
     proc.onaudioprocess = (ae) => sendPcmChunk(ae.inputBuffer.getChannelData(0), audioCtx.sampleRate);
     silentGain = audioCtx.createGain();
     silentGain.gain.value = 0; // Mute mic path to speakers to prevent echo!
-    source.connect(proc);
+    compressor.connect(proc);
     proc.connect(silentGain);
     silentGain.connect(audioCtx.destination);
     micNode = proc;
@@ -639,6 +814,10 @@
       try { micNode.disconnect(); } catch {}
       micNode = null;
     }
+    for (const n of dspNodes) {
+      try { n.disconnect(); } catch {}
+    }
+    dspNodes = [];
     if (silentGain) {
       try { silentGain.disconnect(); } catch {}
       silentGain = null;
@@ -695,6 +874,11 @@
       params.set("voice_switched", "1");
       if (lastUserLang) params.set("lang", lastUserLang);
       pendingVoiceSwitch = false;
+      pendingGreet = false;
+    } else if (pendingGreet) {
+      params.set("greet", "1");
+      if (lastUserLang) params.set("lang", lastUserLang);
+      pendingGreet = false;
     }
     const tok = window.BergagAPI && typeof window.BergagAPI.getToken === "function"
       ? window.BergagAPI.getToken()
@@ -715,19 +899,18 @@
         reconnectAttempts = 0;
         if (msg.thread_id) activeThreadId = msg.thread_id;
         if (msg.max_seconds) maxSessionSeconds = Number(msg.max_seconds) || 600;
-        setVoiceStatus("Écoute… parlez librement");
-        setAvatarState("is-listening");
+        setVoicePhase("listening", "Prêt — à vous de parler");
         startTimer();
         await setupMicPipeline();
         startMeterLoop();
+      } else if (msg.type === "phase" && msg.phase) {
+        setVoicePhase(msg.phase);
       } else if (msg.type === "audio" && msg.data) {
-        setVoiceStatus("Moustashar parle…");
         enqueueAudio24k(msg.data);
       } else if (msg.type === "interrupted") {
         flushPlayback();
         liveAsstBubble = null;
-        setVoiceStatus("Écoute…");
-        setAvatarState("is-listening");
+        setVoicePhase("listening");
       } else if (msg.type === "transcript" && msg.text) {
         if (msg.role === "user") {
           const cleaned = String(msg.text).replace(/<\s*(?:noise|music|laughter|silence|applause|cough|sigh|inaudible|unk|crosstalk)\s*>|\[\s*(?:noise|music|laughter|silence|applause|inaudible|bruit)\s*\]/gi, "").replace(/\s{2,}/g, " ");
@@ -796,23 +979,21 @@
         if (msgContainer) msgContainer.scrollTop = msgContainer.scrollHeight;
         setTimeout(() => { if (!cancelled) location.href = navUrl; }, 1100);
       } else if (msg.type === "tool_start") {
-        setAvatarState("is-thinking");
-        setVoiceStatus(
+        setVoicePhase(
+          "thinking",
           msg.name === "find_similar_offers_and_awards"
-            ? "Recherche d'offres similaires & prix attribués…"
+            ? "Recherche d'offres similaires…"
             : "Vérification des données…"
         );
       } else if (msg.type === "tool_result") {
         if (msg.card) renderVisualCard(msg.card);
-        setVoiceStatus(msg.summary ? `Trouvé : ${msg.summary}` : "Écoute…");
-        setAvatarState(isSpeaking ? "is-speaking" : "is-listening");
+        setVoicePhase(isSpeaking ? "agent_speaking" : "thinking", msg.summary ? `Trouvé : ${msg.summary}` : undefined);
       } else if (msg.type === "turn_complete") {
         liveUserBubble = null;
         userBubbleLocked = false;
         liveAsstBubble = null;
         if (!isSpeaking) {
-          setVoiceStatus("Écoute…");
-          setAvatarState("is-listening");
+          setVoicePhase(isMuted ? "muted" : "listening");
         }
       } else if (msg.type === "error") {
         userStopped = true;
@@ -868,20 +1049,26 @@
     userStopped = false;
     reconnectAttempts = 0;
     isMuted = false;
+    pendingGreet = !pendingVoiceSwitch;
+    noiseFloorRms = 0.006;
     updateMuteUi();
     setUiActive(true);
-    setAvatarState("is-thinking");
-    setVoiceStatus("Connexion vocale…");
+    setVoicePhase("connecting");
 
+    const baseAudioConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
+    };
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { ...baseAudioConstraints, voiceIsolation: true },
+        });
+      } catch {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
+      }
     } catch {
       setUiActive(false);
       appendLiveBubble("assistant", "Autorisez l'accès au microphone pour utiliser le mode vocal.");
@@ -894,6 +1081,7 @@
   voiceBtn.addEventListener("click", startSession);
   voiceMute?.addEventListener("click", toggleMute);
   voiceStop?.addEventListener("click", stopSession);
+  voiceOutputBtn?.addEventListener("click", cycleAudioOutput);
   copyAllBtn?.addEventListener("click", () => { copyConversation(); });
   voiceSelect?.addEventListener("change", async () => {
     try { localStorage.setItem(VOICE_STORAGE_KEY, voiceSelect.value); } catch {}

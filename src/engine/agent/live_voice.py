@@ -136,13 +136,41 @@ def normalize_transcript_chunk(existing: str, chunk: str) -> str:
     # Do not insert a space before closing punctuation or after opening delimiters.
     if right[0] in ".,!?;:)]}%»" or left[-1] in "(['«/—-":
         return left + right
-    # Arabic script fragments (e.g. "شو"+"ف", "اع"+"طي"+"ني") must stay joined unless Gemini sent a space.
+    # Keep consecutive digits joined (Gemini often splits numbers like "1"+"0"+"%" or "435"+"037").
+    if left[-1].isdigit() and right[0].isdigit():
+        return left + right
+    # Keep Arabic script fragments (e.g. "شو"+"ف", "اع"+"طي"+"ني") joined unless Gemini sent a space.
     if "\u0600" <= left[-1] <= "\u06FF" and "\u0600" <= right[0] <= "\u06FF":
         return left + right
     # Only insert a space when joining two standalone ASCII word chunks directly.
     if left[-1].isascii() and left[-1].isalnum() and right[0].isascii() and right[0].isalnum():
         return f"{left} {right}"
     return left + right
+
+
+def build_opening_greeting_prompt(
+    *,
+    portal_id: Optional[int],
+    hour_casa: int = 12,
+    lang_hint: str = "",
+) -> str:
+    """Build a concise opening-greeting directive using Casablanca time of day."""
+    salutation = "Bonjour" if 5 <= int(hour_casa) < 18 else "Bonsoir"
+    offer_clause = (
+        "Ask briefly how you can help with this active tender (do NOT read the numeric portal_id aloud and do NOT summarize the offer yet)."
+        if portal_id is not None
+        else "Ask briefly how you can help with Moroccan public procurement today."
+    )
+    lang_clause = (
+        f"Preferred register: {lang_hint}."
+        if lang_hint
+        else "Use a warm natural bilingual opening like 'Salam, " + salutation + " !' so the user knows they can speak Darija, Arabic, French, or English."
+    )
+    return (
+        f"[SYSTEM EVENT: Voice session just started (local time {int(hour_casa):02d}h in Morocco). "
+        f"Greet the user immediately in ONE short warm sentence starting with 'Salam' and '{salutation}' (or 'Hello'). "
+        f"{offer_clause} {lang_clause} Do NOT call any tool.]"
+    )
 
 
 # Read-only + PROPOSE-ONLY allowlist — voice mishears can NEVER directly mutate DB/pricing!
