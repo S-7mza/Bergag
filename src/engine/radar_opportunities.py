@@ -2348,18 +2348,63 @@ async def _get_prepared_dataset_for_opportunities(
         for old_k in [k for k in list(_OPP_DATASET_CACHE.keys()) if k.startswith(f"{st_clean}:") and not k.endswith(f":{epoch}:48m") and not k.endswith(f":{epoch}:full")]:
             _OPP_DATASET_CACHE.pop(old_k, None)
 
-        since_dt = None if include_full_history else _subtract_months(now_local, 48)
-        raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
-        prepared = await asyncio.to_thread(
-            prepare_award_records_for_opportunities,
-            raw_rows,
-            source_type=st_clean,
-            resolve_segments=need_segments,
-        )
-        _OPP_DATASET_CACHE[cache_key] = (time.monotonic(), prepared)
+        # Cross-worker Redis single-flight lock prevents all 4 Gunicorn workers from rebuilding
+        # the full awards dataset simultaneously on cold cache (CPU/GIL storm -> worker timeout).
+        redis_lock_key = f"{redis_key}:build_lock"
+        redis_lock_token: Optional[str] = None
         if redis_enabled:
-            await _save_opp_dataset_to_redis(redis_key, prepared)
-        return prepared
+            try:
+                from src.core.redis_bus import get_redis_client
+                r_lock = await get_redis_client()
+                if r_lock is not None:
+                    try:
+                        cand_tok = uuid.uuid4().hex
+                        acquired = await r_lock.set(redis_lock_key, cand_tok, nx=True, ex=60)
+                        if acquired:
+                            redis_lock_token = cand_tok
+                        else:
+                            # Another worker is already building — poll Redis briefly instead of duplicating CPU work.
+                            for _ in range(25):
+                                await asyncio.sleep(1.0)
+                                r_hit = await _load_opp_dataset_from_redis(redis_key, source_type=st_clean)
+                                if r_hit is not None:
+                                    _OPP_DATASET_CACHE[cache_key] = (time.monotonic(), r_hit)
+                                    return await _finalize_mem(r_hit)
+                                still_locked = await r_lock.get(redis_lock_key)
+                                if not still_locked:
+                                    break
+                    finally:
+                        await r_lock.aclose()
+            except Exception as exc:
+                logger.debug(f"[RadarOppDataset] single-flight lock skipped: {exc}")
+
+        try:
+            since_dt = None if include_full_history else _subtract_months(now_local, 48)
+            raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
+            prepared = await asyncio.to_thread(
+                prepare_award_records_for_opportunities,
+                raw_rows,
+                source_type=st_clean,
+                resolve_segments=need_segments,
+            )
+            _OPP_DATASET_CACHE[cache_key] = (time.monotonic(), prepared)
+            if redis_enabled:
+                await _save_opp_dataset_to_redis(redis_key, prepared)
+            return prepared
+        finally:
+            if redis_lock_token:
+                try:
+                    from src.core.redis_bus import get_redis_client
+                    r_rel = await get_redis_client()
+                    if r_rel is not None:
+                        try:
+                            cur = await r_rel.get(redis_lock_key)
+                            if cur == redis_lock_token:
+                                await r_rel.delete(redis_lock_key)
+                        finally:
+                            await r_rel.aclose()
+                except Exception:
+                    pass
 
 
 async def refresh_radar_niche_stats(
@@ -2378,10 +2423,11 @@ async def refresh_radar_niche_stats(
         max_w = max(windows)
         since_dt = _subtract_months(now_local, max_w * 2)
         raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st, since_dt=since_dt)
-        rows = prepare_award_records_for_opportunities(raw_rows, source_type=st)
+        rows = await asyncio.to_thread(prepare_award_records_for_opportunities, raw_rows, source_type=st)
         for win_m in windows:
             for lvl in levels:
-                res = evaluate_opportunities_from_records(
+                res = await asyncio.to_thread(
+                    evaluate_opportunities_from_records,
                     rows,
                     profile=None,
                     source_type=st,

@@ -516,12 +516,19 @@ async def _tool_get_radar_kpis(ctx: ToolContext, args: RadarKpiArgs) -> Dict[str
     if args.entity_type != "competitor" and rows:
         canonical_name = str(getattr(rows[0], "buyer_name_raw", "") or canonical_name).strip()
 
+    _placeholder_winners = {"infructueux", "-", "none", "non précisé", "non precise", "attribué (voir avis ao)", "attribue (voir avis ao)"}
+    unnamed_awards_count = 0
+    named_award_dicts: List[Dict[str, Any]] = []
     for r in rows:
         w = str(getattr(r, "winner_name", "") or "").strip()
-        if w and w.lower() not in ("infructueux", "-", "none"):
+        w_low = w.lower()
+        amt_v = float(r.amount_ttc) if getattr(r, "amount_ttc", None) is not None else 0.0
+        if w and w_low not in _placeholder_winners and "voir avis" not in w_low:
             winner_counts[w] += 1
-            amt_v = float(r.amount_ttc) if getattr(r, "amount_ttc", None) is not None else 0.0
             winner_totals[w] = winner_totals.get(w, 0.0) + amt_v
+            named_award_dicts.append({"winner_name": w, "amount_ttc": amt_v})
+        elif "infruct" not in str(getattr(r, "status", "") or "").lower():
+            unnamed_awards_count += 1
         sec = str(getattr(r, "sector_slug", "") or "").strip()
         if sec:
             sector_counts[sec] += 1
@@ -538,24 +545,20 @@ async def _tool_get_radar_kpis(ctx: ToolContext, args: RadarKpiArgs) -> Dict[str
     )
 
     concentration: Optional[Dict[str, Any]] = None
-    if args.entity_type != "competitor" and rows:
+    if args.entity_type != "competitor" and named_award_dicts:
         try:
             from src.engine.buyer_radar import _compute_concentration_metrics
 
-            conc_raw = _compute_concentration_metrics([
-                {
-                    "winner_name": str(getattr(r, "winner_name", "") or "").strip(),
-                    "amount_ttc": float(getattr(r, "amount_ttc", 0.0) or 0.0),
-                }
-                for r in rows
-            ])
+            conc_raw = _compute_concentration_metrics(named_award_dicts)
             concentration = {
                 "distinct_winners_count": conc_raw.get("distinct_winners_count"),
                 "top_winner_name": conc_raw.get("top_winner_name"),
                 "top_winner_share_pct": conc_raw.get("top_winner_share_pct"),
                 "hhi_index": conc_raw.get("hhi_index"),
                 "competition_verdict": conc_raw.get("competition_verdict"),
-                "note": "Indicateur statistique sur l'échantillon observé — une concentration élevée ne prouve pas une irrégularité.",
+                "named_sample_count": len(named_award_dicts),
+                "unnamed_awards_count": unnamed_awards_count,
+                "note": "Calculé uniquement sur les attributions dont le nom du titulaire est publié — une concentration élevée ne prouve pas une irrégularité.",
             }
         except Exception:
             concentration = None

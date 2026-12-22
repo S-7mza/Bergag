@@ -475,6 +475,7 @@ async def execute_live_tool_call(
         "get_offer_summary",
         "get_line_items",
         "search_offer_documents",
+        "find_similar_offers_and_awards",
         "propose_quote_update",
         "open_offer_action",
         "open_document_at",

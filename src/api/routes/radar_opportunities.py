@@ -880,22 +880,32 @@ async def read_radar_opportunities(
         else:
             active_total, active_by_niche = await _count_active_offers_snapshot(session, type, level)
 
-        res = await get_radar_opportunities(
-            session,
-            profile=active_profile,
-            source_type=type,
-            window_months=int(window),
-            mode=mode,
-            year=year,
-            level=level,
-            scope=scope,
-            search_query=q,
-            margin_pct=margin_pct,
-            hours_per_bid=hours_per_bid,
-            hourly_cost_mad=hourly_cost_mad,
-            active_offers_by_niche=active_by_niche or None,
-            active_offers_summary_by_niche=active_summary_by_niche,
-        )
+        try:
+            res = await asyncio.wait_for(
+                get_radar_opportunities(
+                    session,
+                    profile=active_profile,
+                    source_type=type,
+                    window_months=int(window),
+                    mode=mode,
+                    year=year,
+                    level=level,
+                    scope=scope,
+                    search_query=q,
+                    margin_pct=margin_pct,
+                    hours_per_bid=hours_per_bid,
+                    hourly_cost_mad=hourly_cost_mad,
+                    active_offers_by_niche=active_by_niche or None,
+                    active_offers_summary_by_niche=active_summary_by_niche,
+                ),
+                timeout=45.0,
+            )
+        except asyncio.TimeoutError:
+            raise HTTPException(
+                status_code=503,
+                detail="Calcul Radar en cours (forte charge). Réessayez dans quelques secondes.",
+                headers={"Retry-After": "5"},
+            )
 
         # Filter out user-ignored niches cleanly from primary list while preserving ignored list in meta
         if ignored_ids:
