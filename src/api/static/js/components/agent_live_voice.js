@@ -584,9 +584,13 @@
     } catch {}
     if (!playCtx || playCtx.state === "closed") {
       const AC = window.AudioContext || window.webkitAudioContext;
-      // Use native hardware sample rate directly connected to playCtx.destination (most reliable
-      // on iOS Safari, Android Chrome, and Desktop — detached <audio> MediaStream sinks can silently mute).
-      playCtx = new AC();
+      // Match Gemini Live's native 24 kHz output rate when supported to avoid chunk-boundary
+      // resampling clicks/cracks (falls back cleanly to hardware rate on Safari/older devices).
+      try {
+        playCtx = new AC({ sampleRate: 24000 });
+      } catch {
+        playCtx = new AC();
+      }
       playAnalyser = playCtx.createAnalyser();
       playAnalyser.fftSize = 64;
       playFreqData = new Uint8Array(playAnalyser.frequencyBinCount);
@@ -631,12 +635,24 @@
     const floats = new Float32Array(int16.length);
     for (let i = 0; i < int16.length; i++) floats[i] = int16[i] / 0x8000;
 
+    // Detect start-of-burst or underrun gap: add 100 ms jitter buffer & tiny 2 ms fade-in
+    // so Wi-Fi packet jitter never produces audible pops/cracks between chunks.
+    const now = playCtx.currentTime;
+    const isGap = activeSources.length === 0 || nextPlayTime < (now + 0.005);
+    if (isGap) {
+      const fadeSamples = Math.min(48, Math.floor(floats.length / 4));
+      for (let i = 0; i < fadeSamples; i++) {
+        floats[i] *= i / fadeSamples;
+      }
+    }
+
     const buf = playCtx.createBuffer(1, floats.length, 24000);
     buf.getChannelData(0).set(floats);
     const src = playCtx.createBufferSource();
     src.buffer = buf;
     src.connect(playAnalyser);
-    const startAt = Math.max(nextPlayTime, playCtx.currentTime + 0.02);
+    const leadSec = isGap ? 0.10 : 0.0;
+    const startAt = Math.max(nextPlayTime, now + leadSec);
     src.start(startAt);
     nextPlayTime = startAt + buf.duration;
     activeSources.push(src);
@@ -701,12 +717,8 @@
       } else {
         noiseFloorRms = Math.max(0.002, Math.min(0.015, noiseFloorRms * 0.94 + rms * 0.06));
         if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
-          // Gentle server-side VAD flush once per utterance (>= 300ms speech) so Gemini never hangs right after greeting.
-          const spokeMs = userSpeechStartMs ? (lastUserSpeechMs - userSpeechStartMs) : 0;
-          if (!sentEndTurnForUtterance && spokeMs >= 300 && ws && ws.readyState === WebSocket.OPEN) {
-            sentEndTurnForUtterance = true;
-            try { ws.send(JSON.stringify({ type: "end_turn" })); } catch {}
-          }
+          // Do NOT send audio_stream_end mid-conversation — Gemini's AutomaticActivityDetection
+          // handles turn boundaries naturally without clipping words or creating '.' fragments.
           userSpeechStartMs = 0;
           setVoicePhase("thinking", "Traitement…");
           scheduleThinkingFallback();

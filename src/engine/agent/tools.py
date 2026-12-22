@@ -14,6 +14,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+import hashlib
 import logging
 import operator
 from pathlib import Path

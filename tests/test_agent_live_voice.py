@@ -463,8 +463,9 @@ def test_live_voice_taza434071_batches_1_to_4():
     srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
     assert "AutomaticActivityDetection" in srv
     assert "silence_duration_ms" in srv
-    assert "700" in srv
+    assert "950" in srv
     assert "END_SENSITIVITY_LOW" not in srv
+    assert "import hashlib" in Path("src/engine/agent/tools.py").read_text(encoding="utf-8")
 
     # Batch 2 & 4: New live tools registered, strictly safe, no tenant_id exposed
     decls = {d["name"]: d for d in build_live_tool_declarations()}

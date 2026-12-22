@@ -391,11 +391,25 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         return
 
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    in_tr_cfg = types.AudioTranscriptionConfig()
+    try:
+        in_tr_cfg = types.AudioTranscriptionConfig(
+            language_codes=["ar-MA", "fr-FR", "en-US"],
+            custom_vocabulary=[
+                "BDC", "AO", "CPS", "RC", "BPDE", "DCE", "MAD", "HT", "TTC", "TVA",
+                "avis d'achat", "bon de commande", "appel d'offres", "résumé", "offre",
+                "délai d'exécution", "cautionnement", "signature électronique", "devis",
+                "marge", "médiane", "Radar", "Annexe A", "fournisseur",
+            ],
+        )
+    except Exception:
+        in_tr_cfg = types.AudioTranscriptionConfig()
+
     live_kwargs: Dict[str, Any] = {
         "response_modalities": ["AUDIO"],
         "system_instruction": system_prompt,
         "tools": _to_genai_tool_declarations(tool_schemas),
-        "input_audio_transcription": types.AudioTranscriptionConfig(),
+        "input_audio_transcription": in_tr_cfg,
         "output_audio_transcription": types.AudioTranscriptionConfig(),
         "speech_config": types.SpeechConfig(
             voice_config=types.VoiceConfig(
@@ -405,19 +419,17 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     }
     if hasattr(types, "ThinkingConfig"):
         live_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-    # Tune VAD for responsive onset & clean turn commits right after greeting or short pauses.
+    # Tune VAD: fast onset + enough silence room so Darija/French sentences aren't clipped mid-thought.
     if hasattr(types, "RealtimeInputConfig") and hasattr(types, "AutomaticActivityDetection"):
         try:
-            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 700)
+            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 950)
             silence_ms = max(500, min(3000, silence_ms))
             aad_kwargs: Dict[str, Any] = {
                 "silence_duration_ms": silence_ms,
-                "prefix_padding_ms": 120,
+                "prefix_padding_ms": 200,
             }
             if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_HIGH"):
                 aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_HIGH
-            if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_HIGH"):
-                aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_HIGH
             aad = types.AutomaticActivityDetection(**aad_kwargs)
             live_kwargs["realtime_input_config"] = types.RealtimeInputConfig(
                 automatic_activity_detection=aad
