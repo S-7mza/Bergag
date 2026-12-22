@@ -57,6 +57,15 @@ def _format_amount_spoken(val: Any, lang: str = "fr") -> str:
 def build_spoken_summary(kind: str, diff: Dict[str, Any], lang: str = "fr") -> str:
     """Deterministically build a short, LLM-free readback sentence from the structured diff."""
     l = (lang or "fr").strip().lower()
+    if kind == "update_company_field":
+        fld = str(diff.get("field") or "champ")
+        val = str(diff.get("new_value") or "")
+        spoken_val = spell_digits_grouped(val) if fld.lower() in ("ice", "rc", "cnss", "identifiant_fiscal", "rib", "patente") else val
+        if l.startswith("en"):
+            return f"Save company profile field {fld} as {spoken_val}."
+        if l.startswith("ar") or l.startswith("dar"):
+            return f"حفظ {fld} في ملف الشركة بالقيمة {spoken_val}."
+        return f"Enregistrer {fld} dans le profil entreprise avec la valeur {spoken_val}."
     if kind == "update_pricing":
         parts: List[str] = []
         for lno, change in sorted((diff.get("lines") or {}).items(), key=lambda kv: str(kv[0])):
@@ -100,7 +109,7 @@ def build_spoken_summary(kind: str, diff: Dict[str, Any], lang: str = "fr") -> s
 
 
 def _risk_tier_for_kind(kind: str, payload: Dict[str, Any]) -> int:
-    if kind == "update_pricing":
+    if kind in ("update_pricing", "update_company_field"):
         return 2
     if kind in ("delete_item", "send_email", "submit_bid"):
         return 3
@@ -235,12 +244,40 @@ async def _undo_update_pricing_handler(
     return {"portal_id": pid, "restored": True}
 
 
+async def _apply_update_company_field_handler(
+    session: AsyncSession, action: AgentAction
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.doc_session import apply_company_field_update
+
+    payload = action.payload_json or {}
+    return await apply_company_field_update(
+        session,
+        tenant_id=action.tenant_id,
+        field=str(payload.get("field") or ""),
+        value=payload.get("value"),
+    )
+
+
+async def _undo_update_company_field_handler(
+    session: AsyncSession, action: AgentAction
+) -> Dict[str, Any]:
+    from src.engine.agent.doc_session import undo_company_field_update
+
+    return await undo_company_field_update(
+        session,
+        tenant_id=action.tenant_id,
+        before_snapshot=dict(action.before_snapshot_json or {}),
+    )
+
+
 ActionHandler = Callable[[AsyncSession, AgentAction], Awaitable[Tuple[Dict[str, Any], Dict[str, Any]]]]
 ACTION_HANDLERS: Dict[str, ActionHandler] = {
     "update_pricing": _apply_update_pricing_handler,
+    "update_company_field": _apply_update_company_field_handler,
 }
 UNDO_HANDLERS: Dict[str, Callable[[AsyncSession, AgentAction], Awaitable[Dict[str, Any]]]] = {
     "update_pricing": _undo_update_pricing_handler,
+    "update_company_field": _undo_update_company_field_handler,
 }
 
 

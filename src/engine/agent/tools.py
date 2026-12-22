@@ -161,7 +161,7 @@ INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
     "radar_qa": ["find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
-    "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
+    "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state", "calc"],
     "mixed": ["get_offer_summary", "suggest_decision", "detect_dce_conflicts", "find_similar_offers_and_awards", "calc"],
     "app_help": ["navigate_to_page", "start_offer_analysis"],
@@ -2399,6 +2399,168 @@ TOOL_REGISTRY["suggest_decision"] = (
     OfferIdArgs,
     "Return a read-only GO / À étudier / NO-GO recommendation with top 3 reasons and confidence. Never modifies the decision bar.",
     _tool_suggest_decision,
+)
+
+
+# ---------------------------------------------------------------------------
+# Prompt 3 — Conversational Document Filling & Clarification Drafts
+# ---------------------------------------------------------------------------
+
+
+class StartDocumentSessionArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    doc_type: str = Field(..., min_length=2, max_length=64)
+    resume: bool = Field(default=True)
+
+
+class CaptureFieldArgs(_StrictArgs):
+    session_id: str = Field(..., min_length=8, max_length=64)
+    field: str = Field(..., min_length=1, max_length=64)
+    value: str = Field(..., min_length=1, max_length=4000)
+    spoken_form: Optional[str] = Field(default=None, max_length=4000)
+    confirmation_reply: Optional[str] = Field(default=None, max_length=200)
+
+
+class UpdateCompanyFieldArgs(_StrictArgs):
+    field: str = Field(..., min_length=2, max_length=64)
+    value: str = Field(..., min_length=1, max_length=500)
+
+
+class PrefillDocumentArgs(_StrictArgs):
+    session_id: str = Field(..., min_length=8, max_length=64)
+
+
+class DraftClarificationArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    topic: str = Field(..., min_length=3, max_length=600)
+
+
+async def _tool_start_document_session(ctx: ToolContext, args: StartDocumentSessionArgs) -> Dict[str, Any]:
+    from src.engine.agent.doc_session import start_document_session
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    try:
+        return await start_document_session(
+            ctx.session,
+            tenant_id=ctx.tenant_id,
+            portal_id=pid,
+            doc_type=args.doc_type,
+            resume=bool(args.resume),
+        )
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+async def _tool_capture_field(ctx: ToolContext, args: CaptureFieldArgs) -> Dict[str, Any]:
+    from src.engine.agent.doc_session import capture_field
+
+    return await capture_field(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        session_id=args.session_id,
+        field=args.field,
+        value=args.value,
+        spoken_form=args.spoken_form,
+        confirmation_reply=args.confirmation_reply,
+    )
+
+
+async def _tool_update_company_field(ctx: ToolContext, args: UpdateCompanyFieldArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+    from src.engine.agent.doc_session import ALLOWED_COMPANY_WRITE_ROLES, REUSABLE_COMPANY_FIELDS, validate_field_value
+
+    role = (ctx.role or "").strip().lower()
+    if role not in ALLOWED_COMPANY_WRITE_ROLES:
+        return {
+            "ok": False,
+            "status": "forbidden",
+            "error": "Seuls les rôles admin ou analyste peuvent modifier le profil entreprise.",
+        }
+    fname = args.field.strip().lower()
+    if fname not in REUSABLE_COMPANY_FIELDS:
+        return {"ok": False, "status": "invalid_field", "error": f"Champ entreprise non modifiable : {fname}"}
+    sens = "identifier" if fname in ("ice", "rc", "cnss", "identifiant_fiscal", "rib", "patente") else ("amount" if fname == "capital_mad" else "text")
+    ok, norm_val, err = validate_field_value(fname, args.value, sens)
+    if not ok:
+        return {"ok": False, "status": "invalid_format", "error": err}
+
+    if ctx.thread_id is None:
+        return {
+            "ok": False,
+            "status": "no_thread",
+            "error": "Aucune conversation active pour créer la proposition de confirmation.",
+        }
+
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="update_company_field",
+        risk_tier=2,
+        payload={"field": fname, "value": norm_val},
+        diff={"field": fname, "new_value": norm_val},
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {
+        "ok": True,
+        "status": "pending_confirmation",
+        "action_id": ser["id"],
+        "spoken_summary": ser["spoken_summary"],
+        "diff": ser["diff"],
+    }
+
+
+async def _tool_prefill_document(ctx: ToolContext, args: PrefillDocumentArgs) -> Dict[str, Any]:
+    from src.engine.agent.doc_session import prefill_document
+
+    return await prefill_document(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        session_id=args.session_id,
+    )
+
+
+async def _tool_draft_clarification_request(ctx: ToolContext, args: DraftClarificationArgs) -> Dict[str, Any]:
+    from src.engine.agent.dce_store import get_indexed_dce_chunks
+    from src.engine.agent.doc_session import draft_clarification_request
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    chunks = await get_indexed_dce_chunks(ctx.session, tenant_id=ctx.tenant_id, portal_id=pid)
+    return await draft_clarification_request(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        portal_id=pid,
+        topic=args.topic,
+        dce_chunks=chunks,
+    )
+
+
+TOOL_REGISTRY["start_document_session"] = (
+    StartDocumentSessionArgs,
+    "Start or resume a conversational document drafting session (declaration_docx, acte_docx, devis_docx, devis_xlsx, technique_docx, rfq_docx).",
+    _tool_start_document_session,
+)
+TOOL_REGISTRY["capture_field"] = (
+    CaptureFieldArgs,
+    "Validate and store one field in a document draft. Sensitive fields require grouped-digit readback and explicit yes.",
+    _tool_capture_field,
+)
+TOOL_REGISTRY["update_company_field"] = (
+    UpdateCompanyFieldArgs,
+    "Propose a Tier 2 update to the reusable tenant company profile (admin/analyst only). Never applies without user confirmation.",
+    _tool_update_company_field,
+)
+TOOL_REGISTRY["prefill_document"] = (
+    PrefillDocumentArgs,
+    "Generate the real document via doc_generator when required fields are filled. Unverified fields stay blank and file is marked BROUILLON.",
+    _tool_prefill_document,
+)
+TOOL_REGISTRY["draft_clarification_request"] = (
+    DraftClarificationArgs,
+    "Draft a formal buyer clarification question referencing the DCE (FR, plus AR if bilingual). Never sends emails.",
+    _tool_draft_clarification_request,
 )
 
 

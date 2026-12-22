@@ -396,3 +396,27 @@ class DossierRequirement(Base, TimestampMixin):
     evidence_ref: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     created_run: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     dce_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+class DocumentDraft(Base, TimestampMixin):
+    """Persistent conversational document drafting session (resumable across drops/sessions)."""
+
+    __tablename__ = "document_drafts"
+    __table_args__ = (
+        Index("idx_doc_drafts_tenant_portal_type", "tenant_id", "portal_id", "doc_type"),
+        Index("idx_doc_drafts_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    doc_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    fields_json: Mapped[Dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    # in_progress | ready | generated | draft_clarification
+    status: Mapped[str] = mapped_column(String(32), default="in_progress", nullable=False)
