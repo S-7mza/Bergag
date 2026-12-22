@@ -225,7 +225,7 @@
                                         <a :href="tender?.ao_detail?.dce_url || ('/api/tenders/' + (tender?.portal_id || '') + '/attachment/download')"
                                            target="_blank" rel="noopener noreferrer"
                                            class="w-full px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/45 text-xs font-bold inline-flex items-center justify-center gap-1.5">
-                                            <span>📥</span> Télécharger DCE ↗
+                                            <span>1 · 📥</span> Télécharger DCE ↗
                                         </a>
                                     </div>
 
@@ -236,7 +236,7 @@
                                         </p>
                                         <label class="w-full px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 border border-indigo-400/50 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                                                style="background-color:#4f46e5;color:#ffffff;">
-                                            <span x-text="attachmentUploading ? '⏳ Import &amp; lancement OCR...' : (attachmentFiles?.available ? '🔄 Ré-importer un .ZIP DCE' : '📤 Importer le .ZIP DCE')"></span>
+                                            <span x-text="attachmentUploading ? '⏳ Import &amp; lancement OCR...' : (attachmentFiles?.available ? '3 · 🔄 Ré-importer un .ZIP DCE' : '3 · 📤 Importer le .ZIP DCE')"></span>
                                             <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
                                         </label>
                                     </div>

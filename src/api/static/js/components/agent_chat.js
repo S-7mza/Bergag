@@ -1536,10 +1536,10 @@
           if (actionsEl) {
             let dceHtml = "";
             if (dceUrl) {
-              dceHtml += `<a href="${escapeHtml(dceUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 border border-cyan-500/50 bg-cyan-500/15 text-cyan-200">📥 Télécharger DCE (TGR) ↗</a>`;
+              dceHtml += `<a href="${escapeHtml(dceUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 border border-cyan-500/50 bg-cyan-500/15 text-cyan-200">1 · 📥 Télécharger DCE (TGR) ↗</a>`;
             }
             if (uploadUrl) {
-              dceHtml += `<label class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer" style="background: var(--chat-accent); color: var(--chat-accent-ink);">📤 Importer le .ZIP<input type="file" accept=".zip,application/zip" class="hidden" data-dce-upload-input></label>`;
+              dceHtml += `<label class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer" style="background: var(--chat-accent); color: var(--chat-accent-ink);">3 · 📤 Importer le .ZIP<input type="file" accept=".zip,application/zip" class="hidden" data-dce-upload-input></label>`;
             }
             dceHtml += `<button type="button" data-skip-dce class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border" style="border-color: var(--chat-border); color: var(--chat-muted);">Continuer sans DCE</button>`;
             dceHtml += `<button type="button" data-toggle-guide class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border" style="border-color: var(--chat-border); color: var(--chat-text);">🖼️ Guide illustré (3 étapes)</button>`;
@@ -1547,18 +1547,18 @@
               <div class="space-y-2">
                 <div class="rounded-lg border border-cyan-500/30 bg-slate-900/75 p-1.5 space-y-1">
                   <div class="text-[10.5px] font-bold text-cyan-200">1 · Ouvrir TGR</div>
-                  <img src="/static/img/guides/dce-step-1-open.svg?v=2" alt="Étape 1 : Ouvrir le portail TGR" class="w-full h-auto block rounded">
-                  <div class="text-[10px] leading-snug" style="color: var(--chat-muted);">Cliquez sur « Télécharger DCE (TGR) ↗ » pour ouvrir la fiche officielle.</div>
+                  <img src="/static/img/guides/dce-step-1-open.svg?v=3" alt="Étape 1 : Ouvrir le portail TGR" class="w-full h-auto block rounded bg-white">
+                  <div class="text-[10px] leading-snug" style="color: var(--chat-muted);">Cliquez sur « 1 · Télécharger DCE (TGR) ↗ » pour ouvrir la fiche officielle.</div>
                 </div>
                 <div class="rounded-lg border border-amber-500/30 bg-slate-900/75 p-1.5 space-y-1">
                   <div class="text-[10.5px] font-bold text-amber-200">2 · Valider &amp; .ZIP</div>
-                  <img src="/static/img/guides/dce-step-2-form.svg?v=2" alt="Étape 2 : Champs obligatoires et téléchargement ZIP" class="w-full h-auto block rounded">
+                  <img src="/static/img/guides/dce-step-2-form.svg?v=3" alt="Étape 2 : Champs obligatoires et téléchargement ZIP" class="w-full h-auto block rounded bg-white">
                   <div class="text-[10px] leading-snug" style="color: var(--chat-muted);">Obligatoires (*) : NOM, Prénom, E-mail, Raison sociale + Conditions. ICE (Maroc) / adresse (hors Maroc) optionnels. Validez et enregistrez le .ZIP.</div>
                 </div>
                 <div class="rounded-lg border border-emerald-500/30 bg-slate-900/75 p-1.5 space-y-1">
                   <div class="text-[10.5px] font-bold text-emerald-200">3 · Importer ici</div>
-                  <img src="/static/img/guides/dce-step-3-upload.svg?v=2" alt="Étape 3 : Importer le ZIP" class="w-full h-auto block rounded">
-                  <div class="text-[10px] leading-snug" style="color: var(--chat-muted);">Cliquez « Importer le .ZIP » : l'OCR (CPS, RC, BPDE) et l'analyse démarrent automatiquement.</div>
+                  <img src="/static/img/guides/dce-step-3-upload.svg?v=3" alt="Étape 3 : Importer le ZIP" class="w-full h-auto block rounded bg-white">
+                  <div class="text-[10px] leading-snug" style="color: var(--chat-muted);">Cliquez « 3 · Importer le .ZIP » : l'OCR (CPS, RC, BPDE) et l'analyse démarrent automatiquement.</div>
                 </div>
               </div>
             </div>`;
