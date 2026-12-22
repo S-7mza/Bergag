@@ -997,9 +997,11 @@ def _read_offer_documents_sync(
             wrap_untrusted=True,
         )
 
-    # Always expose leading excerpts when query is broad/empty or lexical search misses
-    if not matches and all_chunks:
-        fallback_preview = True
+    # Always return every chunk when the entire attachment set fits within top_k
+    # (typical 1-3 page BDC Avis PDFs), so a Darija query matching "bdc" on page 1 never hides page 2!
+    if all_chunks and (len(all_chunks) <= eff_k or not matches):
+        fallback_preview = not matches
+        matches = []
         for ch in all_chunks[:eff_k]:
             matches.append({
                 "chunk_id": ch["chunk_id"],
