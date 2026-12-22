@@ -275,12 +275,12 @@ def test_live_voice_darija_spacing_voice_choice_and_propose_cards():
     assert normalize_live_voice_name("Charon") == "Charon"
     assert normalize_live_voice_name("UnknownVoice") == LIVE_VOICE_DEFAULT_VOICE
 
-    # Prompt enforces MAD/derhem, consistent Darija register, ASR normalization, propose-only cards
+    # Prompt enforces MAD/derhem, consistent Darija register, propose-only cards (no forced blocking ASR tool call)
     prompt = build_live_voice_system_prompt(portal_id=434025, lot_num=None, active_profile_slug="lab")
     assert "propose_quote_update" in prompt
     assert "open_offer_action" in prompt
     assert "dinar" in prompt.lower()
-    assert "correct_user_transcript" in prompt
+    assert "correct_user_transcript" not in prompt
 
     # Propose-only & link tools allowed; direct mutation still strictly blocked
     assert "propose_quote_update" in LIVE_VOICE_ALLOWED_TOOLS
@@ -385,15 +385,20 @@ def test_live_voice_transcript_correction_tool_and_original_popover():
     from src.engine.agent.live_voice import build_live_tool_declarations, build_live_voice_system_prompt
     from src.engine.agent.orchestrator import _serialize_message
 
+    # Kept in security allowlist for explicit callers, omitted from lean default core set for low latency.
     assert "correct_user_transcript" in LIVE_VOICE_ALLOWED_TOOLS
-    decls = {d["name"]: d for d in build_live_tool_declarations()}
+    decls = {d["name"]: d for d in build_live_tool_declarations(["correct_user_transcript"])}
     assert "correct_user_transcript" in decls
     props = (decls["correct_user_transcript"].get("parameters") or {}).get("properties") or {}
     assert "corrected_text" in props
     assert "tenant_id" not in props
 
+    default_decls = {d["name"]: d for d in build_live_tool_declarations()}
+    assert "correct_user_transcript" not in default_decls
+    assert len(default_decls) <= 15
+
     prompt = build_live_voice_system_prompt(portal_id=434025, lot_num=None, active_profile_slug="lab")
-    assert "correct_user_transcript" in prompt
+    assert len(prompt) <= 3000
 
     msg = SimpleNamespace(
         id=uuid.uuid4(),
@@ -454,11 +459,12 @@ def test_live_voice_taza434071_batches_1_to_4():
     assert resolve_requested_voice("femme") == "Kore"
     assert resolve_requested_voice("Puck") == "Puck"
 
-    # Batch 1: VAD tuning prevents cutting Darija speakers off mid-thought
+    # Batch 1: VAD tuning balances snappy turn-taking without cutting Darija speakers off
     srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
     assert "AutomaticActivityDetection" in srv
     assert "silence_duration_ms" in srv
-    assert "END_SENSITIVITY_LOW" in srv
+    assert "850" in srv
+    assert "END_SENSITIVITY_LOW" not in srv
 
     # Batch 2 & 4: New live tools registered, strictly safe, no tenant_id exposed
     decls = {d["name"]: d for d in build_live_tool_declarations()}
@@ -620,18 +626,28 @@ def test_live_voice_phases_dsp_routing_greeting_and_digit_joining():
     assert "Bonsoir" in g_eve
 
     srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
-    assert "END_SENSITIVITY_LOW" in srv
+    assert "silence_duration_ms" in srv
     assert "build_opening_greeting_prompt" in srv
     assert '"greet"' in srv
     assert '"phase": "greeting"' in srv
+    assert "evaluate_voice_confirmation" in srv
+    assert "pending_proposals" in srv
+    assert "pending_ui_actions" in srv
+    assert "action_proposed" in srv
+    assert "silent_in" in srv
+    assert "asyncio.wait_for" in srv
 
     lv_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
     assert "highpass" in lv_js and "lowpass" in lv_js
     assert "silentBuf" in lv_js
+    assert "isPlaybackActive" in lv_js and "getSilentPcmBase64" in lv_js
+    assert "scheduleThinkingFallback" in lv_js and "inServerTool" in lv_js
     assert "GATE_HANGOVER_MS" in lv_js and "noiseFloorRms" in lv_js
     assert "audioSession" in lv_js and "setSinkId" in lv_js
     assert "setVoicePhase" in lv_js and "user_speaking" in lv_js and "agent_speaking" in lv_js
     assert 'params.set("greet", "1")' in lv_js
+    assert 'msg.type === "action_proposed"' in lv_js
+    assert 'msg.type === "action_applied"' in lv_js
 
     drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
     assert "ms-phase-user" in drawer

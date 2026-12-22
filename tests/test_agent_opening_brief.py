@@ -105,7 +105,8 @@ def test_bdc33_reliability_guards_in_prompts_tools_and_cost():
     assert "start_offer_analysis" in orch_src
 
     lv_src = Path("src/engine/agent/live_voice.py").read_text(encoding="utf-8")
-    assert "VOCABULAIRE MÉTIER" in lv_src
+    assert "LIVE_VOICE_CORE_TOOLS" in lv_src
+    assert "search_offer_documents" in lv_src
     assert "correct_user_transcript" in lv_src
 
     # 4. CostEstimator exposes markup_on_cost_pct + gross_margin_on_price_pct (25% markup == 20% gross margin)

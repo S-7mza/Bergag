@@ -66,9 +66,15 @@
   let selectedOutputIdx = 0;
   let dspNodes = [];
   const ECHO_TAIL_COOLDOWN_MS = 220;
-  const ECHO_BARGE_IN_RMS = 0.032;
-  const GATE_HANGOVER_MS = 320;
+  const ECHO_BARGE_IN_RMS = 0.018;
+  const GATE_HANGOVER_MS = 550;
+  const THINKING_FALLBACK_MS = 6000;
+  let inServerTool = false;
+  let thinkingFallbackTimer = null;
+  let pendingSpokenActionId = null;
+  const silentB64Cache = new Map();
   let diagChunksSent = 0;
+  let diagSilentChunks = 0;
   let diagInTr = 0;
   let diagOutAudio = 0;
   let diagLastRms = 0;
@@ -528,6 +534,45 @@
     if (playCtx) nextPlayTime = playCtx.currentTime;
   }
 
+  function isPlaybackActive() {
+    if (!isSpeaking) return false;
+    if (!playCtx || playCtx.state !== "running" || playCtx.currentTime >= (nextPlayTime + 0.06)) {
+      // Safety net: never stay stuck in isSpeaking if a browser missed src.onended.
+      activeSources = [];
+      isSpeaking = false;
+      lastSpeakingEndMs = performance.now();
+      return false;
+    }
+    return true;
+  }
+
+  function getSilentPcmBase64(floatLen, inSampleRate, outSampleRate = 16000) {
+    const key = `${floatLen}:${inSampleRate}:${outSampleRate}`;
+    let cached = silentB64Cache.get(key);
+    if (!cached) {
+      cached = floatTo16BitPCMBase64(new Float32Array(floatLen), inSampleRate, outSampleRate);
+      silentB64Cache.set(key, cached);
+    }
+    return cached;
+  }
+
+  function clearThinkingFallback() {
+    if (thinkingFallbackTimer) {
+      clearTimeout(thinkingFallbackTimer);
+      thinkingFallbackTimer = null;
+    }
+  }
+
+  function scheduleThinkingFallback() {
+    clearThinkingFallback();
+    thinkingFallbackTimer = setTimeout(() => {
+      thinkingFallbackTimer = null;
+      if (isActive && !isMuted && !isPlaybackActive() && !inServerTool && currentPhase === "thinking") {
+        setVoicePhase("listening");
+      }
+    }, THINKING_FALLBACK_MS);
+  }
+
   function ensurePlaybackContext() {
     // Prefer iOS 17+ duplex audio session so speaker output doesn't fall into quiet earpiece routing.
     try {
@@ -600,6 +645,12 @@
       if (activeSources.length === 0) {
         isSpeaking = false;
         lastSpeakingEndMs = performance.now();
+        if (pendingSpokenActionId && ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "tts_playback_done", action_id: pendingSpokenActionId }));
+          } catch {}
+          pendingSpokenActionId = null;
+        }
         if (isActive && !isMuted) setVoicePhase("listening");
       }
     };
@@ -618,15 +669,17 @@
     if (!ws || ws.readyState !== WebSocket.OPEN || isMuted) return;
     const rms = chunkRms(float32Arr);
     const nowMs = performance.now();
+    const playingNow = isPlaybackActive();
 
     // Update UI phase indicator from real mic level — NEVER drop silence frames from Gemini's stream,
     // because Gemini's server-side VAD needs continuous trailing silence to detect end-of-speech!
-    if (isSpeaking || (nowMs - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
+    if (playingNow || (nowMs - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
       if (rms < ECHO_BARGE_IN_RMS) {
-        // Send digital silence instead of dropping frames so playback echo never triggers self-replies.
-        const silentBuf = new Float32Array(float32Arr.length);
-        const b64s = floatTo16BitPCMBase64(silentBuf, sampleRate, 16000);
-        ws.send(JSON.stringify({ type: "audio", data: b64s }));
+        // Send cached digital silence instead of dropping frames so playback echo never triggers self-replies.
+        const silentBuf = getSilentPcmBase64(float32Arr.length, sampleRate, 16000);
+        diagSilentChunks += 1;
+        diagChunksSent += 1;
+        ws.send(JSON.stringify({ type: "audio", data: silentBuf }));
         return;
       }
       lastUserSpeechMs = nowMs;
@@ -634,13 +687,16 @@
       const uiThreshold = Math.max(0.007, Math.min(0.035, noiseFloorRms * 2.2));
       if (rms >= uiThreshold) {
         lastUserSpeechMs = nowMs;
-        if (currentPhase !== "user_speaking" && currentPhase !== "thinking" && currentPhase !== "greeting") {
+        // Allow returning from local "Traitement…" hangover if the user keeps speaking!
+        if (currentPhase !== "user_speaking" && !inServerTool && currentPhase !== "greeting") {
+          clearThinkingFallback();
           setVoicePhase("user_speaking");
         }
       } else {
         noiseFloorRms = Math.max(0.002, Math.min(0.015, noiseFloorRms * 0.94 + rms * 0.06));
         if ((nowMs - lastUserSpeechMs) > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
           setVoicePhase("thinking", "Traitement…");
+          scheduleThinkingFallback();
         }
       }
     }
@@ -649,12 +705,18 @@
     diagChunksSent += 1;
     diagLastRms = rms;
     if (diagChunksSent === 1 || diagChunksSent === 20 || diagChunksSent % 120 === 0) {
+      const playRemMs = playCtx && nextPlayTime > playCtx.currentTime
+        ? Math.round((nextPlayTime - playCtx.currentTime) * 1000)
+        : 0;
       window.__BERGAG_LIVE_DIAG__ = {
         audioCtxState: audioCtx ? audioCtx.state : "none",
         playCtxState: playCtx ? playCtx.state : "none",
         sampleRate,
         rms: Number(rms.toFixed(4)),
         chunksSent: diagChunksSent,
+        silentChunks: diagSilentChunks,
+        playRemainingMs: playRemMs,
+        inServerTool,
         inTr: diagInTr,
         outAudio: diagOutAudio,
         phase: currentPhase,
@@ -791,6 +853,9 @@
   async function cleanupMediaAndWs() {
     stopTimer();
     stopMeterLoop();
+    clearThinkingFallback();
+    inServerTool = false;
+    pendingSpokenActionId = null;
     flushPlayback();
     if (micNode) {
       try { micNode.disconnect(); } catch {}
@@ -888,9 +953,11 @@
       } else if (msg.type === "phase" && msg.phase) {
         setVoicePhase(msg.phase);
       } else if (msg.type === "audio" && msg.data) {
+        clearThinkingFallback();
         diagOutAudio += 1;
         enqueueAudio24k(msg.data);
       } else if (msg.type === "interrupted") {
+        clearThinkingFallback();
         flushPlayback();
         liveAsstBubble = null;
         setVoicePhase("listening");
@@ -963,6 +1030,8 @@
         if (msgContainer) msgContainer.scrollTop = msgContainer.scrollHeight;
         setTimeout(() => { if (!cancelled) location.href = navUrl; }, 1100);
       } else if (msg.type === "tool_start") {
+        inServerTool = true;
+        clearThinkingFallback();
         setVoicePhase(
           "thinking",
           msg.name === "find_similar_offers_and_awards"
@@ -970,13 +1039,43 @@
             : "Vérification des données…"
         );
       } else if (msg.type === "tool_result") {
+        inServerTool = false;
         if (msg.card) renderVisualCard(msg.card);
-        setVoicePhase(isSpeaking ? "agent_speaking" : "thinking", msg.summary ? `Trouvé : ${msg.summary}` : undefined);
+        setVoicePhase(isPlaybackActive() ? "agent_speaking" : "thinking", msg.summary ? `Trouvé : ${msg.summary}` : undefined);
+        if (!isPlaybackActive()) scheduleThinkingFallback();
+      } else if (msg.type === "action_proposed" && msg.proposal) {
+        if (msg.proposal.id) pendingSpokenActionId = String(msg.proposal.id);
+        if (window.BergagAgent && typeof window.BergagAgent.appendActionProposalCard === "function") {
+          window.BergagAgent.appendActionProposalCard(msg.proposal);
+        }
+      } else if (msg.type === "action_applied" && msg.action) {
+        pendingSpokenActionId = null;
+        if (msg.action.kind === "update_pricing" && msg.action.payload && typeof window.BergagAgentApplyUiAction === "function") {
+          await window.BergagAgentApplyUiAction({
+            type: "update_pricing",
+            ...msg.action.payload,
+            expand_annex_a: true,
+            save: false,
+          });
+        }
+        setVoiceStatus("✓ Action appliquée");
+      } else if (msg.type === "action_rejected") {
+        pendingSpokenActionId = null;
+        setVoiceStatus("Proposition annulée");
+      } else if (msg.type === "action_undone") {
+        pendingSpokenActionId = null;
+        setVoiceStatus("↺ Action annulée");
+      } else if (msg.type === "ui_action" && msg.action) {
+        if (typeof window.BergagAgentApplyUiAction === "function") {
+          await window.BergagAgentApplyUiAction(msg.action);
+        }
       } else if (msg.type === "turn_complete") {
+        inServerTool = false;
+        clearThinkingFallback();
         liveUserBubble = null;
         userBubbleLocked = false;
         liveAsstBubble = null;
-        if (!isSpeaking) {
+        if (!isPlaybackActive()) {
           setVoicePhase(isMuted ? "muted" : "listening");
         }
       } else if (msg.type === "error") {
@@ -1036,9 +1135,13 @@
       if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
     } catch {}
     diagChunksSent = 0;
+    diagSilentChunks = 0;
     diagInTr = 0;
     diagOutAudio = 0;
     diagLastRms = 0;
+    inServerTool = false;
+    pendingSpokenActionId = null;
+    clearThinkingFallback();
 
     userStopped = false;
     reconnectAttempts = 0;

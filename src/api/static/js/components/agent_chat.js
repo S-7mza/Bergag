@@ -2516,6 +2516,7 @@
     open: () => openPanel(),
     close: () => closePanel(),
     setMobileState: (s) => setMobileSheetState(s),
+    appendActionProposalCard: (prop) => appendActionProposalCard(prop),
   };
   backdrop?.addEventListener("click", closePanel);
   sourcesToggle?.addEventListener("click", () => sourcesPanel?.classList.toggle("hidden"));
