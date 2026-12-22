@@ -1,59 +1,61 @@
-<!-- Shared 3-step visual guide for manual AO DCE download & import -->
-<div x-data="{ guideStep: 1 }" class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-2.5">
-    <div class="flex items-center justify-between gap-2">
-        <div class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
-            <span>🖼️</span>
-            <span>Guide pas à pas (3 étapes)</span>
-        </div>
-        <div class="flex items-center gap-1">
-            <button type="button" @click="guideStep = Math.max(1, guideStep - 1)" :disabled="guideStep === 1"
-                    class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-slate-300 text-[10px] font-bold disabled:opacity-35">‹</button>
-            <span class="text-[10px] font-mono text-slate-400 px-1" x-text="guideStep + '/3'"></span>
-            <button type="button" @click="guideStep = Math.min(3, guideStep + 1)" :disabled="guideStep === 3"
-                    class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-slate-300 text-[10px] font-bold disabled:opacity-35">›</button>
-        </div>
+<!-- Shared 3-in-1 visual guide for manual AO DCE download & import -->
+<div class="rounded-xl bg-slate-950/80 border border-slate-800 p-3 space-y-2.5">
+    <div class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+        <span>🖼️</span>
+        <span>Marche à suivre en 3 étapes</span>
     </div>
 
-    <div class="grid grid-cols-3 gap-1">
-        <button type="button" @click="guideStep = 1"
-                :class="guideStep === 1 ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-bold' : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'"
-                class="px-2 py-1 rounded-lg border text-[10px] transition-colors truncate">
-            1 · Ouvrir TGR
-        </button>
-        <button type="button" @click="guideStep = 2"
-                :class="guideStep === 2 ? 'bg-amber-500/20 border-amber-400/60 text-amber-200 font-bold' : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'"
-                class="px-2 py-1 rounded-lg border text-[10px] transition-colors truncate">
-            2 · Valider &amp; .ZIP
-        </button>
-        <button type="button" @click="guideStep = 3"
-                :class="guideStep === 3 ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 font-bold' : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'"
-                class="px-2 py-1 rounded-lg border text-[10px] transition-colors truncate">
-            3 · Importer ici
-        </button>
-    </div>
-
-    <div class="rounded-lg overflow-hidden border border-slate-800 bg-[#0b1220]">
-        <img x-show="guideStep === 1" src="/static/img/guides/dce-step-1-open.svg?v=2"
-             alt="Étape 1 : Cliquer sur Télécharger DCE (TGR)" class="w-full h-auto block" loading="lazy">
-        <img x-show="guideStep === 2" x-cloak src="/static/img/guides/dce-step-2-form.svg?v=2"
-             alt="Étape 2 : Renseigner NOM, Prénom, Adresse électronique, Raison sociale, accepter les conditions, valider et télécharger le .ZIP" class="w-full h-auto block" loading="lazy">
-        <img x-show="guideStep === 3" x-cloak src="/static/img/guides/dce-step-3-upload.svg?v=2"
-             alt="Étape 3 : Importer le fichier .ZIP pour lancer l'OCR et l'analyse automatiquement" class="w-full h-auto block" loading="lazy">
-    </div>
-
-    <div class="text-[11px] text-slate-300 leading-snug space-y-1">
-        <p x-show="guideStep === 1">Cliquez sur <strong class="text-cyan-300">Télécharger DCE (TGR) ↗</strong> pour ouvrir la fiche officielle dans un nouvel onglet.</p>
-        <div x-show="guideStep === 2" x-cloak class="space-y-1">
-            <p>Seuls <strong class="text-amber-300">4 champs</strong> + CGU sont obligatoires (<span class="text-rose-300 font-bold">*</span>) :</p>
-            <div class="flex flex-wrap gap-1 text-[10px]">
-                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">NOM *</span>
-                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">Prénom *</span>
-                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">Adresse électronique *</span>
-                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">Raison sociale *</span>
-                <span class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 font-semibold">Conditions *</span>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <!-- Step 1 -->
+        <div class="rounded-lg bg-slate-900/75 border border-cyan-500/30 p-2 flex flex-col gap-1.5">
+            <div class="flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 text-[10px] font-black flex items-center justify-center shrink-0">1</span>
+                <span class="text-[11px] font-bold text-cyan-200 truncate">Ouvrir TGR</span>
             </div>
-            <p class="text-[10px] text-slate-400">Maroc : <code class="text-slate-300">ICE</code> optionnel · Hors Maroc : <code class="text-slate-300">Adresse / CP / Ville / Tél / Fax</code> optionnels. Cliquez <strong class="text-amber-300">Valider</strong> puis enregistrez le <strong class="text-emerald-300">.ZIP</strong>.</p>
+            <div class="rounded-md overflow-hidden border border-slate-800 bg-[#0b1220]">
+                <img src="/static/img/guides/dce-step-1-open.svg?v=2"
+                     alt="Étape 1 : Cliquer sur Télécharger DCE (TGR)" class="w-full h-auto block" loading="lazy">
+            </div>
+            <p class="text-[10.5px] text-slate-300 leading-snug">
+                Cliquez sur <strong class="text-cyan-300">Télécharger DCE (TGR) ↗</strong> pour ouvrir la fiche officielle dans un nouvel onglet.
+            </p>
         </div>
-        <p x-show="guideStep === 3" x-cloak>Revenez ici et cliquez sur <strong class="text-emerald-300">Importer le .ZIP DCE</strong> : l'extraction OCR (CPS, RC, BPDE) et l'analyse IA démarrent automatiquement.</p>
+
+        <!-- Step 2 -->
+        <div class="rounded-lg bg-slate-900/75 border border-amber-500/30 p-2 flex flex-col gap-1.5">
+            <div class="flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[10px] font-black flex items-center justify-center shrink-0">2</span>
+                <span class="text-[11px] font-bold text-amber-200 truncate">Valider &amp; .ZIP</span>
+            </div>
+            <div class="rounded-md overflow-hidden border border-slate-800 bg-[#0b1220]">
+                <img src="/static/img/guides/dce-step-2-form.svg?v=2"
+                     alt="Étape 2 : Renseigner NOM, Prénom, Adresse électronique, Raison sociale, accepter les conditions, valider et télécharger le .ZIP" class="w-full h-auto block" loading="lazy">
+            </div>
+            <div class="text-[10.5px] text-slate-300 leading-snug space-y-1">
+                <div class="flex flex-wrap gap-1 text-[9.5px]">
+                    <span class="px-1 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">NOM *</span>
+                    <span class="px-1 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">Prénom *</span>
+                    <span class="px-1 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">E-mail *</span>
+                    <span class="px-1 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">Raison sociale *</span>
+                    <span class="px-1 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 font-semibold">Conditions *</span>
+                </div>
+                <p class="text-[10px] text-slate-400">ICE (Maroc) et adresse/tél (hors Maroc) optionnels. Cliquez <strong class="text-amber-300">Valider</strong> puis enregistrez le <strong class="text-emerald-300">.ZIP</strong>.</p>
+            </div>
+        </div>
+
+        <!-- Step 3 -->
+        <div class="rounded-lg bg-slate-900/75 border border-emerald-500/30 p-2 flex flex-col gap-1.5">
+            <div class="flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 text-[10px] font-black flex items-center justify-center shrink-0">3</span>
+                <span class="text-[11px] font-bold text-emerald-200 truncate">Importer ici</span>
+            </div>
+            <div class="rounded-md overflow-hidden border border-slate-800 bg-[#0b1220]">
+                <img src="/static/img/guides/dce-step-3-upload.svg?v=2"
+                     alt="Étape 3 : Importer le fichier .ZIP pour lancer l'OCR et l'analyse automatiquement" class="w-full h-auto block" loading="lazy">
+            </div>
+            <p class="text-[10.5px] text-slate-300 leading-snug">
+                Cliquez sur <strong class="text-emerald-300">Importer le .ZIP DCE</strong> : OCR (CPS, RC, BPDE) et analyse IA démarrent automatiquement.
+            </p>
+        </div>
     </div>
 </div>
