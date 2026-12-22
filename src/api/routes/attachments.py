@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import mimetypes
@@ -426,14 +427,30 @@ async def upload_tender_attachment_archive(
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
 
-    raw_bytes = await file.read()
-    if not raw_bytes or not zipfile.is_zipfile(io.BytesIO(raw_bytes)):
-        raise HTTPException(status_code=400, detail="Le fichier importé doit être une archive .ZIP valide (DCE).")
-
     cache_dir = Path("data/attachments")
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"tender_{portal_id}.zip"
-    cache_file.write_bytes(raw_bytes)
+    tmp_file = cache_dir / f".upload_tender_{portal_id}_{os.getpid()}.tmp"
+
+    total_written = 0
+    try:
+        with tmp_file.open("wb") as out_fh:
+            while True:
+                chunk = await file.read(1024 * 1024)  # 1 MB streaming chunks (prevents RAM/OOM spikes)
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                await asyncio.to_thread(out_fh.write, chunk)
+        if total_written <= 0 or not await asyncio.to_thread(zipfile.is_zipfile, tmp_file):
+            tmp_file.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Le fichier importé doit être une archive .ZIP valide (DCE).")
+        await asyncio.to_thread(tmp_file.replace, cache_file)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        tmp_file.unlink(missing_ok=True)
+        logger.exception("[AttachmentUpload] failed streaming ZIP for portal_id=%s: %s", portal_id, exc)
+        raise HTTPException(status_code=500, detail="Erreur lors de l'enregistrement de l'archive .ZIP.")
 
     t.attachment_available = True
     await session.commit()

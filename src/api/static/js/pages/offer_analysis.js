@@ -24,6 +24,9 @@ function offerAnalysisPage(portalId) {
         dceModalDetail: '',
         dceUploading: false,
         dceUploadError: '',
+        dceUploadPct: 0,
+        dceUploadPhase: '',
+        dceUploadMeta: '',
         showFullTitle: false,
         versionHistory: [],
 
@@ -617,29 +620,62 @@ function offerAnalysisPage(portalId) {
             if (!file || this.dceUploading) return;
             this.dceUploading = true;
             this.dceUploadError = '';
+            this.dceUploadPct = 0;
+            this.dceUploadPhase = `Préparation de « ${file.name} »…`;
+            this.dceUploadMeta = `${(file.size / 1048576).toFixed(1)} Mo`;
+            const startedMs = Date.now();
             try {
                 const fd = new FormData();
                 fd.append('file', file);
                 const endpoint = this.dceModalUploadEndpoint || `/api/tenders/${this.portalId}/attachment/upload`;
                 const token = window.BergagAPI?.getToken?.() || '';
-                const headers = token ? { Authorization: `Bearer ${token}` } : {};
-                const res = await fetch(endpoint, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers,
-                    body: fd,
+                const data = await new Promise((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('POST', endpoint, true);
+                    xhr.withCredentials = true;
+                    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                    xhr.upload.onprogress = (ev) => {
+                        if (!ev.lengthComputable || ev.total <= 0) return;
+                        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+                        const elapsedS = Math.max(0.2, (Date.now() - startedMs) / 1000);
+                        const speedBps = ev.loaded / elapsedS;
+                        const remainS = speedBps > 0 ? Math.ceil((ev.total - ev.loaded) / speedBps) : 0;
+                        const loadedMb = (ev.loaded / 1048576).toFixed(1);
+                        const totalMb = (ev.total / 1048576).toFixed(1);
+                        const speedMb = (speedBps / 1048576).toFixed(2);
+                        this.dceUploadPct = pct;
+                        this.dceUploadPhase = `Envoi du .ZIP… ${pct}%`;
+                        this.dceUploadMeta = `${loadedMb} / ${totalMb} Mo · ${speedMb} Mo/s` + (remainS > 0 ? ` · ~${remainS}s restant` : '');
+                    };
+                    xhr.upload.onload = () => {
+                        this.dceUploadPct = 100;
+                        this.dceUploadPhase = 'Vérification du .ZIP & lancement OCR (serveur)…';
+                        this.dceUploadMeta = 'Traitement en cours…';
+                    };
+                    xhr.onerror = () => reject(new Error("Erreur réseau pendant l'envoi du fichier."));
+                    xhr.onabort = () => reject(new Error("Envoi interrompu."));
+                    xhr.onload = () => {
+                        let parsed = {};
+                        try { parsed = JSON.parse(xhr.responseText || '{}'); } catch {}
+                        if (xhr.status >= 200 && xhr.status < 300) {
+                            resolve(parsed);
+                        } else {
+                            reject(new Error(parsed.detail || `Erreur import (${xhr.status})`));
+                        }
+                    };
+                    xhr.send(fd);
                 });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    throw new Error(data.detail || `Erreur import (${res.status})`);
-                }
+                if (!data) throw new Error("Réponse vide du serveur.");
                 this.dceModalOpen = false;
                 Alpine.store('app')?.showToast?.('DCE importé — lancement de l’analyse…', 'success');
                 await this.runAnalysis(true, false);
             } catch (err) {
                 this.dceUploadError = err?.message || "Impossible d'importer l'archive .ZIP.";
+                this.dceUploadPhase = '';
+                this.dceUploadMeta = '';
             } finally {
                 this.dceUploading = false;
+                this.dceUploadPct = 0;
                 if (event?.target) event.target.value = '';
             }
         },

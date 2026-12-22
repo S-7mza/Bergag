@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261222a"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261222b"></script>
 {% endblock %}
 
 {% block content %}
@@ -973,9 +973,27 @@
                         </a>
                         <label class="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                                :class="[dceModalUrl ? '' : 'sm:col-span-2', dceUploading ? 'opacity-60 pointer-events-none' : '']">
-                            <span x-text="dceUploading ? '⏳ Import &amp; OCR…' : '3 · 📤 Importer le .ZIP DCE'"></span>
+                            <span x-text="dceUploading ? ('⏳ ' + dceUploadPct + '% · Import…') : '3 · 📤 Importer le .ZIP DCE'"></span>
                             <input type="file" accept=".zip,application/zip" class="hidden" :disabled="dceUploading" @change="uploadDceAndRun($event)">
                         </label>
+                    </div>
+
+                    <!-- Live Upload Progress Bar (real XHR byte progress, speed & ETA) -->
+                    <div x-show="dceUploading" x-cloak
+                         class="p-3 rounded-xl bg-slate-950 border border-emerald-500/40 space-y-2">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
+                            <span class="font-bold text-emerald-300 truncate" x-text="dceUploadPhase || 'Envoi en cours…'"></span>
+                            <span class="font-mono font-bold text-slate-200 shrink-0" x-text="dceUploadPct + '%'"></span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                            <div class="h-full rounded-full bg-emerald-400 transition-all duration-150"
+                                 :class="dceUploadPct >= 100 ? 'animate-pulse bg-cyan-400' : ''"
+                                 :style="'width:' + Math.max(2, dceUploadPct) + '%'"></div>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                            <span x-text="dceUploadMeta"></span>
+                            <span x-text="dceUploadPct >= 100 ? 'OCR auto ensuite' : 'Ne fermez pas cette page'"></span>
+                        </div>
                     </div>
 
                     {% include "partials/_dce_visual_guide.html" %}

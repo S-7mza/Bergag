@@ -1575,24 +1575,56 @@
             fileInput?.addEventListener("change", async (ev) => {
               const file = ev.target && ev.target.files ? ev.target.files[0] : null;
               if (!file) return;
-              if (stepEl) stepEl.textContent = `Import de « ${file.name} » et lancement OCR…`;
-              if (barEl) { barEl.style.width = "70%"; barEl.className = "h-full rounded-full bg-cyan-400 animate-pulse"; }
+              const startedMs = Date.now();
+              if (titleEl) titleEl.textContent = `Envoi de « ${file.name} »…`;
+              if (stepEl) stepEl.textContent = `0.0 / ${(file.size / 1048576).toFixed(1)} Mo · préparation…`;
+              if (elapsedEl) elapsedEl.textContent = "0%";
+              if (barEl) { barEl.style.width = "2%"; barEl.className = "h-full rounded-full bg-emerald-400 transition-all duration-150"; }
               actionsEl.classList.add("hidden");
               try {
                 const fd = new FormData();
                 fd.append("file", file);
                 const hdrs = authHeaders(false);
                 delete hdrs["Content-Type"];
-                const upRes = await fetch(uploadUrl, {
-                  method: "POST",
-                  credentials: "same-origin",
-                  headers: hdrs,
-                  body: fd,
+                await new Promise((resolve, reject) => {
+                  const xhr = new XMLHttpRequest();
+                  xhr.open("POST", uploadUrl, true);
+                  xhr.withCredentials = true;
+                  for (const [k, v] of Object.entries(hdrs || {})) {
+                    if (v != null) xhr.setRequestHeader(k, String(v));
+                  }
+                  xhr.upload.onprogress = (pev) => {
+                    if (!pev.lengthComputable || pev.total <= 0) return;
+                    const pct = Math.min(99, Math.round((pev.loaded / pev.total) * 100));
+                    const elapsedS = Math.max(0.2, (Date.now() - startedMs) / 1000);
+                    const speedBps = pev.loaded / elapsedS;
+                    const remainS = speedBps > 0 ? Math.ceil((pev.total - pev.loaded) / speedBps) : 0;
+                    if (barEl) barEl.style.width = `${Math.max(2, pct)}%`;
+                    if (elapsedEl) elapsedEl.textContent = `${pct}%`;
+                    if (titleEl) titleEl.textContent = `Envoi du .ZIP… ${pct}%`;
+                    if (stepEl) {
+                      stepEl.textContent =
+                        `${(pev.loaded / 1048576).toFixed(1)} / ${(pev.total / 1048576).toFixed(1)} Mo · ` +
+                        `${(speedBps / 1048576).toFixed(2)} Mo/s` +
+                        (remainS > 0 ? ` · ~${remainS}s restant` : "");
+                    }
+                  };
+                  xhr.upload.onload = () => {
+                    if (barEl) { barEl.style.width = "100%"; barEl.className = "h-full rounded-full bg-cyan-400 animate-pulse"; }
+                    if (elapsedEl) elapsedEl.textContent = "100%";
+                    if (titleEl) titleEl.textContent = "Vérification & OCR (serveur)…";
+                    if (stepEl) stepEl.textContent = "Archive reçue — extraction en cours avant l'analyse IA.";
+                  };
+                  xhr.onerror = () => reject(new Error("Erreur réseau pendant l'envoi du fichier."));
+                  xhr.onabort = () => reject(new Error("Envoi interrompu."));
+                  xhr.onload = () => {
+                    let upData = {};
+                    try { upData = JSON.parse(xhr.responseText || "{}"); } catch {}
+                    if (xhr.status >= 200 && xhr.status < 300) resolve(upData);
+                    else reject(new Error(upData.detail || `Erreur import (${xhr.status})`));
+                  };
+                  xhr.send(fd);
                 });
-                const upData = await upRes.json().catch(() => ({}));
-                if (!upRes.ok) {
-                  throw new Error(upData.detail || `Erreur import (${upRes.status})`);
-                }
                 card.remove();
                 startAnalysisInline(cta);
               } catch (err) {
@@ -1600,6 +1632,7 @@
                 if (titleEl) titleEl.textContent = "Échec de l'import .ZIP";
                 if (stepEl) stepEl.textContent = (err && err.message) ? err.message : "Vérifiez que le fichier est une archive .ZIP valide.";
                 if (barEl) { barEl.style.width = "100%"; barEl.className = "h-full rounded-full bg-rose-500"; }
+                if (elapsedEl) elapsedEl.textContent = "Erreur";
                 actionsEl.classList.remove("hidden");
               }
             });
