@@ -1409,7 +1409,7 @@ async def _tool_update_quote_pricing(ctx: ToolContext, args: UpdateQuotePricingA
 
 TOOL_REGISTRY["update_quote_pricing"] = (
     UpdateQuotePricingArgs,
-    "Open Annexe A and update live quote simulation values (unit cost HT per article/line number, logistics HT, target margin %, TVA %) and save them.",
+    "Propose a quote simulation update (unit cost HT per article/line number, logistics HT, target margin %, TVA %) by creating a server-side confirmation card (`status='pending_confirmation'`). NEVER mutates or saves directly; ask the user to click Confirm on the card.",
     _tool_update_quote_pricing,
 )
 

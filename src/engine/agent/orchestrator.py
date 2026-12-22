@@ -323,7 +323,7 @@ def build_system_prompt(
         "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
         "- When the user asks to open/navigate to ANY page in Bergag, ALWAYS call `navigate_to_page` so the app opens it directly.\n"
         "- When the user asks to launch/start/run the offer analysis (including short follow-ups referring to a previous offer prompt), ALWAYS call `start_offer_analysis`. NEVER claim in prose that you launched the analysis unless that tool returned `status='TRIGGERED'`.\n"
-        "- When the user asks to change/update/set prices (unit cost HT, logistics HT, target margin %, or TVA %) on the open offer page, ALWAYS call `update_quote_pricing` immediately so Annexe A expands and updates live on the left. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
+        "- When the user asks to change/update/set prices (unit cost HT, logistics HT, target margin %, or TVA %) on the open offer page, ALWAYS call `update_quote_pricing` immediately. That tool creates a server-side confirmation card (`status='pending_confirmation'`) — NEVER claim the simulation is already saved or updated in Annexe A (and NEVER blame 'cache') until the user clicks Confirm on the card. Ask the user briefly to confirm the card on screen. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
         "- Never invent prices, margins, dates, contractual execution durations, or legal formulas. Use provided tool outputs.\n"
         "- CONTRACTUAL FACTS & RETRACTION: For execution duration, penalties, warranty, or payment terms, ONLY state a value if explicitly found in the document text (cite file + page). NEVER confuse a BOQ line number with a contractual clause, and NEVER fill missing durations from market habit. If the user challenges a previous claim, re-open the source and explicitly retract it if unsupported.\n"
         "- DOCUMENT INVENTORY: Before claiming any document (e.g. BPDE/BOQ, CPS, RC) is missing, check `document_inventory` and extracted line items. Distinguish missing files from extracted data and missing technical drawings.\n"
@@ -850,6 +850,8 @@ async def run_agent_turn(
         tool_names.append("navigate_to_page")
     if thread.portal_id is not None and "start_offer_analysis" not in tool_names:
         tool_names.append("start_offer_analysis")
+    if thread.portal_id is not None and "update_quote_pricing" not in tool_names:
+        tool_names.append("update_quote_pricing")
     tool_schemas = build_tool_schemas(tool_names)
     tool_ctx = ToolContext(
         tenant_id=tenant_id,
