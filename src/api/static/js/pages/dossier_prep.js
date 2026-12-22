@@ -11,6 +11,7 @@ function dossierPrepPage(portalId) {
         error: '',
         activeTab: 'checklist',
         checklistFilter: 'all',
+        syncingAnalysis: false,
 
         tender: null,
         companyProfile: {},
@@ -215,12 +216,14 @@ function dossierPrepPage(portalId) {
         async addCheckItem() {
             const title = (this.newCheckTitle || '').trim();
             if (!title) return;
+            const isOpt = this.newCheckCat === 'optionnel' || this.newCheckCat === 'apres_attribution';
             this.prep.checklist.push({
                 id: 'chk_' + Math.random().toString(36).slice(2, 10),
                 category: this.newCheckCat,
                 title,
-                description: '',
-                blocking: !!this.newCheckBlocking,
+                description: isOpt ? 'Document optionnel / à confirmer après échange client.' : '',
+                blocking: isOpt ? false : !!this.newCheckBlocking,
+                optional: isOpt,
                 status: 'todo',
                 owner: '',
                 notes: '',
@@ -234,11 +237,38 @@ function dossierPrepPage(portalId) {
             await this.savePreparation(true);
         },
 
+        async syncFromAnalysis() {
+            if (this.syncingAnalysis) return;
+            this.syncingAnalysis = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/sync-from-analysis`, {});
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.success) {
+                    if (data.preparation) this.prep = data.preparation;
+                    if (data.readiness) this.readiness = data.readiness;
+                    Alpine.store('app')?.showToast?.(data.message || 'Synchronisé avec l’analyse IA.', 'success');
+                } else {
+                    Alpine.store('app')?.showToast?.(data.detail || 'Synchronisation impossible.', 'warning');
+                }
+            } catch {
+                Alpine.store('app')?.showToast?.('Erreur réseau lors de la synchronisation.', 'error');
+            } finally {
+                this.syncingAnalysis = false;
+            }
+        },
+
+        getTemplateDownloadUrl(docType) {
+            if (!docType) return '';
+            return `/api/dossier/${this.portalId}/preparer/download/${docType}`;
+        },
+
         get filteredChecklist() {
             const list = this.prep.checklist || [];
             if (this.checklistFilter === 'all') return list;
             if (this.checklistFilter === 'todo') return list.filter(c => c.status !== 'done' && c.status !== 'na');
             if (this.checklistFilter === 'blockers') return list.filter(c => c.blocking && c.status !== 'done' && c.status !== 'na');
+            if (this.checklistFilter === 'optional') return list.filter(c => c.optional || c.category === 'optionnel' || c.category === 'apres_attribution');
+            if (this.checklistFilter === 'ai_v3') return list.filter(c => c.source === 'ai_v3');
             return list.filter(c => c.category === this.checklistFilter);
         },
 

@@ -260,6 +260,124 @@ def _reconcile_pricing_override(state: Dict[str, Any]) -> None:
             return
 
 
+def _infer_template_doc_type(doc_name: str) -> Optional[str]:
+    low = (doc_name or "").lower()
+    if any(k in low for k in ("déclaration sur l'honneur", "declaration sur l'honneur", "honneur")):
+        return "declaration_pdf"
+    if any(k in low for k in ("acte d'engagement", "acte d’engagement", "engagement")):
+        return "acte_pdf"
+    if any(k in low for k in ("bpde", "bpu", "bordereau", "détail estimatif", "detail estimatif", "devis")):
+        return "devis_xlsx"
+    if any(k in low for k in ("dossier technique", "méthodologie", "methodologie", "référence", "reference", "cv")):
+        return "technique_pdf"
+    return None
+
+
+def _infer_checklist_category(doc_name: str, default_cat: str = "admin") -> str:
+    low = (doc_name or "").lower()
+    if any(k in low for k in ("bpde", "bpu", "bordereau", "acte d'engagement", "acte d’engagement", "devis", "caution", "financ")):
+        return "financier"
+    if any(k in low for k in ("technique", "cv", "référence", "reference", "méthodologie", "methodologie", "catalogue", "échantillon", "echantillon")):
+        return "technique"
+    return default_cat
+
+
+async def _load_latest_v3_documentation(
+    session: AsyncSession,
+    tenant_id: object,
+    portal_id: int,
+) -> Optional[Dict[str, Any]]:
+    from sqlalchemy import desc
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.ai_auto import AiAnalysisRun
+
+    try:
+        tid = parse_tenant_uuid(tenant_id)
+        row = (
+            await session.execute(
+                select(AiAnalysisRun.result_json)
+                .where(
+                    AiAnalysisRun.tenant_id == tid,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.result_json.is_not(None),
+                )
+                .order_by(desc(AiAnalysisRun.created_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if isinstance(row, dict) and isinstance(row.get("documentation"), dict):
+            return row["documentation"]
+    except Exception as exc:
+        logger.debug("Could not load v3 documentation for portal_id=%s: %s", portal_id, exc)
+    return None
+
+
+def _merge_v3_docs_into_checklist(
+    checklist: List[Dict[str, Any]],
+    documentation: Optional[Dict[str, Any]],
+) -> int:
+    """Merge AI v3 required, conditional/optional, and after-award documents into checklist."""
+    import uuid as _uuid
+
+    existing_by_key: Dict[str, Dict[str, Any]] = {}
+    for item in checklist:
+        if not isinstance(item, dict):
+            continue
+        k = " ".join(str(item.get("title") or "").lower().split())
+        if k:
+            existing_by_key[k] = item
+        if not item.get("template_doc_type"):
+            tpl = _infer_template_doc_type(str(item.get("title") or ""))
+            if tpl:
+                item["template_doc_type"] = tpl
+
+    if not isinstance(documentation, dict):
+        return 0
+
+    added = 0
+    buckets = (
+        ("submission_documents", False, True, "admin", "Pièce obligatoire identifiée par l'analyse IA."),
+        ("conditional_eligibility_documents", True, False, "optionnel", "Pièce optionnelle / conditionnelle (à confirmer après échange client ou lecture RC)."),
+        ("after_award_documents", True, False, "apres_attribution", "Pièce demandée après attribution du marché."),
+    )
+    for bucket_key, is_optional, is_blocking, default_cat, default_desc in buckets:
+        for d in (documentation.get(bucket_key) or []):
+            if not isinstance(d, dict):
+                continue
+            name = str(d.get("document_name") or "").strip()
+            if not name:
+                continue
+            norm = " ".join(name.lower().split())
+            tpl = _infer_template_doc_type(name)
+            if norm in existing_by_key:
+                ex = existing_by_key[norm]
+                if tpl and not ex.get("template_doc_type"):
+                    ex["template_doc_type"] = tpl
+                continue
+            cat = default_cat if is_optional else _infer_checklist_category(name, default_cat=default_cat)
+            ev = str(d.get("evidence_status") or "").upper()
+            st = "done" if ev == "PROVIDED_AND_VALID" else ("na" if ev == "NOT_APPLICABLE" else "todo")
+            notes = str(d.get("notes") or d.get("condition") or "").strip()
+            new_item: Dict[str, Any] = {
+                "id": f"chk_ai_{_uuid.uuid4().hex[:8]}",
+                "category": cat,
+                "title": name,
+                "description": notes or default_desc,
+                "blocking": is_blocking,
+                "optional": is_optional,
+                "source": "ai_v3",
+                "template_doc_type": tpl,
+                "status": st,
+                "owner": str(d.get("responsible_party") or ""),
+                "notes": "",
+            }
+            checklist.append(new_item)
+            existing_by_key[norm] = new_item
+            added += 1
+    return added
+
+
 async def _load_or_init_preparation(
     tender: Tender,
     ao_detail: Optional[AoDetail],
@@ -308,6 +426,8 @@ async def _load_or_init_preparation(
         src_type = (getattr(tender, "source_type", "bdc") or "bdc").lower()
         dce_blob = await _extract_cached_dce_text_async(pid, src_type)
         state = build_initial_preparation(tender, ao_detail, dce_blob)
+        v3_docs = await _load_latest_v3_documentation(session, tid, pid)
+        _merge_v3_docs_into_checklist(state.setdefault("checklist", []), v3_docs)
         await _persist_preparation(pid, state, session, updated_by, tenant_id=tid)
 
     _reconcile_pricing_override(state)
@@ -499,12 +619,50 @@ async def reset_tender_preparation(
     src_type = (tender.source_type or "bdc").lower()
     dce_blob = await _extract_cached_dce_text_async(portal_id, src_type)
     fresh = build_initial_preparation(tender, ao, dce_blob)
+    v3_docs = await _load_latest_v3_documentation(session, current_user.tenant_id, portal_id)
+    _merge_v3_docs_into_checklist(fresh.setdefault("checklist", []), v3_docs)
     saved = await _persist_preparation(
         portal_id, fresh, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
     company = load_company_profile()
     readiness = compute_readiness(saved, company)
     return {"success": True, "preparation": saved, "readiness": readiness}
+
+
+@router.post("/{portal_id}/preparer/sync-from-analysis")
+async def sync_preparation_from_analysis(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Merge required, optional/conditional & after-award documents from latest AI v3 analysis without losing user progress."""
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    state = await _load_or_init_preparation(
+        tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
+    v3_docs = await _load_latest_v3_documentation(session, current_user.tenant_id, portal_id)
+    if not v3_docs:
+        company = load_company_profile()
+        return {
+            "success": True,
+            "added": 0,
+            "message": "Aucune analyse IA v3.0 trouvée pour cette consultation.",
+            "preparation": state,
+            "readiness": compute_readiness(state, company),
+        }
+    added = _merge_v3_docs_into_checklist(state.setdefault("checklist", []), v3_docs)
+    saved = await _persist_preparation(
+        portal_id, state, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
+    company = load_company_profile()
+    readiness = compute_readiness(saved, company)
+    return {
+        "success": True,
+        "added": added,
+        "message": f"{added} document(s) synchronisé(s) depuis l'analyse IA." if added else "La checklist est déjà à jour avec l'analyse IA.",
+        "preparation": saved,
+        "readiness": readiness,
+    }
 
 
 @router.get("/{portal_id}/preparer/download/{doc_type}")
