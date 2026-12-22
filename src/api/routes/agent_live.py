@@ -445,6 +445,10 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     turn_audio_out_bytes = 0
     total_audio_in_bytes = 0
     total_audio_out_bytes = 0
+    diag_chunks_in = 0
+    diag_in_tr = 0
+    diag_out_audio = 0
+    diag_turns = 0
     turn_started_at = started_at
     # Session-scoped memory for numbered navigation ("open result #6") and factual summaries ("ملخص").
     last_search_results: List[Dict[str, Any]] = []
@@ -563,7 +567,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     logger.debug("[LiveVoice] opening greeting failed: %s", type(exc).__name__)
 
             async def _pump_client_to_gemini() -> None:
-                nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
+                nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes, diag_chunks_in
                 try:
                     while not closed.is_set():
                         raw = await websocket.receive_text()
@@ -588,6 +592,12 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             pcm = base64.b64decode(msg["data"])
                             turn_audio_in_bytes += len(pcm)
                             total_audio_in_bytes += len(pcm)
+                            diag_chunks_in += 1
+                            if diag_chunks_in in (1, 25) or (diag_chunks_in % 250 == 0):
+                                logger.info(
+                                    "[LiveVoice][diag] portal=%s chunks_in=%d bytes_in=%d in_tr=%d out_audio=%d turns=%d",
+                                    portal_id, diag_chunks_in, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
+                                )
                             await live_session.send_realtime_input(
                                 audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
                             )
@@ -607,7 +617,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     closed.set()
 
             async def _pump_gemini_to_client() -> None:
-                nonlocal last_activity, user_buf, corrected_user_text, correction_reason, asst_buf, turn_audio_out_bytes, total_audio_out_bytes
+                nonlocal last_activity, user_buf, corrected_user_text, correction_reason, asst_buf, turn_audio_out_bytes, total_audio_out_bytes, diag_in_tr, diag_out_audio, diag_turns
                 try:
                     # NOTE: In google-genai, `live_session.receive()` ends after each turn_complete.
                     # Loop until the WebSocket session closes so multi-turn conversation keeps working!
@@ -626,6 +636,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                     await websocket.send_json({"type": "interrupted"})
                                 in_tr = getattr(sc, "input_transcription", None)
                                 if in_tr and getattr(in_tr, "text", None):
+                                    diag_in_tr += 1
                                     chunk = strip_asr_noise_tokens(str(in_tr.text))
                                     if chunk.strip():
                                         user_buf = normalize_transcript_chunk(user_buf, chunk)
@@ -662,8 +673,10 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                                 b64 = base64.b64encode(pcm_bytes).decode("ascii")
                                             turn_audio_out_bytes += len(pcm_bytes)
                                             total_audio_out_bytes += len(pcm_bytes)
+                                            diag_out_audio += 1
                                             await websocket.send_json({"type": "audio", "data": b64})
                                 if getattr(sc, "turn_complete", False):
+                                    diag_turns += 1
                                     await _flush_turn(interrupted=False, notify_client=True)
                                     await websocket.send_json({"type": "turn_complete"})
 

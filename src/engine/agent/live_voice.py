@@ -136,15 +136,8 @@ def normalize_transcript_chunk(existing: str, chunk: str) -> str:
     # Do not insert a space before closing punctuation or after opening delimiters.
     if right[0] in ".,!?;:)]}%»" or left[-1] in "(['«/—-":
         return left + right
-    # Keep consecutive digits joined (Gemini often splits numbers like "1"+"0"+"%" or "435"+"037").
-    if left[-1].isdigit() and right[0].isdigit():
-        return left + right
-    # Keep Arabic script fragments (e.g. "شو"+"ف", "اع"+"طي"+"ني") joined unless Gemini sent a space.
-    if "\u0600" <= left[-1] <= "\u06FF" and "\u0600" <= right[0] <= "\u06FF":
-        return left + right
-    # Only insert a space when joining two standalone ASCII word chunks directly.
-    if left[-1].isascii() and left[-1].isalnum() and right[0].isascii() and right[0].isalnum():
-        return f"{left} {right}"
+    # Preserve Gemini Live's own whitespace verbatim — forcing spaces between ASCII fragments
+    # splits words mid-word ("cor"+"re"+"ction" -> "cor re ction", "To"+"u"+"tes" -> "To u tes").
     return left + right
 
 

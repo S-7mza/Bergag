@@ -65,9 +65,13 @@
   let availableOutputs = [];
   let selectedOutputIdx = 0;
   let dspNodes = [];
-  const ECHO_TAIL_COOLDOWN_MS = 280;
-  const ECHO_BARGE_IN_RMS = 0.065;
+  const ECHO_TAIL_COOLDOWN_MS = 220;
+  const ECHO_BARGE_IN_RMS = 0.032;
   const GATE_HANGOVER_MS = 320;
+  let diagChunksSent = 0;
+  let diagInTr = 0;
+  let diagOutAudio = 0;
+  let diagLastRms = 0;
   let userStopped = false;
   let reconnectAttempts = 0;
   const MAX_RECONNECTS = 2;
@@ -99,18 +103,8 @@
     if (/\s$/.test(existing) || /^\s/.test(chunk)) return existing + chunk;
     if (/^[.,!?;:)\]}%»]/.test(chunk) || /[(['«/—-]$/.test(existing)) return existing + chunk;
     // Keep Arabic script fragments joined (Gemini emits Arabic sub-word chunks without spaces).
-    const lastCh = existing[existing.length - 1];
-    const firstCh = chunk[0];
-    // Keep consecutive digits joined (Gemini often splits "1"+"0"+"%" or "435"+"037").
-    if (/[0-9]/.test(lastCh) && /[0-9]/.test(firstCh)) {
-      return existing + chunk;
-    }
-    if (/[\u0600-\u06FF]/.test(lastCh) && /[\u0600-\u06FF]/.test(firstCh)) {
-      return existing + chunk;
-    }
-    if (/[A-Za-z0-9]/.test(lastCh) && /[A-Za-z0-9]/.test(firstCh)) {
-      return `${existing} ${chunk}`;
-    }
+    // Preserve Gemini Live's own whitespace verbatim — forcing spaces between ASCII fragments
+    // splits words mid-word ("cor"+"re"+"ction" -> "cor re ction", "To"+"u"+"tes" -> "To u tes").
     return existing + chunk;
   }
 
@@ -543,41 +537,17 @@
     } catch {}
     if (!playCtx || playCtx.state === "closed") {
       const AC = window.AudioContext || window.webkitAudioContext;
-      // Use native hardware sample rate so mobile browsers stay aligned with mic capture & AEC;
-      // createBuffer(1, len, 24000) triggers high-quality native playback interpolation.
+      // Use native hardware sample rate directly connected to playCtx.destination (most reliable
+      // on iOS Safari, Android Chrome, and Desktop — detached <audio> MediaStream sinks can silently mute).
       playCtx = new AC();
       playAnalyser = playCtx.createAnalyser();
       playAnalyser.fftSize = 64;
       playFreqData = new Uint8Array(playAnalyser.frequencyBinCount);
-      if (
-        typeof HTMLMediaElement !== "undefined" &&
-        typeof HTMLMediaElement.prototype.setSinkId === "function" &&
-        typeof playCtx.createMediaStreamDestination === "function"
-      ) {
-        try {
-          playDestNode = playCtx.createMediaStreamDestination();
-          playAnalyser.connect(playDestNode);
-          playAudioEl = document.createElement("audio");
-          playAudioEl.autoplay = true;
-          playAudioEl.playsInline = true;
-          playAudioEl.srcObject = playDestNode.stream;
-          playAudioEl.play().catch(() => {});
-          refreshAudioOutputs();
-        } catch {
-          playDestNode = null;
-          playAudioEl = null;
-          playAnalyser.connect(playCtx.destination);
-        }
-      } else {
-        playAnalyser.connect(playCtx.destination);
-      }
+      playAnalyser.connect(playCtx.destination);
       nextPlayTime = playCtx.currentTime;
     }
     if (playCtx.state === "suspended") {
       playCtx.resume().catch(() => {});
-    }
-    if (playAudioEl && playAudioEl.paused) {
-      playAudioEl.play().catch(() => {});
     }
     return playCtx;
   }
@@ -676,6 +646,22 @@
     }
 
     const b64 = floatTo16BitPCMBase64(float32Arr, sampleRate, 16000);
+    diagChunksSent += 1;
+    diagLastRms = rms;
+    if (diagChunksSent === 1 || diagChunksSent === 20 || diagChunksSent % 120 === 0) {
+      window.__BERGAG_LIVE_DIAG__ = {
+        audioCtxState: audioCtx ? audioCtx.state : "none",
+        playCtxState: playCtx ? playCtx.state : "none",
+        sampleRate,
+        rms: Number(rms.toFixed(4)),
+        chunksSent: diagChunksSent,
+        inTr: diagInTr,
+        outAudio: diagOutAudio,
+        phase: currentPhase,
+        isSpeaking,
+      };
+      console.info("[BergagLiveVoice]", window.__BERGAG_LIVE_DIAG__);
+    }
     ws.send(JSON.stringify({ type: "audio", data: b64 }));
   }
 
@@ -728,7 +714,9 @@
 
   async function setupMicPipeline() {
     const AC = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new AC();
+    if (!audioCtx || audioCtx.state === "closed") {
+      audioCtx = new AC();
+    }
     if (audioCtx.state === "suspended") {
       try { await audioCtx.resume(); } catch {}
     }
@@ -900,6 +888,7 @@
       } else if (msg.type === "phase" && msg.phase) {
         setVoicePhase(msg.phase);
       } else if (msg.type === "audio" && msg.data) {
+        diagOutAudio += 1;
         enqueueAudio24k(msg.data);
       } else if (msg.type === "interrupted") {
         flushPlayback();
@@ -907,6 +896,7 @@
         setVoicePhase("listening");
       } else if (msg.type === "transcript" && msg.text) {
         if (msg.role === "user") {
+          diagInTr += 1;
           const cleaned = String(msg.text).replace(/<\s*(?:noise|music|laughter|silence|applause|cough|sigh|inaudible|unk|crosstalk)\s*>|\[\s*(?:noise|music|laughter|silence|applause|inaudible|bruit)\s*\]/gi, "").replace(/\s{2,}/g, " ");
           if (!cleaned.trim()) {
             if (msg.final) {
@@ -1037,8 +1027,18 @@
       return;
     }
 
-    // Unlock playback AudioContext inside the user click gesture (autoplay policy).
+    // Unlock BOTH playback and capture AudioContexts synchronously inside the user click gesture!
+    // Creating capture AudioContext later inside ws.onmessage causes iOS/Android to leave it suspended.
     ensurePlaybackContext();
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!audioCtx || audioCtx.state === "closed") audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    } catch {}
+    diagChunksSent = 0;
+    diagInTr = 0;
+    diagOutAudio = 0;
+    diagLastRms = 0;
 
     userStopped = false;
     reconnectAttempts = 0;

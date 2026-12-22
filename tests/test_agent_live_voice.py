@@ -146,8 +146,9 @@ def test_live_voice_slice35_cost_metering_and_transcript_spacing():
     # Zero / negative inputs clamp cleanly
     assert estimate_live_audio_cost_usd(-5.0, 0.0) == (0, 0, 0.0)
 
-    # Chunk spacing avoids jammed words and preserves punctuation
-    assert normalize_transcript_chunk("Bonjour", "comment") == "Bonjour comment"
+    # Preserve Gemini's own whitespace verbatim so sub-word chunks never split ("cor"+"re"+"ction" -> "correction")
+    assert normalize_transcript_chunk("cor", "rection") == "correction"
+    assert normalize_transcript_chunk("Bonjour ", "comment") == "Bonjour comment"
     assert normalize_transcript_chunk("Bonjour", ", ça va") == "Bonjour, ça va"
     assert normalize_transcript_chunk("Bonjour ", "ça va") == "Bonjour ça va"
     assert normalize_transcript_chunk("", " Salut") == "Salut"
@@ -265,8 +266,9 @@ def test_live_voice_darija_spacing_voice_choice_and_propose_cards():
     assert normalize_transcript_chunk("شو", "ف") == "شوف"
     assert normalize_transcript_chunk("اع", "طي") == "اعطي"
     assert normalize_transcript_chunk("شوف ", "كمل") == "شوف كمل"
-    # ASCII standalone words still separate cleanly
-    assert normalize_transcript_chunk("Bonjour", "comment") == "Bonjour comment"
+    # ASCII sub-word chunks stay joined unless Gemini emitted whitespace
+    assert normalize_transcript_chunk("To", "utes") == "Toutes"
+    assert normalize_transcript_chunk("Bonjour ", "comment") == "Bonjour comment"
 
     # Voice validation
     assert normalize_live_voice_name("Puck") == "Puck"
@@ -607,7 +609,8 @@ def test_live_voice_phases_dsp_routing_greeting_and_digit_joining():
     assert normalize_transcript_chunk("1", "0%") == "10%"
     assert normalize_transcript_chunk("435", "037") == "435037"
     assert normalize_transcript_chunk("شو", "ف") == "شوف"
-    assert normalize_transcript_chunk("bonjour", "monde") == "bonjour monde"
+    assert normalize_transcript_chunk("bonjour ", "monde") == "bonjour monde"
+    assert normalize_transcript_chunk("ex", "cuses") == "excuses"
 
     # Opening greeting adapts to Casablanca time of day and avoids speaking numeric portal_id
     g_day = build_opening_greeting_prompt(portal_id=435037, hour_casa=10)
