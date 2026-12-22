@@ -952,8 +952,8 @@
              class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-hidden"
              style="z-index: 99990;">
             <div @click.outside="if (!dceUploading) dceModalOpen = false"
-                 class="w-full max-w-lg rounded-2xl bg-[#0d111a] border border-amber-500/40 shadow-2xl overflow-hidden">
-                <div class="px-4 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
+                 class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-[#0d111a] border border-amber-500/40 shadow-2xl overflow-hidden">
+                <div class="shrink-0 px-4 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
                         <span class="text-amber-300">📥</span>
                         <span class="text-xs sm:text-sm font-black text-white truncate">Étape 1/2 · Dossier DCE (.ZIP) requis</span>
@@ -962,7 +962,7 @@
                             class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold disabled:opacity-50">✕</button>
                 </div>
 
-                <div class="p-4 space-y-3 text-xs text-slate-300">
+                <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 text-xs text-slate-300">
                     <p class="leading-relaxed" x-text="dceModalDetail"></p>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -978,12 +978,14 @@
                         </label>
                     </div>
 
+                    {% include "partials/_dce_visual_guide.html" %}
+
                     <div x-show="dceUploadError" x-cloak
                          class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[11px]"
                          x-text="dceUploadError"></div>
                 </div>
 
-                <div class="px-4 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+                <div class="shrink-0 px-4 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
                     <button type="button" :disabled="dceUploading" @click="dceModalOpen = false"
                             class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold disabled:opacity-50">
                         Fermer

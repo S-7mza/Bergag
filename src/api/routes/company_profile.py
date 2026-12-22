@@ -361,12 +361,15 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_prenom', PROFILE.prenom);
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_email', PROFILE.email);
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_raisonSocial', PROFILE.raison_social);
-    setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_ICE', PROFILE.ice);
-    setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_address', PROFILE.adresse);
-    setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_cp', PROFILE.cp);
-    setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_ville', PROFILE.ville);
-    setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_tel', PROFILE.tel);
-    setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_fax', PROFILE.fax);
+    if (radioMaroc && radioMaroc.checked) {{
+        setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_ICE', PROFILE.ice);
+    }} else {{
+        setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_address', PROFILE.adresse);
+        setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_cp', PROFILE.cp);
+        setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_ville', PROFILE.ville);
+        setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_tel', PROFILE.tel);
+        setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_fax', PROFILE.fax);
+    }}
 
     const validateBtn = document.getElementById('ctl0_CONTENU_PAGE_validateButton');
     if (validateBtn) {{

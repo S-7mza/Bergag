@@ -1542,8 +1542,62 @@
               dceHtml += `<label class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer" style="background: var(--chat-accent); color: var(--chat-accent-ink);">📤 Importer le .ZIP<input type="file" accept=".zip,application/zip" class="hidden" data-dce-upload-input></label>`;
             }
             dceHtml += `<button type="button" data-skip-dce class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border" style="border-color: var(--chat-border); color: var(--chat-muted);">Continuer sans DCE</button>`;
+            dceHtml += `<button type="button" data-toggle-guide class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium border" style="border-color: var(--chat-border); color: var(--chat-text);">🖼️ Guide illustré (3 étapes)</button>`;
+            dceHtml += `<div data-dce-guide class="hidden w-full mt-2 rounded-xl border p-2 space-y-2" style="background: var(--chat-surface); border-color: var(--chat-border);">
+              <div class="grid grid-cols-3 gap-1">
+                <button type="button" data-gstep="1" class="px-1.5 py-1 rounded-md border text-[10px] font-bold border-cyan-400/60 bg-cyan-500/20 text-cyan-200">1 · Ouvrir</button>
+                <button type="button" data-gstep="2" class="px-1.5 py-1 rounded-md border text-[10px] font-medium border-slate-700 text-slate-300">2 · Valider</button>
+                <button type="button" data-gstep="3" class="px-1.5 py-1 rounded-md border text-[10px] font-medium border-slate-700 text-slate-300">3 · Importer</button>
+              </div>
+              <div class="rounded-lg overflow-hidden border border-slate-800 bg-[#0b1220]">
+                <img data-gimg src="/static/img/guides/dce-step-1-open.svg?v=1" alt="Guide étape 1" class="w-full h-auto block">
+              </div>
+              <div data-gcap class="text-[10.5px] leading-snug" style="color: var(--chat-muted);">Cliquez sur « Télécharger DCE (TGR) ↗ » pour ouvrir la fiche officielle dans un nouvel onglet.</div>
+            </div>`;
             actionsEl.innerHTML = dceHtml;
             actionsEl.classList.remove("hidden");
+
+            const guideBox = actionsEl.querySelector("[data-dce-guide]");
+            const guideImg = actionsEl.querySelector("[data-gimg]");
+            const guideCap = actionsEl.querySelector("[data-gcap]");
+            const guideMeta = {
+              "1": {
+                src: "/static/img/guides/dce-step-1-open.svg?v=1",
+                alt: "Étape 1 : Ouvrir le portail TGR",
+                cap: "Cliquez sur « Télécharger DCE (TGR) ↗ » pour ouvrir la fiche officielle dans un nouvel onglet.",
+              },
+              "2": {
+                src: "/static/img/guides/dce-step-2-form.svg?v=2",
+                alt: "Étape 2 : Remplir NOM, Prénom, Adresse électronique, Raison sociale et valider",
+                cap: "Obligatoires (*) : NOM, Prénom, Adresse électronique, Raison sociale + Conditions. ICE (Maroc) et Adresse/CP/Ville/Tél/Fax (hors Maroc) sont optionnels. Cliquez « Valider » puis enregistrez le .ZIP.",
+              },
+              "3": {
+                src: "/static/img/guides/dce-step-3-upload.svg?v=1",
+                alt: "Étape 3 : Importer le .ZIP DCE",
+                cap: "Revenez ici et cliquez « Importer le .ZIP » : l'OCR (CPS, RC, BPDE) et l'analyse démarrent automatiquement.",
+              },
+            };
+            actionsEl.querySelector("[data-toggle-guide]")?.addEventListener("click", () => {
+              guideBox?.classList.toggle("hidden");
+              scrollToBottom(true);
+            });
+            actionsEl.querySelectorAll("[data-gstep]").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                const k = btn.getAttribute("data-gstep") || "1";
+                const m = guideMeta[k];
+                if (m && guideImg && guideCap) {
+                  guideImg.src = m.src;
+                  guideImg.alt = m.alt;
+                  guideCap.textContent = m.cap;
+                }
+                actionsEl.querySelectorAll("[data-gstep]").forEach((b) => {
+                  const active = b === btn;
+                  b.className = active
+                    ? "px-1.5 py-1 rounded-md border text-[10px] font-bold border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+                    : "px-1.5 py-1 rounded-md border text-[10px] font-medium border-slate-700 text-slate-300";
+                });
+              });
+            });
 
             const fileInput = actionsEl.querySelector("[data-dce-upload-input]");
             fileInput?.addEventListener("change", async (ev) => {

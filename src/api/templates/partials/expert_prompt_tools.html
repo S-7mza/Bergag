@@ -243,6 +243,10 @@
                                 </div>
                             </template>
 
+                            <template x-if="tender?.source_type === 'ao'">
+                                {% include "partials/_dce_visual_guide.html" %}
+                            </template>
+
                             <template x-if="tender?.source_type !== 'ao'">
                                 <div class="flex flex-wrap items-center gap-2">
                                     <button type="button" @click="fetchSingleTenderOnServer()" :disabled="attachmentFetchingServer"
