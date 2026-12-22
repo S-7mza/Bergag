@@ -653,6 +653,102 @@ async def run_agent_turn(
             "citations": [],
         }
 
+    # 4a. Server-side proposal confirmation / rejection / undo for text turns (LLM has no confirm tool)
+    from src.engine.agent.actions import (
+        apply_action,
+        get_last_undoable,
+        get_open_proposal,
+        reject_action,
+        undo_action,
+    )
+    from src.engine.agent.voice_confirm import classify_reply, is_undo_utterance
+
+    action_events_out: List[Dict[str, Any]] = []
+    if is_undo_utterance(user_message):
+        last_u = await get_last_undoable(session, thread_id=thread.id, tenant_id=tenant_id)
+        if last_u is not None:
+            u_res = await undo_action(session, last_u.id, tenant_id=tenant_id)
+            if u_res.get("ok"):
+                action_events_out.append({"event": "action_undone", "data": u_res["action"]})
+                u_msg = AgentMessage(
+                    thread_id=thread.id,
+                    tenant_id=tenant_id,
+                    role="assistant",
+                    content="Dernière modification annulée et état précédent restauré.",
+                    language=gate.language,
+                    script=gate.script,
+                    status="done",
+                    model="deterministic_action",
+                    prompt_version=prompt_version,
+                )
+                session.add(u_msg)
+                await session.flush()
+                if hasattr(session, "commit"):
+                    await session.commit()
+                return {
+                    "replayed": False,
+                    "request_id": request_id,
+                    "gate": gate.model_dump(),
+                    "action_events": action_events_out,
+                    "ui_actions": [],
+                    "user_message": _serialize_message(user_row),
+                    "assistant_message": _serialize_message(u_msg),
+                    "citations": [],
+                }
+
+    open_prop = await get_open_proposal(session, thread_id=thread.id, tenant_id=tenant_id)
+    if open_prop is not None:
+        cls_reply = await classify_reply(
+            user_message,
+            lang_hint=gate.language,
+            pending={"risk_tier": open_prop.risk_tier, "key_values": list((open_prop.diff_json or {}).get("key_values") or [])},
+        )
+        if cls_reply["decision"] in ("yes", "no") and cls_reply["confidence"] >= 0.85:
+            if cls_reply["decision"] == "yes":
+                act_res = await apply_action(
+                    session,
+                    open_prop.id,
+                    tenant_id=tenant_id,
+                    expected_readback_hash=open_prop.readback_hash,
+                    require_spoken=False,
+                )
+                ev_name = "action_applied" if act_res.get("ok") else "action_expired"
+                reply_txt = (
+                    f"Action appliquée : {open_prop.spoken_summary}"
+                    if act_res.get("ok")
+                    else "La proposition a expiré ou n'est plus valide."
+                )
+                action_events_out.append({"event": ev_name, "data": act_res.get("action") or {"id": str(open_prop.id)}})
+            else:
+                act_res = await reject_action(session, open_prop.id, tenant_id=tenant_id)
+                reply_txt = "Modification annulée, rien n'a été changé."
+                action_events_out.append({"event": "action_rejected", "data": act_res.get("action") or {"id": str(open_prop.id)}})
+            c_msg = AgentMessage(
+                thread_id=thread.id,
+                tenant_id=tenant_id,
+                role="assistant",
+                content=reply_txt,
+                language=gate.language,
+                script=gate.script,
+                status="done",
+                model="deterministic_action",
+                prompt_version=prompt_version,
+            )
+            session.add(c_msg)
+            await session.flush()
+            if hasattr(session, "commit"):
+                await session.commit()
+            return {
+                "replayed": False,
+                "request_id": request_id,
+                "gate": gate.model_dump(),
+                "action_events": action_events_out,
+                "ui_actions": [],
+                "user_message": _serialize_message(user_row),
+                "assistant_message": _serialize_message(c_msg),
+                "citations": [],
+            }
+
     # 4b. Deterministic direct-launch for explicit user "lancez l'analyse" commands (0 LLM cost, no hallucination)
     if thread.portal_id is not None and _is_explicit_launch_analysis(user_message):
         cta_info, cta_digest = await load_latest_analysis_digest(
@@ -766,6 +862,8 @@ async def run_agent_turn(
         session=session,
         ref_date=ref_date,
         is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+        thread_id=thread.id,
+        language=gate.language,
     )
 
     stage = "context"
@@ -1189,10 +1287,18 @@ async def run_agent_turn(
         if hasattr(session, "commit"):
             await session.commit()
 
-        ui_actions_out = list(tool_ctx.pending_ui_actions)
-        nav_action = _detect_nav_ui_action(user_message, thread.portal_id)
-        if nav_action is not None:
-            ui_actions_out.append(nav_action)
+        # Security: do NOT release ui_actions or action proposals if output guard refused the answer
+        if guarded["blocked_offtopic"]:
+            ui_actions_out: List[Dict[str, Any]] = []
+            proposals_out: List[Dict[str, Any]] = []
+        else:
+            ui_actions_out = list(tool_ctx.pending_ui_actions)
+            nav_action = _detect_nav_ui_action(user_message, thread.portal_id)
+            if nav_action is not None:
+                ui_actions_out.append(nav_action)
+            proposals_out = list(tool_ctx.pending_proposals)
+            for prop in proposals_out:
+                action_events_out.append({"event": "action_proposed", "data": prop})
 
         return {
             "replayed": False,
@@ -1203,6 +1309,8 @@ async def run_agent_turn(
             "tools_exposed": tool_names,
             "tools_executed": tools_executed,
             "ui_actions": ui_actions_out,
+            "action_proposals": proposals_out,
+            "action_events": action_events_out,
             "context_update": context_update,
             "decision_suggestion": decision_suggestion,
             "risk_flags": risk_flags,

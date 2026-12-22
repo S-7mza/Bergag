@@ -19,6 +19,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -106,6 +107,8 @@ class AgentMessage(Base, TimestampMixin):
     script: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     # Pure formatting/brevity hint ("mobile" | "desktop"); never used as a trust signal
     viewport_hint: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # text | voice
+    modality: Mapped[str] = mapped_column(String(16), default="text", nullable=False)
     gate_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
     # streaming | done | error | cancelled | refused
     status: Mapped[str] = mapped_column(String(24), default="done", nullable=False)
@@ -266,3 +269,55 @@ class LegalChunk(Base, TimestampMixin):
     source_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+
+
+class AgentAction(Base, TimestampMixin):
+    """Server-side action proposal confirmed by user speech (or explicit fallback button).
+
+    The LLM can create proposals; it has NO tool to confirm/apply them.
+    """
+
+    __tablename__ = "agent_actions"
+    __table_args__ = (
+        Index("idx_agent_actions_thread_status", "thread_id", "status", "created_at"),
+        Index("idx_agent_actions_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_threads.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    message_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_messages.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 0=read, 1=reversible draft, 2=dossier/price commit, 3=external/irreversible
+    risk_tier: Mapped[int] = mapped_column(SmallInteger, default=2, nullable=False)
+    payload_json: Mapped[Dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    diff_json: Mapped[Dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    spoken_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    readback_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    before_snapshot_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    # proposed | spoken | applied | rejected | undone | expired | failed
+    status: Mapped[str] = mapped_column(String(24), default="proposed", nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    spoken_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True)

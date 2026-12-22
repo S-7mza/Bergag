@@ -557,6 +557,9 @@ async def send_agent_message_sse(
             yield _ev("confirm_action", ca)
         for action in result.get("ui_actions") or []:
             yield _ev("ui_action", action)
+        for act_ev in result.get("action_events") or []:
+            if isinstance(act_ev, dict) and act_ev.get("event"):
+                yield _ev(str(act_ev["event"]), act_ev.get("data") or {})
         if result.get("error_info"):
             yield _ev("error", result["error_info"])
         asst = result.get("assistant_message")
@@ -736,3 +739,56 @@ async def get_agent_telemetry(
         "open_knowledge_gaps": open_gaps,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.post("/api/agent/actions/{action_id}/confirm")
+async def confirm_agent_action(
+    action_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Fallback REST endpoint to confirm & atomically apply a server-side proposal."""
+    from src.engine.agent.actions import apply_action
+
+    tenant_id = _resolve_tenant_uuid(user)
+    res = await apply_action(session, action_id, tenant_id=tenant_id, require_spoken=False)
+    if not res.get("ok"):
+        code = 404 if res.get("error") == "not_found" else 409
+        raise HTTPException(status_code=code, detail=res.get("error") or "Impossible d'appliquer l'action.")
+    await session.commit()
+    return res
+
+
+@router.post("/api/agent/actions/{action_id}/reject")
+async def reject_agent_action(
+    action_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Fallback REST endpoint to reject a pending server-side proposal."""
+    from src.engine.agent.actions import reject_action
+
+    tenant_id = _resolve_tenant_uuid(user)
+    res = await reject_action(session, action_id, tenant_id=tenant_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=404, detail="Action introuvable.")
+    await session.commit()
+    return res
+
+
+@router.post("/api/agent/actions/{action_id}/undo")
+async def undo_agent_action(
+    action_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Fallback REST endpoint to undo the last applied tier <= 2 proposal."""
+    from src.engine.agent.actions import undo_action
+
+    tenant_id = _resolve_tenant_uuid(user)
+    res = await undo_action(session, action_id, tenant_id=tenant_id)
+    if not res.get("ok"):
+        code = 404 if res.get("error") == "not_found" else 409
+        raise HTTPException(status_code=code, detail=res.get("error") or "Impossible d'annuler l'action.")
+    await session.commit()
+    return res

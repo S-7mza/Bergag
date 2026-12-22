@@ -38,6 +38,7 @@ from src.engine.agent.live_voice import (
     normalize_live_voice_name,
     normalize_transcript_chunk,
     resolve_requested_voice,
+    strip_asr_noise_tokens,
 )
 from src.engine.ai_runner import load_ai_runtime_config
 from src.models.agent import AgentCitation, AgentMessage, AgentThread
@@ -202,6 +203,7 @@ async def _persist_live_turn(
                     user_id=user_id,
                     role="user",
                     content=u_clean,
+                    modality="voice",
                     status="done",
                     gate_json=u_gate,
                     completed_at=now_utc,
@@ -220,6 +222,7 @@ async def _persist_live_turn(
                 user_id=user_id,
                 role="assistant",
                 content=a_content,
+                modality="voice",
                 status="cancelled" if interrupted else "done",
                 model=live_model,
                 prompt_version="live-voice-v1",
@@ -361,6 +364,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
     live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
     live_voice = normalize_live_voice_name(qp.get("voice") or cfg.get("agent_live_voice"))
+    voice_switched = str(qp.get("voice_switched") or "").strip() == "1"
+    voice_switch_lang = str(qp.get("lang") or "").strip().lower()[:8]
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
     system_prompt = build_live_voice_system_prompt(
@@ -440,6 +445,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     turn_started_at = started_at
     # Session-scoped memory for numbered navigation ("open result #6") and factual summaries ("ملخص").
     last_search_results: List[Dict[str, Any]] = []
+    shown_offer_summary_ids: set[Any] = set()
     session_events: Dict[str, List[str]] = {
         "questions": [],
         "tools_called": [],
@@ -516,6 +522,24 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 "idle_seconds": LIVE_IDLE_TIMEOUT_SECONDS,
             })
 
+            # When reconnecting right after a voice switch, greet immediately so the user hears
+            # the new voice confirm right away instead of sitting in silence waiting for input.
+            if voice_switched:
+                confirm_hint = (
+                    f"[SYSTEM EVENT: The user just switched the voice to '{live_voice}'. "
+                    "Respond immediately in ONE short natural sentence confirming the voice change "
+                    "and ask how you can help. Use the same language as the conversation "
+                    + (f"({voice_switch_lang})" if voice_switch_lang else "(French or Darija if spoken earlier)")
+                    + ". Do NOT call any tool and do NOT summarize the active offer.]"
+                )
+                try:
+                    await live_session.send_client_content(
+                        turns={"role": "user", "parts": [{"text": confirm_hint}]},
+                        turn_complete=True,
+                    )
+                except Exception as exc:
+                    logger.debug("[LiveVoice] voice-switch greeting failed: %s", type(exc).__name__)
+
             async def _pump_client_to_gemini() -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
                 try:
@@ -527,6 +551,17 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                         if mtype == "close":
                             closed.set()
                             return
+                        if mtype == "tts_playback_done" and thread_id is not None:
+                            aid = msg.get("action_id")
+                            if aid:
+                                try:
+                                    from src.engine.agent.actions import mark_spoken
+                                    async with async_session_factory() as sp_session:
+                                        await mark_spoken(sp_session, uuid.UUID(str(aid)))
+                                        await sp_session.commit()
+                                except Exception as sp_exc:
+                                    logger.debug("[LiveVoice] mark_spoken skipped: %s", type(sp_exc).__name__)
+                            continue
                         if mtype == "audio" and msg.get("data"):
                             pcm = base64.b64decode(msg["data"])
                             turn_audio_in_bytes += len(pcm)
@@ -569,14 +604,15 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                     await websocket.send_json({"type": "interrupted"})
                                 in_tr = getattr(sc, "input_transcription", None)
                                 if in_tr and getattr(in_tr, "text", None):
-                                    chunk = str(in_tr.text)
-                                    user_buf = normalize_transcript_chunk(user_buf, chunk)
-                                    await websocket.send_json({
-                                        "type": "transcript",
-                                        "role": "user",
-                                        "text": chunk,
-                                        "final": bool(getattr(in_tr, "finished", False)),
-                                    })
+                                    chunk = strip_asr_noise_tokens(str(in_tr.text))
+                                    if chunk.strip():
+                                        user_buf = normalize_transcript_chunk(user_buf, chunk)
+                                        await websocket.send_json({
+                                            "type": "transcript",
+                                            "role": "user",
+                                            "text": chunk,
+                                            "final": bool(getattr(in_tr, "finished", False)),
+                                        })
                                 out_tr = getattr(sc, "output_transcription", None)
                                 if out_tr and getattr(out_tr, "text", None):
                                     chunk = str(out_tr.text)
@@ -691,6 +727,17 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             )
                                         )
                                         continue
+                                    if fname == "copy_conversation":
+                                        session_events["actions_executed"].append("Copie de la conversation")
+                                        await websocket.send_json({"type": "copy_conversation"})
+                                        fn_responses.append(
+                                            types.FunctionResponse(
+                                                id=fcid,
+                                                name=fname,
+                                                response={"result": {"ok": True, "status": "copied_to_clipboard"}},
+                                            )
+                                        )
+                                        continue
                                     session_events["tools_called"].append(fname)
                                     await websocket.send_json({"type": "tool_start", "name": fname})
                                     out = await execute_live_tool_call(
@@ -713,11 +760,18 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             "url": nav_res["url"],
                                             "label": nav_res.get("label") or nav_res["url"],
                                         })
-                                    if out.get("card"):
-                                        turn_cards.append(out["card"])
-                                        if out["card"].get("kind") == "similarity":
+                                    card_to_emit = out.get("card")
+                                    if card_to_emit and card_to_emit.get("kind") == "offer_summary":
+                                        card_pid = card_to_emit.get("portal_id") or portal_id
+                                        if card_pid in shown_offer_summary_ids:
+                                            card_to_emit = None
+                                        elif card_pid is not None:
+                                            shown_offer_summary_ids.add(card_pid)
+                                    if card_to_emit:
+                                        turn_cards.append(card_to_emit)
+                                        if card_to_emit.get("kind") == "similarity":
                                             last_search_results.clear()
-                                            for o in (out["card"].get("active_offers") or []):
+                                            for o in (card_to_emit.get("active_offers") or []):
                                                 if o.get("url"):
                                                     last_search_results.append({
                                                         "title": o.get("title") or o.get("reference") or "",
@@ -734,7 +788,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                         "name": fname,
                                         "ok": bool(out.get("ok")),
                                         "summary": out.get("summary"),
-                                        "card": out.get("card"),
+                                        "card": card_to_emit,
                                         "citations": out.get("citations") or [],
                                     })
                                     payload = out.get("result") if out.get("ok") else {"error": out.get("error")}
@@ -809,3 +863,113 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             await websocket.close()
         except Exception:
             pass
+
+
+async def evaluate_voice_confirmation(
+    session: Any,
+    *,
+    thread_id: Any,
+    tenant_id: Any,
+    transcript: str,
+    source: str,
+    lang_hint: str = "fr",
+    expected_readback_hash: Optional[str] = None,
+    unclear_attempts: int = 0,
+    min_confidence: float = 0.85,
+) -> Dict[str, Any]:
+    """Server-side gate for Live Voice confirmation/rejection/undo (never delegates confirm to LLM).
+
+    Conditions to accept confirmation:
+      - source == "user_audio" (never DCE/OCR/tool output!)
+      - open proposal exists with status == "spoken" (readback fully played)
+      - not expired
+      - readback_hash unchanged
+      - classify_reply confidence >= min_confidence and tier rules satisfied
+    """
+    from src.engine.agent.actions import (
+        apply_action,
+        get_last_undoable,
+        get_open_proposal,
+        reject_action,
+        undo_action,
+    )
+    from src.engine.agent.voice_confirm import classify_reply, is_undo_utterance
+
+    if source != "user_audio":
+        return {"handled": False, "reason": "untrusted_source", "event": None}
+
+    if is_undo_utterance(transcript):
+        last_u = await get_last_undoable(session, thread_id=thread_id, tenant_id=tenant_id)
+        if last_u is not None:
+            u_res = await undo_action(session, last_u.id, tenant_id=tenant_id)
+            if u_res.get("ok"):
+                return {
+                    "handled": True,
+                    "decision": "undo",
+                    "event": "ACTION_UNDONE",
+                    "system_event": f"ACTION_UNDONE id={last_u.id}",
+                    "action": u_res["action"],
+                }
+
+    open_prop = await get_open_proposal(session, thread_id=thread_id, tenant_id=tenant_id)
+    if open_prop is None:
+        return {"handled": False, "reason": "no_open_proposal", "event": None}
+
+    if open_prop.status != "spoken":
+        return {"handled": False, "reason": "readback_not_spoken", "event": "REPLAY_READBACK", "action_id": str(open_prop.id)}
+
+    cls = await classify_reply(
+        transcript,
+        lang_hint=lang_hint,
+        pending={
+            "risk_tier": open_prop.risk_tier,
+            "key_values": list((open_prop.diff_json or {}).get("key_values") or []),
+        },
+    )
+    if cls["decision"] == "yes" and cls["confidence"] >= min_confidence:
+        res = await apply_action(
+            session,
+            open_prop.id,
+            tenant_id=tenant_id,
+            expected_readback_hash=expected_readback_hash or open_prop.readback_hash,
+            require_spoken=True,
+        )
+        if res.get("ok"):
+            return {
+                "handled": True,
+                "decision": "yes",
+                "event": "ACTION_APPLIED",
+                "system_event": f"ACTION_APPLIED id={open_prop.id}",
+                "action": res["action"],
+                "replayed": bool(res.get("replayed")),
+            }
+        return {
+            "handled": False,
+            "reason": res.get("error"),
+            "event": "ACTION_EXPIRED" if res.get("status") == "expired" else "ACTION_FAILED",
+        }
+
+    if cls["decision"] == "no" and cls["confidence"] >= min_confidence:
+        res = await reject_action(session, open_prop.id, tenant_id=tenant_id)
+        return {
+            "handled": True,
+            "decision": "no",
+            "event": "ACTION_REJECTED",
+            "system_event": f"ACTION_REJECTED id={open_prop.id}",
+            "action": res.get("action"),
+        }
+
+    # Unclear: retry once with shorter prompt; second failure keeps proposal pending on screen
+    if unclear_attempts >= 1:
+        return {
+            "handled": True,
+            "decision": "unclear_kept_pending",
+            "event": "KEEP_PENDING_ON_SCREEN",
+            "prompt": "Je garde la proposition affichée à l'écran.",
+        }
+    return {
+        "handled": True,
+        "decision": "unclear_retry",
+        "event": "ASK_AGAIN_SHORT",
+        "prompt": "Oui ou non ?",
+    }

@@ -1,0 +1,35 @@
+# Multilingual voice confirmation lexicon for Moustashar AI (FR / AR / Darija Latin & Arabic / EN).
+# Rules enforced by voice_confirm.py:
+# - Negation beats yes ("oui mais non" -> no).
+# - Ambiguous positive words ("safi", "ok", "mzyan") count as yes for risk_tier <= 1 ONLY.
+# - Tier 3 requires explicit "confirme" / "confirm" / "أكد" + repeat of key value.
+
+yes_explicit:
+  fr: ["oui", "ouais", "d'accord", "daccord", "je confirme", "confirme", "confirmer", "vas-y", "vas y", "c'est bon", "validé", "valide", "applique", "appliquer", "tout à fait", "absolument"]
+  en: ["yes", "yeah", "yep", "confirmed", "confirm", "i confirm", "go ahead", "apply it", "do it", "agreed", "proceed"]
+  darija_lat: ["wakha", "iyeh", "iyeeh", "ah", "ahh", "naam", "na3am", "bissif", "sir 3la allah", "kamel", "dakor", "taba9", "diri", "dirha", "wafe9", "mwafe9"]
+  ar: ["نعم", "أجل", "أوكد", "أؤكد", "موافق", "موافقة", "مؤكد", "أكد", "نفذ", "طبق", "آه", "إيه", "واخا", "ايه", "اييه"]
+
+yes_ambiguous_tier1_only:
+  fr: ["ok", "okay", "bien", "parfait", "ça marche", "ca marche", "tres bien", "très bien", "entendu", "super"]
+  en: ["ok", "okay", "fine", "good", "sounds good", "alright", "got it", "great", "sure"]
+  darija_lat: ["safi", "mzyan", "mezyan", "mzian", "tamam", "hadi", "l7al", "zwin"]
+  ar: ["صافي", "مزيان", "تمام", "اوكي", "حسن", "جيد"]
+
+"no":
+  fr: ["non", "nan", "pas du tout", "jamais", "annule", "annuler", "stop", "arrête", "arrete", "laisse tomber", "refuse", "refuser", "pas maintenant", "ne fais pas", "ne modifie pas", "oublie", "touches pas", "touche pas"]
+  en: ["no", "nope", "never", "cancel", "stop", "abort", "don't", "do not", "reject", "decline", "not now", "forget it", "skip"]
+  darija_lat: ["la", "laa", "ma bghitch", "mabghitch", "ma dirch", "madirch", "ma tbdelch", "matbdelch", "7ebs", "hebs", "baraka", "khalliha", "khaliha", "blach", "la choukran", "annuler", "wa9ef"]
+  ar: ["لا", "كلا", "إلغاء", "الغاء", "ألغي", "الغي", "توقف", "حبس", "مابغيتش", "ما بغيتش", "بلاش", "خليها", "ماتديرش", "ما تديرش", "رفض", "أرفض"]
+
+modify_cues:
+  fr: ["mets", "met", "change", "changer", "remplace", "plutôt", "plutot", "ajuste", "ajuster", "corrige", "corriger", "à la place", "a la place", "modifie", "modifier", "baisse", "augmente", "passe à", "passe a"]
+  en: ["change", "set", "replace", "instead", "make it", "update to", "adjust", "modify", "lower", "raise", "rather"]
+  darija_lat: ["bdel", "beddel", "dir", "diri", "7et", "het", "blassa", "fblast", "f blast", "zide", "zid", "n9es", "nqes", "rje3ha", "khelliha"]
+  ar: ["بدل", "غير", "دير", "حط", "بلاصة", "زيد", "نقص", "عدل", "خليها", "صحح"]
+
+undo_cues:
+  fr: ["annule", "annuler la dernière", "reviens en arrière", "reviens en arriere", "retour en arrière", "défaire", "defaire", "remets comme avant", "annule ça", "annule ca"]
+  en: ["undo", "revert", "roll back", "rollback", "go back", "restore previous", "cancel that last"]
+  darija_lat: ["rje3", "rja3", "reje3", "3awed rje3", "rje3 kif kan", "bghit nrje3", "7eyyed", "heyyed"]
+  ar: ["ارجع", "رجع", "تراجع", "ألغِ الأخيرة", "الغ الاخيرة", "رد كيف كان"]

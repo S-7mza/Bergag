@@ -13,6 +13,8 @@ import ast
 import asyncio
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import logging
 import operator
 from pathlib import Path
 import re
@@ -20,7 +22,7 @@ from typing import Any, Callable, Coroutine, Dict, List, Literal, Optional, Set,
 import zipfile
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -35,7 +37,12 @@ from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
 from src.models.preparation import TenderPreparation
 from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender, TenderChangeLog
 
+logger = logging.getLogger(__name__)
 MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
+
+MAX_ZIP_MEMBERS = 40
+MAX_ZIP_MEMBER_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_ZIP_TOTAL_BYTES = 150 * 1024 * 1024  # 150 MB
 
 
 @dataclass
@@ -50,9 +57,12 @@ class ToolContext:
     session: AsyncSession
     ref_date: Optional[date] = None
     is_platform_admin: bool = False
+    thread_id: Optional[Any] = None
+    language: str = "fr"
     retrieved_source_refs: Set[str] = field(default_factory=set)
     collected_citations: List[Dict[str, Any]] = field(default_factory=list)
     pending_ui_actions: List[Dict[str, Any]] = field(default_factory=list)
+    pending_proposals: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class _StrictArgs(BaseModel):
@@ -146,15 +156,15 @@ class UpdateQuotePricingArgs(_StrictArgs):
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "calc"],
-    "dce_clause": ["get_offer_summary", "search_offer_documents", "get_evidence_register", "search_law"],
-    "pricing": ["get_line_items", "find_similar_offers_and_awards", "update_quote_pricing", "research_product_price"],
+    "dce_clause": ["get_offer_summary", "search_offer_documents", "get_evidence_register", "search_law", "get_v3_section"],
+    "pricing": ["get_line_items", "find_similar_offers_and_awards", "update_quote_pricing", "research_product_price", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "get_evidence_register", "search_offer_documents", "get_preparation_state"],
     "radar_qa": ["find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
-    "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state"],
-    "mixed": ["get_offer_summary", "get_line_items", "find_similar_offers_and_awards", "search_law"],
-    "app_help": [],
+    "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state", "calc"],
+    "mixed": ["get_offer_summary", "get_line_items", "find_similar_offers_and_awards", "search_law", "calc"],
+    "app_help": ["navigate_to_page", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
 }
@@ -627,31 +637,56 @@ _SAFE_UNARY_OPS = {
 
 
 def safe_eval_arithmetic(expr: str) -> float:
-    """Safely evaluate arithmetic containing only numbers and + - * / ( ) . %."""
+    """Safely evaluate Decimal arithmetic containing only numbers and + - * / ( ) . %.
+
+    Supports `%` as percent of the left operand for `*`, `/`, `+`, `-`:
+      - "1000*20%" -> 200.0
+      - "1000+20%" -> 1200.0
+      - "1000-10%" -> 900.0
+    """
     cleaned = (expr or "").strip().replace(",", ".").replace("×", "*").replace("÷", "/")
     if not cleaned or len(cleaned) > 160:
         raise ValueError("Expression vide ou trop longue.")
     allowed_chars = set("0123456789.+-*/()% \t")
     if any(ch not in allowed_chars for ch in cleaned):
         raise ValueError("Caractères non autorisés dans l'expression.")
+
+    # Rewrite `<left> <op> <pct>%` into Decimal-safe percentage math BEFORE AST parsing
+    # 1) `* <num>%` / `/ <num>%` -> `* (<num>/100)` / `/ (<num>/100)`
+    cleaned = re.sub(
+        r"([*/])\s*(\d+(?:\.\d+)?)\s*%",
+        lambda m: f"{m.group(1)} ({m.group(2)}/100)",
+        cleaned,
+    )
+    # 2) `<expr> + <num>%` or `<expr> - <num>%` -> `(<expr>) * (1 +/- <num>/100)`
+    pct_add_sub = re.match(r"^(.*?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%\s*$", cleaned)
+    if pct_add_sub and pct_add_sub.group(1).strip():
+        lhs, op_ch, pct_val = pct_add_sub.group(1).strip(), pct_add_sub.group(2), pct_add_sub.group(3)
+        cleaned = f"({lhs}) * (1 {op_ch} ({pct_val}/100))"
+    # 3) Standalone `<num>%` -> `(<num>/100)`
+    cleaned = re.sub(r"(\d+(?:\.\d+)?)\s*%", lambda m: f"({m.group(1)}/100)", cleaned)
+
     tree = ast.parse(cleaned, mode="eval")
 
-    def _eval(node: ast.AST) -> float:
+    def _eval(node: ast.AST) -> Decimal:
         if isinstance(node, ast.Expression):
             return _eval(node.body)
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-            return float(node.value)
+            try:
+                return Decimal(str(node.value))
+            except InvalidOperation as exc:
+                raise ValueError("Nombre invalide.") from exc
         if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BIN_OPS:
             left = _eval(node.left)
             right = _eval(node.right)
             if isinstance(node.op, (ast.Div, ast.Mod)) and right == 0:
                 raise ValueError("Division par zéro.")
-            return float(_SAFE_BIN_OPS[type(node.op)](left, right))
+            return _SAFE_BIN_OPS[type(node.op)](left, right)
         if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARY_OPS:
-            return float(_SAFE_UNARY_OPS[type(node.op)](_eval(node.operand)))
+            return _SAFE_UNARY_OPS[type(node.op)](_eval(node.operand))
         raise ValueError("Opération non autorisée.")
 
-    return round(_eval(tree), 4)
+    return float(round(_eval(tree), 4))
 
 
 async def _tool_calc(ctx: ToolContext, args: CalcArgs) -> Dict[str, Any]:
@@ -861,15 +896,30 @@ def _read_offer_documents_sync(
     pending_ocr_files: List[str] = []
     low_conf_files: List[str] = []
 
+    skipped_members: List[Dict[str, Any]] = []
+    total_uncompressed = 0
+    seen_members = 0
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            for member in zf.namelist():
+            for info in zf.infolist():
+                member = info.filename
                 if member.startswith("__MACOSX") or member.endswith(".DS_Store") or member.endswith("/"):
                     continue
                 lower = member.lower()
                 short_name = Path(member).name
                 if not lower.endswith((".pdf", ".docx", ".doc", ".txt", ".csv", ".json")):
                     continue
+                seen_members += 1
+                if seen_members > MAX_ZIP_MEMBERS:
+                    skipped_members.append({"file_name": short_name, "reason": f"max_members_exceeded ({MAX_ZIP_MEMBERS})"})
+                    continue
+                if info.file_size > MAX_ZIP_MEMBER_BYTES:
+                    skipped_members.append({"file_name": short_name, "reason": "max_member_size_exceeded (25MB)"})
+                    continue
+                if (total_uncompressed + info.file_size) > MAX_ZIP_TOTAL_BYTES:
+                    skipped_members.append({"file_name": short_name, "reason": "max_total_size_exceeded (150MB)"})
+                    continue
+                total_uncompressed += info.file_size
                 raw_bytes = zf.read(member)
                 text = ""
                 ocr_applied = False
@@ -979,6 +1029,7 @@ def _read_offer_documents_sync(
         "total_chunks": len(all_chunks),
         "fallback_preview": fallback_preview,
         "files": files_manifest,
+        "skipped_members": skipped_members,
         "matches": matches,
         "zip_path": str(zip_path),
     }
@@ -1179,51 +1230,62 @@ async def _tool_research_product_price(ctx: ToolContext, args: PriceResearchTool
     return result
 
 
-async def _tool_update_quote_pricing(ctx: ToolContext, args: UpdateQuotePricingArgs) -> Dict[str, Any]:
-    """Queue a live Annexe A pricing update (unit costs, logistics, margin, TVA) in the open offer page."""
+async def _create_pricing_proposal(ctx: ToolContext, args: UpdateQuotePricingArgs) -> Dict[str, Any]:
+    """Shared server-side proposal builder for update_quote_pricing & propose_quote_update.
+
+    Always pins `portal_id = ctx.portal_id` when set (ignores model-supplied mismatch).
+    Never mutates pricing directly; returns `status='pending_confirmation'`.
+    """
     if ctx.role not in ("admin", "analyst") and not ctx.is_platform_admin:
         return {
             "ok": False,
             "error": "forbidden",
-            "message": "Seuls les profils Admin ou Analyste peuvent modifier le chiffrage.",
+            "message": "Seuls les profils Admin ou Analyste peuvent proposer une modification de chiffrage.",
         }
 
-    line_costs_map: Dict[str, float] = {}
-    for item in (args.lines or []):
-        line_costs_map[str(int(item.line_no))] = round(float(item.unit_cost_ht), 2)
+    # Security: prefer server-injected ctx.portal_id over model-supplied portal_id
+    pid = int(ctx.portal_id) if ctx.portal_id else int(args.portal_id)
 
-    has_any = bool(
-        line_costs_map
-        or args.logistics_cost_mad is not None
-        or args.target_margin_pct is not None
-        or args.tva_rate is not None
-    )
-    if not has_any:
+    line_costs_map: Dict[str, float] = {}
+    diff_lines: Dict[str, Dict[str, Any]] = {}
+    summary_parts: List[str] = []
+    for item in (args.lines or []):
+        lno = int(item.line_no)
+        val = round(float(item.unit_cost_ht), 2)
+        line_costs_map[str(lno)] = val
+        diff_lines[str(lno)] = {"before": None, "after": val}
+        summary_parts.append(f"Ligne {lno:02d} → {val:,.0f} DH HT")
+
+    diff: Dict[str, Any] = {}
+    if diff_lines:
+        diff["lines"] = diff_lines
+    if args.logistics_cost_mad is not None:
+        lv = round(float(args.logistics_cost_mad), 2)
+        diff["logistics_cost_mad"] = {"before": None, "after": lv}
+        summary_parts.append(f"Logistique → {lv:,.0f} DH HT")
+    if args.target_margin_pct is not None:
+        mv = round(float(args.target_margin_pct), 2)
+        diff["target_margin_pct"] = {"before": None, "after": mv}
+        summary_parts.append(f"Marge → {mv:.1f}%")
+    if args.tva_rate is not None:
+        tv = round(float(args.tva_rate), 2)
+        diff["tva_rate"] = {"before": None, "after": tv}
+        summary_parts.append(f"TVA → {tv:.0f}%")
+
+    if not summary_parts:
         return {
             "ok": False,
             "error": "no_changes",
             "message": "Aucune modification chiffrée fournie (lignes, logistique, marge ou TVA).",
         }
 
-    action: Dict[str, Any] = {
-        "type": "update_pricing",
-        "portal_id": int(args.portal_id),
-        "expand_annex_a": True,
-        "line_costs_ht": line_costs_map,
-        "logistics_cost_mad": round(float(args.logistics_cost_mad), 2) if args.logistics_cost_mad is not None else None,
-        "target_margin_pct": round(float(args.target_margin_pct), 2) if args.target_margin_pct is not None else None,
-        "tva_rate": round(float(args.tva_rate), 2) if args.tva_rate is not None else None,
-        "save": bool(args.save),
-    }
-    ctx.pending_ui_actions.append(action)
-
-    # Check how many line items actually exist on this tender so the LLM stays honest
+    # Validate line numbers against DB honestly
     total_lines = 0
     missing_lines: List[int] = []
     try:
         rows = (
             await ctx.session.execute(
-                select(LineItem).where(LineItem.tender_id == int(args.portal_id)).order_by(LineItem.item_order)
+                select(LineItem).where(LineItem.tender_id == pid).order_by(LineItem.item_order)
             )
         ).scalars().all()
         total_lines = len(rows)
@@ -1234,23 +1296,57 @@ async def _tool_update_quote_pricing(ctx: ToolContext, args: UpdateQuotePricingA
     except Exception:
         pass
 
+    payload: Dict[str, Any] = {
+        "portal_id": pid,
+        "line_costs_ht": line_costs_map,
+        "logistics_cost_mad": round(float(args.logistics_cost_mad), 2) if args.logistics_cost_mad is not None else None,
+        "target_margin_pct": round(float(args.target_margin_pct), 2) if args.target_margin_pct is not None else None,
+        "tva_rate": round(float(args.tva_rate), 2) if args.tva_rate is not None else None,
+    }
+
+    from src.engine.agent.actions import build_spoken_summary, create_proposal, serialize_action
+
+    spoken_summary = build_spoken_summary("update_pricing", diff, lang=ctx.language)
+    action_dict: Optional[Dict[str, Any]] = None
+    if ctx.thread_id is not None:
+        action_row = await create_proposal(
+            ctx.session,
+            tenant_id=ctx.tenant_id,
+            thread_id=ctx.thread_id,
+            user_id=ctx.user_id,
+            kind="update_pricing",
+            payload=payload,
+            diff=diff,
+            lang=ctx.language,
+            risk_tier=2,
+        )
+        action_dict = serialize_action(action_row)
+        spoken_summary = action_row.spoken_summary
+        ctx.pending_proposals.append(action_dict)
+
     return {
         "ok": True,
-        "applied_live": True,
-        "portal_id": int(args.portal_id),
-        "updated_lines": line_costs_map,
+        "status": "pending_confirmation",
+        "portal_id": pid,
+        "summary": " · ".join(summary_parts),
+        "spoken_summary": spoken_summary,
+        "diff": diff,
+        "risk_tier": 2,
+        "action_id": action_dict["id"] if action_dict else None,
+        "readback_hash": action_dict["readback_hash"] if action_dict else None,
         "total_offer_lines": total_lines,
         "missing_line_numbers": missing_lines,
-        "logistics_cost_mad": action["logistics_cost_mad"],
-        "target_margin_pct": action["target_margin_pct"],
-        "tva_rate": action["tva_rate"],
-        "saved": action["save"],
         "note": (
             f"Attention : l'offre ne contient que {total_lines} ligne(s); ligne(s) introuvable(s) : {missing_lines}."
             if missing_lines
-            else "Annexe A ouverte et mise à jour en direct dans le simulateur de l'offre."
+            else "Proposition enregistrée côté serveur — en attente de confirmation explicite de l'utilisateur."
         ),
     }
+
+
+async def _tool_update_quote_pricing(ctx: ToolContext, args: UpdateQuotePricingArgs) -> Dict[str, Any]:
+    """Create a server-side confirmation proposal for Annexe A pricing update (never writes directly)."""
+    return await _create_pricing_proposal(ctx, args)
 
 
 TOOL_REGISTRY["update_quote_pricing"] = (
@@ -1766,44 +1862,8 @@ class OpenOfferActionArgs(_StrictArgs):
 
 
 async def _tool_propose_quote_update(ctx: ToolContext, args: UpdateQuotePricingArgs) -> Dict[str, Any]:
-    """PROPOSE-ONLY Annexe A pricing update for Live Voice (renders a confirm button; NEVER writes)."""
-    line_costs_map: Dict[str, float] = {}
-    summary_parts: List[str] = []
-    for item in (args.lines or []):
-        lno = int(item.line_no)
-        val = round(float(item.unit_cost_ht), 2)
-        line_costs_map[str(lno)] = val
-        summary_parts.append(f"Ligne {lno:02d} → {val:,.0f} DH HT")
-    if args.logistics_cost_mad is not None:
-        summary_parts.append(f"Logistique → {float(args.logistics_cost_mad):,.0f} DH HT")
-    if args.target_margin_pct is not None:
-        summary_parts.append(f"Marge → {float(args.target_margin_pct):.1f}%")
-    if args.tva_rate is not None:
-        summary_parts.append(f"TVA → {float(args.tva_rate):.0f}%")
-
-    if not summary_parts:
-        return {"ok": False, "error": "Aucune valeur de chiffrage fournie."}
-
-    proposed: Dict[str, Any] = {
-        "type": "update_pricing",
-        "portal_id": int(args.portal_id),
-        "expand_annex_a": True,
-    }
-    if line_costs_map:
-        proposed["line_costs_ht"] = line_costs_map
-    if args.logistics_cost_mad is not None:
-        proposed["logistics_cost_mad"] = round(float(args.logistics_cost_mad), 2)
-    if args.target_margin_pct is not None:
-        proposed["target_margin_pct"] = round(float(args.target_margin_pct), 2)
-    if args.tva_rate is not None:
-        proposed["tva_rate"] = round(float(args.tva_rate), 2)
-
-    return {
-        "ok": True,
-        "status": "pending_confirmation",
-        "summary": " · ".join(summary_parts),
-        "proposed_action": proposed,
-    }
+    """PROPOSE-ONLY Annexe A pricing update (creates a server-side confirmation proposal; NEVER writes)."""
+    return await _create_pricing_proposal(ctx, args)
 
 
 async def _tool_open_offer_action(ctx: ToolContext, args: OpenOfferActionArgs) -> Dict[str, Any]:
@@ -1918,6 +1978,11 @@ async def _tool_get_session_summary(ctx: ToolContext, args: EmptyArgs) -> Dict[s
     return {"ok": True}
 
 
+async def _tool_copy_conversation(ctx: ToolContext, args: EmptyArgs) -> Dict[str, Any]:
+    """Live voice UI-only helper: copy the visible conversation transcript to clipboard."""
+    return {"ok": True}
+
+
 TOOL_REGISTRY["set_voice_preference"] = (
     SetVoicePreferenceArgs,
     "Switch the live audio TTS voice when requested (e.g. 'male', 'homme', 'راجل', 'female', 'femme', 'بنت', or voice name Kore/Aoede/Puck/Charon/Fenrir).",
@@ -1932,6 +1997,11 @@ TOOL_REGISTRY["get_session_summary"] = (
     EmptyArgs,
     "Retrieve the factual live session event log (questions asked, tools run, actions executed, failures) before summarizing the conversation.",
     _tool_get_session_summary,
+)
+TOOL_REGISTRY["copy_conversation"] = (
+    EmptyArgs,
+    "Copy the visible conversation transcript to the user's clipboard when requested (e.g. 'copie la conversation', 'دير لي كوبي للمحادثة').",
+    _tool_copy_conversation,
 )
 
 
@@ -2099,5 +2169,12 @@ async def execute_tool(name: str, raw_args: Dict[str, Any], ctx: ToolContext) ->
     if entry is None:
         return {"error": f"Unknown tool: {name}"}
     args_model, _, fn = entry
-    validated = args_model.model_validate(raw_args or {})
+    try:
+        validated = args_model.model_validate(raw_args or {})
+    except ValidationError as exc:
+        fields = [
+            ".".join(str(p) for p in err.get("loc", ())) or "root"
+            for err in exc.errors()
+        ]
+        return {"error": "invalid_args", "fields": fields}
     return await fn(ctx, validated)
