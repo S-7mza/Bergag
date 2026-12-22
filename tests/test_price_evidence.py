@@ -171,3 +171,56 @@ def test_internal_xlsx_includes_sources_prix_and_devis_stays_clean():
 
     devis_wb = load_workbook(io.BytesIO(generate_devis_xlsx(tender, prep, company)))
     assert "Sources Prix" not in devis_wb.sheetnames
+
+
+def test_price_research_candidate_models_and_503_error_mapping(monkeypatch):
+    """Verifies candidate model fallback order, clean 503 mapping on upstream transient faults, and UI wiring."""
+    from fastapi.testclient import TestClient
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+
+    cands = pr._build_price_research_candidate_models("gemini-3.5-flash-lite", "gemini-2.5-flash-lite")
+    assert cands == ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+
+    import src.api.routes.price_evidence as pe_route
+
+    async def _cfg(_s):
+        return {"price_research_enabled": True, "price_research_model": "gemini-2.5-flash", "fallback_model": "gemini-2.5-flash-lite"}
+
+    async def _boom(*args, **kwargs):
+        raise TimeoutError("Délai dépassé (25s) lors de la recherche Google Search (gemini-2.5-flash).")
+
+    monkeypatch.setattr(pe_route, "load_ai_runtime_config", _cfg)
+    monkeypatch.setattr(pe_route, "run_and_store_price_research", _boom)
+
+    async def _fake_db():
+        yield object()
+
+    def _fake_user():
+        return User(
+            id="u-pe-1",
+            username="analyst@test.ma",
+            email="analyst@test.ma",
+            full_name="Analyst",
+            title="Ingénieur",
+            role="analyst",
+            avatar_color="#10b981",
+            permissions=["*"],
+            tenant_id=str(TENANT_A),
+        )
+
+    app.dependency_overrides[get_db_session] = _fake_db
+    app.dependency_overrides[get_current_user] = _fake_user
+    try:
+        client = TestClient(app)
+        res = client.post("/api/tenders/435206/price-evidence/research", json={"query_ref": "Switch 24 ports"})
+        assert res.status_code == 503
+        body = res.json()
+        assert "saturé" in body["detail"].lower() or "indisponible" in body["detail"].lower()
+    finally:
+        app.dependency_overrides.clear()
+
+    oa_js = Path("src/api/static/js/pages/offer_analysis.js").read_text(encoding="utf-8")
+    oa_html = Path("src/api/templates/pages/offer_analysis.html").read_text(encoding="utf-8")
+    assert "researchError" in oa_js and "researchError" in oa_html
+    assert "if (this.researchingPrices) return;" in oa_js

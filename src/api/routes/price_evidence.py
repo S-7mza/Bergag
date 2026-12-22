@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 from typing import Any, Dict, Optional
 import uuid
 
@@ -23,6 +24,7 @@ from src.engine.agent.price_research import (
 from src.engine.ai_runner import load_ai_runtime_config
 from src.models.price_evidence import SupplierPriceEvidence
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Supplier Price Evidence"])
 
 
@@ -81,6 +83,7 @@ async def trigger_gemini_price_research(
             detail="La recherche prix Google Search n'est pas encore activée dans la configuration IA.",
         )
     model = str(cfg.get("price_research_model") or "gemini-2.5-flash")
+    fallback_model = str(cfg.get("fallback_model") or "gemini-2.5-flash-lite")
     try:
         return await run_and_store_price_research(
             session,
@@ -89,10 +92,28 @@ async def trigger_gemini_price_research(
             query_ref=payload.query_ref,
             line_order=payload.line_order,
             model=model,
+            fallback_model=fallback_model,
             created_by_email=getattr(user, "email", None),
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Erreur recherche prix : {str(exc)[:240]}")
+        err_txt = str(exc or "").strip() or type(exc).__name__
+        err_low = err_txt.lower()
+        logger.warning(
+            f"[PriceEvidence] Research failed (portal_id={portal_id}, model={model}): {type(exc).__name__}: {err_txt}"
+        )
+        if "gemini_api_key" in err_low:
+            raise HTTPException(
+                status_code=503,
+                detail="Clé API Gemini non configurée sur le serveur. Utilisez « + Ajouter devis » manuellement.",
+            )
+        if isinstance(exc, TimeoutError) or any(
+            tok in err_low for tok in ("503", "429", "unavailable", "overloaded", "resource_exhausted", "délai dépassé", "timeout")
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="Service Google Search / Gemini momentanément saturé ou indisponible. Réessayez dans quelques secondes ou saisissez un devis manuel.",
+            )
+        raise HTTPException(status_code=502, detail=f"Erreur recherche prix : {err_txt[:240]}")
 
 
 @router.post("/api/tenders/{portal_id}/price-evidence")

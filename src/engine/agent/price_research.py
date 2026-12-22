@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import json
+import logging
 import re
 import statistics
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
@@ -22,6 +23,8 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.price_evidence import SupplierPriceEvidence
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_VAT_RATE = 0.20
 
@@ -261,13 +264,73 @@ def summarize_evidence_prices(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def _build_price_research_candidate_models(
+    model: Optional[str],
+    fallback_model: Optional[str] = None,
+) -> List[str]:
+    """Return deduplicated Gemini model candidates ordered primary -> fallback -> stable 2.5 defaults."""
+    raw = [
+        (model or "").strip(),
+        (fallback_model or "").strip(),
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    ]
+    out: List[str] = []
+    for m in raw:
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
+def _extract_response_text(resp: Any) -> str:
+    """Safely extract text from a Gemini response without crashing on grounding-only candidates."""
+    try:
+        txt = getattr(resp, "text", None)
+        if isinstance(txt, str) and txt.strip():
+            return txt
+    except Exception:
+        pass
+    parts_out: List[str] = []
+    for cand in getattr(resp, "candidates", None) or []:
+        content = getattr(cand, "content", None)
+        for part in getattr(content, "parts", None) or []:
+            ptxt = getattr(part, "text", None)
+            if isinstance(ptxt, str) and ptxt:
+                parts_out.append(ptxt)
+    return "\n".join(parts_out).strip()
+
+
+def _is_retryable_search_error(exc: Exception) -> bool:
+    if isinstance(exc, asyncio.TimeoutError):
+        return True
+    msg = str(exc or "").lower()
+    return any(
+        tok in msg
+        for tok in (
+            "503",
+            "502",
+            "504",
+            "429",
+            "timeout",
+            "timed out",
+            "unavailable",
+            "overloaded",
+            "resource_exhausted",
+            "rate",
+            "not found",
+            "404",
+        )
+    )
+
+
 async def _default_gemini_google_search_caller(
     *,
     model: str,
     query_ref: str,
-    timeout_s: int = 35,
+    fallback_model: Optional[str] = None,
+    timeout_s: int = 25,
 ) -> Dict[str, Any]:
-    """Live Gemini call with native `google_search` grounding enabled."""
+    """Live Gemini call with native `google_search` grounding, safe thinking_config, and 503/429 model fallback."""
     from google import genai
     from google.genai import types
     from src.config.settings import settings
@@ -275,36 +338,83 @@ async def _default_gemini_google_search_caller(
     key = (settings.gemini_api_key or "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY non configurée.")
-    client = genai.Client(api_key=key)
-
-    cfg_kwargs: Dict[str, Any] = {
-        "system_instruction": PRICE_RESEARCH_SYSTEM_PROMPT,
-        "tools": [types.Tool(google_search=types.GoogleSearch())],
-        "temperature": 0.1,
-        "max_output_tokens": 1600,
-    }
-    if not model.startswith("gemini-3"):
-        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
 
     prompt = (
         f"Recherche le prix actuel au Maroc (MAD) pour : {query_ref}\n"
         "Cherche aussi la fiche technique officielle si disponible. Retourne le JSON strict."
     )
-    resp = await asyncio.wait_for(
-        client.aio.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(**cfg_kwargs),
-        ),
-        timeout=timeout_s,
-    )
-    parsed = _parse_json_object(getattr(resp, "text", "") or "")
-    grounding_urls = _extract_grounding_urls(resp)
-    return {
-        "offers": list(parsed.get("offers") or []),
-        "grounding_urls": grounding_urls,
-        "model": model,
-    }
+    candidates = _build_price_research_candidate_models(model, fallback_model)[:3]
+    client = genai.Client(api_key=key)
+    last_exc: Optional[Exception] = None
+
+    try:
+        for idx, attempt_model in enumerate(candidates):
+            cfg_kwargs: Dict[str, Any] = {
+                "system_instruction": PRICE_RESEARCH_SYSTEM_PROMPT,
+                "tools": [types.Tool(google_search=types.GoogleSearch())],
+                "temperature": 0.1,
+                "max_output_tokens": 1600,
+            }
+            # Only Gemini 2.5 Flash variants reliably accept thinking_budget=0; 2.5-Pro / 3.x / 2.0 may reject it
+            if "2.5-flash" in attempt_model.lower():
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+
+            try:
+                resp = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=attempt_model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(**cfg_kwargs),
+                    ),
+                    timeout=timeout_s,
+                )
+            except Exception as exc:
+                # If ThinkingConfig caused 400 INVALID_ARGUMENT, retry the same model once without thinking_config
+                err_low = str(exc or "").lower()
+                if "thinking_config" in cfg_kwargs and ("thinking" in err_low or "400" in err_low or "invalid" in err_low):
+                    cfg_kwargs.pop("thinking_config", None)
+                    try:
+                        resp = await asyncio.wait_for(
+                            client.aio.models.generate_content(
+                                model=attempt_model,
+                                contents=prompt,
+                                config=types.GenerateContentConfig(**cfg_kwargs),
+                            ),
+                            timeout=timeout_s,
+                        )
+                    except Exception as retry_exc:
+                        exc = retry_exc
+                        resp = None
+                else:
+                    resp = None
+
+                if resp is None:
+                    if isinstance(exc, asyncio.TimeoutError):
+                        last_exc = TimeoutError(f"Délai dépassé ({timeout_s}s) lors de la recherche Google Search ({attempt_model}).")
+                    else:
+                        last_exc = exc
+                    logger.warning(f"[PriceResearch] Gemini search failed on {attempt_model}: {type(last_exc).__name__}: {last_exc}")
+                    if _is_retryable_search_error(exc) and idx < len(candidates) - 1:
+                        await asyncio.sleep(0.35)
+                        continue
+                    raise last_exc
+
+            parsed = _parse_json_object(_extract_response_text(resp))
+            grounding_urls = _extract_grounding_urls(resp)
+            return {
+                "offers": list(parsed.get("offers") or []),
+                "grounding_urls": grounding_urls,
+                "model": attempt_model,
+            }
+    finally:
+        try:
+            aio_obj = getattr(client, "aio", None)
+            if aio_obj is not None and hasattr(aio_obj, "aclose"):
+                await aio_obj.aclose()
+        except Exception:
+            pass
+
+    raise last_exc or RuntimeError("Échec de la recherche prix Google Search.")
 
 
 def serialize_evidence(row: SupplierPriceEvidence) -> Dict[str, Any]:
@@ -340,13 +450,17 @@ async def run_and_store_price_research(
     portal_id: int,
     query_ref: str,
     line_order: Optional[int] = None,
-    model: str = "gemini-3.5-flash-lite",
+    model: str = "gemini-2.5-flash",
+    fallback_model: Optional[str] = None,
     created_by_email: Optional[str] = None,
     search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """Run Gemini `google_search`, drop ungrounded URLs, normalize HT, and persist rows."""
     caller = search_caller or _default_gemini_google_search_caller
-    raw = await caller(model=model, query_ref=query_ref)
+    caller_kwargs: Dict[str, Any] = {"model": model, "query_ref": query_ref}
+    if caller is _default_gemini_google_search_caller and fallback_model:
+        caller_kwargs["fallback_model"] = fallback_model
+    raw = await caller(**caller_kwargs)
     grounding_urls = set(raw.get("grounding_urls") or set())
     sanitized = sanitize_grounded_offers(
         list(raw.get("offers") or []),

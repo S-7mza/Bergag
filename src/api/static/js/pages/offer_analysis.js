@@ -45,6 +45,7 @@ function offerAnalysisPage(portalId) {
         priceEvidenceSummary: null,
         priceEvidenceLoading: false,
         researchingPrices: false,
+        researchError: '',
         researchQuery: '',
         showAddQuote: false,
         savingQuote: false,
@@ -986,28 +987,34 @@ function offerAnalysisPage(portalId) {
         },
 
         async runWebPriceResearch() {
+            if (this.researchingPrices) return;
             const q = (this.researchQuery || '').trim();
             if (q.length < 2) {
                 Alpine.store('app')?.showToast?.('Saisissez une référence produit (min. 2 caractères).', 'error');
                 return;
             }
             this.researchingPrices = true;
+            this.researchError = '';
             try {
                 const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/price-evidence/research`, {
                     query_ref: q,
                 });
                 const data = await res.json().catch(() => ({}));
-                if (res.ok) {
+                if (res && res.ok) {
                     await this.loadPriceEvidence();
                     Alpine.store('app')?.showToast?.(
                         `${data.saved_count || 0} référence(s) ajoutée(s) avec sources vérifiées.`,
                         'success'
                     );
                 } else {
-                    Alpine.store('app')?.showToast?.(data.detail || 'Recherche prix indisponible.', 'error');
+                    const msg = data?.detail || `Recherche prix indisponible (HTTP ${res?.status || '—'}).`;
+                    this.researchError = msg;
+                    Alpine.store('app')?.showToast?.(msg, 'error');
                 }
             } catch (e) {
-                Alpine.store('app')?.showToast?.('Erreur réseau pendant la recherche prix.', 'error');
+                const msg = 'Erreur réseau pendant la recherche prix. Réessayez ou ajoutez un devis manuel.';
+                this.researchError = msg;
+                Alpine.store('app')?.showToast?.(msg, 'error');
             } finally {
                 this.researchingPrices = false;
             }

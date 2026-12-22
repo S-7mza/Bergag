@@ -727,6 +727,17 @@
                                     <span x-text="researchingPrices ? 'Recherche…' : 'Rechercher prix Maroc'"></span>
                                 </button>
                             </form>
+                            <div x-show="researchError" x-cloak role="alert"
+                                 class="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+                                <span x-text="researchError"></span>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <button type="button" @click="showAddQuote = true; if (!newQuote.query_ref && researchQuery) newQuote.query_ref = researchQuery"
+                                            class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-semibold">
+                                        + Saisir devis
+                                    </button>
+                                    <button type="button" @click="researchError = ''" class="text-amber-300 hover:text-white">&times;</button>
+                                </div>
+                            </div>
 
                             <!-- Manual written supplier quote form -->
                             <form x-show="showAddQuote" x-cloak @submit.prevent="addManualPriceQuote()"
