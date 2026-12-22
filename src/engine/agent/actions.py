@@ -67,6 +67,26 @@ def build_spoken_summary(kind: str, diff: Dict[str, Any], lang: str = "fr") -> s
             return f"حفظ {fld} في ملف الشركة بالقيمة {spoken_val}."
         return f"Enregistrer {fld} dans le profil entreprise avec la valeur {spoken_val}."
     if kind == "update_pricing":
+        if diff.get("total_ht_after") is not None or any(
+            isinstance(ch, dict) and ch.get("before") is not None for ch in (diff.get("lines") or {}).values()
+        ):
+            from src.engine.agent.pricing_voice import build_pricing_impact_summary
+            lchanges = [
+                {
+                    "line_no": lno,
+                    "before": ch.get("before") if isinstance(ch, dict) else None,
+                    "after": ch.get("after") if isinstance(ch, dict) else ch,
+                }
+                for lno, ch in sorted((diff.get("lines") or {}).items(), key=lambda kv: str(kv[0]))
+            ]
+            if l.startswith("fr") or not l:
+                return build_pricing_impact_summary(
+                    line_changes=lchanges,
+                    margin_before=diff.get("margin_before_pct"),
+                    margin_after=diff.get("margin_after_pct"),
+                    total_ht_after=diff.get("total_ht_after"),
+                    lang=l,
+                )
         parts: List[str] = []
         for lno, change in sorted((diff.get("lines") or {}).items(), key=lambda kv: str(kv[0])):
             new_val = change.get("after") if isinstance(change, dict) else change

@@ -157,7 +157,7 @@ class UpdateQuotePricingArgs(_StrictArgs):
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "suggest_decision", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "detect_dce_conflicts", "open_document_at", "build_requirements_matrix"],
-    "pricing": ["get_line_items", "find_similar_offers_and_awards", "update_quote_pricing", "research_product_price", "calc"],
+    "pricing": ["record_supplier_price", "price_whatif", "check_ceiling", "find_similar_offers_and_awards", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
     "radar_qa": ["find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
@@ -1691,7 +1691,9 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                     conf_label = "Faible"
                 price_corridor = {
                     "sample_size": len(vals),
+                    "tax_basis": "TTC",
                     "median_similarity_pct": median_sim,
+                    "similarity_level": conf_label,
                     "confidence": conf_label,
                     "is_estimation_benchmark": False,
                     "min_mad": round(vals[0], 2),
@@ -1702,7 +1704,7 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                     "max_mad": round(vals[-1], 2),
                     "avg_devis_count": round(sum(d_counts) / len(d_counts), 1) if d_counts else None,
                     "competition_level": "Haute" if (d_counts and sum(d_counts) / len(d_counts) >= 6) else ("Modérée" if d_counts else "Inconnue"),
-                    "label": "indicatif — échantillon historique hybride (lexical + sémantique), ne constitue pas un devis fournisseur",
+                    "label": f"indicatif TTC (n={len(vals)}, similarité {conf_label}) — échantillon historique hybride, ne constitue pas un devis fournisseur",
                 }
         else:
             if ref_tender is not None and not (args.query and args.query.strip()):
@@ -1760,6 +1762,8 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
             if pe:
                 price_corridor = {
                     "sample_size": int(pe.get("sample_size") or 0),
+                    "tax_basis": "TTC",
+                    "similarity_level": pe.get("confidence") or "Inconnue",
                     "confidence": pe.get("confidence"),
                     "is_estimation_benchmark": bool(pe.get("is_estimation_benchmark")),
                     "min_mad": pe.get("min_mad"),
@@ -1770,7 +1774,7 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                     "max_mad": pe.get("max_mad"),
                     "avg_devis_count": pe.get("avg_devis_count"),
                     "competition_level": pe.get("competition_level"),
-                    "label": "indicatif — échantillon historique comparable, ne constitue pas un devis fournisseur",
+                    "label": f"indicatif TTC (n={int(pe.get('sample_size') or 0)}, similarité {pe.get('confidence') or 'Inconnue'}) — échantillon historique comparable, ne constitue pas un devis fournisseur",
                 }
             top_competitors_out = list(raw_sim.get("top_competitors") or [])[:5]
             for est in (raw_sim.get("estimation_comparables") or [])[:5]:
@@ -2561,6 +2565,201 @@ TOOL_REGISTRY["draft_clarification_request"] = (
     DraftClarificationArgs,
     "Draft a formal buyer clarification question referencing the DCE (FR, plus AR if bilingual). Never sends emails.",
     _tool_draft_clarification_request,
+)
+
+
+# ---------------------------------------------------------------------------
+# Prompt 4 — Voice Pricing, Supplier Quotes, What-If, Ceiling & RFQ
+# ---------------------------------------------------------------------------
+
+
+class RecordSupplierPriceArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    line_no: int = Field(..., ge=1)
+    supplier: str = Field(..., min_length=1, max_length=200)
+    unit_price_ht: str = Field(..., min_length=1, max_length=80)
+    validity: Optional[str] = Field(default=None, max_length=80)
+    source: str = Field(default="voice", max_length=32)
+
+
+class IngestSupplierQuoteArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    file_id: Optional[str] = Field(default=None, max_length=128)
+    extracted_lines: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class PriceWhatIfArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    margin_pct: Optional[float] = Field(default=None, ge=0, le=200)
+    unit_costs: Optional[Dict[str, Any]] = Field(default=None)
+    logistics: Optional[float] = Field(default=None, ge=0)
+
+
+class CreateSupplierRfqArgs(_StrictArgs):
+    portal_id: int = Field(..., ge=1)
+    lines: Optional[List[int]] = Field(default=None)
+    supplier_name: Optional[str] = Field(default=None, max_length=200)
+
+
+async def _load_prep_items_and_meta(ctx: ToolContext, portal_id: int) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    from src.models.preparation import TenderPreparation
+
+    prep = (
+        await ctx.session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.portal_id == int(portal_id),
+                TenderPreparation.tenant_id == ctx.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if prep is None:
+        return [], {}
+    return list(prep.sourcing_items or []), dict(prep.analysis_meta or {})
+
+
+async def _tool_record_supplier_price(ctx: ToolContext, args: RecordSupplierPriceArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+    from src.engine.agent.pricing_voice import build_supplier_price_proposal
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    items, meta = await _load_prep_items_and_meta(ctx, pid)
+    try:
+        prop_data = build_supplier_price_proposal(
+            portal_id=pid,
+            line_no=args.line_no,
+            supplier=args.supplier,
+            unit_price_ht=args.unit_price_ht,
+            validity=args.validity,
+            source=args.source or "voice",
+            current_items=items,
+            margin_pct=meta.get("target_margin_pct", 25),
+            logistics_ht=meta.get("logistics_cost_mad", 0),
+            tva_rate=meta.get("tva_rate", 20),
+        )
+    except ValueError as exc:
+        return {"ok": False, "status": "invalid_amount", "error": str(exc)}
+
+    if ctx.thread_id is None:
+        return {"ok": True, "status": "pending_confirmation", **prop_data}
+
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="update_pricing",
+        risk_tier=2,
+        payload=prop_data["payload"],
+        diff=prop_data["diff"],
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {
+        "ok": True,
+        "status": "pending_confirmation",
+        "action_id": ser["id"],
+        "spoken_summary": ser["spoken_summary"],
+        "diff": ser["diff"],
+        "supplier": prop_data["supplier"],
+        "source": prop_data["source"],
+    }
+
+
+async def _tool_ingest_supplier_quote(ctx: ToolContext, args: IngestSupplierQuoteArgs) -> Dict[str, Any]:
+    from src.engine.agent.pricing_voice import match_supplier_quote_lines
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    items, _ = await _load_prep_items_and_meta(ctx, pid)
+    res = match_supplier_quote_lines(args.extracted_lines, items)
+    res["portal_id"] = pid
+    res["file_id"] = args.file_id
+    res["credit_notice"] = "Extraction devis fournisseur : environ 2 crédits."
+    return res
+
+
+async def _tool_price_whatif(ctx: ToolContext, args: PriceWhatIfArgs) -> Dict[str, Any]:
+    from src.engine.agent.pricing_voice import price_whatif
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    items, meta = await _load_prep_items_and_meta(ctx, pid)
+    return price_whatif(
+        items,
+        current_margin_pct=meta.get("target_margin_pct", 25),
+        current_logistics_ht=meta.get("logistics_cost_mad", 0),
+        current_tva_rate=meta.get("tva_rate", 20),
+        new_margin_pct=args.margin_pct,
+        new_unit_costs=args.unit_costs,
+        new_logistics_ht=args.logistics,
+    )
+
+
+async def _tool_check_ceiling(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    from src.engine.agent.pricing_voice import check_art91_ceiling, compute_quote_totals
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    items, meta = await _load_prep_items_and_meta(ctx, pid)
+    totals = compute_quote_totals(
+        items,
+        margin_pct=meta.get("target_margin_pct", 25),
+        logistics_ht=meta.get("logistics_cost_mad", 0),
+        tva_rate=meta.get("tva_rate", 20),
+    )
+    consumed_ttc = meta.get("art91_consumed_ttc", 0)
+    ceiling_ttc = meta.get("art91_ceiling_ttc", 500000)
+    return check_art91_ceiling(
+        portal_id=pid,
+        offer_total_ttc=totals["sell_ttc"],
+        consumed_ttc=consumed_ttc,
+        ceiling_ttc=ceiling_ttc,
+    )
+
+
+async def _tool_create_supplier_rfq(ctx: ToolContext, args: CreateSupplierRfqArgs) -> Dict[str, Any]:
+    from src.engine.agent.pricing_voice import create_supplier_rfq_draft
+    from src.models.tenant import Tenant
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
+    items, _ = await _load_prep_items_and_meta(ctx, pid)
+    if args.lines:
+        wanted = set(args.lines)
+        items = [it for it in items if int(it.get("line_no") or it.get("num") or 0) in wanted]
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+    tenant = (await ctx.session.execute(select(Tenant).where(Tenant.id == ctx.tenant_id))).scalar_one_or_none()
+    company = dict(tenant.company_details or {}) if tenant is not None else {}
+    return create_supplier_rfq_draft(
+        portal_id=pid,
+        tender=tender,
+        lines=items,
+        supplier_name=args.supplier_name,
+        company=company,
+        mailer_available=False,
+    )
+
+
+TOOL_REGISTRY["record_supplier_price"] = (
+    RecordSupplierPriceArgs,
+    "Record a dictated supplier unit price HT (accepts spoken French numbers like 'mille deux cent cinquante'). Creates a Tier 2 proposal with exact Decimal impact.",
+    _tool_record_supplier_price,
+)
+TOOL_REGISTRY["ingest_supplier_quote"] = (
+    IngestSupplierQuoteArgs,
+    "Match OCR-extracted supplier quote lines to bordereau lines. Unmatched rows are listed 'à confirmer'. Costs ~2 credits.",
+    _tool_ingest_supplier_quote,
+)
+TOOL_REGISTRY["price_whatif"] = (
+    PriceWhatIfArgs,
+    "Free, read-only exact Decimal what-if simulation (margin, unit costs, logistics). Never modifies stored data.",
+    _tool_price_whatif,
+)
+TOOL_REGISTRY["check_ceiling"] = (
+    OfferIdArgs,
+    "Free, read-only check comparing the offer TTC total with the Art. 91 500k MAD annual ceiling.",
+    _tool_check_ceiling,
+)
+TOOL_REGISTRY["create_supplier_rfq"] = (
+    CreateSupplierRfqArgs,
+    "Generate a draft rfq_docx for a supplier in the dossier. Export only if no mailer is configured.",
+    _tool_create_supplier_rfq,
 )
 
 
