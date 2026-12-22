@@ -1,6 +1,6 @@
 """Add dossier_decisions and dossier_reminders tables with FORCE RLS.
 
-Revision ID: 038_dossier_decisions_and_reminders
+Revision ID: 038_dossier_decisions
 Revises: 037_document_drafts
 Create Date: 2026-12-22
 """
@@ -10,7 +10,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
 
-revision: str = "038_dossier_decisions_and_reminders"
+revision: str = "038_dossier_decisions"
 down_revision: Union[str, None] = "037_document_drafts"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
