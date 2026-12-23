@@ -219,7 +219,8 @@ async def run_audit(*, year: Optional[int] = None, json_out: Optional[Path] = No
             "data_quality_priced_count": int(dq.get("priced_count") or 0),
             "buyers_ranking_total_buyers": int(buyer_meta.get("total_count") or len(ao_buyers)),
             "seasonality_award_total": int(seas_award.get("total_awards") or 0),
-            "segmentation_total_awards": int((seg_res.get("summary") or {}).get("total_awards") or 0),
+            "segmentation_companies_count": int((seg_res.get("totals") or {}).get("companies_count") or 0),
+            "segmentation_buyers_count": int((seg_res.get("totals") or {}).get("buyers_count") or 0),
         }
 
         ep = report["engine_parity"]

@@ -115,8 +115,15 @@ def _clean_award_winner_text(raw: str) -> str:
         return ""
     if re.fullmatch(r"[\d\s.,/:-]+", s) or re.fullmatch(r"[àa\s\d/:-]+", s, re.IGNORECASE):
         return ""
-    # Reject OCR-corrupted dates like "14fi2/2026" or "1 commission"
+    # Reject OCR-corrupted dates like "14fi2/2026", "1 commission", or wrapped month+year date strings without legal suffix
     if re.fullmatch(r"\d{1,2}[A-Za-z0-9/]{1,4}/\d{4}", s) or re.fullmatch(r"\d+\s+commission", s, re.IGNORECASE):
+        return ""
+    if re.fullmatch(r"(?:lot|tot|total|n°?\s*\d+|groupemen[tl])", s, re.IGNORECASE):
+        return ""
+    if (
+        re.search(r"\b(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+\d{4}\b", s, re.IGNORECASE)
+        and not re.search(r"\b(?:SARL|SA|SUARL|EURL|SNC|STE|STÉ|SOCIETE|SOCIÉTÉ)\b", s, re.IGNORECASE)
+    ):
         return ""
     if any(bad in s.lower() for bad in (
         "travaux de la commission", "ouverture des plis", "d'achèvement",
@@ -124,9 +131,10 @@ def _clean_award_winner_text(raw: str) -> str:
         "montant de l'offre", "date d'ouverture", "concurrent montant",
         "retenue en", "dh/ttc", "dh/ht", "dhs/ttc", "dhs/ht",
         "appel d'offres", "résultats définitifs", "resultats definitifs",
-        "boite de ", "boîte de ", "fourniture de ", "fourniture des ",
+        "boite de ", "boîte de ", "boite chirurgie", "boîte chirurgie",
+        "fourniture de ", "fourniture des ", "des travaux", "plis des",
         "travaux de ", "acquisition de ", "acquisition des ",
-        "la commission", "1 commission",
+        "la commission", "1 commission", "montant de",
     )):
         return ""
     # If OCR concatenated title words before a legal suffix (e.g. "PLACE D'UN PROGICIEL ... AGIRH SARL"),
@@ -158,7 +166,7 @@ _WINNER_HDR_RE = re.compile(
 _DOC_HDR_TTC_RE = re.compile(r"\b(?:en\s+dhs?[/\s]+ttc|dh[/\s]+ttc|dhs?[/\s]+ttc|montant\s+ttc|offre\s+retenue[^\n]{0,30}ttc)\b", re.IGNORECASE)
 _DOC_HDR_HT_RE = re.compile(r"\b(?:en\s+dhs?[/\s]+ht|dh[/\s]+ht|dhs?[/\s]+ht|montant\s+ht|offre\s+retenue[^\n]{0,30}ht)\b", re.IGNORECASE)
 _RESULT_AMT_HDR_RE = re.compile(r"mont[aâ]nt\s+de\s+l['’]?offre\s+retenue|offre\s+retenue\s+en\s+dh|retenue\s+en\s+dhs?", re.IGNORECASE)
-_BARE_RESULT_AMT_RE = re.compile(r"(?<![/\d])(\d{1,3}(?:[\s.]\d{3})+,\d{2}|\d{4,9}[.,]\d{2})(?!\s*%|\d)")
+_BARE_RESULT_AMT_RE = re.compile(r"(?<![/\d])(\d{1,3}(?:[\s.]\d{3})+[.,]\d{2}|\d{4,9}[.,]\d{2})(?!\s*%|\d)")
 
 
 def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:

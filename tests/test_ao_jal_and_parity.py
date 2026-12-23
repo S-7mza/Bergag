@@ -79,9 +79,19 @@ def test_jal_parser_real_prod_samples_1075889_1075590_1075617_and_garbage_native
     assert _clean_award_winner_text("1 commission") == ""
     assert _clean_award_winner_text("14fi2/2026") == ""
     assert _clean_award_winner_text("BOITE DE CHIRURGIE DU MEMBRE SUPERIEUR") == ""
+    assert _clean_award_winner_text("22 BOITE CHIRURGIE DE L'EPAULE") == ""
+    assert _clean_award_winner_text("plis Des travaux de") == ""
+    assert _clean_award_winner_text("Montant de") == ""
+    assert _clean_award_winner_text("Groupemenl") == ""
+    assert _clean_award_winner_text("tot") == ""
+    assert _clean_award_winner_text("de l’Ecole Nationale Supérieure des Mines de 2026 Mardi 15 décembre 2026") == ""
     assert _clean_award_winner_text("10/12/2026 Sté ESTING à") == "Sté ESTING"
     assert _clean_award_winner_text("VILTRAD à") == "VILTRAD"
     assert _clean_award_winner_text("09h00 21/12/2026 CAE AFRICA") == "CAE AFRICA"
+    # Bare dot-decimal space-grouped amount (from 10001072665: "AMINAS 684 600.00")
+    r_dot = extract_ao_award_result_from_text("Résultat définitif\nConcurrent retenu | Montant de l'offre retenue\n24/11/2026 | 08/12/2026 AMINAS 684 600.00")
+    assert r_dot["awarded_amount_mad"] == 684600.0
+    assert r_dot["winner_name"] == "AMINAS"
 
 
 def test_jal_parser_separates_ht_from_ttc_and_drops_total_row():
