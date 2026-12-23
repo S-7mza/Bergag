@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional, Tuple
-from sqlalchemy import select, func, desc, extract, or_, and_, case
+from sqlalchemy import select, func, desc, extract, or_, and_, case, literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Tender
 from src.ingestion.utils import normalize_company_key, company_group_key, is_non_company_winner
@@ -458,6 +458,68 @@ def _extract_product_families_summary(wins: List[Dict[str, Any]], total_mad: flo
         })
     out.sort(key=lambda x: (-x["count"], -x["total_mad"], x["family"]))
     return out
+
+
+def _competitor_period_bounds(
+    year: int,
+    now_dt: Optional[datetime] = None,
+) -> tuple[datetime, datetime, datetime, datetime, bool, str]:
+    """Returns `(cur_start, cur_end, prev_start, prev_end, is_partial, basis)` for apples-to-apples YoY.
+
+    Uses same-elapsed-days YTD cutoff when `year` is the current incomplete calendar year so a
+    partial 2026 is never compared against a full 12-month 2025.
+    """
+    ref_now = now_dt or datetime.now(timezone.utc)
+    cur_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+    cur_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    prev_start = datetime(year - 1, 1, 1, tzinfo=timezone.utc)
+    is_partial = bool(year == ref_now.year and (ref_now.month, ref_now.day) < (12, 25))
+    if is_partial:
+        # Handle Feb 29 cleanly when prior year is non-leap.
+        end_month, end_day = ref_now.month, ref_now.day
+        try:
+            prev_end = datetime(year - 1, end_month, end_day, tzinfo=timezone.utc) + timedelta(days=1)
+        except ValueError:
+            prev_end = datetime(year - 1, 2, 28, tzinfo=timezone.utc) + timedelta(days=1)
+        basis = "ytd"
+    else:
+        prev_end = datetime(year, 1, 1, tzinfo=timezone.utc)
+        basis = "full_year"
+    return cur_start, cur_end, prev_start, prev_end, is_partial, basis
+
+
+def _classify_competitor_lifecycle(
+    *,
+    total_wins: int,
+    total_awarded_mad: float,
+    prev_wins: int,
+    prev_awarded_mad: float,
+    year: Optional[int],
+    last_award_at: Optional[datetime],
+    now_dt: Optional[datetime] = None,
+) -> tuple[Optional[float], str, str]:
+    """Computes guarded YoY % and deterministic lifecycle badge for a competitor row."""
+    ref_now = now_dt or datetime.now(timezone.utc)
+    yoy_pct: Optional[float] = None
+    if year is not None and prev_wins >= 2 and prev_awarded_mad > 0:
+        yoy_pct = round(((total_awarded_mad - prev_awarded_mad) / prev_awarded_mad) * 100.0, 1)
+
+    if year is not None:
+        if total_wins <= 0:
+            return yoy_pct, "inactive", f"Inactif en {year}"
+        if prev_wins == 0:
+            return None, "new", "Nouveau"
+        if yoy_pct is not None:
+            if yoy_pct >= 15.0:
+                return yoy_pct, "rising", "En hausse"
+            if yoy_pct <= -15.0:
+                return yoy_pct, "declining", "En repli"
+            return yoy_pct, "stable", "Stable"
+        return None, "active", "Actif"
+
+    if isinstance(last_award_at, datetime) and last_award_at.year < ref_now.year:
+        return None, "inactive", f"Inactif en {ref_now.year}"
+    return None, "active", "Actif"
 
 
 def _build_yearly_trend(
@@ -1234,24 +1296,89 @@ class CompetitorRadar:
             else Award.winner_name
         )
         winner_col = func.max(Award.winner_name).label("winner_name") if is_pg else Award.winner_name
-        stmt = (
-            select(
-                winner_col,
-                func.count(Award.id).label("total_wins"),
-                func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
-                func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
-                func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
-                func.sum(case((is_ao_expr, 1), else_=0)).label("ao_wins"),
-                func.sum(case((is_ao_expr, 0), else_=1)).label("bdc_wins"),
-                func.coalesce(func.sum(case((is_ao_expr, Award.amount_ttc), else_=0)), 0).label("ao_total_mad"),
-                func.coalesce(func.sum(case((is_ao_expr, 0), else_=Award.amount_ttc)), 0).label("bdc_total_mad"),
-                func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_wins"),
-                func.sum(case((and_(is_ao_expr, Award.amount_ttc > 0), 1), else_=0)).label("ao_priced_wins"),
+        now_utc = datetime.now(timezone.utc)
+        yr_cur_start: Optional[datetime] = None
+        yr_cur_end: Optional[datetime] = None
+        yr_prev_start: Optional[datetime] = None
+        yr_prev_end: Optional[datetime] = None
+        is_partial_year = False
+        comparison_basis: Optional[str] = None
+        if year:
+            yr_cur_start, yr_cur_end, yr_prev_start, yr_prev_end, is_partial_year, comparison_basis = (
+                _competitor_period_bounds(int(year), now_utc)
             )
-            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .where(Award.status == "Attribué")
-            .where(_named_winner_expr(is_pg=is_pg))
-        )
+            in_cur_yr = and_(Award.published_at >= yr_cur_start, Award.published_at < yr_cur_end)
+            in_prev_yr = and_(Award.published_at >= yr_prev_start, Award.published_at < yr_prev_end)
+            in_both_yrs = or_(in_cur_yr, in_prev_yr)
+
+            # Single-pass conditional aggregation over [year-1, year] so YoY & prev_rank come from 1 SQL scan.
+            if is_pg:
+                stmt = select(
+                    winner_col,
+                    func.count(Award.id).filter(in_cur_yr).label("total_wins"),
+                    func.coalesce(func.sum(Award.amount_ttc).filter(in_cur_yr), 0).label("total_awarded_mad"),
+                    func.avg(Award.amount_ttc).filter(and_(in_cur_yr, Award.amount_ttc > 0)).label("avg_contract_mad"),
+                    func.coalesce(func.sum(Award.devis_received_count).filter(in_cur_yr), 0).label("total_devis"),
+                    func.count(Award.id).filter(and_(in_cur_yr, is_ao_expr)).label("ao_wins"),
+                    func.count(Award.id).filter(and_(in_cur_yr, ~is_ao_expr)).label("bdc_wins"),
+                    func.coalesce(func.sum(Award.amount_ttc).filter(and_(in_cur_yr, is_ao_expr)), 0).label("ao_total_mad"),
+                    func.coalesce(func.sum(Award.amount_ttc).filter(and_(in_cur_yr, ~is_ao_expr)), 0).label("bdc_total_mad"),
+                    func.count(Award.id).filter(and_(in_cur_yr, Award.amount_ttc > 0)).label("priced_wins"),
+                    func.count(Award.id).filter(and_(in_cur_yr, is_ao_expr, Award.amount_ttc > 0)).label("ao_priced_wins"),
+                    func.count(Award.id).filter(in_prev_yr).label("prev_wins"),
+                    func.coalesce(func.sum(Award.amount_ttc).filter(in_prev_yr), 0).label("prev_awarded_mad"),
+                    func.max(Award.published_at).filter(in_cur_yr).label("last_award_at"),
+                )
+            else:
+                stmt = select(
+                    winner_col,
+                    func.sum(case((in_cur_yr, 1), else_=0)).label("total_wins"),
+                    func.coalesce(func.sum(case((in_cur_yr, Award.amount_ttc), else_=0)), 0).label("total_awarded_mad"),
+                    func.avg(case((and_(in_cur_yr, Award.amount_ttc > 0), Award.amount_ttc), else_=None)).label("avg_contract_mad"),
+                    func.coalesce(func.sum(case((in_cur_yr, Award.devis_received_count), else_=0)), 0).label("total_devis"),
+                    func.sum(case((and_(in_cur_yr, is_ao_expr), 1), else_=0)).label("ao_wins"),
+                    func.sum(case((and_(in_cur_yr, ~is_ao_expr), 1), else_=0)).label("bdc_wins"),
+                    func.coalesce(func.sum(case((and_(in_cur_yr, is_ao_expr), Award.amount_ttc), else_=0)), 0).label("ao_total_mad"),
+                    func.coalesce(func.sum(case((and_(in_cur_yr, ~is_ao_expr), Award.amount_ttc), else_=0)), 0).label("bdc_total_mad"),
+                    func.sum(case((and_(in_cur_yr, Award.amount_ttc > 0), 1), else_=0)).label("priced_wins"),
+                    func.sum(case((and_(in_cur_yr, is_ao_expr, Award.amount_ttc > 0), 1), else_=0)).label("ao_priced_wins"),
+                    func.sum(case((in_prev_yr, 1), else_=0)).label("prev_wins"),
+                    func.coalesce(func.sum(case((in_prev_yr, Award.amount_ttc), else_=0)), 0).label("prev_awarded_mad"),
+                    func.max(case((in_cur_yr, Award.published_at), else_=None)).label("last_award_at"),
+                )
+            stmt = (
+                stmt.outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.status == "Attribué")
+                .where(_named_winner_expr(is_pg=is_pg))
+                .where(in_both_yrs)
+                .having(
+                    func.count(Award.id).filter(in_cur_yr) > 0
+                    if is_pg
+                    else func.sum(case((in_cur_yr, 1), else_=0)) > 0
+                )
+            )
+        else:
+            stmt = (
+                select(
+                    winner_col,
+                    func.count(Award.id).label("total_wins"),
+                    func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
+                    func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
+                    func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
+                    func.sum(case((is_ao_expr, 1), else_=0)).label("ao_wins"),
+                    func.sum(case((is_ao_expr, 0), else_=1)).label("bdc_wins"),
+                    func.coalesce(func.sum(case((is_ao_expr, Award.amount_ttc), else_=0)), 0).label("ao_total_mad"),
+                    func.coalesce(func.sum(case((is_ao_expr, 0), else_=Award.amount_ttc)), 0).label("bdc_total_mad"),
+                    func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_wins"),
+                    func.sum(case((and_(is_ao_expr, Award.amount_ttc > 0), 1), else_=0)).label("ao_priced_wins"),
+                    literal(0).label("prev_wins"),
+                    literal(0.0).label("prev_awarded_mad"),
+                    func.max(Award.published_at).label("last_award_at"),
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.status == "Attribué")
+                .where(_named_winner_expr(is_pg=is_pg))
+            )
 
         st_clean = (source_type or "all").strip().lower()
         if st_clean == "ao":
@@ -1280,12 +1407,8 @@ class CompetitorRadar:
         if winner_keyword and winner_keyword.strip():
             stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
 
-        if year:
-            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
-            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
-        elif months and months > 0:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
+        if not year and months and months > 0:
+            cutoff = now_utc - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
 
         sort_map = {
@@ -1301,18 +1424,39 @@ class CompetitorRadar:
         base_ranks: Dict[str, int] = {}
         total_count_override: Optional[int] = None
         if is_pg:
-            base_stmt = (
-                select(
-                    group_expr.label("gkey"),
-                    func.count(Award.id).label("total_wins"),
-                    func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
-                    func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
-                    func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
+            if year and yr_cur_start is not None and yr_cur_end is not None and yr_prev_start is not None and yr_prev_end is not None:
+                b_in_cur = and_(Award.published_at >= yr_cur_start, Award.published_at < yr_cur_end)
+                b_in_prev = and_(Award.published_at >= yr_prev_start, Award.published_at < yr_prev_end)
+                base_stmt = (
+                    select(
+                        group_expr.label("gkey"),
+                        func.count(Award.id).filter(b_in_cur).label("total_wins"),
+                        func.coalesce(func.sum(Award.amount_ttc).filter(b_in_cur), 0).label("total_awarded_mad"),
+                        func.avg(Award.amount_ttc).filter(and_(b_in_cur, Award.amount_ttc > 0)).label("avg_contract_mad"),
+                        func.coalesce(func.sum(Award.devis_received_count).filter(b_in_cur), 0).label("total_devis"),
+                        func.count(Award.id).filter(b_in_prev).label("prev_wins"),
+                        func.coalesce(func.sum(Award.amount_ttc).filter(b_in_prev), 0).label("prev_awarded_mad"),
+                    )
+                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                    .where(Award.status == "Attribué")
+                    .where(_named_winner_expr(is_pg=True))
+                    .where(or_(b_in_cur, b_in_prev))
                 )
-                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-                .where(Award.status == "Attribué")
-                .where(_named_winner_expr(is_pg=True))
-            )
+            else:
+                base_stmt = (
+                    select(
+                        group_expr.label("gkey"),
+                        func.count(Award.id).label("total_wins"),
+                        func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
+                        func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
+                        func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
+                        literal(0).label("prev_wins"),
+                        literal(0.0).label("prev_awarded_mad"),
+                    )
+                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                    .where(Award.status == "Attribué")
+                    .where(_named_winner_expr(is_pg=True))
+                )
             if st_clean == "ao":
                 base_stmt = base_stmt.where(is_ao_expr)
             elif st_clean == "bdc":
@@ -1323,12 +1467,8 @@ class CompetitorRadar:
                 base_stmt = base_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if buyer_keyword and buyer_keyword.strip():
                 base_stmt = base_stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
-            if year:
-                yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
-                yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-                base_stmt = base_stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
-            elif months and months > 0:
-                cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
+            if not year and months and months > 0:
+                cutoff = now_utc - timedelta(days=months * 30)
                 base_stmt = base_stmt.where(Award.published_at >= cutoff)
             base_cte = base_stmt.group_by(group_expr).cte("comp_base_agg")
             sort_cte_map = {
@@ -1338,9 +1478,20 @@ class CompetitorRadar:
                 "amount": desc(base_cte.c.total_awarded_mad),
             }
             rk_order = sort_cte_map.get(sort_by, sort_cte_map["amount"])
+            prev_rk_order = desc(base_cte.c.prev_wins) if sort_by == "wins" else desc(base_cte.c.prev_awarded_mad)
             ranked_cte = select(
                 base_cte.c.gkey,
                 func.row_number().over(order_by=[rk_order, desc(base_cte.c.total_wins)]).label("global_rank"),
+                case(
+                    (
+                        base_cte.c.prev_wins > 0,
+                        func.row_number().over(
+                            partition_by=case((base_cte.c.prev_wins > 0, 1), else_=0),
+                            order_by=[prev_rk_order, desc(base_cte.c.prev_wins)],
+                        ),
+                    ),
+                    else_=None,
+                ).label("prev_rank"),
             ).cte("comp_ranked")
 
             filtered_agg = (
@@ -1354,6 +1505,7 @@ class CompetitorRadar:
                 select(
                     filtered_agg,
                     ranked_cte.c.global_rank,
+                    ranked_cte.c.prev_rank,
                     func.count().over().label("_total_count"),
                 )
                 .join(ranked_cte, ranked_cte.c.gkey == filtered_agg.c.gkey)
@@ -1413,10 +1565,17 @@ class CompetitorRadar:
             p_wins = _safe_int_col(r, "priced_wins", t_wins if t_amt > 0 else 0)
             a_p_wins = _safe_int_col(r, "ao_priced_wins", a_wins if a_amt > 0 else 0)
             g_rank = _safe_int_col(r, "global_rank", 0)
+            prev_rank_raw = getattr(r, "prev_rank", None)
+            prev_rank_val = int(prev_rank_raw) if prev_rank_raw is not None and int(prev_rank_raw) > 0 else None
+            prev_wins_val = _safe_int_col(r, "prev_wins", 0)
+            prev_amt_val = float(getattr(r, "prev_awarded_mad", 0.0) or 0.0)
+            last_dt_raw = getattr(r, "last_award_at", None)
+            last_dt_val = last_dt_raw if isinstance(last_dt_raw, datetime) else None
             if cur is None:
                 merged[canon] = {
                     "winner_name": raw_name,
                     "rank": g_rank if g_rank > 0 else None,
+                    "prev_rank": prev_rank_val,
                     "total_wins": t_wins,
                     "ao_wins": a_wins,
                     "bdc_wins": b_wins,
@@ -1428,10 +1587,15 @@ class CompetitorRadar:
                     "bdc_total_mad": b_amt,
                     "avg_contract_mad": round(t_amt / p_wins, 2) if p_wins > 0 else 0.0,
                     "total_devis": t_dev,
+                    "prev_wins": prev_wins_val,
+                    "prev_awarded_mad": prev_amt_val,
+                    "_last_award_dt": last_dt_val,
                 }
             else:
                 if g_rank > 0 and (cur.get("rank") is None or g_rank < cur["rank"]):
                     cur["rank"] = g_rank
+                if prev_rank_val is not None and (cur.get("prev_rank") is None or prev_rank_val < cur["prev_rank"]):
+                    cur["prev_rank"] = prev_rank_val
                 if len(raw_name) < len(cur["winner_name"]):
                     cur["winner_name"] = raw_name
                 cur["total_wins"] += t_wins
@@ -1444,9 +1608,37 @@ class CompetitorRadar:
                 cur["ao_total_mad"] += a_amt
                 cur["bdc_total_mad"] += b_amt
                 cur["total_devis"] += t_dev
+                cur["prev_wins"] += prev_wins_val
+                cur["prev_awarded_mad"] += prev_amt_val
+                if last_dt_val is not None and (cur.get("_last_award_dt") is None or last_dt_val > cur["_last_award_dt"]):
+                    cur["_last_award_dt"] = last_dt_val
                 cur["avg_contract_mad"] = round(cur["total_awarded_mad"] / cur["priced_wins"], 2) if cur["priced_wins"] > 0 else 0.0
 
         deduped = list(merged.values())
+        for item in deduped:
+            last_dt = item.pop("_last_award_dt", None)
+            yoy_pct, lc_status, lc_label = _classify_competitor_lifecycle(
+                total_wins=int(item["total_wins"]),
+                total_awarded_mad=float(item["total_awarded_mad"]),
+                prev_wins=int(item.get("prev_wins") or 0),
+                prev_awarded_mad=float(item.get("prev_awarded_mad") or 0.0),
+                year=int(year) if year else None,
+                last_award_at=last_dt,
+                now_dt=now_utc,
+            )
+            rk_cur = item.get("rank")
+            rk_prev = item.get("prev_rank")
+            item["rank_delta"] = (rk_prev - rk_cur) if (year and rk_cur and rk_prev) else None
+            item["yoy_pct"] = yoy_pct
+            item["lifecycle_status"] = lc_status
+            item["lifecycle_label"] = lc_label
+            item["last_award_date"] = last_dt.date().isoformat() if isinstance(last_dt, datetime) else None
+            item["period_year"] = int(year) if year else None
+            item["is_partial_year"] = bool(is_partial_year) if year else False
+            item["comparison_basis"] = comparison_basis
+        if meta_out is not None:
+            meta_out["is_partial_year"] = bool(is_partial_year) if year else False
+            meta_out["comparison_basis"] = comparison_basis
         sort_key_map = {
             "wins": lambda x: (x["total_wins"], x["total_awarded_mad"]),
             "avg_amount": lambda x: (x["avg_contract_mad"], x["total_wins"]),
@@ -1514,6 +1706,7 @@ class CompetitorRadar:
         # Longitudinal multi-year aggregation scoped by winner/source_type/nature/keyword/buyer
         # (intentionally EXCLUDES the `year` and `months` filters so Trajectoire Pluriannuelle stays complete)
         unfiltered_yearly_rows: List[Dict[str, Any]] = []
+        last_award_dt_unfiltered: Optional[datetime] = None
         try:
             yr_agg_stmt = (
                 select(
@@ -1521,6 +1714,7 @@ class CompetitorRadar:
                     func.count(Award.id).label("cnt"),
                     func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_cnt"),
                     func.coalesce(func.sum(Award.amount_ttc), 0.0).label("total_mad"),
+                    func.max(Award.published_at).label("max_pub"),
                 )
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(winner_match)
@@ -1545,6 +1739,9 @@ class CompetitorRadar:
                     yr_v = getattr(rr, "yr", None)
                     if yr_v is None:
                         continue
+                    mp = getattr(rr, "max_pub", None)
+                    if isinstance(mp, datetime) and (last_award_dt_unfiltered is None or mp > last_award_dt_unfiltered):
+                        last_award_dt_unfiltered = mp
                     unfiltered_yearly_rows.append({
                         "year": int(yr_v),
                         "count": int(getattr(rr, "cnt", 0) or 0),
@@ -1590,6 +1787,10 @@ class CompetitorRadar:
             rows = [(a, None) for a in scalars_rows] if isinstance(scalars_rows, list) else []
 
         if not rows:
+            has_history = bool(years_available or unfiltered_yearly_rows)
+            last_active_yr = max(years_available) if years_available else (
+                max((int(r["year"]) for r in unfiltered_yearly_rows if r.get("year")), default=None)
+            )
             empty_dash = _compute_company_dashboard_analytics(
                 wins=[],
                 raw_dates=[],
@@ -1601,10 +1802,23 @@ class CompetitorRadar:
             )
             return {
                 "winner_name": winner_name,
-                "found": False,
+                # Distinguish truly unknown companies (found=False) from active incumbents that stopped in `year`.
+                "found": bool(has_history and (year is not None or months is not None)),
+                "inactive_in_year": bool(has_history and year is not None),
+                "requested_year": year,
+                "last_active_year": last_active_yr,
+                "last_award_date": (
+                    last_award_dt_unfiltered.date().isoformat()
+                    if isinstance(last_award_dt_unfiltered, datetime)
+                    else None
+                ),
                 "source_type": st_clean,
                 "years_available": years_available,
                 "active_year": year,
+                "total_wins": 0,
+                "total_awarded_mad": 0.0,
+                "avg_contract_mad": 0.0,
+                "distinct_buyers": 0,
                 "awards": [],
                 "recent_wins": [],
                 "nature_breakdown": [],

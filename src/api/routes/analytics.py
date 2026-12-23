@@ -279,7 +279,7 @@ async def get_top_competitors(
     response.headers["X-Data-Trust-Scope"] = (source_type or "all").strip().lower()
     response.headers["X-Data-Trust-Date-Basis"] = "award"
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:comp:v4:{limit}:{offset}:{_norm_key_token(keyword)}:"
+        f"bergag:radar:e:{radar_epoch}:comp:v5:{limit}:{offset}:{_norm_key_token(keyword)}:"
         f"{_norm_key_token(buyer)}:{_norm_key_token(winner)}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{source_type}"
     )
     if use_cache:
@@ -308,6 +308,9 @@ async def get_top_competitors(
     )
     total_cnt = int(meta.get("total_count", len(res)))
     response.headers["X-Total-Count"] = str(total_cnt)
+    response.headers["X-Competitors-Period"] = str(year or (f"{months}m" if months else "all"))
+    if year:
+        response.headers["X-Competitors-Partial-Year"] = "1" if meta.get("is_partial_year") else "0"
     if use_cache:
         await set_cached_json(cache_key, {"items": res, "total_count": total_cnt}, ttl_seconds=21600)
     return res
@@ -1039,16 +1042,18 @@ async def prewarm_radar_analytics_caches(
         except Exception:
             return None
 
+    from datetime import datetime, timezone
+    cur_year = datetime.now(timezone.utc).year
     for raw_st in source_types:
         st = "ao" if str(raw_st).lower() == "ao" else "bdc"
-        comp_key = f"bergag:radar:e:{radar_epoch}:comp:v3:30:0:::::amount::{st}"
+        comp_key = f"bergag:radar:e:{radar_epoch}:comp:v5:30:0::::{cur_year}::amount::{st}"
         buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v4::::::all:30:{st}"
         slots = [
             (
                 comp_key,
                 list,
                 21600,
-                lambda s=st: comp_radar.get_top_competitors(limit=30, offset=0, sort_by="amount", source_type=s),
+                lambda s=st, cy=cur_year: comp_radar.get_top_competitors(limit=30, offset=0, year=cy, sort_by="amount", source_type=s),
                 None,
             ),
             (

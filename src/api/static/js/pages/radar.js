@@ -125,7 +125,7 @@ function radarPage() {
             keyword: '',
             buyer: '',
             nature: 'all',
-            period: 'all',
+            period: `year_${new Date().getFullYear()}`,
             buyerAlert: 'all',
             sourceType: 'bdc',
             sortBy: 'amount',
@@ -144,6 +144,7 @@ function radarPage() {
         dossierOpen: false,
         competitorDossierLoading: false,
         competitorYear: new Date().getFullYear(),
+        competitorAutoFallback: null,
         competitorSourceFilter: 'all',
         competitorNatureScope: 'all',
         compareCompetitor: null,
@@ -635,7 +636,7 @@ function radarPage() {
                 this.radarFilters.period = periodRaw;
             } else {
                 this.oppFilters.window = 12;
-                this.radarFilters.period = periodRaw || 'all';
+                this.radarFilters.period = periodRaw || `year_${new Date().getFullYear()}`;
             }
             const lvlRaw = (params.get('level') || '').trim();
             this.oppFilters.level = ['segment', 'sector', 'category', 'region'].includes(lvlRaw) ? lvlRaw : 'segment';
@@ -2283,10 +2284,11 @@ function radarPage() {
             if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
             if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
             if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
+            const curYrMatch = String(this.radarFilters.period || '').match(/^year_(\d{4})$/);
             if (this.seasonalityYear) {
                 params.set('year', this.seasonalityYear);
-            } else if (this.radarFilters.period === 'year_2026') {
-                params.set('year', '2026');
+            } else if (curYrMatch) {
+                params.set('year', curYrMatch[1]);
             } else if (this.radarFilters.period === '3m') {
                 params.set('months', '3');
             } else if (this.radarFilters.period === '6m') {
@@ -2417,7 +2419,8 @@ function radarPage() {
                     activeBuyerParams.set('nature', this.radarFilters.nature);
                 }
 
-                const period = this.radarFilters.period;
+                const period = String(this.radarFilters.period || '');
+                const periodYrMatch = period.match(/^year_(\d{4})$/);
                 if (period === '3m') {
                     compParams.set('months', '3'); sectorParams.set('months', '3'); aoParams.set('months', '3'); buyerParams.set('months', '3');
                 } else if (period === '6m') {
@@ -2426,11 +2429,12 @@ function radarPage() {
                     compParams.set('months', '12'); sectorParams.set('months', '12'); aoParams.set('months', '12'); buyerParams.set('months', '12');
                 } else if (period === '24m') {
                     compParams.set('months', '24'); sectorParams.set('months', '24'); aoParams.set('months', '24'); buyerParams.set('months', '24');
-                } else if (period === 'year_2026') {
-                    compParams.set('year', '2026');
-                    sectorParams.set('year', '2026');
-                    aoParams.set('year', '2026');
-                    buyerParams.set('year', '2026');
+                } else if (periodYrMatch) {
+                    const yStr = periodYrMatch[1];
+                    compParams.set('year', yStr);
+                    sectorParams.set('year', yStr);
+                    aoParams.set('year', yStr);
+                    buyerParams.set('year', yStr);
                 }
 
                 const isStale = () => signal.aborted || reqSeq !== this._radarRequestSeq;
@@ -3423,6 +3427,43 @@ function radarPage() {
             }
         },
 
+        competitorPeriodChips() {
+            const curY = new Date().getFullYear();
+            const isPartial = (new Date().getMonth() < 11) || (new Date().getDate() < 25);
+            return [
+                { id: `year_${curY}`, label: String(curY), badge: isPartial ? 'Partielle' : '' },
+                { id: `year_${curY - 1}`, label: String(curY - 1), badge: '' },
+                { id: `year_${curY - 2}`, label: String(curY - 2), badge: '' },
+                { id: '12m', label: '12 mois', badge: '' },
+                { id: 'all', label: 'Cumul', badge: '' },
+            ];
+        },
+
+        setCompetitorPeriod(periodId) {
+            if (!periodId || this.radarFilters.period === periodId) return;
+            this.radarFilters.period = periodId;
+            this.showAllCompetitorsList = false;
+            this.syncUrl('replace');
+            this.fetchMarketRadar({ tabOnly: 'competitors' });
+        },
+
+        competitorLifecycleBadge(c) {
+            const st = c?.lifecycle_status || '';
+            const lbl = c?.lifecycle_label || '';
+            if (st === 'rising') return { label: lbl || 'En hausse', cls: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' };
+            if (st === 'declining') return { label: lbl || 'En repli', cls: 'bg-rose-500/15 border-rose-500/40 text-rose-300' };
+            if (st === 'new') return { label: lbl || 'Nouveau', cls: 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300' };
+            if (st === 'inactive') return { label: lbl || 'Inactif', cls: 'bg-amber-500/15 border-amber-500/40 text-amber-200' };
+            if (st === 'stable') return { label: lbl || 'Stable', cls: 'bg-slate-800 border-slate-700 text-slate-300' };
+            return { label: '', cls: '' };
+        },
+
+        formatIsoDateFr(iso) {
+            if (!iso) return '—';
+            const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+            return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso);
+        },
+
         async toggleShowAllCompetitors() {
             if (this.showAllCompetitorsList) {
                 this.showAllCompetitorsList = false;
@@ -3478,8 +3519,13 @@ function radarPage() {
             }
             this.compareCompetitor = null;
             this.compareTargetName = '';
-            if (yearOverride !== undefined) this.competitorYear = yearOverride;
-            else if (isDifferentCompany) this.competitorYear = new Date().getFullYear();
+            if (yearOverride !== undefined) {
+                this.competitorYear = yearOverride;
+                if (!opts?.isAutoFallback) this.competitorAutoFallback = null;
+            } else if (isDifferentCompany) {
+                this.competitorYear = new Date().getFullYear();
+                this.competitorAutoFallback = null;
+            }
             if (natureOverride !== undefined) {
                 this.competitorNatureScope = natureOverride || 'all';
             } else if (isDifferentCompany) {
@@ -3499,7 +3545,30 @@ function radarPage() {
             try {
                 const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(cleanName)}${qs}`);
                 if (res.ok) {
-                    this.selectedCompetitor = await res.json();
+                    const data = await res.json();
+                    // If a company stopped winning in the default current year, auto-fallback once to its last active year
+                    // with an explicit inline banner so the dashboard is immediately useful instead of blank.
+                    if (
+                        yearOverride === undefined
+                        && !opts?.isAutoFallback
+                        && data
+                        && data.inactive_in_year
+                        && data.last_active_year
+                        && Number(data.last_active_year) !== Number(this.competitorYear)
+                    ) {
+                        this.competitorAutoFallback = {
+                            fromYear: Number(data.requested_year || this.competitorYear),
+                            toYear: Number(data.last_active_year),
+                            lastAwardDate: data.last_award_date || null,
+                        };
+                        await this.openCompetitorDossier(cleanName, Number(data.last_active_year), natureOverride, {
+                            ...opts,
+                            isAutoFallback: true,
+                            preserveSubFilters: true,
+                        });
+                        return;
+                    }
+                    this.selectedCompetitor = data;
                     this.companyChartMetric = this.selectedCompetitor?.default_metric || 'mad';
                 } else {
                     this.selectedCompetitor = {
@@ -3970,12 +4039,13 @@ function radarPage() {
             });
             if (this.radarFilters.keyword.trim()) params.set('keyword', this.radarFilters.keyword.trim());
             if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
-            const period = this.radarFilters.period;
+            const period = String(this.radarFilters.period || '');
+            const segYrMatch = period.match(/^year_(\d{4})$/);
             if (period === '3m') params.set('months', '3');
             else if (period === '6m') params.set('months', '6');
             else if (period === '12m') params.set('months', '12');
             else if (period === '24m') params.set('months', '24');
-            else if (period === 'year_2026') params.set('year', '2026');
+            else if (segYrMatch) params.set('year', segYrMatch[1]);
 
             const key = params.toString();
             if (!force && this.segmentationData && this._segCacheKey === key) return;

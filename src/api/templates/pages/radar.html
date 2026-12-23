@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261223i"></script>
+<script src="/static/js/pages/radar.js?v=20261223j"></script>
 {% endblock %}
 
 {% block shell %}
@@ -263,6 +263,18 @@
                            class="w-full min-h-[44px] px-3 pr-10 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500/60" />
                     <span x-show="competitorsLoadingInline" x-cloak class="w-4 h-4 rounded-full border-2 border-indigo-400/30 border-t-indigo-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
                 </div>
+                <!-- Wrapped, mobile-safe Period Switcher (default: current year) -->
+                <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Période de classement des concurrents">
+                    <template x-for="chip in competitorPeriodChips()" :key="chip.id">
+                        <button type="button" @click="setCompetitorPeriod(chip.id)"
+                                :aria-pressed="radarFilters.period === chip.id ? 'true' : 'false'"
+                                :class="radarFilters.period === chip.id ? 'bg-emerald-600 text-white border-emerald-500 font-semibold shadow-sm' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-lg border text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition-colors">
+                            <span x-text="chip.label"></span>
+                            <span x-show="chip.badge" class="text-[9px] font-bold uppercase opacity-80" x-text="chip.badge"></span>
+                        </button>
+                    </template>
+                </div>
                 <div class="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar">
                     <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'amount'; fetchMarketRadar()"
                             :class="radarFilters.sortBy === 'amount' ? 'bg-indigo-600 text-white border-indigo-500 font-semibold' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
@@ -296,19 +308,34 @@
                             <div class="flex items-start gap-2 min-w-0 flex-1">
                                 <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-xs font-bold text-slate-400 tabular-nums shrink-0"
                                       x-text="'#' + (c.rank || (cIdx + 1))"></span>
+                                <span x-show="c.rank_delta !== null && c.rank_delta !== undefined && c.rank_delta !== 0"
+                                      class="text-[10px] font-bold tabular-nums shrink-0 mt-0.5"
+                                      :class="c.rank_delta > 0 ? 'text-emerald-400' : 'text-rose-400'"
+                                      x-text="c.rank_delta > 0 ? ('▲' + c.rank_delta) : ('▼' + Math.abs(c.rank_delta))"></span>
                                 <span class="text-[13px] sm:text-sm font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
                             </div>
+                            <span x-show="competitorLifecycleBadge(c).label"
+                                  class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
+                                  :class="competitorLifecycleBadge(c).cls"
+                                  x-text="competitorLifecycleBadge(c).label"></span>
                         </div>
                         <div class="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-800/50 text-[13px] sm:text-sm">
                             <div class="min-w-0">
                                 <span class="block text-[11px] text-slate-400">Volume attribué</span>
                                 <span class="block font-bold text-emerald-400 tabular-nums"
                                       x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
+                                <span x-show="c.yoy_pct !== null && c.yoy_pct !== undefined"
+                                      class="block text-[10px] font-semibold tabular-nums"
+                                      :class="c.yoy_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'"
+                                      x-text="(c.yoy_pct >= 0 ? '+' : '') + c.yoy_pct + '% YoY' + (c.comparison_basis === 'ytd' ? ' (YTD)' : '')"></span>
                             </div>
                             <div class="min-w-0">
                                 <span class="block text-[11px] text-slate-400">Attributions</span>
                                 <span class="block font-semibold text-slate-200 tabular-nums"
                                       x-text="(c.total_wins ?? ((c.bdc_wins || 0) + (c.ao_wins || 0)))"></span>
+                                <span x-show="c.last_award_date"
+                                      class="block text-[10px] text-slate-500 tabular-nums"
+                                      x-text="'Dernier : ' + formatIsoDateFr(c.last_award_date)"></span>
                             </div>
                             <div class="min-w-0 text-right">
                                 <span class="block text-[11px] text-slate-400">Moyenne par marché</span>
@@ -1358,6 +1385,36 @@
         <!-- Full Before-Sales Company Dashboard -->
         <template x-if="!competitorDossierLoading && selectedCompetitor && selectedCompetitor.found">
             <div class="space-y-4">
+                <!-- Inactive-in-current-year auto-fallback banner -->
+                <div x-show="competitorAutoFallback || selectedCompetitor.inactive_in_year" x-cloak
+                     class="rounded-2xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs text-amber-100">
+                    <div class="min-w-0">
+                        <template x-if="competitorAutoFallback">
+                            <span>
+                                <strong>Aucune attribution en <span x-text="competitorAutoFallback.fromYear"></span></strong> — affichage automatique de la dernière année active (<strong x-text="competitorAutoFallback.toYear"></strong>)<span x-show="competitorAutoFallback.lastAwardDate" x-text="' · Dernier marché le ' + formatIsoDateFr(competitorAutoFallback.lastAwardDate)"></span>.
+                            </span>
+                        </template>
+                        <template x-if="!competitorAutoFallback && selectedCompetitor.inactive_in_year">
+                            <span>
+                                <strong>Inactive en <span x-text="selectedCompetitor.requested_year || competitorYear"></span></strong> — 0 attribution sur cette année<span x-show="selectedCompetitor.last_award_date" x-text="' · Dernier marché le ' + formatIsoDateFr(selectedCompetitor.last_award_date)"></span>.
+                            </span>
+                        </template>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button x-show="selectedCompetitor.inactive_in_year && selectedCompetitor.last_active_year"
+                                type="button" @click="openCompetitorDossier(selectedCompetitor.winner_name, selectedCompetitor.last_active_year)"
+                                class="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/50 text-amber-50 font-bold whitespace-nowrap"
+                                x-text="'Voir ' + (selectedCompetitor.last_active_year || '')"></button>
+                        <button x-show="competitorAutoFallback"
+                                type="button" @click="openCompetitorDossier(selectedCompetitor.winner_name, competitorAutoFallback.fromYear)"
+                                class="px-2.5 py-1 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold whitespace-nowrap"
+                                x-text="'Voir ' + (competitorAutoFallback?.fromYear || '') + ' (0)'"></button>
+                        <button type="button" @click="openCompetitorDossier(selectedCompetitor.winner_name, null)"
+                                class="px-2.5 py-1 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold whitespace-nowrap">
+                            Tout l'historique
+                        </button>
+                    </div>
+                </div>
                 <!-- 1. Hero Company Header + Strategic Posture + Controls -->
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 shadow-lg space-y-3">
                     <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 min-w-0">
