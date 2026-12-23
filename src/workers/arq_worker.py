@@ -49,7 +49,7 @@ class FastWorkerSettings:
     on_startup = fast_worker_on_startup
     queue_name = QUEUE_FAST
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    max_jobs = 4
+    max_jobs = 8
     job_timeout = 600
 
 

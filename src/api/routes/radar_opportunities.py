@@ -919,6 +919,13 @@ async def _dispatch_opp_rebuild_to_worker(
             return False
         lock_key = f"{cache_key}:arq_rebuild_lock"
         try:
+            # Never bury an interactive Radar snapshot rebuild behind a jammed batch queue
+            # (e.g. multiple duplicate task_sync_all_profiles jobs). Fall back to the
+            # semaphore-guarded local rebuild so the UI finishes in seconds.
+            q_len = await r.zcard(QUEUE_FAST)
+            if int(q_len or 0) > 3:
+                logger.info("[radar_opp_swr] %s backlogged (len=%s); using guarded local rebuild", QUEUE_FAST, q_len)
+                return False
             acquired = await r.set(lock_key, "1", nx=True, ex=90)
         finally:
             await r.aclose()
@@ -926,6 +933,8 @@ async def _dispatch_opp_rebuild_to_worker(
             # Another worker already dispatched this exact rebuild key to `worker-fast`.
             return True
 
+        import hashlib
+        dedup_job_id = f"opp_rebuild:{hashlib.sha1(cache_key.encode('utf-8')).hexdigest()[:20]}"
         pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
         try:
             await pool.enqueue_job(
@@ -946,6 +955,7 @@ async def _dispatch_opp_rebuild_to_worker(
                 last_good_key=last_good_key,
                 radar_epoch=radar_epoch,
                 ignored_ids=list(ignored_ids),
+                _job_id=dedup_job_id,
                 _queue_name=QUEUE_FAST,
             )
         finally:
