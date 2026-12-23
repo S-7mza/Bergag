@@ -1654,8 +1654,8 @@ function radarPage() {
                     if (isServerStale) {
                         this._oppStalePollTries = (this._oppStalePollTries || 0) + 1;
                         this._oppErrPollTries = 0;
-                        if (this._oppStalePollTries <= 18 && !this._oppStalePollTimer) {
-                            const delayMs = Math.min(15000, 5000 + Math.max(0, this._oppStalePollTries - 1) * 2000);
+                        if (this._oppStalePollTries <= 8 && !this._oppStalePollTimer) {
+                            const delayMs = Math.min(12000, 4000 + Math.max(0, this._oppStalePollTries - 1) * 1500);
                             this._oppStalePollTimer = setTimeout(() => {
                                 this._oppStalePollTimer = null;
                                 if (this._buildOppCacheKey() === cacheKey && this.mobileTab === 'market') {
@@ -1663,6 +1663,11 @@ function radarPage() {
                                     this.fetchOpportunities({ target, bgPoll: true, force: true });
                                 }
                             }, delayMs);
+                        } else if (this._oppStalePollTries > 8) {
+                            this.oppRefreshingBg = false;
+                            if (this.oppAllNiches().length === 0) {
+                                this.oppError = 'Le calcul serveur prend plus de temps que prévu. Réessayez dans un instant.';
+                            }
                         }
                     } else {
                         this._oppStalePollTries = 0;

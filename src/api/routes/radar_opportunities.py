@@ -1004,6 +1004,7 @@ async def read_radar_opportunities(
             active_profile = None
             resolved_pid = "all"
 
+    eff_scope = "all" if resolved_pid in ("all", "*") else scope
     ignored_ids = await _load_ignored_niches(str(user.tenant_id), resolved_pid)
     cat_ver = sector_catalog_version()
     use_cache = (
@@ -1013,15 +1014,15 @@ async def read_radar_opportunities(
     radar_epoch = await get_radar_cache_epoch() if use_cache else "test"
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:opp:v3:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{scope}:"
+        f"bergag:radar:e:{radar_epoch}:opp:v3:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{eff_scope}:"
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}:{len(ignored_ids)}"
     )
     last_good_key = (
-        f"bergag:radar:last_good:opp:v1:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{scope}:"
+        f"bergag:radar_last_good:opp:v1:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{eff_scope}:"
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}"
     )
 
-    async def _compute_and_store(target_session: AsyncSession, *, timeout_s: float = 65.0) -> Dict[str, Any]:
+    async def _compute_and_store(target_session: AsyncSession, *, timeout_s: float = 75.0) -> Dict[str, Any]:
         return await compute_and_store_radar_opportunities_snapshot(
             target_session,
             tenant_id=str(user.tenant_id),
@@ -1031,7 +1032,7 @@ async def read_radar_opportunities(
             year=year,
             window=int(window),
             level=level,
-            scope=scope,
+            scope=eff_scope,
             margin_pct=margin_pct,
             hours_per_bid=hours_per_bid,
             hourly_cost_mad=hourly_cost_mad,
@@ -1108,7 +1109,7 @@ async def read_radar_opportunities(
                 year=year,
                 window=int(window),
                 level=level,
-                scope=scope,
+                scope=eff_scope,
                 margin_pct=margin_pct,
                 hours_per_bid=hours_per_bid,
                 hourly_cost_mad=hourly_cost_mad,
@@ -1132,7 +1133,7 @@ async def read_radar_opportunities(
             year=year,
             window=int(window),
             level=level,
-            scope=scope,
+            scope=eff_scope,
             margin_pct=margin_pct,
             hours_per_bid=hours_per_bid,
             hourly_cost_mad=hourly_cost_mad,

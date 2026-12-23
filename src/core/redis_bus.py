@@ -252,6 +252,9 @@ async def invalidate_radar_caches(prefix: str = "bergag:radar:") -> int:
     try:
         batch: list[str] = []
         async for key in r.scan_iter(match=pattern, count=200):
+            # Never delete durable SWR `last_good` snapshots during invalidation.
+            if key.startswith("bergag:radar:last_good:") or key.startswith("bergag:radar_last_good:"):
+                continue
             batch.append(key)
             if len(batch) >= 200:
                 deleted += int(await r.delete(*batch))

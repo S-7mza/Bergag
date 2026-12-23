@@ -304,7 +304,7 @@ async def test_cross_worker_redis_opp_dataset_sharing_and_pwa_key_alignment(monk
             use_process_cache=True,
         )
         assert fetch_mock.await_count == 1
-        assert any(k.startswith("bergag:radar:e:") and ":opp_ds:v1:bdc:" in k and k.endswith(":full") for k in store)
+        assert any(k.startswith("bergag:radar:e:") and ":opp_ds:v2:bdc:" in k and k.endswith(":full") for k in store)
         assert res_overall_sec["meta"]["level"] == "sector"
 
         # Simulate Worker 2 (fresh in-process RAM!) querying `rolling` at `segment` level ->

@@ -60,6 +60,10 @@ async def task_sync_all_profiles(
                     )
                     reports[pid] = rep
                 except Exception as e:
+                    try:
+                        await session.rollback()
+                    except Exception:
+                        pass
                     logger.warning(f"Profile sync failed for {pid}: {e}")
                     reports[pid] = {"error": str(e)}
                 if job_id:
@@ -67,7 +71,20 @@ async def task_sync_all_profiles(
                     await update_job_state(job_id, progress=pct, message=f"Synchronisation profil {pid} ({idx}/{total})", tenant_id=eff_tid)
 
         await bump_feed_cache_epoch(profile_name, tenant_id=eff_tid)
-        await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24, tenant_id=eff_tid)
+        # Deduplicate notification evaluation so concurrent profile syncs don't flood arq:queue:fast.
+        should_notify = True
+        try:
+            from src.core.redis_bus import get_redis_client
+            r_notif = await get_redis_client()
+            if r_notif is not None:
+                try:
+                    should_notify = bool(await r_notif.set(f"bergag:lock:notif_eval:{eff_tid}", "1", nx=True, ex=180))
+                finally:
+                    await r_notif.aclose()
+        except Exception:
+            should_notify = True
+        if should_notify:
+            await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24, tenant_id=eff_tid)
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Synchronisation terminée", result=reports, tenant_id=eff_tid)
         return {"profiles_synced": len(reports), "reports": reports}
