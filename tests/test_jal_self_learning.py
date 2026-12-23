@@ -1,0 +1,117 @@
+"""Offline unit tests for the self-improving AO JAL rule-distillation engine."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from src.ingestion.ao.jal_rules import (
+    GoldenCase,
+    JalExtraction,
+    JalRule,
+    JalRuleRegistry,
+    TemplateSignature,
+    apply_learned_rules,
+    check_evidence_anchor,
+    extract_deterministic,
+    sha256_text,
+    validate_safe_regex,
+    verify_candidate_rule,
+)
+
+
+def test_redos_and_unsafe_regex_rejected():
+    assert validate_safe_regex(r"(.*)+")[0] is False
+    assert validate_safe_regex(r"(\s+)+")[0] is False
+    assert validate_safe_regex(r"(abc)\1")[0] is False
+    assert validate_safe_regex("a" * 350)[0] is False
+    assert validate_safe_regex(r"(?P<winner>[A-Z0-9 ]+)\s+(?P<amount>\d[\d\s]+,\d{2})")[0] is True
+
+
+def test_evidence_anchor_blocks_llm_hallucinations():
+    ocr = "RESULTAT DEFINITIF AREP MARRAKECH\nAttributaire # ALPHA TECH SARL >> 450 000,00"
+    real = JalExtraction(outcome="attribue", winner_names=["ALPHA TECH SARL"], amount_mad=450000.0, tax_basis="unknown")
+    ok_real, reasons_real = check_evidence_anchor(ocr, real)
+    assert ok_real is True and reasons_real == []
+
+    fake_winner = JalExtraction(outcome="attribue", winner_names=["IMAGINARY CORP"], amount_mad=450000.0)
+    ok_fw, r_fw = check_evidence_anchor(ocr, fake_winner)
+    assert ok_fw is False and any("winner_not_in_ocr" in x for x in r_fw)
+
+    fake_amt = JalExtraction(outcome="attribue", winner_names=["ALPHA TECH SARL"], amount_mad=999999.0)
+    ok_fa, r_fa = check_evidence_anchor(ocr, fake_amt)
+    assert ok_fa is False and any("amount_not_in_ocr" in x for x in r_fa)
+
+
+def test_golden_corpus_regression_gate_rejects_breaking_rule():
+    # Golden case from a different layout that happens to share the two signature words
+    golden = [
+        GoldenCase(
+            tender_id=101,
+            ocr_text_sha256="abc",
+            ocr_text="RESULTAT DEFINITIF AREP MS\nREAL WINNER SARL === 250 000,00",
+            outcome="attribue",
+            winner_names=["REAL WINNER SARL"],
+            amount_mad=250000.0,
+        )
+    ]
+    trigger_text = "RESULTAT DEFINITIF AREP MS\nNEW WINNER SA === 600 000,00"
+    trigger_exp = JalExtraction(outcome="attribue", winner_names=["NEW WINNER SA"], amount_mad=600000.0)
+
+    # Bad rule matches trigger text correctly, but emits wrong winner on golden case
+    bad_rule = JalRule(
+        rule_id="bad_overbroad_rule",
+        template_signature=TemplateSignature(must_contain_all=["resultat definitif", "arep ms"]),
+        extraction_strategy="amount_pattern_only",
+        winner_pattern=r"(?P<winner>NEW WINNER SA|WRONG)",
+        amount_pattern=r"(?P<amount>\d[\d\s]+,\d{2})",
+    )
+    ver = verify_candidate_rule(bad_rule, trigger_text, trigger_exp, golden)
+    assert ver.accepted is False
+    assert ver.reason.startswith("golden_regression:")
+    assert ver.conflicts[0]["tender_id"] == 101
+
+
+def test_self_learning_loop_promotes_rule_and_eliminates_third_llm_call(tmp_path: Path):
+    reg = JalRuleRegistry(base_dir=tmp_path)
+
+    # Synthetic recurring ministry layout that jal_v3 misses (custom ">>>" marker, no DH/TTC suffix)
+    doc1 = "CADRE SPECIAL AREP-MS\nOFFRE RETENUE >>> ALPHA BTP SARL :: 1 250 000,00"
+    doc2 = "CADRE SPECIAL AREP-MS\nOFFRE RETENUE >>> BETA ROUTES SA :: 840 500,00"
+    doc3 = "CADRE SPECIAL AREP-MS\nOFFRE RETENUE >>> GAMMA GENIE SARL :: 2 100 000,00"
+
+    # Before learning, deterministic extraction misses doc1
+    _, ok1, _ = extract_deterministic(doc1, reg.rules)
+    assert ok1 is False
+
+    # Teacher proposes a safe declarative rule after inspecting doc1
+    exp1 = JalExtraction(outcome="attribue", winner_names=["ALPHA BTP SARL"], amount_mad=1250000.0, tax_basis="unknown")
+    rule = JalRule(
+        rule_id="arep_ms_arrow_v1",
+        template_signature=TemplateSignature(must_contain_all=["cadre special", "offre retenue >>>"]),
+        extraction_strategy="regex_table_rows",
+        row_pattern=r"OFFRE RETENUE >>>\s*(?P<winner>[A-Z0-9\s.&'-]{3,60}?)\s*::\s*(?P<amount>\d[\d\s]+,\d{2})",
+        tax_basis_from_header="unknown",
+        created_from_tender_id=1,
+    )
+    ver = verify_candidate_rule(rule, doc1, exp1, reg.golden_cases)
+    assert ver.accepted is True
+    reg.register_verified_rule(rule)
+    reg.append_golden(GoldenCase(
+        tender_id=1, ocr_text_sha256=sha256_text(doc1), ocr_text=doc1,
+        outcome="attribue", winner_names=exp1.winner_names, amount_mad=exp1.amount_mad,
+    ))
+    assert reg.find_rule("arep_ms_arrow_v1").status == "candidate"
+
+    # doc2 hits the candidate rule WITHOUT calling LLM -> auto-promotes to 'promoted' (hits == 2)
+    res2, ok2, _ = extract_deterministic(doc2, reg.rules)
+    assert ok2 is True
+    assert res2["extraction_source"] == "learned_rule"
+    assert res2["winner_name"] == "BETA ROUTES SA"
+    assert res2["awarded_amount_mad"] == 840500.0
+    reg.record_hit(res2["matched_rule_id"], promote_at=2)
+    assert reg.find_rule("arep_ms_arrow_v1").status == "promoted"
+
+    # doc3 is solved solely by PROMOTED rule (include_candidates=False) -> 0 LLM tokens!
+    res3 = apply_learned_rules(doc3, reg.rules, include_candidates=False)
+    assert res3 is not None
+    assert res3["winner_name"] == "GAMMA GENIE SARL"
+    assert res3["awarded_amount_mad"] == 2100000.0

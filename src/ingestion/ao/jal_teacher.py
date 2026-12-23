@@ -1,0 +1,197 @@
+"""LLM-as-a-Teacher client for the self-improving AO JAL OCR framework.
+
+Uses `gemini-2.5-flash-lite` (matching `src/engine/ai_runner.py`) with strict JSON output.
+Text-first to minimize cost (~$0.0001-$0.0003/AO), with optional inline PDF-vision fallback
+only when OCR text is empty or illegible.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from typing import Any, Dict, Optional, Tuple
+
+from src.ingestion.ao.jal_rules import JalExtraction, JalRule
+
+logger = logging.getLogger(__name__)
+
+# gemini-2.5-flash-lite standard rates (USD per 1M tokens)
+_PRICING_PER_1M: Dict[str, Tuple[float, float]] = {
+    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+}
+
+_TEACHER_SYSTEM_PROMPT = """You are a Moroccan public procurement document analyst AND regex/template engineer.
+You receive an official 'Résultat définitif' / 'Extrait de PV' / 'Avis d'attribution' notice from marchespublics.gov.ma.
+
+Return STRICT JSON with this exact schema:
+{
+  "outcome": "attribue" | "infructueux" | "annule" | "not_a_result" | "unknown",
+  "winner_names": ["EXACT company name(s) as written in the doc"],
+  "amount_mad": 123456.78 or null,
+  "tax_basis": "ttc" | "ht" | "unknown",
+  "is_multi_lot": true | false,
+  "failure_stage": "layout_table" | "bare_amount" | "rotation" | "ocr_noise" | "multi_lot" | "arabic_rtl" | "not_a_result_pdf" | "no_winner_in_doc" | "other",
+  "confidence": 0.0 to 1.0,
+  "rule_proposal": {
+    "rule_id": "lowercase_snake_case_id",
+    "buyer_hint": "short buyer/ministry name or null",
+    "template_signature": {
+      "must_contain_all": ["at least 2 lowercase distinctive literal phrases copied verbatim from the text"],
+      "must_contain_any": []
+    },
+    "preprocess": {"strip_bidi": true, "drop_embedded_text_layer": false, "rotate_deg": 0, "tesseract_psm": null},
+    "outcome_mode": "attribue" | "infructueux" | "annule",
+    "extraction_strategy": "regex_table_rows" | "winner_pattern_only" | "amount_pattern_only" | "keyword_infructueux",
+    "row_pattern": "single safe regex with (?P<winner>...) and (?P<amount>...) groups, or null",
+    "winner_pattern": "single safe regex with (?P<winner>...) group, or null",
+    "amount_pattern": "single safe regex with (?P<amount>...) group, or null",
+    "tax_basis_from_header": "ttc" | "ht" | "unknown",
+    "reject_winner_substrings": ["boilerplate phrases nearby that are NOT company names"],
+    "anchor_evidence": {
+      "winner_quote": "exact substring from text",
+      "amount_quote": "exact substring from text"
+    }
+  } or null
+}
+
+Strict rules:
+- Copy winner names and amounts EXACTLY as they appear in the document. NEVER invent or estimate.
+- If the document only says 'HT', set tax_basis='ht'. If it explicitly says 'TTC', set tax_basis='ttc'. Otherwise 'unknown'.
+- If the notice declares the whole AO infructueux/sans suite (no awarded lots), set outcome='infructueux', winner_names=[], amount_mad=null.
+- If SOME lots are infructueux and SOME lots are awarded, set outcome='attribue' and list the awarded winner(s) + sum of awarded lot amounts (do NOT double-count a Total row).
+- For rule_proposal: ONLY propose simple, safe regexes (max 250 chars, NO backreferences, NO nested quantifiers like (.*)+). If you cannot propose a reliable reusable regex, set rule_proposal=null.
+- Never copy dates, lot numbers, object descriptions, or column headers into winner_names.
+"""
+
+
+def _estimate_cost(model: str, in_tokens: int, out_tokens: int) -> float:
+    in_r, out_r = _PRICING_PER_1M.get(model, (0.10, 0.40))
+    return round((in_tokens * in_r + out_tokens * out_r) / 1_000_000.0, 6)
+
+
+def _safe_parse_json(raw: str) -> Dict[str, Any]:
+    s = (raw or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.IGNORECASE | re.DOTALL).strip()
+    try:
+        return json.loads(s)
+    except Exception:
+        m = re.search(r"\{.*\}", s, re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
+
+def _parse_teacher_payload(
+    payload: Dict[str, Any],
+    *,
+    tender_id: int,
+    source_mode: str,
+) -> Tuple[JalExtraction, Optional[JalRule]]:
+    ext = JalExtraction(
+        outcome=payload.get("outcome") if payload.get("outcome") in ("attribue", "infructueux", "annule", "not_a_result", "unknown") else "unknown",
+        winner_names=[str(w).strip() for w in (payload.get("winner_names") or []) if str(w).strip()],
+        amount_mad=float(payload["amount_mad"]) if payload.get("amount_mad") not in (None, "", 0) else None,
+        tax_basis=payload.get("tax_basis") if payload.get("tax_basis") in ("ttc", "ht", "unknown") else "unknown",
+        is_multi_lot=bool(payload.get("is_multi_lot", False)),
+        failure_stage=str(payload.get("failure_stage") or "other"),
+        confidence=float(payload.get("confidence") or 0.0),
+        source="llm_vision" if source_mode == "vision" else "llm_text",
+    )
+    rule_obj: Optional[JalRule] = None
+    rp = payload.get("rule_proposal")
+    if isinstance(rp, dict):
+        try:
+            rp_copy = dict(rp)
+            rp_copy["created_from_tender_id"] = tender_id
+            # Sanitize rule_id strictly
+            rid = re.sub(r"[^a-z0-9_]+", "_", str(rp_copy.get("rule_id") or f"rule_{tender_id}").lower()).strip("_")[:60]
+            rp_copy["rule_id"] = rid if len(rid) >= 3 else f"rule_{tender_id}"
+            rule_obj = JalRule.model_validate(rp_copy)
+        except Exception as exc:
+            logger.debug(f"Teacher rule_proposal rejected by schema for {tender_id}: {exc}")
+            rule_obj = None
+    return ext, rule_obj
+
+
+async def ask_jal_teacher(
+    *,
+    tender_id: int,
+    reference: str,
+    ocr_text: str,
+    pdf_bytes: Optional[bytes] = None,
+    model: str = "gemini-2.5-flash-lite",
+    allow_vision_fallback: bool = True,
+    api_key: Optional[str] = None,
+    timeout_s: float = 35.0,
+) -> Dict[str, Any]:
+    """Calls Gemini Flash-Lite as teacher; returns extraction, optional rule_proposal, and token/cost telemetry."""
+    import asyncio
+    from google import genai
+    from google.genai import types
+
+    key = api_key or os.getenv("GEMINI_API_KEY") or ""
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+
+    use_vision = bool(allow_vision_fallback and pdf_bytes and len((ocr_text or "").strip()) < 150 and len(pdf_bytes) <= 2_500_000)
+    mode = "vision" if use_vision else "text"
+
+    prompt_text = (
+        f"AO Reference: {reference or tender_id}\n"
+        f"Mode: {mode}\n"
+        f"OCR text:\n\"\"\"\n{(ocr_text or '')[:14000]}\n\"\"\""
+    )
+
+    contents: Any
+    if use_vision:
+        contents = [
+            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+            "Extract the official awarded/infructueux result directly from this PDF and propose a safe declarative OCR rule if possible. "
+            + prompt_text,
+        ]
+    else:
+        contents = prompt_text
+
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": _TEACHER_SYSTEM_PROMPT,
+        "response_mime_type": "application/json",
+        "temperature": 0.0,
+        "max_output_tokens": 900,
+    }
+    if "2.5" in model:
+        try:
+            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        except Exception:
+            pass
+
+    client = genai.Client(api_key=key)
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=contents,
+            config=types.GenerateContentConfig(**cfg_kwargs),
+        ),
+        timeout=timeout_s,
+    )
+    raw = getattr(resp, "text", "") or ""
+    usage = getattr(resp, "usage_metadata", None)
+    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+    out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
+    cost_usd = _estimate_cost(model, in_t, out_t)
+
+    payload = _safe_parse_json(raw)
+    ext, rule_obj = _parse_teacher_payload(payload, tender_id=tender_id, source_mode=mode)
+    return {
+        "extraction": ext,
+        "rule_proposal": rule_obj,
+        "mode": mode,
+        "model": model,
+        "input_tokens": in_t,
+        "output_tokens": out_t,
+        "cost_usd": cost_usd,
+        "raw_payload": payload,
+    }
