@@ -1262,6 +1262,10 @@ async def prewarm_radar_opportunities_cache(
                         f"bergag:radar:e:{radar_epoch}:opp:v3:{tid_str}:{resolved_pid}:{st}:{mode_val}:{year_val or 'd'}:{window}:{lvl}:"
                         f"{scope_val}:d:d:d:{cat_ver}:{len(ignored_ids)}"
                     )
+                    last_good_key = (
+                        f"bergag:radar_last_good:opp:v1:{tid_str}:{resolved_pid}:{st}:{mode_val}:{year_val or 'd'}:{window}:{lvl}:"
+                        f"{scope_val}:d:d:d:{cat_ver}"
+                    )
                     try:
                         existing = await get_cached_json(cache_key)
                         if isinstance(existing, dict) and "niches" in existing:
@@ -1300,6 +1304,9 @@ async def prewarm_radar_opportunities_cache(
                         res["meta"]["ignored_niches"] = ignored_ids
                         res["meta"]["active_offers_total"] = eff_active_total
                         res["meta"]["radar_epoch"] = radar_epoch
+                        res["meta"]["stale"] = False
+                        res["meta"]["refreshing"] = False
+                        await set_cached_json(last_good_key, res, ttl_seconds=7 * 86400)
                         await set_cached_json(cache_key, res, ttl_seconds=21600)
                         warmed += 1
                     except Exception as exc:
