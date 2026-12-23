@@ -1465,10 +1465,14 @@ function radarPage() {
                 }
             }
             const localEntry = cachedMeta?.data || null;
+            const isLocalWarmingPoisoned = Boolean(
+                localEntry &&
+                (localEntry?.meta?.warming || (localEntry?.meta?.stale && localEntry?.meta?.refreshing && (!Array.isArray(localEntry.niches) || localEntry.niches.length === 0)))
+            );
             const isCompactOnly = Boolean(localEntry?.meta?.compact_local);
             const isStaleEpoch = Boolean(cachedMeta?.staleEpoch);
             let silentRefresh = false;
-            if (localEntry && Array.isArray(localEntry.niches)) {
+            if (localEntry && Array.isArray(localEntry.niches) && !isLocalWarmingPoisoned) {
                 this._applyOppPayload(localEntry, { persistLocal: false });
                 this._oppDisplayedKey = cacheKey;
                 if (!isCompactOnly && !isStaleEpoch && cachedMeta.ts > 0 && (nowMs - cachedMeta.ts) < SOFT_TTL_MS) {
@@ -1491,7 +1495,7 @@ function radarPage() {
             let resumedStartedAt = null;
             if (!opts.force && window.BergagPWA?.queryRadarJobStatus) {
                 const jobSt = await window.BergagPWA.queryRadarJobStatus(cacheKey, knownEpoch).catch(() => null);
-                if (jobSt && jobSt.status === 'cached' && jobSt.data && Array.isArray(jobSt.data.niches)) {
+                if (jobSt && jobSt.status === 'cached' && jobSt.data && Array.isArray(jobSt.data.niches) && !jobSt.data?.meta?.warming) {
                     const age = nowMs - Number(jobSt.ts || 0);
                     this._oppCache[cacheKey] = { ts: Number(jobSt.ts || nowMs), data: jobSt.data };
                     this._oppDisplayedKey = cacheKey;
@@ -1628,14 +1632,19 @@ function radarPage() {
                 if (seq !== this._oppRequestSeq) return;
 
                 if (okResp && data) {
-                    const isServerStale = Boolean(data?.meta?.stale && data?.meta?.refreshing);
-                    this.oppGlanceMode = false;
+                    const isWarmingEmpty = Boolean(data?.meta?.warming && (!Array.isArray(data?.niches) || data.niches.length === 0));
+                    const isServerStale = Boolean((data?.meta?.stale && data?.meta?.refreshing) || isWarmingEmpty);
                     this.oppRefreshingBg = isServerStale;
                     this._oppDisplayedKey = cacheKey;
                     if (!isServerStale) {
+                        this.oppGlanceMode = false;
                         this._oppCache[cacheKey] = { ts: Date.now(), data };
+                        this._applyOppPayload(data, { persistLocal: true, cacheKey });
+                    } else if (!(isWarmingEmpty && this.oppAllNiches().length > 0)) {
+                        // Keep instant glance cards visible if we already have them; only apply empty warming state if blank.
+                        this.oppGlanceMode = false;
+                        this._applyOppPayload(data, { persistLocal: false, cacheKey });
                     }
-                    this._applyOppPayload(data, { persistLocal: !isServerStale, cacheKey });
                     this._finishOppProgress({
                         ok: true,
                         count: Array.isArray(data?.niches) ? data.niches.length : 0,
@@ -1644,16 +1653,20 @@ function radarPage() {
                     });
                     if (isServerStale) {
                         this._oppStalePollTries = (this._oppStalePollTries || 0) + 1;
-                        if (this._oppStalePollTries <= 24 && !this._oppStalePollTimer) {
+                        this._oppErrPollTries = 0;
+                        if (this._oppStalePollTries <= 18 && !this._oppStalePollTimer) {
+                            const delayMs = Math.min(15000, 5000 + Math.max(0, this._oppStalePollTries - 1) * 2000);
                             this._oppStalePollTimer = setTimeout(() => {
                                 this._oppStalePollTimer = null;
                                 if (this._buildOppCacheKey() === cacheKey && this.mobileTab === 'market') {
-                                    this.fetchOpportunities({ target, bgPoll: true });
+                                    // Always bypass SW/client cache while polling a warming/stale build.
+                                    this.fetchOpportunities({ target, bgPoll: true, force: true });
                                 }
-                            }, 5000);
+                            }, delayMs);
                         }
                     } else {
                         this._oppStalePollTries = 0;
+                        this._oppErrPollTries = 0;
                         if (this._oppStalePollTimer) {
                             clearTimeout(this._oppStalePollTimer);
                             this._oppStalePollTimer = null;
@@ -1667,6 +1680,18 @@ function radarPage() {
                         : `Impossible de charger l'analyse « Où jouer ? » (HTTP ${errStatus}).`;
                     this.oppError = errMsg;
                     this._finishOppProgress({ ok: false, startedAt, errorMsg: errMsg });
+                    if (bgPoll && (errStatus === 502 || errStatus === 503)) {
+                        this._oppErrPollTries = (this._oppErrPollTries || 0) + 1;
+                        if (this._oppErrPollTries <= 3 && !this._oppStalePollTimer) {
+                            const retryMs = Math.min(20000, 6000 * this._oppErrPollTries);
+                            this._oppStalePollTimer = setTimeout(() => {
+                                this._oppStalePollTimer = null;
+                                if (this._buildOppCacheKey() === cacheKey && this.mobileTab === 'market') {
+                                    this.fetchOpportunities({ target, bgPoll: true, force: true });
+                                }
+                            }, retryMs);
+                        }
+                    }
                 }
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
@@ -1680,7 +1705,9 @@ function radarPage() {
                 if (!silentRefresh) this._endActiveRadarLoad();
                 if (seq === this._oppRequestSeq) {
                     this.oppLoading = false;
-                    this.oppRefreshingBg = false;
+                    if (!this.oppData?.meta?.warming && !(this.oppData?.meta?.stale && this.oppData?.meta?.refreshing)) {
+                        this.oppRefreshingBg = false;
+                    }
                     this.oppLoadingTarget = '';
                 }
             }

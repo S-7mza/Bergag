@@ -2,8 +2,8 @@
  * Bergag Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v33';
-const RADAR_DATA_CACHE = 'bergag-radar-data-v1';
+const SW_CACHE_VERSION = 'bergag-pwa-v34';
+const RADAR_DATA_CACHE = 'bergag-radar-data-v2';
 const RADAR_SOFT_TTL_MS = 20 * 60 * 1000;
 const RADAR_MAX_CACHE_ENTRIES = 12;
 const inflightRadarJobs = new Map();
@@ -228,7 +228,14 @@ self.addEventListener('message', (event) => {
             if (!force) {
                 const cached = await _readRadarCache(key);
                 const epochOk = !knownEpoch || !cached?.radarEpoch || cached.radarEpoch === knownEpoch;
-                if (cached && cached.data && epochOk && (Date.now() - Number(cached.ts || 0)) < RADAR_SOFT_TTL_MS) {
+                const cachedFresh = Boolean(
+                    cached &&
+                    cached.data &&
+                    Array.isArray(cached.data.niches) &&
+                    !cached.data?.meta?.warming &&
+                    !(cached.data?.meta?.stale && cached.data?.meta?.refreshing)
+                );
+                if (cachedFresh && epochOk && (Date.now() - Number(cached.ts || 0)) < RADAR_SOFT_TTL_MS) {
                     await broadcastRadarEvent({
                         type: 'BERGAG_RADAR_JOB_STATE',
                         cacheKey: key,
@@ -272,7 +279,16 @@ self.addEventListener('message', (event) => {
                 const radarEpoch = String(res.headers?.get('X-Bergag-Radar-Epoch') || json?.meta?.radar_epoch || knownEpoch || '');
                 const feedEpoch = String(res.headers?.get('X-Bergag-Feed-Epoch') || '');
                 const ts = Date.now();
-                await _writeRadarCache(key, { ts, radarEpoch, data: json });
+                // NEVER cache empty/warming/stale server responses — otherwise polling & tab clicks get stuck forever.
+                const isCacheable = Boolean(
+                    json &&
+                    Array.isArray(json.niches) &&
+                    !json?.meta?.warming &&
+                    !(json?.meta?.stale && json?.meta?.refreshing)
+                );
+                if (isCacheable) {
+                    await _writeRadarCache(key, { ts, radarEpoch, data: json });
+                }
                 inflightRadarJobs.delete(key);
                 await broadcastRadarEvent({
                     type: 'BERGAG_RADAR_JOB_STATE',

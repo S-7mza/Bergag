@@ -22,9 +22,10 @@ def test_home_template_and_feed_js_contract():
     html = Path("src/api/templates/index.html").read_text(encoding="utf-8")
     js = Path("src/api/static/js/pages/feed.js").read_text(encoding="utf-8")
     assert "unified-entity-results" in html
-    assert "Acheteurs et entreprises · tous secteurs" in html
-    assert "Tableau de bord" in html
-    assert "Voir ses " in html
+    assert "Clients &amp; sociétés · tous secteurs" in html
+    assert "Ouvrir la fiche client " in html
+    assert "Ouvrir la fiche société " in html
+    assert "offre(s) · Filtrer" in html
     assert "Aucune offre active pour" in html
     assert "onUnifiedSearchInput" in js
     assert "_entitySearchAbort.abort()" in js

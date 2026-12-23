@@ -502,7 +502,16 @@
                     }
                     const data = await r.json();
                     const finalEp = String(rEp || data?.meta?.radar_epoch || radarEpoch || '');
-                    await this.saveRadarCachedEntry(cacheKey, data, finalEp);
+                    // NEVER persist empty/warming/stale responses in client CacheStorage.
+                    const isCacheable = Boolean(
+                        data &&
+                        Array.isArray(data.niches) &&
+                        !data?.meta?.warming &&
+                        !(data?.meta?.stale && data?.meta?.refreshing)
+                    );
+                    if (isCacheable) {
+                        await this.saveRadarCachedEntry(cacheKey, data, finalEp);
+                    }
                     this.clearInflightRadarMeta(cacheKey);
                     return { ok: true, fromCache: false, data, ts: Date.now(), radarEpoch: finalEp, startedAt: startedAtInit };
                 } catch (e) {

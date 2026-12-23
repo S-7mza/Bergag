@@ -2270,56 +2270,73 @@
                     <span class="font-mono text-[10px] text-emerald-400/80" x-text="items.length + ' affichés'"></span>
                 </div>
 
-                <!-- Unified Entity Matches Block ("Acheteurs et entreprises · tous secteurs", max 3 rows) -->
+                <!-- Unified Entity Matches Block ("Clients & sociétés · tous secteurs", max 3 rows, 2-line clickable cards) -->
                 <div x-show="entitySearchResults.length > 0" x-cloak
                      id="unified-entity-results"
                      aria-live="polite"
                      :class="entitySearchLoading ? 'opacity-60' : ''"
-                     class="bg-[#11141b] rounded-xl border border-white/[0.08] overflow-hidden transition-opacity duration-150">
-                    <div class="px-3.5 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
-                        <span class="font-semibold text-slate-200">Acheteurs et entreprises · tous secteurs</span>
-                        <span class="text-slate-400 tabular-nums" x-text="entitySearchMeta.total_count + ' résultat(s)'"></span>
+                     class="bg-[#11141b] rounded-xl border border-white/[0.08] transition-opacity duration-150">
+                    <div class="px-3.5 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 text-[11px] rounded-t-xl">
+                        <span class="font-semibold text-slate-200 truncate">Clients &amp; sociétés · tous secteurs</span>
+                        <span class="text-slate-400 tabular-nums shrink-0" x-text="entitySearchMeta.total_count + ' résultat(s)'"></span>
                     </div>
                     <div class="divide-y divide-white/[0.05]">
                         <template x-for="ent in entitySearchResults" :key="ent.entity_type + ':' + (ent.entity_id || ent.display_name)">
-                            <div class="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                                <div class="min-w-0 flex-1 space-y-0.5">
-                                    <div class="flex items-center gap-2 min-w-0">
-                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 border"
-                                              :class="ent.entity_type === 'buyer' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'"
-                                              x-text="ent.entity_type === 'buyer' ? 'Acheteur' : 'Entreprise'"></span>
-                                        <span class="text-xs sm:text-[13px] font-semibold text-white truncate" x-text="ent.display_name"></span>
+                            <a :href="ent.dashboard_url || '#'"
+                               :title="ent.display_name"
+                               :aria-label="(ent.entity_type === 'buyer' ? 'Ouvrir la fiche client ' : 'Ouvrir la fiche société ') + ent.display_name"
+                               class="group relative flex items-center justify-between gap-2.5 px-3 py-2.5 hover:bg-white/[0.04] active:bg-white/[0.06] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/60">
+                                <div class="min-w-0 flex-1 space-y-1">
+                                    <!-- Row 1: Compact badge + truncated full name (full name on hover) -->
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 border"
+                                              :title="ent.entity_type === 'buyer' ? 'Acheteur public' : 'Entreprise titulaire / concurrent'"
+                                              :class="ent.entity_type === 'buyer' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'">
+                                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <use :href="ent.entity_type === 'buyer' ? '#i-building' : '#i-swords'"></use>
+                                            </svg>
+                                            <span x-text="ent.entity_type === 'buyer' ? 'Client' : 'Société'"></span>
+                                        </span>
+                                        <span class="text-xs sm:text-[13px] font-semibold text-white truncate min-w-0 group-hover:text-emerald-200 transition-colors"
+                                              :title="ent.display_name"
+                                              x-text="ent.display_name"></span>
                                     </div>
-                                    <p class="text-[11px] text-slate-400 tabular-nums"
-                                       x-text="ent.entity_type === 'buyer'
-                                           ? (ent.active_offers + ' offre(s) active(s) · ' + ent.past_publications + ' publication(s) passée(s)')
-                                           : (ent.total_wins + ' attribution(s) · ' + formatEntityMad(ent.total_awarded_mad))"></p>
+                                    <!-- Row 2: Compact metrics + optional inline offers filter -->
+                                    <div class="flex items-center justify-between gap-2 min-w-0">
+                                        <p class="text-[11px] text-slate-400 tabular-nums truncate min-w-0"
+                                           x-text="ent.entity_type === 'buyer'
+                                               ? (ent.active_offers + ' active(s) · ' + ent.past_publications + ' passée(s)')
+                                               : (ent.total_wins + ' attribution(s) · ' + formatEntityMad(ent.total_awarded_mad))"></p>
+                                        <button type="button"
+                                                x-show="ent.entity_type === 'buyer' && ent.active_offers > 0 && ent.entity_id"
+                                                @click.prevent.stop="filterByBuyerEntity(ent)"
+                                                class="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                                                x-text="ent.active_offers + ' offre(s) · Filtrer'"></button>
+                                    </div>
                                 </div>
-                                <div class="flex items-center gap-2 shrink-0 flex-wrap">
-                                    <button type="button"
-                                            x-show="ent.entity_type === 'buyer' && ent.active_offers > 0 && ent.entity_id"
-                                            @click="filterByBuyerEntity(ent)"
-                                            class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold whitespace-nowrap"
-                                            x-text="'Voir ses ' + ent.active_offers + ' offre(s)'"></button>
-                                    <a x-show="ent.dashboard_url"
-                                       :href="ent.dashboard_url"
-                                       class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/[0.10] text-slate-100 text-xs font-semibold inline-flex items-center whitespace-nowrap">
-                                        Tableau de bord &rsaquo;
-                                    </a>
-                                </div>
-                            </div>
+                                <!-- Full-row clickable chevron hint -->
+                                <span class="w-6 h-6 rounded-full bg-white/[0.04] group-hover:bg-emerald-500/15 text-slate-400 group-hover:text-emerald-300 inline-flex items-center justify-center shrink-0 transition-colors" aria-hidden="true">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                                        <path d="m9 18 6-6-6-6"></path>
+                                    </svg>
+                                </span>
+                                <!-- Instant desktop hover tooltip for long truncated names -->
+                                <span x-show="ent.display_name && ent.display_name.length > 34"
+                                      class="pointer-events-none hidden sm:group-hover:block absolute left-3 bottom-full mb-1.5 z-40 max-w-md px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 shadow-xl text-[11px] font-medium text-slate-100 leading-snug whitespace-normal break-words"
+                                      x-text="ent.display_name"></span>
+                            </a>
                         </template>
                     </div>
                     <div x-show="entitySearchMeta.total_count > entitySearchResults.length && entitySearchMeta.can_open_radar"
-                         class="px-3.5 py-2 border-t border-white/[0.06] flex flex-wrap items-center gap-3 text-[11px]">
+                         class="px-3.5 py-2 border-t border-white/[0.06] flex flex-wrap items-center gap-3 text-[11px] rounded-b-xl">
                         <a x-show="entitySearchMeta.buyer_count > 0 && entitySearchMeta.buyers_list_url"
                            :href="entitySearchMeta.buyers_list_url"
                            class="text-emerald-300 hover:underline font-semibold"
-                           x-text="'Voir tous les ' + entitySearchMeta.buyer_count + ' acheteurs'"></a>
+                           x-text="'Voir les ' + entitySearchMeta.buyer_count + ' clients'"></a>
                         <a x-show="entitySearchMeta.company_count > 0 && entitySearchMeta.companies_list_url"
                            :href="entitySearchMeta.companies_list_url"
                            class="text-cyan-300 hover:underline font-semibold"
-                           x-text="'Voir toutes les ' + entitySearchMeta.company_count + ' entreprises'"></a>
+                           x-text="'Voir les ' + entitySearchMeta.company_count + ' sociétés'"></a>
                     </div>
                 </div>
 

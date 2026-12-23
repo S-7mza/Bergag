@@ -2359,12 +2359,12 @@ async def _get_prepared_dataset_for_opportunities(
                 if r_lock is not None:
                     try:
                         cand_tok = uuid.uuid4().hex
-                        acquired = await r_lock.set(redis_lock_key, cand_tok, nx=True, ex=60)
+                        acquired = await r_lock.set(redis_lock_key, cand_tok, nx=True, ex=120)
                         if acquired:
                             redis_lock_token = cand_tok
                         else:
                             # Another worker is already building — poll Redis briefly instead of duplicating CPU work.
-                            for _ in range(25):
+                            for _ in range(12):
                                 await asyncio.sleep(1.0)
                                 r_hit = await _load_opp_dataset_from_redis(redis_key, source_type=st_clean)
                                 if r_hit is not None:

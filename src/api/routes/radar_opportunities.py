@@ -73,6 +73,7 @@ _ACTIVE_OFFERS_DETAIL_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _ACTIVE_OFFERS_LOCKS: Dict[str, asyncio.Lock] = {}
 _OPP_ROUTE_LOCKS: Dict[str, asyncio.Lock] = {}
 _OPP_BG_REBUILD_TASKS: Dict[str, asyncio.Task] = {}
+_OPP_BG_SEMAPHORE = asyncio.Semaphore(1)
 
 
 def clear_radar_opportunities_route_cache() -> None:
@@ -804,6 +805,157 @@ async def read_radar_opportunities_glance(
     }
 
 
+async def compute_and_store_radar_opportunities_snapshot(
+    target_session: AsyncSession,
+    *,
+    tenant_id: str,
+    resolved_pid: str,
+    source_type: str,
+    mode: str,
+    year: Optional[int],
+    window: int,
+    level: str,
+    scope: str,
+    margin_pct: Optional[float],
+    hours_per_bid: Optional[float],
+    hourly_cost_mad: Optional[float],
+    cache_key: str,
+    last_good_key: str,
+    radar_epoch: str,
+    ignored_ids: List[str],
+    search_query: Optional[str] = None,
+    use_cache: bool = True,
+    timeout_s: float = 65.0,
+) -> Dict[str, Any]:
+    """Computes one `/api/radar/opportunities` snapshot and stores it in Redis (used by route fallback & worker-fast)."""
+    from datetime import datetime, timezone
+    from src.core.redis_bus import set_cached_json
+
+    active_profile = None
+    if resolved_pid not in ("all", "*"):
+        try:
+            active_profile = load_profile(resolved_pid, tenant_id=tenant_id)
+        except FileNotFoundError:
+            active_profile = None
+
+    active_summary_by_niche = None
+    if mode == "active":
+        act_det = await _fetch_active_offers_detail_for_radar(
+            target_session,
+            source_type=source_type,
+            level=level,
+            tenant_id=tenant_id,
+            profile_id=resolved_pid,
+        )
+        active_total = int(act_det.get("total") or 0)
+        active_by_niche = act_det.get("counts_by_niche") or {}
+        active_summary_by_niche = act_det.get("summary_by_niche") or {}
+    else:
+        active_total, active_by_niche = await _count_active_offers_snapshot(target_session, source_type, level)
+    res_local = await asyncio.wait_for(
+        get_radar_opportunities(
+            target_session,
+            profile=active_profile,
+            source_type=source_type,
+            window_months=int(window),
+            mode=mode,
+            year=year,
+            level=level,
+            scope=scope,
+            search_query=search_query,
+            margin_pct=margin_pct,
+            hours_per_bid=hours_per_bid,
+            hourly_cost_mad=hourly_cost_mad,
+            active_offers_by_niche=active_by_niche or None,
+            active_offers_summary_by_niche=active_summary_by_niche,
+        ),
+        timeout=timeout_s,
+    )
+    if ignored_ids:
+        ignored_set = set(ignored_ids)
+        res_local["niches"] = [n for n in res_local["niches"] if n["id"] not in ignored_set]
+    res_local["meta"]["ignored_niches"] = ignored_ids
+    res_local["meta"]["active_offers_total"] = active_total
+    res_local["meta"]["radar_epoch"] = radar_epoch
+    res_local["meta"]["computed_at"] = datetime.now(timezone.utc).isoformat()
+    res_local["meta"]["stale"] = False
+    res_local["meta"]["refreshing"] = False
+    if use_cache:
+        await set_cached_json(last_good_key, res_local, ttl_seconds=7 * 86400)
+        await set_cached_json(cache_key, res_local, ttl_seconds=10800)
+    return res_local
+
+
+async def _dispatch_opp_rebuild_to_worker(
+    *,
+    tenant_id: str,
+    is_platform_admin: bool,
+    resolved_pid: str,
+    source_type: str,
+    mode: str,
+    year: Optional[int],
+    window: int,
+    level: str,
+    scope: str,
+    margin_pct: Optional[float],
+    hours_per_bid: Optional[float],
+    hourly_cost_mad: Optional[float],
+    cache_key: str,
+    last_good_key: str,
+    radar_epoch: str,
+    ignored_ids: List[str],
+) -> bool:
+    """Enqueues a deduplicated cold-cache rebuild onto ARQ `worker-fast` so `mp_web` stays free of heavy CPU/RAM spikes."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    try:
+        from arq import create_pool
+        from arq.connections import RedisSettings
+        from src.config.settings import settings
+        from src.core.redis_bus import QUEUE_FAST, get_redis_client
+
+        r = await get_redis_client()
+        if r is None:
+            return False
+        lock_key = f"{cache_key}:arq_rebuild_lock"
+        try:
+            acquired = await r.set(lock_key, "1", nx=True, ex=90)
+        finally:
+            await r.aclose()
+        if not acquired:
+            # Another worker already dispatched this exact rebuild key to `worker-fast`.
+            return True
+
+        pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        try:
+            await pool.enqueue_job(
+                "task_build_radar_opportunities_snapshot",
+                tenant_id=str(tenant_id),
+                is_platform_admin=bool(is_platform_admin),
+                resolved_pid=resolved_pid,
+                source_type=source_type,
+                mode=mode,
+                year=year,
+                window=int(window),
+                level=level,
+                scope=scope,
+                margin_pct=margin_pct,
+                hours_per_bid=hours_per_bid,
+                hourly_cost_mad=hourly_cost_mad,
+                cache_key=cache_key,
+                last_good_key=last_good_key,
+                radar_epoch=radar_epoch,
+                ignored_ids=list(ignored_ids),
+                _queue_name=QUEUE_FAST,
+            )
+        finally:
+            await pool.aclose()
+        return True
+    except Exception as exc:
+        logger.debug("[radar_opp_swr] ARQ dispatch skipped (%s); falling back to local guarded rebuild", exc)
+        return False
+
+
 @router.get("/opportunities")
 async def read_radar_opportunities(
     response: Response,
@@ -859,55 +1011,28 @@ async def read_radar_opportunities(
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}"
     )
 
-    async def _compute_and_store(target_session: AsyncSession, *, timeout_s: float = 45.0) -> Dict[str, Any]:
-        active_summary_by_niche = None
-        if mode == "active":
-            act_det = await _fetch_active_offers_detail_for_radar(
-                target_session,
-                source_type=type,
-                level=level,
-                tenant_id=user.tenant_id,
-                profile_id=resolved_pid,
-            )
-            active_total = int(act_det.get("total") or 0)
-            active_by_niche = act_det.get("counts_by_niche") or {}
-            active_summary_by_niche = act_det.get("summary_by_niche") or {}
-        else:
-            active_total, active_by_niche = await _count_active_offers_snapshot(target_session, type, level)
-        res_local = await asyncio.wait_for(
-            get_radar_opportunities(
-                target_session,
-                profile=active_profile,
-                source_type=type,
-                window_months=int(window),
-                mode=mode,
-                year=year,
-                level=level,
-                scope=scope,
-                search_query=q,
-                margin_pct=margin_pct,
-                hours_per_bid=hours_per_bid,
-                hourly_cost_mad=hourly_cost_mad,
-                active_offers_by_niche=active_by_niche or None,
-                active_offers_summary_by_niche=active_summary_by_niche,
-            ),
-            timeout=timeout_s,
+    async def _compute_and_store(target_session: AsyncSession, *, timeout_s: float = 65.0) -> Dict[str, Any]:
+        return await compute_and_store_radar_opportunities_snapshot(
+            target_session,
+            tenant_id=str(user.tenant_id),
+            resolved_pid=resolved_pid,
+            source_type=type,
+            mode=mode,
+            year=year,
+            window=int(window),
+            level=level,
+            scope=scope,
+            margin_pct=margin_pct,
+            hours_per_bid=hours_per_bid,
+            hourly_cost_mad=hourly_cost_mad,
+            cache_key=cache_key,
+            last_good_key=last_good_key,
+            radar_epoch=radar_epoch,
+            ignored_ids=ignored_ids,
+            search_query=q,
+            use_cache=use_cache,
+            timeout_s=timeout_s,
         )
-        if ignored_ids:
-            ignored_set = set(ignored_ids)
-            res_local["niches"] = [n for n in res_local["niches"] if n["id"] not in ignored_set]
-        from datetime import datetime, timezone
-        res_local["meta"]["ignored_niches"] = ignored_ids
-        res_local["meta"]["active_offers_total"] = active_total
-        res_local["meta"]["radar_epoch"] = radar_epoch
-        res_local["meta"]["computed_at"] = datetime.now(timezone.utc).isoformat()
-        res_local["meta"]["stale"] = False
-        res_local["meta"]["refreshing"] = False
-        if use_cache:
-            # Guarantee latest data is persisted in Redis BEFORE stale=False is ever served to clients.
-            await set_cached_json(last_good_key, res_local, ttl_seconds=7 * 86400)
-            await set_cached_json(cache_key, res_local, ttl_seconds=10800)
-        return res_local
 
     def _schedule_bg_rebuild() -> None:
         existing = _OPP_BG_REBUILD_TASKS.get(cache_key)
@@ -916,10 +1041,11 @@ async def read_radar_opportunities(
 
         async def _runner() -> Optional[Dict[str, Any]]:
             try:
-                from src.database.session import tenant_db_session
-                async with tenant_db_session(user.tenant_id, is_platform_admin=bool(getattr(user, "is_platform_admin", False))) as bg_sess:
-                    # Generous 180s budget so cold builds actually finish and populate last_good!
-                    return await _compute_and_store(bg_sess, timeout_s=180.0)
+                async with _OPP_BG_SEMAPHORE:
+                    from src.database.session import tenant_db_session
+                    async with tenant_db_session(user.tenant_id, is_platform_admin=bool(getattr(user, "is_platform_admin", False))) as bg_sess:
+                        # Keep strictly under Gunicorn's 90s worker timeout when running locally as fallback.
+                        return await _compute_and_store(bg_sess, timeout_s=65.0)
             except Exception as bg_exc:
                 logger.warning("[radar_opp_swr] bg rebuild failed key=%s err=%s:%s", cache_key[:60], bg_exc.__class__.__name__, str(bg_exc)[:200])
                 return None
@@ -928,12 +1054,31 @@ async def read_radar_opportunities(
 
         _OPP_BG_REBUILD_TASKS[cache_key] = asyncio.create_task(_runner())
 
+    def _warming_payload() -> Dict[str, Any]:
+        return {
+            "niches": [],
+            "brief": [],
+            "unclassified_clusters": [],
+            "data_gaps": [],
+            "meta": {
+                "type": type,
+                "mode": mode,
+                "level": level,
+                "scope": scope,
+                "radar_epoch": radar_epoch,
+                "stale": True,
+                "refreshing": True,
+                "warming": True,
+                "active_offers_total": 0,
+            },
+        }
+
     if use_cache:
         cached = await get_cached_json(cache_key)
         if isinstance(cached, dict) and "niches" in cached:
             response.headers["X-Bergag-Cache"] = "HIT"
             return cached
-        # Durable SWR: return last_good immediately (<30ms) & rebuild in background
+        # Durable SWR: return last_good immediately (<30ms) & rebuild off `mp_web`
         last_good = await get_cached_json(last_good_key)
         if isinstance(last_good, dict) and "niches" in last_good:
             meta = dict(last_good.get("meta") or {})
@@ -944,20 +1089,61 @@ async def read_radar_opportunities(
                 last_good = {**last_good, "niches": [n for n in last_good["niches"] if n["id"] not in ignored_set], "meta": meta}
             else:
                 last_good = {**last_good, "meta": meta}
-            _schedule_bg_rebuild()
+            dispatched = await _dispatch_opp_rebuild_to_worker(
+                tenant_id=str(user.tenant_id),
+                is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+                resolved_pid=resolved_pid,
+                source_type=type,
+                mode=mode,
+                year=year,
+                window=int(window),
+                level=level,
+                scope=scope,
+                margin_pct=margin_pct,
+                hours_per_bid=hours_per_bid,
+                hourly_cost_mad=hourly_cost_mad,
+                cache_key=cache_key,
+                last_good_key=last_good_key,
+                radar_epoch=radar_epoch,
+                ignored_ids=ignored_ids,
+            )
+            if not dispatched:
+                _schedule_bg_rebuild()
             response.headers["X-Bergag-Cache"] = "STALE"
             return last_good
 
-    # True cold miss (no last_good yet): schedule a 180s background build so it NEVER loops on 503!
+        # True cold miss: offload to ARQ `worker-fast` immediately so `mp_web` never OOMs/times out.
+        dispatched = await _dispatch_opp_rebuild_to_worker(
+            tenant_id=str(user.tenant_id),
+            is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+            resolved_pid=resolved_pid,
+            source_type=type,
+            mode=mode,
+            year=year,
+            window=int(window),
+            level=level,
+            scope=scope,
+            margin_pct=margin_pct,
+            hours_per_bid=hours_per_bid,
+            hourly_cost_mad=hourly_cost_mad,
+            cache_key=cache_key,
+            last_good_key=last_good_key,
+            radar_epoch=radar_epoch,
+            ignored_ids=ignored_ids,
+        )
+        if dispatched:
+            response.headers["X-Bergag-Cache"] = "WARMING"
+            return _warming_payload()
+
+    # Local fallback (pytest or ARQ unavailable): single-flight guarded rebuild inside current process.
     _schedule_bg_rebuild()
     bg_task = _OPP_BG_REBUILD_TASKS.get(cache_key)
     if bg_task is not None:
         try:
-            res = await asyncio.wait_for(asyncio.shield(bg_task), timeout=15.0)
+            res = await asyncio.wait_for(asyncio.shield(bg_task), timeout=8.0)
             if isinstance(res, dict) and "niches" in res:
                 response.headers["X-Bergag-Cache"] = "MISS"
                 return res
-            # Fallback if background task returned None (e.g. transient error)
             cached_after = await get_cached_json(cache_key) if use_cache else None
             if isinstance(cached_after, dict) and "niches" in cached_after:
                 response.headers["X-Bergag-Cache"] = "HIT"
@@ -968,27 +1154,10 @@ async def read_radar_opportunities(
                 headers={"Retry-After": "5"},
             )
         except asyncio.TimeoutError:
-            # Keep the background build running (do NOT cancel it!) and return 200 warming payload so UI polls cleanly.
             response.headers["X-Bergag-Cache"] = "WARMING"
-            return {
-                "niches": [],
-                "brief": [],
-                "unclassified_clusters": [],
-                "data_gaps": [],
-                "meta": {
-                    "type": type,
-                    "mode": mode,
-                    "level": level,
-                    "scope": scope,
-                    "radar_epoch": radar_epoch,
-                    "stale": True,
-                    "refreshing": True,
-                    "warming": True,
-                    "active_offers_total": 0,
-                },
-            }
+            return _warming_payload()
     response.headers["X-Bergag-Cache"] = "WARMING"
-    return {"niches": [], "meta": {"stale": True, "refreshing": True, "warming": True, "radar_epoch": radar_epoch}}
+    return _warming_payload()
 
 
 async def _collect_prewarm_profile_ids(

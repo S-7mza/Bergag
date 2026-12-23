@@ -2047,3 +2047,72 @@ async def task_refresh_radar_niche_stats(ctx: Dict[str, Any]) -> Dict[str, Any]:
         "written": int(res.get("niche_rows") or 0),
         "warmed": int(res.get("warmed_opp") or 0) + int(res.get("warmed_analytics") or 0),
     }
+
+
+async def task_build_radar_opportunities_snapshot(
+    ctx: Dict[str, Any],
+    *,
+    tenant_id: str,
+    is_platform_admin: bool = False,
+    resolved_pid: str = "all",
+    source_type: str = "bdc",
+    mode: str = "rolling",
+    year: Optional[int] = None,
+    window: int = 12,
+    level: str = "segment",
+    scope: str = "profile",
+    margin_pct: Optional[float] = None,
+    hours_per_bid: Optional[float] = None,
+    hourly_cost_mad: Optional[float] = None,
+    cache_key: str,
+    last_good_key: str,
+    radar_epoch: str,
+    ignored_ids: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Rebuilds one `/api/radar/opportunities` cache entry inside `worker-fast` (off `mp_web`)."""
+    from src.api.routes.radar_opportunities import compute_and_store_radar_opportunities_snapshot
+    from src.core.redis_bus import get_redis_client
+    from src.database.session import tenant_db_session
+
+    lock_key = f"{cache_key}:arq_rebuild_lock"
+    try:
+        async with tenant_db_session(tenant_id, is_platform_admin=bool(is_platform_admin)) as bg_sess:
+            res = await compute_and_store_radar_opportunities_snapshot(
+                bg_sess,
+                tenant_id=tenant_id,
+                resolved_pid=resolved_pid,
+                source_type=source_type,
+                mode=mode,
+                year=year,
+                window=window,
+                level=level,
+                scope=scope,
+                margin_pct=margin_pct,
+                hours_per_bid=hours_per_bid,
+                hourly_cost_mad=hourly_cost_mad,
+                cache_key=cache_key,
+                last_good_key=last_good_key,
+                radar_epoch=radar_epoch,
+                ignored_ids=list(ignored_ids or []),
+                use_cache=True,
+                timeout_s=180.0,
+            )
+            return {"status": "ok", "niches": len(res.get("niches") or []), "cache_key": cache_key[:80]}
+    except Exception as exc:
+        logger.warning(
+            "[task_build_radar_opportunities_snapshot] failed key=%s err=%s:%s",
+            cache_key[:60],
+            exc.__class__.__name__,
+            str(exc)[:200],
+        )
+        return {"status": "error", "error": f"{exc.__class__.__name__}: {str(exc)[:180]}"}
+    finally:
+        try:
+            r = await get_redis_client()
+            if r is not None:
+                try:
+                    await r.delete(lock_key)
+                finally:
+                    await r.aclose()
+        except Exception:
+            pass
