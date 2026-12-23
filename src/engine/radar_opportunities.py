@@ -2208,7 +2208,7 @@ async def refresh_radar_opp_award_facts(
     *,
     source_types: Tuple[str, ...] = ("bdc", "ao"),
     tenant_id: Optional[str] = None,
-    batch_size: int = 4000,
+    batch_size: int = 1000,
 ) -> Dict[str, int]:
     """Rebuilds `radar_opp_award_facts` from `awards` (pre-classified + profile lexical matches)."""
     from src.profiles.loader import load_all_profiles
