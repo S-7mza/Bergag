@@ -1630,7 +1630,7 @@ function radarPage() {
                     });
                     if (isServerStale) {
                         this._oppStalePollTries = (this._oppStalePollTries || 0) + 1;
-                        if (this._oppStalePollTries <= 6 && !this._oppStalePollTimer) {
+                        if (this._oppStalePollTries <= 24 && !this._oppStalePollTimer) {
                             this._oppStalePollTimer = setTimeout(() => {
                                 this._oppStalePollTimer = null;
                                 if (this._buildOppCacheKey() === cacheKey && this.mobileTab === 'market') {

@@ -859,7 +859,7 @@ async def read_radar_opportunities(
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}"
     )
 
-    async def _compute_and_store(target_session: AsyncSession) -> Dict[str, Any]:
+    async def _compute_and_store(target_session: AsyncSession, *, timeout_s: float = 45.0) -> Dict[str, Any]:
         active_summary_by_niche = None
         if mode == "active":
             act_det = await _fetch_active_offers_detail_for_radar(
@@ -891,7 +891,7 @@ async def read_radar_opportunities(
                 active_offers_by_niche=active_by_niche or None,
                 active_offers_summary_by_niche=active_summary_by_niche,
             ),
-            timeout=45.0,
+            timeout=timeout_s,
         )
         if ignored_ids:
             ignored_set = set(ignored_ids)
@@ -915,7 +915,8 @@ async def read_radar_opportunities(
             try:
                 from src.database.session import tenant_db_session
                 async with tenant_db_session(user.tenant_id, is_platform_admin=bool(getattr(user, "is_platform_admin", False))) as bg_sess:
-                    await _compute_and_store(bg_sess)
+                    # Generous 180s budget so cold builds actually finish and populate last_good!
+                    await _compute_and_store(bg_sess, timeout_s=180.0)
             except Exception as bg_exc:
                 logger.warning("[radar_opp_swr] bg rebuild failed key=%s err=%s:%s", cache_key[:60], type(bg_exc).__name__, str(bg_exc)[:160])
             finally:
@@ -943,23 +944,36 @@ async def read_radar_opportunities(
             response.headers["X-Bergag-Cache"] = "STALE"
             return last_good
 
-    lock = _OPP_ROUTE_LOCKS.setdefault(cache_key, asyncio.Lock())
-    async with lock:
-        if use_cache:
-            cached = await get_cached_json(cache_key)
-            if isinstance(cached, dict) and "niches" in cached:
-                response.headers["X-Bergag-Cache"] = "HIT"
-                return cached
+    # True cold miss (no last_good yet): schedule a 180s background build so it NEVER loops on 503!
+    _schedule_bg_rebuild()
+    bg_task = _OPP_BG_REBUILD_TASKS.get(cache_key)
+    if bg_task is not None:
         try:
-            res = await _compute_and_store(session)
+            res = await asyncio.wait_for(asyncio.shield(bg_task), timeout=15.0)
+            response.headers["X-Bergag-Cache"] = "MISS"
+            return res
         except asyncio.TimeoutError:
-            raise HTTPException(
-                status_code=503,
-                detail="Calcul Radar en cours (forte charge). Réessayez dans quelques secondes.",
-                headers={"Retry-After": "5"},
-            )
-        response.headers["X-Bergag-Cache"] = "MISS"
-        return res
+            # Keep the background build running (do NOT cancel it!) and return 200 warming payload so UI polls cleanly.
+            response.headers["X-Bergag-Cache"] = "WARMING"
+            return {
+                "niches": [],
+                "brief": [],
+                "unclassified_clusters": [],
+                "data_gaps": [],
+                "meta": {
+                    "type": type,
+                    "mode": mode,
+                    "level": level,
+                    "scope": scope,
+                    "radar_epoch": radar_epoch,
+                    "stale": True,
+                    "refreshing": True,
+                    "warming": True,
+                    "active_offers_total": 0,
+                },
+            }
+    response.headers["X-Bergag-Cache"] = "WARMING"
+    return {"niches": [], "meta": {"stale": True, "refreshing": True, "warming": True, "radar_epoch": radar_epoch}}
 
 
 async def _collect_prewarm_profile_ids(
