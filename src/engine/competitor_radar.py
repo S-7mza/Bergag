@@ -460,6 +460,84 @@ def _extract_product_families_summary(wins: List[Dict[str, Any]], total_mad: flo
     return out
 
 
+def _build_yearly_trend(
+    yearly_list: List[Dict[str, Any]],
+    *,
+    default_metric: str,
+    wins_90d: int = 0,
+    total_wins: int = 0,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Build longitudinal multi-year trajectory & YoY momentum with partial-year & small-sample guards."""
+    ref_now = now_utc or datetime.now(timezone.utc)
+    ordered = sorted(yearly_list, key=lambda x: int(x.get("year") or 0))
+    for item in ordered:
+        p_cnt = int(item.get("priced_count") or 0)
+        tot_m = float(item.get("total_mad") or 0.0)
+        item["avg_mad"] = round(tot_m / p_cnt, 2) if p_cnt > 0 else 0.0
+        yr_val = int(item.get("year") or 0)
+        item["is_partial"] = bool(yr_val == ref_now.year and (ref_now.month, ref_now.day) < (12, 25))
+
+    yoy_delta_pct = None
+    yoy_count_delta_pct = None
+    is_partial_year = bool(ordered and ordered[-1].get("is_partial"))
+    low_sample = False
+    momentum = "insufficient_history"
+    momentum_label = "Tendance non évaluable — une seule année observée"
+
+    if len(ordered) >= 2:
+        prev_y, curr_y = ordered[-2], ordered[-1]
+        low_sample = int(prev_y.get("count") or 0) < 5 or int(curr_y.get("count") or 0) < 5
+        if int(prev_y.get("count") or 0) > 0:
+            yoy_count_delta_pct = round(((int(curr_y["count"]) - int(prev_y["count"])) / int(prev_y["count"])) * 100.0, 1)
+        if float(prev_y.get("total_mad") or 0.0) > 0 and default_metric != "count":
+            yoy_delta_pct = round(((float(curr_y["total_mad"]) - float(prev_y["total_mad"])) / float(prev_y["total_mad"])) * 100.0, 1)
+            ref_delta = yoy_delta_pct
+        elif int(prev_y.get("count") or 0) > 0:
+            yoy_delta_pct = (
+                round(((float(curr_y["total_mad"]) - float(prev_y["total_mad"])) / float(prev_y["total_mad"])) * 100.0, 1)
+                if float(prev_y.get("total_mad") or 0.0) > 0
+                else None
+            )
+            ref_delta = yoy_count_delta_pct
+        else:
+            ref_delta = None
+
+        if is_partial_year:
+            momentum = "in_progress"
+            momentum_label = "Année en cours (partielle)"
+        else:
+            momentum = "stable"
+            momentum_label = "Tendance stable"
+            if ref_delta is not None:
+                if ref_delta >= 20.0:
+                    momentum = "growing"
+                    momentum_label = "En croissance"
+                elif ref_delta <= -25.0:
+                    momentum = "declining"
+                    momentum_label = "En repli"
+        if low_sample and momentum not in ("insufficient_history", "dormant"):
+            momentum_label = f"{momentum_label} · éch. faible"
+    elif len(ordered) == 1:
+        if int(ordered[0].get("year") or 0) < ref_now.year and wins_90d == 0:
+            momentum = "dormant"
+            momentum_label = "Inactif récemment"
+
+    if wins_90d == 0 and total_wins > 0 and ordered and int(ordered[-1].get("year") or 0) < ref_now.year:
+        momentum = "dormant"
+        momentum_label = "Inactif récemment"
+
+    return {
+        "years": ordered,
+        "yoy_delta_pct": yoy_delta_pct,
+        "yoy_count_delta_pct": yoy_count_delta_pct,
+        "is_partial_year": is_partial_year,
+        "low_sample": low_sample,
+        "momentum": momentum,
+        "momentum_label": momentum_label,
+    }
+
+
 def _compute_company_dashboard_analytics(
     *,
     wins: List[Dict[str, Any]],
@@ -470,6 +548,7 @@ def _compute_company_dashboard_analytics(
     source_type: str = "all",
     ao_analytics: Optional[Dict[str, Any]] = None,
     channel_mix: Optional[Dict[str, Any]] = None,
+    unfiltered_yearly_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Computes before-sales decision KPIs, monthly cadence, concentration, and tactical insights."""
     st_clean = (source_type or "all").strip().lower()
@@ -787,67 +866,32 @@ def _compute_company_dashboard_analytics(
     if med_by_key.get("low") and med_by_key.get("high") and med_by_key["low"] > 0:
         compression_pct = round(((med_by_key["high"] - med_by_key["low"]) / med_by_key["low"]) * 100.0, 1)
 
-    # Multi-year trajectory (YoY momentum — explicitly mark single-year history as non-assessable)
-    yr_map: Dict[int, Dict[str, Any]] = {}
-    for w in wins:
-        yr = w.get("award_year")
-        if isinstance(yr, int):
-            y_entry = yr_map.setdefault(yr, {"year": yr, "count": 0, "priced_count": 0, "total_mad": 0.0, "estimated_mad": 0.0})
-            y_entry["count"] += 1
-            amt_w = float(w.get("amount_ttc") or 0.0)
-            est_w = float(w.get("estimation_mad") or 0.0)
-            if amt_w > 0:
-                y_entry["priced_count"] += 1
-                y_entry["total_mad"] = round(y_entry["total_mad"] + amt_w, 2)
-            if est_w > 0:
-                y_entry["estimated_mad"] = round(y_entry["estimated_mad"] + est_w, 2)
-    yearly_list = []
-    for yr in sorted(yr_map.keys()):
-        item = yr_map[yr]
-        item["avg_mad"] = round(item["total_mad"] / item["priced_count"], 2) if item["priced_count"] else 0.0
-        yearly_list.append(item)
+    # Multi-year trajectory (decoupled from selected year when `unfiltered_yearly_rows` is provided)
+    if unfiltered_yearly_rows:
+        yearly_list = [dict(r) for r in unfiltered_yearly_rows if isinstance(r, dict) and r.get("year")]
+    else:
+        yr_map: Dict[int, Dict[str, Any]] = {}
+        for w in wins:
+            yr = w.get("award_year")
+            if isinstance(yr, int):
+                y_entry = yr_map.setdefault(yr, {"year": yr, "count": 0, "priced_count": 0, "total_mad": 0.0, "estimated_mad": 0.0})
+                y_entry["count"] += 1
+                amt_w = float(w.get("amount_ttc") or 0.0)
+                est_w = float(w.get("estimation_mad") or 0.0)
+                if amt_w > 0:
+                    y_entry["priced_count"] += 1
+                    y_entry["total_mad"] = round(y_entry["total_mad"] + amt_w, 2)
+                if est_w > 0:
+                    y_entry["estimated_mad"] = round(y_entry["estimated_mad"] + est_w, 2)
+        yearly_list = list(yr_map.values())
 
-    yoy_delta_pct = None
-    yoy_count_delta_pct = None
-    momentum = "insufficient_history"
-    momentum_label = "Tendance non évaluable — une seule année observée"
-    if len(yearly_list) >= 2:
-        prev_y, curr_y = yearly_list[-2], yearly_list[-1]
-        if prev_y["count"] > 0:
-            yoy_count_delta_pct = round(((curr_y["count"] - prev_y["count"]) / prev_y["count"]) * 100.0, 1)
-        if prev_y["total_mad"] > 0 and default_metric != "count":
-            yoy_delta_pct = round(((curr_y["total_mad"] - prev_y["total_mad"]) / prev_y["total_mad"]) * 100.0, 1)
-            ref_delta = yoy_delta_pct
-        elif prev_y["count"] > 0:
-            yoy_delta_pct = round(((curr_y["total_mad"] - prev_y["total_mad"]) / prev_y["total_mad"]) * 100.0, 1) if prev_y["total_mad"] > 0 else None
-            ref_delta = yoy_count_delta_pct
-        else:
-            ref_delta = None
-        momentum = "stable"
-        momentum_label = "Tendance stable"
-        if ref_delta is not None:
-            if ref_delta >= 20.0:
-                momentum = "growing"
-                momentum_label = "En croissance"
-            elif ref_delta <= -25.0:
-                momentum = "declining"
-                momentum_label = "En repli"
-    elif len(yearly_list) == 1:
-        if yearly_list[0]["year"] < now_utc.year and wins_90d == 0:
-            momentum = "dormant"
-            momentum_label = "Inactif récemment"
-
-    if wins_90d == 0 and total_wins > 0 and yearly_list and yearly_list[-1]["year"] < now_utc.year:
-        momentum = "dormant"
-        momentum_label = "Inactif récemment"
-
-    yearly_trend = {
-        "years": yearly_list,
-        "yoy_delta_pct": yoy_delta_pct,
-        "yoy_count_delta_pct": yoy_count_delta_pct,
-        "momentum": momentum,
-        "momentum_label": momentum_label,
-    }
+    yearly_trend = _build_yearly_trend(
+        yearly_list,
+        default_metric=default_metric,
+        wins_90d=wins_90d,
+        total_wins=total_wins,
+        now_utc=now_utc,
+    )
 
     if total_wins > 0 and unpriced_count > 0 and (st_clean == "ao" or priced_ratio_pct < 50.0):
         est_hint = (
@@ -1369,19 +1413,64 @@ class CompetitorRadar:
         ) if isinstance(years_raw, list) else []
 
         is_ao_expr = _is_ao_award_expr()
+        st_clean = (source_type or "all").strip().lower()
+        nature_expr = build_nature_filter_expr(nature)
+
+        # Longitudinal multi-year aggregation scoped by winner/source_type/nature/keyword/buyer
+        # (intentionally EXCLUDES the `year` and `months` filters so Trajectoire Pluriannuelle stays complete)
+        unfiltered_yearly_rows: List[Dict[str, Any]] = []
+        try:
+            yr_agg_stmt = (
+                select(
+                    extract("year", Award.published_at).label("yr"),
+                    func.count(Award.id).label("cnt"),
+                    func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_cnt"),
+                    func.coalesce(func.sum(Award.amount_ttc), 0.0).label("total_mad"),
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(winner_match)
+                .where(Award.status == "Attribué")
+                .where(Award.published_at.isnot(None))
+            )
+            if st_clean == "ao":
+                yr_agg_stmt = yr_agg_stmt.where(is_ao_expr)
+            elif st_clean == "bdc":
+                yr_agg_stmt = yr_agg_stmt.where(~is_ao_expr)
+            if nature_expr is not None:
+                yr_agg_stmt = yr_agg_stmt.where(nature_expr)
+            if title_keyword and title_keyword.strip():
+                yr_agg_stmt = yr_agg_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if buyer_keyword and buyer_keyword.strip():
+                yr_agg_stmt = yr_agg_stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+            yr_agg_stmt = yr_agg_stmt.group_by(extract("year", Award.published_at)).order_by(extract("year", Award.published_at))
+            yr_agg_res = await self.session.execute(yr_agg_stmt)
+            yr_agg_raw = yr_agg_res.all()
+            if isinstance(yr_agg_raw, list):
+                for rr in yr_agg_raw:
+                    yr_v = getattr(rr, "yr", None)
+                    if yr_v is None:
+                        continue
+                    unfiltered_yearly_rows.append({
+                        "year": int(yr_v),
+                        "count": int(getattr(rr, "cnt", 0) or 0),
+                        "priced_count": int(getattr(rr, "priced_cnt", 0) or 0),
+                        "total_mad": round(float(getattr(rr, "total_mad", 0.0) or 0.0), 2),
+                        "estimated_mad": 0.0,
+                    })
+        except Exception:
+            unfiltered_yearly_rows = []
+
         stmt = (
             select(Award, Tender.source_type)
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(winner_match)
             .where(Award.status == "Attribué")
         )
-        st_clean = (source_type or "all").strip().lower()
         if st_clean == "ao":
             stmt = stmt.where(is_ao_expr)
         elif st_clean == "bdc":
             stmt = stmt.where(~is_ao_expr)
 
-        nature_expr = build_nature_filter_expr(nature)
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
         if title_keyword and title_keyword.strip():
@@ -1413,6 +1502,7 @@ class CompetitorRadar:
                 nature_breakdown=[],
                 top_client_buyers_detail=[],
                 source_type=st_clean,
+                unfiltered_yearly_rows=unfiltered_yearly_rows or None,
             )
             return {
                 "winner_name": winner_name,
@@ -1648,6 +1738,7 @@ class CompetitorRadar:
             source_type=st_clean,
             ao_analytics=ao_analytics,
             channel_mix=channel_mix,
+            unfiltered_yearly_rows=unfiltered_yearly_rows or None,
         )
         for w in wins:
             w.pop("_pub_dt", None)

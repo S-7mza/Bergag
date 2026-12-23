@@ -1427,25 +1427,6 @@
                         </div>
                     </div>
 
-                    <!-- Sector Scope Pills + Year Filter -->
-                    <div x-show="(selectedCompetitor.nature_breakdown || []).length > 1 || competitorNatureScope !== 'all'"
-                         class="flex flex-wrap items-center gap-1.5 pt-1 min-w-0">
-                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 shrink-0 mr-1">Périmètre :</span>
-                        <button type="button"
-                                @click="openCompetitorDossier(selectedCompetitor.winner_name, competitorYear, 'all')"
-                                :class="competitorNatureScope === 'all' ? 'bg-indigo-600 text-white border-indigo-500 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-                                class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap">
-                            Tous secteurs
-                        </button>
-                        <template x-for="ntag in (selectedCompetitor.nature_breakdown || [])" :key="'nscope-' + ntag.nature">
-                            <button type="button"
-                                    @click="openCompetitorDossier(selectedCompetitor.winner_name, competitorYear, ntag.nature)"
-                                    :class="competitorNatureScope === ntag.nature ? 'bg-indigo-600 text-white border-indigo-500 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-                                    class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap"
-                                    x-text="ntag.nature + ' (' + ntag.count + ')'"></button>
-                        </template>
-                    </div>
-
                     <!-- Before-Sales Tactical Takeaways Strip -->
                     <div x-show="(selectedCompetitor.before_sales_insights || []).length > 0"
                          class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800/70">
@@ -1767,14 +1748,22 @@
                         </div>
                         <div x-show="(selectedCompetitor.yearly_trend?.years || []).length > 0" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                             <template x-for="yt in (selectedCompetitor.yearly_trend?.years || [])" :key="'yt-' + yt.year">
-                                <div class="p-2.5 rounded-xl bg-slate-950/75 border border-slate-800/80 space-y-0.5">
-                                    <div class="flex items-center justify-between text-[10px] font-mono">
-                                        <span class="font-bold text-white" x-text="yt.year"></span>
+                                <button type="button"
+                                        @click="openCompetitorDossier(selectedCompetitor.winner_name, competitorYear === yt.year ? null : yt.year)"
+                                        :class="competitorYear === yt.year
+                                            ? 'bg-indigo-500/15 border-indigo-400/70 ring-1 ring-indigo-500/40'
+                                            : 'bg-slate-950/75 border-slate-800/80 hover:border-slate-600'"
+                                        class="p-2.5 rounded-xl border text-left space-y-0.5 transition-colors">
+                                    <div class="flex items-center justify-between gap-1 text-[10px] font-mono">
+                                        <span class="font-bold text-white inline-flex items-center gap-1">
+                                            <span x-text="yt.year"></span>
+                                            <span x-show="yt.is_partial" class="px-1 py-0 rounded bg-amber-500/15 text-amber-300 text-[9px] font-semibold">Partielle</span>
+                                        </span>
                                         <span class="text-slate-400" x-text="yt.count + ' ctr'"></span>
                                     </div>
                                     <span class="block font-mono text-xs font-bold text-emerald-400 tabular-nums"
                                           x-text="formatCompactMad(yt.total_mad)"></span>
-                                </div>
+                                </button>
                             </template>
                         </div>
                     </div>
