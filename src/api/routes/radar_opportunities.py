@@ -911,14 +911,15 @@ async def read_radar_opportunities(
         if existing is not None and not existing.done():
             return
 
-        async def _runner() -> None:
+        async def _runner() -> Optional[Dict[str, Any]]:
             try:
                 from src.database.session import tenant_db_session
                 async with tenant_db_session(user.tenant_id, is_platform_admin=bool(getattr(user, "is_platform_admin", False))) as bg_sess:
                     # Generous 180s budget so cold builds actually finish and populate last_good!
-                    await _compute_and_store(bg_sess, timeout_s=180.0)
+                    return await _compute_and_store(bg_sess, timeout_s=180.0)
             except Exception as bg_exc:
                 logger.warning("[radar_opp_swr] bg rebuild failed key=%s err=%s:%s", cache_key[:60], bg_exc.__class__.__name__, str(bg_exc)[:200])
+                return None
             finally:
                 _OPP_BG_REBUILD_TASKS.pop(cache_key, None)
 
@@ -950,8 +951,19 @@ async def read_radar_opportunities(
     if bg_task is not None:
         try:
             res = await asyncio.wait_for(asyncio.shield(bg_task), timeout=15.0)
-            response.headers["X-Bergag-Cache"] = "MISS"
-            return res
+            if isinstance(res, dict) and "niches" in res:
+                response.headers["X-Bergag-Cache"] = "MISS"
+                return res
+            # Fallback if background task returned None (e.g. transient error)
+            cached_after = await get_cached_json(cache_key) if use_cache else None
+            if isinstance(cached_after, dict) and "niches" in cached_after:
+                response.headers["X-Bergag-Cache"] = "HIT"
+                return cached_after
+            raise HTTPException(
+                status_code=503,
+                detail="Calcul Radar temporairement indisponible. Réessayez dans quelques secondes.",
+                headers={"Retry-After": "5"},
+            )
         except asyncio.TimeoutError:
             # Keep the background build running (do NOT cancel it!) and return 200 warming payload so UI polls cleanly.
             response.headers["X-Bergag-Cache"] = "WARMING"
