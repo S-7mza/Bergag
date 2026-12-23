@@ -1219,6 +1219,7 @@ class CompetitorRadar:
         sort_by: str = "amount",
         nature: Optional[str] = None,
         source_type: str = "all",
+        meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Calculates the top winning suppliers filtered by object keyword, buyer/city,
@@ -1295,17 +1296,94 @@ class CompetitorRadar:
         }
         order_col = sort_map.get(sort_by, desc("total_awarded_mad"))
 
-        sql_limit = max((limit + offset) * 3, 150) if is_pg else max(limit + offset, 1500)
-        stmt = (
-            stmt.group_by(group_expr)
-            .order_by(order_col, desc("total_wins"))
-            .limit(sql_limit)
-        )
+        # Exact unsearched rank + true total_count on PostgreSQL via window CTE
+        winner_clean = (winner_keyword or "").strip()
+        base_ranks: Dict[str, int] = {}
+        total_count_override: Optional[int] = None
+        if is_pg:
+            base_stmt = (
+                select(
+                    group_expr.label("gkey"),
+                    func.count(Award.id).label("total_wins"),
+                    func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
+                    func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
+                    func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.status == "Attribué")
+                .where(_named_winner_expr(is_pg=True))
+            )
+            if st_clean == "ao":
+                base_stmt = base_stmt.where(is_ao_expr)
+            elif st_clean == "bdc":
+                base_stmt = base_stmt.where(is_bdc_expr)
+            if nature_expr is not None:
+                base_stmt = base_stmt.where(nature_expr)
+            if title_keyword and title_keyword.strip():
+                base_stmt = base_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if buyer_keyword and buyer_keyword.strip():
+                base_stmt = base_stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+            if year:
+                yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+                yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+                base_stmt = base_stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+            elif months and months > 0:
+                cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
+                base_stmt = base_stmt.where(Award.published_at >= cutoff)
+            base_cte = base_stmt.group_by(group_expr).cte("comp_base_agg")
+            sort_cte_map = {
+                "wins": desc(base_cte.c.total_wins),
+                "avg_amount": desc(base_cte.c.avg_contract_mad).nulls_last(),
+                "competition": desc(base_cte.c.total_devis),
+                "amount": desc(base_cte.c.total_awarded_mad),
+            }
+            rk_order = sort_cte_map.get(sort_by, sort_cte_map["amount"])
+            ranked_cte = select(
+                base_cte.c.gkey,
+                func.row_number().over(order_by=[rk_order, desc(base_cte.c.total_wins)]).label("global_rank"),
+            ).cte("comp_ranked")
 
-        res = await self.session.execute(stmt)
-        rows = res.all()
+            filtered_agg = (
+                stmt.add_columns(
+                    group_expr.label("gkey"),
+                )
+                .group_by(group_expr)
+                .cte("comp_filtered")
+            )
+            joined_q = (
+                select(
+                    filtered_agg,
+                    ranked_cte.c.global_rank,
+                    func.count().over().label("_total_count"),
+                )
+                .join(ranked_cte, ranked_cte.c.gkey == filtered_agg.c.gkey)
+                .order_by(order_col, desc("total_wins"))
+                .limit(limit)
+                .offset(max(0, offset))
+            )
+            rows = (await self.session.execute(joined_q)).all()
+            if rows:
+                total_count_override = int(getattr(rows[0], "_total_count", len(rows)) or 0)
+            else:
+                # Re-check exact total count when offset is past end
+                if offset > 0:
+                    cnt_q = select(func.count()).select_from(filtered_agg)
+                    total_count_override = int((await self.session.execute(cnt_q)).scalar() or 0)
+                else:
+                    total_count_override = 0
+        else:
+            sql_limit = max(limit + offset, 1500)
+            stmt = (
+                stmt.group_by(group_expr)
+                .order_by(order_col, desc("total_wins"))
+                .limit(sql_limit)
+            )
+            res = await self.session.execute(stmt)
+            rows = res.all()
 
         if not rows:
+            if meta_out is not None:
+                meta_out["total_count"] = 0
             if has_filters:
                 return []
             # Moroccan Procurement market baseline (Fournitures, IT & Sécurité) when DB is empty
@@ -1334,9 +1412,11 @@ class CompetitorRadar:
             t_dev = _safe_int_col(r, "total_devis", 0)
             p_wins = _safe_int_col(r, "priced_wins", t_wins if t_amt > 0 else 0)
             a_p_wins = _safe_int_col(r, "ao_priced_wins", a_wins if a_amt > 0 else 0)
+            g_rank = _safe_int_col(r, "global_rank", 0)
             if cur is None:
                 merged[canon] = {
                     "winner_name": raw_name,
+                    "rank": g_rank if g_rank > 0 else None,
                     "total_wins": t_wins,
                     "ao_wins": a_wins,
                     "bdc_wins": b_wins,
@@ -1350,6 +1430,8 @@ class CompetitorRadar:
                     "total_devis": t_dev,
                 }
             else:
+                if g_rank > 0 and (cur.get("rank") is None or g_rank < cur["rank"]):
+                    cur["rank"] = g_rank
                 if len(raw_name) < len(cur["winner_name"]):
                     cur["winner_name"] = raw_name
                 cur["total_wins"] += t_wins
@@ -1372,7 +1454,20 @@ class CompetitorRadar:
             "amount": lambda x: (x["total_awarded_mad"], x["total_wins"]),
         }
         deduped.sort(key=sort_key_map.get(sort_by, sort_key_map["amount"]), reverse=True)
-        return deduped[max(0, offset):max(0, offset) + limit]
+        if is_pg:
+            if meta_out is not None:
+                meta_out["total_count"] = total_count_override if total_count_override is not None else len(deduped)
+            for idx, item in enumerate(deduped):
+                if not item.get("rank"):
+                    item["rank"] = offset + idx + 1
+            return deduped
+        if meta_out is not None:
+            meta_out["total_count"] = len(deduped)
+        sliced = deduped[max(0, offset):max(0, offset) + limit]
+        for idx, item in enumerate(sliced):
+            if not item.get("rank"):
+                item["rank"] = max(0, offset) + idx + 1
+        return sliced
 
     async def get_competitor_profile(
         self,

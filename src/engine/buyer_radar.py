@@ -401,6 +401,7 @@ class BuyerRadar:
         nature: Optional[str],
         alert_filter: str,
         limit: int,
+        meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Ranks public buyers by Appel d'Offres (AO) count, priced volume, estimation MO, and active AO pipeline."""
         is_pg = _is_postgres_session(self.session)
@@ -440,13 +441,15 @@ class BuyerRadar:
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
 
-        stmt = (
-            stmt.group_by(Award.buyer_name_raw)
-            .order_by(desc("ao_count"), desc("ao_total_mad"))
-            .limit(max(limit * 2, 60))
-        )
+        stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("ao_count"), desc("ao_total_mad"))
+        if is_pg and meta_out is not None:
+            cnt_sub = stmt.subquery("ao_buyers_cnt_sub")
+            meta_out["total_count"] = int((await self.session.execute(select(func.count()).select_from(cnt_sub))).scalar() or 0)
+        stmt = stmt.limit(max(limit * 2, 60))
         rows = (await self.session.execute(stmt)).all()
         if not rows:
+            if meta_out is not None:
+                meta_out["total_count"] = 0
             return []
 
         buyer_names = [r.buyer_name_raw for r in rows if getattr(r, "buyer_name_raw", None)]
@@ -611,6 +614,7 @@ class BuyerRadar:
         alert_filter: str = "all",
         limit: int = 30,
         source_type: str = "bdc",
+        meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Calculates cumulative annual BDC spend per public buyer against the 500,000 MAD limit
@@ -627,6 +631,7 @@ class BuyerRadar:
                 nature=nature,
                 alert_filter=alert_filter,
                 limit=limit,
+                meta_out=meta_out,
             )
 
         target_year = year or datetime.now().year
@@ -675,11 +680,11 @@ class BuyerRadar:
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
 
-        stmt = (
-            stmt.group_by(Award.buyer_name_raw)
-            .order_by(desc("total_spent_mad"))
-            .limit(max(limit * 2, 60))
-        )
+        stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("total_spent_mad"))
+        if is_pg and meta_out is not None:
+            cnt_sub = stmt.subquery("buyers_cnt_sub")
+            meta_out["total_count"] = int((await self.session.execute(select(func.count()).select_from(cnt_sub))).scalar() or 0)
+        stmt = stmt.limit(max(limit * 2, 60))
 
         res = await self.session.execute(stmt)
         rows = res.all()

@@ -279,15 +279,20 @@ async def get_top_competitors(
     response.headers["X-Data-Trust-Scope"] = (source_type or "all").strip().lower()
     response.headers["X-Data-Trust-Date-Basis"] = "award"
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:comp:v3:{limit}:{offset}:{_norm_key_token(keyword)}:"
+        f"bergag:radar:e:{radar_epoch}:comp:v4:{limit}:{offset}:{_norm_key_token(keyword)}:"
         f"{_norm_key_token(buyer)}:{_norm_key_token(winner)}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{source_type}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and isinstance(cached.get("items"), list):
+            response.headers["X-Total-Count"] = str(int(cached.get("total_count", len(cached["items"]))))
+            return cached["items"]
         if isinstance(cached, list):
+            response.headers["X-Total-Count"] = str(len(cached))
             return cached
 
     radar = CompetitorRadar(session)
+    meta: Dict[str, Any] = {}
     res = await radar.get_top_competitors(
         limit=limit,
         offset=offset,
@@ -299,9 +304,12 @@ async def get_top_competitors(
         sort_by=sort_by,
         nature=nature,
         source_type=source_type,
+        meta_out=meta,
     )
+    total_cnt = int(meta.get("total_count", len(res)))
+    response.headers["X-Total-Count"] = str(total_cnt)
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=21600)
+        await set_cached_json(cache_key, {"items": res, "total_count": total_cnt}, ttl_seconds=21600)
     return res
 
 
@@ -708,15 +716,20 @@ async def get_buyer_spending_velocity(
     response.headers["X-Data-Trust-Scope"] = (source_type or "bdc").strip().lower()
     response.headers["X-Data-Trust-Date-Basis"] = "award"
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:buyers:v4:{year or ''}:{months or ''}:{_norm_key_token(buyer)}:"
+        f"bergag:radar:e:{radar_epoch}:buyers:v5:{year or ''}:{months or ''}:{_norm_key_token(buyer)}:"
         f"{_norm_key_token(keyword)}:{_norm_key_token(winner)}:{nature or ''}:{alert}:{limit}:{source_type}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and isinstance(cached.get("items"), list):
+            response.headers["X-Total-Count"] = str(int(cached.get("total_count", len(cached["items"]))))
+            return cached["items"]
         if isinstance(cached, list):
+            response.headers["X-Total-Count"] = str(len(cached))
             return cached
 
     radar = BuyerRadar(session)
+    meta_b: Dict[str, Any] = {}
     res = await radar.get_buyer_spending_velocity(
         year=year,
         months=months,
@@ -727,9 +740,12 @@ async def get_buyer_spending_velocity(
         alert_filter=alert,
         limit=limit,
         source_type=source_type,
+        meta_out=meta_b,
     )
+    total_b = int(meta_b.get("total_count", len(res)))
+    response.headers["X-Total-Count"] = str(total_b)
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=21600)
+        await set_cached_json(cache_key, {"items": res, "total_count": total_b}, ttl_seconds=21600)
     return res
 
 

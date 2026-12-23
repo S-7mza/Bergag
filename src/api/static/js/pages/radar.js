@@ -181,6 +181,15 @@ function radarPage() {
         buyerSuggestions: [],
         companySuggestOpen: false,
         companySuggestLoading: false,
+        competitorsTotalCount: 0,
+        buyersTotalCount: 0,
+        competitorsSearchError: '',
+        buyersSearchError: '',
+        competitorsLoadingInline: false,
+        buyersLoadingInline: false,
+        _liveSearchTimer: null,
+        _liveSearchAbort: null,
+        _liveSearchSeq: 0,
         _companySuggestTimer: null,
         _keywordSearchTimer: null,
         selectedBuyer: null,
@@ -2312,6 +2321,11 @@ function radarPage() {
                     aoParams.set('winner', wi);
                     buyerParams.set('winner', wi);
                 }
+                const liveQ = String(this.companyQuery || '').trim();
+                if (liveQ) {
+                    if (this.mobileTab === 'competitors') compParams.set('winner', liveQ);
+                    if (this.mobileTab === 'buyers') buyerParams.set('buyer', liveQ);
+                }
                 if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
                     compParams.set('nature', this.radarFilters.nature);
                     aoParams.set('nature', this.radarFilters.nature);
@@ -2343,7 +2357,12 @@ function radarPage() {
                     .then(async (compRes) => {
                         if (isStale()) return compRes;
                         if (compRes && compRes.ok) {
-                            this.marketRadar.competitors = await compRes.json();
+                            const rows = await compRes.json();
+                            if (isStale()) return compRes;
+                            this.marketRadar.competitors = Array.isArray(rows) ? rows : [];
+                            const tc = parseInt(compRes.headers && compRes.headers.get ? (compRes.headers.get('x-total-count') || '') : '', 10);
+                            this.competitorsTotalCount = Number.isFinite(tc) ? tc : this.marketRadar.competitors.length;
+                            this.competitorsSearchError = '';
                         } else if (compRes && !this.radarError) {
                             this.radarError = `Certaines données de l'Observatoire n'ont pas pu être chargées (HTTP ${compRes.status}).`;
                         }
@@ -2355,9 +2374,15 @@ function radarPage() {
                     .then(async (buyerRes) => {
                         if (isStale()) return buyerRes;
                         if (buyerRes && buyerRes.ok) {
-                            this.marketRadar.buyers = await buyerRes.json();
+                            const rows = await buyerRes.json();
+                            if (isStale()) return buyerRes;
+                            this.marketRadar.buyers = Array.isArray(rows) ? rows : [];
+                            const tb = parseInt(buyerRes.headers && buyerRes.headers.get ? (buyerRes.headers.get('x-total-count') || '') : '', 10);
+                            this.buyersTotalCount = Number.isFinite(tb) ? tb : this.marketRadar.buyers.length;
+                            this.buyersSearchError = '';
                         } else {
                             this.marketRadar.buyers = [];
+                            this.buyersTotalCount = 0;
                             if (buyerRes && !this.radarError) {
                                 this.radarError = `Certaines données de l'Observatoire n'ont pas pu être chargées (HTTP ${buyerRes.status}).`;
                             }
@@ -3207,84 +3232,132 @@ function radarPage() {
             await this.fetchMarketRadar();
         },
 
-        scheduleCompanySearch() {
+        scheduleCompanySearch(kind = null) {
+            const tab = kind || (this.mobileTab === 'buyers' ? 'buyers' : 'competitors');
+            clearTimeout(this._liveSearchTimer);
             clearTimeout(this._companySuggestTimer);
+            this.companySuggestOpen = false;
+            this.companySuggestions = [];
+            this.buyerSuggestions = [];
             const q = String(this.companyQuery || '').trim();
-            if (q.length < 2) {
-                this.companySuggestions = [];
-                this.buyerSuggestions = [];
-                this.companySuggestOpen = false;
+            if (!q) {
+                this.showAllCompetitorsList = false;
+                this.showAllBuyersList = false;
+                this.runLiveListSearch(tab, { limit: 30, immediate: true });
                 return;
             }
-            this._companySuggestTimer = setTimeout(() => this.searchCompanies(false), 220);
+            this._liveSearchTimer = setTimeout(() => this.runLiveListSearch(tab, { limit: 30 }), 180);
+        },
+
+        async runLiveListSearch(tab = 'competitors', opts = {}) {
+            if (this._liveSearchAbort) {
+                try { this._liveSearchAbort.abort(); } catch (e) {}
+            }
+            const controller = new AbortController();
+            this._liveSearchAbort = controller;
+            const seq = ++this._liveSearchSeq;
+            const signal = controller.signal;
+            const isStale = () => signal.aborted || seq !== this._liveSearchSeq;
+
+            const q = String(this.companyQuery || '').trim();
+            const sourceType = this.radarFilters.sourceType || 'bdc';
+            const reqLimit = Math.min(100, Math.max(1, Number(opts.limit || 30)));
+            const isBuyerTab = tab === 'buyers';
+
+            if (isBuyerTab) {
+                this.buyersLoadingInline = true;
+                this.buyersSearchError = '';
+            } else {
+                this.competitorsLoadingInline = true;
+                this.competitorsSearchError = '';
+            }
+
+            try {
+                const params = new URLSearchParams({ source_type: sourceType, limit: String(reqLimit) });
+                if (this.radarFilters.keyword.trim()) params.set('keyword', this.radarFilters.keyword.trim());
+                if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
+                if (this.radarFilters.year && this.radarFilters.year !== 'all' && this.radarFilters.year !== 'recent') {
+                    params.set('year', String(this.radarFilters.year));
+                } else if (this.radarFilters.year === 'recent') {
+                    params.set('months', '12');
+                }
+                if (isBuyerTab) {
+                    params.set('alert', this.radarFilters.buyerAlert || 'all');
+                    if (q) params.set('buyer', q);
+                    else if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
+                    if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
+                    const res = await window.BergagAPI.get('/api/analytics/buyers?' + params.toString(), { signal });
+                    if (isStale()) return;
+                    if (!res || !res.ok) {
+                        this.buyersSearchError = `Erreur de chargement des acheteurs (HTTP ${res ? res.status : 'réseau'}).`;
+                        return;
+                    }
+                    const rows = await res.json();
+                    if (isStale()) return;
+                    this.marketRadar.buyers = Array.isArray(rows) ? rows : [];
+                    const tb = parseInt(res.headers && res.headers.get ? (res.headers.get('x-total-count') || '') : '', 10);
+                    this.buyersTotalCount = Number.isFinite(tb) ? tb : this.marketRadar.buyers.length;
+                } else {
+                    params.set('page', '1');
+                    params.set('sort_by', this.radarFilters.sortBy || 'amount');
+                    if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
+                    if (q) params.set('winner', q);
+                    else if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
+                    const res = await window.BergagAPI.get('/api/analytics/competitors?' + params.toString(), { signal });
+                    if (isStale()) return;
+                    if (!res || !res.ok) {
+                        this.competitorsSearchError = `Erreur de chargement des attributaires (HTTP ${res ? res.status : 'réseau'}).`;
+                        return;
+                    }
+                    const rows = await res.json();
+                    if (isStale()) return;
+                    this.marketRadar.competitors = Array.isArray(rows) ? rows : [];
+                    const tc = parseInt(res.headers && res.headers.get ? (res.headers.get('x-total-count') || '') : '', 10);
+                    this.competitorsTotalCount = Number.isFinite(tc) ? tc : this.marketRadar.competitors.length;
+                }
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+                if (isStale()) return;
+                if (isBuyerTab) this.buyersSearchError = 'Impossible de joindre le serveur pour filtrer les acheteurs.';
+                else this.competitorsSearchError = 'Impossible de joindre le serveur pour filtrer les attributaires.';
+            } finally {
+                if (!isStale()) {
+                    if (isBuyerTab) this.buyersLoadingInline = false;
+                    else this.competitorsLoadingInline = false;
+                }
+            }
+        },
+
+        async toggleShowAllBuyers() {
+            if (this.showAllBuyersList) {
+                this.showAllBuyersList = false;
+                return;
+            }
+            this.showAllBuyersList = true;
+            if ((this.buyersTotalCount || 0) > this.marketRadar.buyers.length && this.marketRadar.buyers.length < 100) {
+                await this.runLiveListSearch('buyers', { limit: Math.min(100, this.buyersTotalCount) });
+            }
+        },
+
+        async toggleShowAllCompetitors() {
+            if (this.showAllCompetitorsList) {
+                this.showAllCompetitorsList = false;
+                return;
+            }
+            this.showAllCompetitorsList = true;
+            if ((this.competitorsTotalCount || 0) > this.marketRadar.competitors.length && this.marketRadar.competitors.length < 100) {
+                await this.runLiveListSearch('competitors', { limit: Math.min(100, this.competitorsTotalCount) });
+            }
         },
 
         async searchCompanies(openTopOnExact = true) {
-            const q = String(this.companyQuery || '').trim();
-            if (!q) {
-                this.companySuggestions = [];
-                this.buyerSuggestions = [];
-                this.companySuggestOpen = false;
-                if (openTopOnExact) {
-                    const inp = typeof document !== 'undefined' ? document.getElementById('radar-company-search') : null;
-                    if (inp) inp.focus();
-                    Alpine.store('app').showToast("Saisissez le nom d'une société ou d'un acheteur public.", 'info');
-                }
-                return;
-            }
-            this.companySuggestLoading = true;
-            try {
-                const compParams = new URLSearchParams({
-                    winner: q,
-                    limit: '6',
-                    page: '1',
-                    source_type: 'all',
-                    sort_by: 'amount',
-                });
-                const buyerParams = new URLSearchParams({ q, limit: '6' });
-                const [compRes, buyerRes] = await Promise.all([
-                    window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString()),
-                    window.BergagAPI.get('/api/analytics/buyers/search?' + buyerParams.toString()),
-                ]);
-                const compRows = compRes.ok ? await compRes.json() : [];
-                const buyerRows = buyerRes.ok ? await buyerRes.json() : [];
-                this.companySuggestions = Array.isArray(compRows) ? compRows : [];
-                this.buyerSuggestions = Array.isArray(buyerRows) ? buyerRows : [];
-                const totalHits = this.companySuggestions.length + this.buyerSuggestions.length;
-                this.companySuggestOpen = totalHits > 0 || q.length >= 2;
-
-                if (openTopOnExact && totalHits > 0) {
-                    const qLow = q.toLowerCase();
-                    const exactComp = this.companySuggestions.find(
-                        (r) => String(r.winner_name || '').trim().toLowerCase() === qLow
-                    );
-                    const exactBuyer = this.buyerSuggestions.find(
-                        (b) => String(b.buyer_name || '').trim().toLowerCase() === qLow
-                    );
-                    if (exactBuyer && !exactComp) {
-                        this.companySuggestOpen = false;
-                        await this.openBuyerDashboard(exactBuyer.buyer_name);
-                    } else if (exactComp && !exactBuyer) {
-                        this.companySuggestOpen = false;
-                        await this.openCompetitorDossier(exactComp.winner_name);
-                    } else if (totalHits === 1) {
-                        this.companySuggestOpen = false;
-                        if (this.buyerSuggestions.length === 1) {
-                            await this.openBuyerDashboard(this.buyerSuggestions[0].buyer_name);
-                        } else {
-                            await this.openCompetitorDossier(this.companySuggestions[0].winner_name);
-                        }
-                    } else {
-                        this.companySuggestOpen = true;
-                        Alpine.store('app').showToast('Sélectionnez un acheteur ou une société dans la liste.', 'info');
-                    }
-                } else if (openTopOnExact && totalHits === 0) {
-                    Alpine.store('app').showToast('Aucune société ni acheteur trouvé pour « ' + q + ' ».', 'warning');
-                }
-            } catch (e) {
-                Alpine.store('app').showToast('Erreur recherche société / acheteur.', 'error');
-            } finally {
-                this.companySuggestLoading = false;
+            const tab = this.mobileTab === 'buyers' ? 'buyers' : 'competitors';
+            await this.runLiveListSearch(tab, { limit: 30, immediate: true });
+            if (!openTopOnExact) return;
+            const list = tab === 'buyers' ? this.marketRadar.buyers : this.marketRadar.competitors;
+            if (list.length === 1) {
+                if (tab === 'buyers') await this.openBuyerDashboard(list[0].buyer_name);
+                else await this.openCompetitorDossier(list[0].winner_name);
             }
         },
 
