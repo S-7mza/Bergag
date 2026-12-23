@@ -9,7 +9,7 @@ import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1001,6 +1001,7 @@ async def _dispatch_opp_rebuild_to_worker(
 
 @router.get("/opportunities")
 async def read_radar_opportunities(
+    request: Request,
     response: Response,
     type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
     mode: Literal["rolling", "overall", "year", "active"] = Query("rolling", description="Mode temporel: rolling (6/12/24m), overall (tout l'historique), year (année complète), active (offres ouvertes)"),
@@ -1184,6 +1185,11 @@ async def read_radar_opportunities(
             ignored_ids=ignored_ids,
         )
         if dispatched:
+            response.headers["X-Bergag-Cache"] = "WARMING"
+            return _warming_payload()
+
+        # Never block `mp_web` workers or run local rebuilds for background browser prewarm probes.
+        if request.headers.get("X-Bergag-Prewarm") == "1":
             response.headers["X-Bergag-Cache"] = "WARMING"
             return _warming_payload()
 

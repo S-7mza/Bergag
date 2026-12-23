@@ -29,6 +29,58 @@
     let radarPrewarmInFlight = false;
     let radarTier2Timer = null;
     let radarTier2InFlight = false;
+    let radarPrewarmAbortCtrl = null;
+    let radarPrewarmListenersBound = false;
+
+    function abortRadarPrewarm() {
+        if (radarPrewarmTimer) {
+            clearTimeout(radarPrewarmTimer);
+            radarPrewarmTimer = null;
+        }
+        if (radarTier2Timer) {
+            clearTimeout(radarTier2Timer);
+            radarTier2Timer = null;
+        }
+        if (radarPrewarmAbortCtrl) {
+            try { radarPrewarmAbortCtrl.abort(); } catch (e) {}
+            radarPrewarmAbortCtrl = null;
+        }
+        try {
+            const store = window.Alpine?.store?.('pwa');
+            if (store && store.prewarmStatus?.active) {
+                store.prewarmStatus = { active: false, phase: '', label: '' };
+            }
+        } catch (e) {}
+    }
+
+    function bindRadarPrewarmAbortListeners() {
+        if (radarPrewarmListenersBound || typeof window === 'undefined') return;
+        radarPrewarmListenersBound = true;
+        window.addEventListener('pagehide', abortRadarPrewarm, { passive: true });
+        window.addEventListener('beforeunload', abortRadarPrewarm, { passive: true });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) abortRadarPrewarm();
+        }, { passive: true });
+        // Abort background prewarm the instant the user clicks any internal link so navigation always gets priority.
+        document.addEventListener('click', (ev) => {
+            const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+            if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+            const href = a.getAttribute('href') || '';
+            if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+                abortRadarPrewarm();
+            }
+        }, { capture: true, passive: true });
+    }
+
+    function _prewarmYield(ms, signal) {
+        return new Promise((resolve) => {
+            if (signal?.aborted) return resolve();
+            const t = setTimeout(resolve, ms);
+            if (signal) {
+                signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+            }
+        });
+    }
 
     function detectIos() {
         const ua = navigator.userAgent || '';
@@ -305,7 +357,17 @@
 
         _resolveRadarEligibility() {
             const p = (window.location.pathname || '').toLowerCase();
-            if (p.startsWith('/radar') || p.startsWith('/login')) {
+            // Never compete for sockets/workers on Radar itself, auth pages, or Avis/AO/Dossier/Admin detail workflows.
+            if (
+                p.startsWith('/radar')
+                || p.startsWith('/login')
+                || p.startsWith('/mot-de-passe')
+                || p.startsWith('/avis/')
+                || p.startsWith('/ao/')
+                || p.startsWith('/dossier')
+                || p.startsWith('/admin')
+                || p.startsWith('/settings')
+            ) {
                 return { eligible: false, resolved: true, role: '' };
             }
             let u = null;
@@ -615,35 +677,37 @@
             });
         },
 
-        scheduleRadarPrewarm({ profile = null, delayMs = 1200, force = false, attempt = 0 } = {}) {
+        scheduleRadarPrewarm({ profile = null, delayMs = 4500, force = false, attempt = 0 } = {}) {
+            bindRadarPrewarmAbortListeners();
             if (radarPrewarmTimer) {
                 clearTimeout(radarPrewarmTimer);
                 radarPrewarmTimer = null;
             }
             const run = () => {
+                if (!force && typeof document !== 'undefined' && document.hidden) return;
                 if (!force && typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__ && attempt < 6) {
                     radarPrewarmTimer = setTimeout(() => {
-                        this.scheduleRadarPrewarm({ profile, delayMs: 2200, force, attempt: attempt + 1 });
-                    }, 2200);
+                        this.scheduleRadarPrewarm({ profile, delayMs: 2500, force, attempt: attempt + 1 });
+                    }, 2500);
                     return;
                 }
                 const elig = this._resolveRadarEligibility();
                 if (!elig.resolved && attempt < 3) {
                     radarPrewarmTimer = setTimeout(() => {
-                        this.scheduleRadarPrewarm({ profile, delayMs: 1400, force, attempt: attempt + 1 });
-                    }, 1400);
+                        this.scheduleRadarPrewarm({ profile, delayMs: 1800, force, attempt: attempt + 1 });
+                    }, 1800);
                     return;
                 }
                 if (!elig.eligible) return;
                 if (typeof window.requestIdleCallback === 'function' && !force) {
                     window.requestIdleCallback(() => {
                         this.prewarmRadarData({ profile, force });
-                    }, { timeout: 2500 });
+                    }, { timeout: 3000 });
                 } else {
                     this.prewarmRadarData({ profile, force });
                 }
             };
-            radarPrewarmTimer = setTimeout(run, Math.max(100, Number(delayMs) || 1200));
+            radarPrewarmTimer = setTimeout(run, Math.max(250, Number(delayMs) || 4500));
         },
 
         async prewarmRadarData({ profile = null, force = false } = {}) {
@@ -663,7 +727,7 @@
             const profStoreKey = _tenantStorageKey('bergag_radar_profiles_v1');
             const knownEpoch = window.BergagAPI?.getKnownRadarEpoch?.() || '';
             const nowMs = Date.now();
-            const TTL_MS = 180000;
+            const TTL_MS = 1800000; // 30m (X-Bergag-Radar-Epoch invalidates instantly on data changes)
 
             let needOpp = Boolean(force);
             let needMkt = Boolean(force);
@@ -700,9 +764,16 @@
             }
 
             radarPrewarmInFlight = true;
+            if (radarPrewarmAbortCtrl) {
+                try { radarPrewarmAbortCtrl.abort(); } catch (e) {}
+            }
+            radarPrewarmAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const signal = radarPrewarmAbortCtrl ? radarPrewarmAbortCtrl.signal : undefined;
             const fetchJson = async (url) => {
-                const headers = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
-                const r = await fetch(url, { credentials: 'same-origin', headers });
+                if (signal?.aborted || (typeof document !== 'undefined' && document.hidden && !force)) return null;
+                const baseHeaders = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
+                const headers = { ...baseHeaders, 'X-Bergag-Prewarm': '1' };
+                const r = await fetch(url, { credentials: 'same-origin', headers, signal, priority: 'low' });
                 if (!r.ok) return null;
                 if (r.headers && window.BergagAPI?.syncServerEpochs) {
                     window.BergagAPI.syncServerEpochs({
@@ -715,43 +786,41 @@
 
             try {
                 this.prewarmStatus = { active: true, phase: 'opportunities', label: 'Préchargement Radar & Redis en arrière-plan…' };
-                const wave1 = [];
                 if (needOpp) {
                     const oppUrl = `/api/radar/opportunities?type=bdc&mode=rolling&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
-                    wave1.push(fetchJson(oppUrl).then((data) => {
-                        if (!data || !Array.isArray(data.niches)) return;
+                    const data = await fetchJson(oppUrl);
+                    if (data && Array.isArray(data.niches) && !data?.meta?.warming) {
                         const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
-                        return this.saveRadarCachedEntry(oppKey, data, ep);
-                    }));
+                        await this.saveRadarCachedEntry(oppKey, data, ep);
+                    }
+                    await _prewarmYield(350, signal);
                 }
 
-                if (needProf) {
-                    wave1.push(fetchJson('/api/profiles').then((list) => {
-                        if (!Array.isArray(list)) return;
+                if (needProf && !signal?.aborted) {
+                    const list = await fetchJson('/api/profiles');
+                    if (Array.isArray(list)) {
                         try {
                             localStorage.setItem(profStoreKey, JSON.stringify({ ts: Date.now(), profiles: list }));
                         } catch (e) {}
-                    }));
+                    }
+                    await _prewarmYield(350, signal);
                 }
 
-                if (wave1.length > 0) {
-                    await Promise.allSettled(wave1);
-                }
-
-                if (needMkt && !(typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__ && !force)) {
+                if (needMkt && !signal?.aborted && !(typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__ && !force)) {
                     this.prewarmStatus = { active: true, phase: 'market', label: 'Préchargement Observatoire Marché…' };
-                    // Stagger market core vs secondary endpoints so 1st page load avoids a 6-way thundering herd
-                    const [sectorOverview, seasonality, activeTargetBuyers] = await Promise.all([
-                        fetchJson('/api/analytics/sector-overview?source_type=bdc'),
-                        fetchJson('/api/analytics/seasonality?source_type=bdc&date_basis=award'),
-                        fetchJson('/api/analytics/active-buyers?source_type=bdc&limit=5'),
-                    ]);
-                    const [competitors, buyers, dataQuality] = await Promise.all([
-                        fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount'),
-                        fetchJson('/api/analytics/buyers?alert=all&source_type=bdc&limit=30'),
-                        fetchJson('/api/analytics/data-quality?source_type=bdc'),
-                    ]);
-                    if (Array.isArray(competitors) || Array.isArray(buyers) || seasonality) {
+                    // Strictly sequential (concurrency=1, low priority) so 5/6 browser sockets & 3/4 workers stay free for user actions.
+                    const sectorOverview = await fetchJson('/api/analytics/sector-overview?source_type=bdc');
+                    await _prewarmYield(350, signal);
+                    const seasonality = await fetchJson('/api/analytics/seasonality?source_type=bdc&date_basis=award');
+                    await _prewarmYield(350, signal);
+                    const activeTargetBuyers = await fetchJson('/api/analytics/active-buyers?source_type=bdc&limit=5');
+                    await _prewarmYield(350, signal);
+                    const competitors = await fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount');
+                    await _prewarmYield(350, signal);
+                    const buyers = await fetchJson('/api/analytics/buyers?alert=all&source_type=bdc&limit=30');
+                    await _prewarmYield(350, signal);
+                    const dataQuality = await fetchJson('/api/analytics/data-quality?source_type=bdc');
+                    if (!signal?.aborted && (Array.isArray(competitors) || Array.isArray(buyers) || seasonality)) {
                         try {
                             const ep = window.BergagAPI?.getKnownRadarEpoch?.() || '';
                             let map = {};
@@ -827,7 +896,7 @@
             const segStoreKey = _tenantStorageKey('bergag_radar_seg_cache_v1');
             const knownEpoch = window.BergagAPI?.getKnownRadarEpoch?.() || '';
             const nowMs = Date.now();
-            const TTL_MS = 240000;
+            const TTL_MS = 1800000; // 30m (X-Bergag-Radar-Epoch invalidates instantly on data changes)
 
             let needAoOpp = Boolean(force);
             let needOverallOpp = Boolean(force);
@@ -868,9 +937,12 @@
             }
 
             radarTier2InFlight = true;
+            const signal = radarPrewarmAbortCtrl ? radarPrewarmAbortCtrl.signal : undefined;
             const fetchJson = async (url) => {
-                const headers = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
-                const r = await fetch(url, { credentials: 'same-origin', headers });
+                if (signal?.aborted || (typeof document !== 'undefined' && document.hidden && !force)) return null;
+                const baseHeaders = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
+                const headers = { ...baseHeaders, 'X-Bergag-Prewarm': '1' };
+                const r = await fetch(url, { credentials: 'same-origin', headers, signal, priority: 'low' });
                 if (!r.ok) return null;
                 if (r.headers && window.BergagAPI?.syncServerEpochs) {
                     window.BergagAPI.syncServerEpochs({
@@ -882,11 +954,11 @@
             };
 
             try {
-                const tasks = [];
-                if (needAoOpp) {
+                // Sequential, low-priority Tier 2 warm (skips heavy `mode=overall` & 7-way AO `Promise.all` burst).
+                if (needAoOpp && !signal?.aborted) {
                     const aoOppUrl = `/api/radar/opportunities?type=ao&mode=rolling&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
-                    tasks.push(fetchJson(aoOppUrl).then((data) => {
-                        if (!data || !Array.isArray(data.niches)) return;
+                    const data = await fetchJson(aoOppUrl);
+                    if (data && Array.isArray(data.niches) && !data?.meta?.warming) {
                         try {
                             const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
                             let map = {};
@@ -899,39 +971,23 @@
                             const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
                             localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
                         } catch (e) {}
-                    }));
+                    }
+                    await _prewarmYield(450, signal);
                 }
 
-                if (needOverallOpp) {
-                    const overallOppUrl = `/api/radar/opportunities?type=bdc&mode=overall&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
-                    tasks.push(fetchJson(overallOppUrl).then((data) => {
-                        if (!data || !Array.isArray(data.niches)) return;
-                        try {
-                            const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
-                            let map = {};
-                            const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
-                            if (raw) {
-                                const parsed = JSON.parse(raw);
-                                if (parsed && typeof parsed === 'object') map = parsed;
-                            }
-                            map[oppOverallKey] = { ts: Date.now(), radarEpoch: ep, data };
-                            const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
-                            localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
-                        } catch (e) {}
-                    }));
-                }
-
-                if (needAoMkt) {
-                    tasks.push(Promise.all([
-                        fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=ao&sort_by=amount'),
-                        fetchJson('/api/analytics/buyers?alert=all&source_type=ao&limit=30'),
-                        fetchJson('/api/analytics/sector-overview?source_type=ao'),
-                        fetchJson('/api/analytics/seasonality?source_type=ao&date_basis=award'),
-                        fetchJson('/api/analytics/active-buyers?source_type=ao&limit=5'),
-                        fetchJson('/api/analytics/ao-awards?limit=100'),
-                        fetchJson('/api/analytics/data-quality?source_type=ao'),
-                    ]).then(([competitors, buyers, sectorOverview, seasonality, activeTargetBuyers, aoAwards, dataQuality]) => {
-                        if (!Array.isArray(competitors) && !Array.isArray(buyers) && !seasonality) return;
+                if (needAoMkt && !signal?.aborted) {
+                    const competitors = await fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=ao&sort_by=amount');
+                    await _prewarmYield(450, signal);
+                    const buyers = await fetchJson('/api/analytics/buyers?alert=all&source_type=ao&limit=30');
+                    await _prewarmYield(450, signal);
+                    const sectorOverview = await fetchJson('/api/analytics/sector-overview?source_type=ao');
+                    await _prewarmYield(450, signal);
+                    const seasonality = await fetchJson('/api/analytics/seasonality?source_type=ao&date_basis=award');
+                    await _prewarmYield(450, signal);
+                    const activeTargetBuyers = await fetchJson('/api/analytics/active-buyers?source_type=ao&limit=5');
+                    await _prewarmYield(450, signal);
+                    const dataQuality = await fetchJson('/api/analytics/data-quality?source_type=ao');
+                    if (!signal?.aborted && (Array.isArray(competitors) || Array.isArray(buyers) || seasonality)) {
                         try {
                             const ep = window.BergagAPI?.getKnownRadarEpoch?.() || '';
                             let map = {};
@@ -950,19 +1006,19 @@
                                     sectorOverview: sectorOverview || null,
                                     seasonality: seasonality || null,
                                     activeTargetBuyers: Array.isArray(activeTargetBuyers) ? activeTargetBuyers : [],
-                                    aoAwards: Array.isArray(aoAwards?.items) ? aoAwards.items : [],
                                     dataQuality: dataQuality || null,
                                 },
                             };
                             const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 6);
                             localStorage.setItem(mktStoreKey, JSON.stringify(Object.fromEntries(entries)));
                         } catch (e) {}
-                    }));
+                    }
+                    await _prewarmYield(450, signal);
                 }
 
-                if (needSeg) {
-                    tasks.push(fetchJson('/api/analytics/segmentation?source_type=bdc&limit=500').then((seg) => {
-                        if (!seg || !seg.company_segments) return;
+                if (needSeg && !signal?.aborted) {
+                    const seg = await fetchJson('/api/analytics/segmentation?source_type=bdc&limit=500');
+                    if (seg && seg.company_segments) {
                         try {
                             const ep = window.BergagAPI?.getKnownRadarEpoch?.() || '';
                             localStorage.setItem(segStoreKey, JSON.stringify({
@@ -972,24 +1028,19 @@
                                 data: seg,
                             }));
                         } catch (e) {}
-                    }));
+                    }
+                    await _prewarmYield(450, signal);
                 }
 
                 const curPath = (window.location.pathname || '').toLowerCase();
-                if (!curPath.startsWith('/dossiers')) {
-                    tasks.push(fetchJson('/api/pipeline').then((pip) => {
-                        if (pip && typeof pip === 'object') {
-                            try {
-                                localStorage.setItem(_tenantStorageKey('bergag_pipeline_swr_v1'), JSON.stringify({ ts: Date.now(), data: pip }));
-                            } catch (e) {}
-                        }
-                    }));
+                if (!curPath.startsWith('/dossiers') && !signal?.aborted) {
+                    const pip = await fetchJson('/api/pipeline');
+                    if (pip && typeof pip === 'object') {
+                        try {
+                            localStorage.setItem(_tenantStorageKey('bergag_pipeline_swr_v1'), JSON.stringify({ ts: Date.now(), data: pip }));
+                        } catch (e) {}
+                    }
                 }
-                if (!curPath.startsWith('/notifications')) {
-                    tasks.push(fetchJson('/api/notifications?limit=20&offset=0').catch(() => null));
-                }
-
-                await Promise.allSettled(tasks);
                 return true;
             } catch (e) {
                 return false;
