@@ -127,12 +127,16 @@ radar:
       - "casques de protection f1"
       - "casques de protection f2"
       - "recharge des extincteurs"
+      - "matériels de secours"
+      - "secours et de sauvetage"
+      - "pompage remorquable"
     strong:
       - "extincteur"
       - "extincteurs"
       - "désenfumage"
       - "ralentisseur"
       - "glissière"
+      - "sauvetage"
       - "ria"
     contextual:
       - "incendie"
