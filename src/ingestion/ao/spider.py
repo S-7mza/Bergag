@@ -106,12 +106,17 @@ def _clean_award_winner_text(raw: str) -> str:
         s,
         flags=re.IGNORECASE,
     ).strip()
-    # Remove embedded dates / times / commission boilerplate
+    # Remove embedded dates / times / commission boilerplate (including OCR'd dates like "14fi2/2026" & "09h00")
     s = re.sub(r"^.*?(?:\d{2}/\d{2}/\d{4}|\d{4}\s+à\s+\d{1,2}h\d{2}|Dix\s+Heures)(?:\s+à\b)?\s*", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"^(?:\d{1,2}\s*[hH]\s*\d{0,2}\s+)+", "", s).strip()
     s = re.sub(r"^(?:et|du|au|à|pour\s+le\s+compte\s+de|lot\s+unique\)|unique\))\s+", "", s, flags=re.IGNORECASE).strip(" |-:;.")
+    s = re.sub(r"\s+(?:à|au|et|du|le|la|en)$", "", s, flags=re.IGNORECASE).strip(" |-:;.")
     if not s or len(s) < 2 or _RESULT_BOILERPLATE_RE.match(s) or is_non_company_winner(s):
         return ""
     if re.fullmatch(r"[\d\s.,/:-]+", s) or re.fullmatch(r"[àa\s\d/:-]+", s, re.IGNORECASE):
+        return ""
+    # Reject OCR-corrupted dates like "14fi2/2026" or "1 commission"
+    if re.fullmatch(r"\d{1,2}[A-Za-z0-9/]{1,4}/\d{4}", s) or re.fullmatch(r"\d+\s+commission", s, re.IGNORECASE):
         return ""
     if any(bad in s.lower() for bad in (
         "travaux de la commission", "ouverture des plis", "d'achèvement",
@@ -119,6 +124,9 @@ def _clean_award_winner_text(raw: str) -> str:
         "montant de l'offre", "date d'ouverture", "concurrent montant",
         "retenue en", "dh/ttc", "dh/ht", "dhs/ttc", "dhs/ht",
         "appel d'offres", "résultats définitifs", "resultats definitifs",
+        "boite de ", "boîte de ", "fourniture de ", "fourniture des ",
+        "travaux de ", "acquisition de ", "acquisition des ",
+        "la commission", "1 commission",
     )):
         return ""
     # If OCR concatenated title words before a legal suffix (e.g. "PLACE D'UN PROGICIEL ... AGIRH SARL"),

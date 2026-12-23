@@ -74,6 +74,15 @@ def test_jal_parser_real_prod_samples_1075889_1075590_1075617_and_garbage_native
     assert _is_usable_native_text(garbage) is False
     assert _is_usable_native_text("Résultat définitif de l'appel d'offres n°35/2026 : Société CK2L, montant 913 548,48 DH TTC.") is True
 
+    # 5) Precision guards discovered by the controlled 25-AO prod batch
+    from src.ingestion.ao.spider import _clean_award_winner_text
+    assert _clean_award_winner_text("1 commission") == ""
+    assert _clean_award_winner_text("14fi2/2026") == ""
+    assert _clean_award_winner_text("BOITE DE CHIRURGIE DU MEMBRE SUPERIEUR") == ""
+    assert _clean_award_winner_text("10/12/2026 Sté ESTING à") == "Sté ESTING"
+    assert _clean_award_winner_text("VILTRAD à") == "VILTRAD"
+    assert _clean_award_winner_text("09h00 21/12/2026 CAE AFRICA") == "CAE AFRICA"
+
 
 def test_jal_parser_separates_ht_from_ttc_and_drops_total_row():
     # Mixed HT + TTC: must pick TTC only and never sum HT + TTC together
