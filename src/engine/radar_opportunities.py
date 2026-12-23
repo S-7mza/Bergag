@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
@@ -48,7 +48,7 @@ from src.engine.lexical_matcher import (
 )
 from src.engine.sector_matcher import UNCLASSIFIED_SECTOR_SLUG
 from src.ingestion.utils import company_group_key, is_non_company_winner
-from src.models.radar import RadarNicheStat
+from src.models.radar import RadarNicheStat, RadarOppAwardFact
 from src.models.tender import Award, Buyer, Tender
 from src.profiles.schema import CompanyProfileSchema
 
@@ -504,11 +504,17 @@ def _compile_profile_matcher(
         text_cache[text] = matched
         return matched
 
+    pid = str(getattr(profile, "profile_id", "") or "").strip()
+
     def _eval(award: Dict[str, Any]) -> Tuple[bool, bool, bool]:
-        title_s = award.get("title_raw") or ""
-        prest_s = award.get("prestation_type") or ""
-        text = f"{title_s} {prest_s}".strip() if prest_s else str(title_s).strip()
-        kw_match = _matches_text(text)
+        mp = award.get("_matched_profiles")
+        if mp is not None and pid:
+            kw_match = pid in mp
+        else:
+            title_s = award.get("title_raw") or ""
+            prest_s = award.get("prestation_type") or ""
+            text = f"{title_s} {prest_s}".strip() if prest_s else str(title_s).strip()
+            kw_match = _matches_text(text)
 
         amt = award.get("amount_ttc")
         in_band = True
@@ -2059,9 +2065,237 @@ _OPP_DATASET_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 _OPP_DATASET_LOCKS: Dict[str, asyncio.Lock] = {}
 
 
+_FACTS_STATUS_CACHE: Dict[str, Tuple[float, bool]] = {}
+_FACTS_STATUS_TTL_SECONDS = 60.0
+
+
 def clear_radar_opportunities_process_cache() -> None:
     """Clears in-process normalized award dataset cache (called on ingestion/mapping invalidation)."""
     _OPP_DATASET_CACHE.clear()
+    _FACTS_STATUS_CACHE.clear()
+
+
+async def _facts_table_ready(session: AsyncSession, source_type: str, cat_ver: str) -> bool:
+    """Checks (with 60s in-process cache) if `radar_opp_award_facts` is populated for the current catalog."""
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    ck = f"{st_clean}:{cat_ver}"
+    ent = _FACTS_STATUS_CACHE.get(ck)
+    if ent and (time.monotonic() - ent[0]) < _FACTS_STATUS_TTL_SECONDS:
+        return ent[1]
+    try:
+        cnt = (
+            await session.execute(
+                select(func.count(RadarOppAwardFact.award_id)).where(
+                    RadarOppAwardFact.source_type == st_clean,
+                    RadarOppAwardFact.catalog_version == cat_ver,
+                ).limit(1)
+            )
+        ).scalar() or 0
+        ready = int(cnt) > 0
+    except Exception:
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+        ready = False
+    _FACTS_STATUS_CACHE[ck] = (time.monotonic(), ready)
+    return ready
+
+
+async def _load_award_facts_from_db(
+    session: AsyncSession,
+    *,
+    source_type: str,
+    since_ts: Optional[datetime],
+    level: str = "segment",
+) -> Optional[List[Dict[str, Any]]]:
+    """Loads compact pre-classified rows directly from `radar_opp_award_facts` (zero JOINs, zero regex, zero Redis blob)."""
+    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("BERGAG_ENABLE_AWARD_FACTS_TEST"):
+        return None
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    cat_ver = sector_catalog_version()
+    if not await _facts_table_ready(session, st_clean, cat_ver):
+        return None
+
+    import sys
+
+    def _intern(val: Any) -> str:
+        if not val:
+            return ""
+        s = str(val)
+        return sys.intern(s) if len(s) <= 160 else s
+
+    def _intern_opt(val: Any) -> Optional[str]:
+        if val is None or val == "":
+            return None
+        s = str(val)
+        return sys.intern(s) if len(s) <= 160 else s
+
+    stmt = select(
+        RadarOppAwardFact.published_ts,
+        RadarOppAwardFact.amount_ttc,
+        RadarOppAwardFact.devis_received_count,
+        RadarOppAwardFact.buyer_key,
+        RadarOppAwardFact.buyer_name,
+        RadarOppAwardFact.winner_key,
+        RadarOppAwardFact.winner_name,
+        RadarOppAwardFact.region,
+        RadarOppAwardFact.category_id,
+        RadarOppAwardFact.sector_slug,
+        RadarOppAwardFact.legal_nature_code,
+        RadarOppAwardFact.sector_id,
+        RadarOppAwardFact.sector_label,
+        RadarOppAwardFact.sector_unclassified,
+        RadarOppAwardFact.segment_id,
+        RadarOppAwardFact.segment_label,
+        RadarOppAwardFact.segment_unclassified,
+        RadarOppAwardFact.unclassified_title,
+        RadarOppAwardFact.matched_profiles,
+    ).where(
+        RadarOppAwardFact.source_type == st_clean,
+        RadarOppAwardFact.catalog_version == cat_ver,
+    )
+    if since_ts is not None:
+        stmt = stmt.where(RadarOppAwardFact.published_ts >= since_ts)
+
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        return None
+
+    def _convert() -> List[Dict[str, Any]]:
+        st_intern = sys.intern(st_clean)
+        out: List[Dict[str, Any]] = []
+        mp_cache: Dict[tuple[str, ...], frozenset[str]] = {}
+        for r in rows:
+            pub_dt = r.published_ts
+            if pub_dt.tzinfo is None:
+                pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+            dt_local = pub_dt.astimezone(MOROCCO_TZ)
+            mp_raw = r.matched_profiles or ()
+            mp_key = tuple(sorted(str(x) for x in mp_raw)) if mp_raw else ()
+            mp_fs = mp_cache.get(mp_key)
+            if mp_fs is None:
+                mp_fs = frozenset(_intern(x) for x in mp_key)
+                mp_cache[mp_key] = mp_fs
+            out.append({
+                "_prepared": True,
+                "_from_facts": True,
+                "source_type": st_intern,
+                "dt_local": dt_local,
+                "amount_ttc": float(r.amount_ttc or 0.0),
+                "devis_received_count": r.devis_received_count,
+                "buyer_key": _intern(r.buyer_key),
+                "buyer_name_raw": _intern(r.buyer_name),
+                "winner_canon": _intern(r.winner_key),
+                "winner_name": _intern(r.winner_name),
+                "region": _intern(r.region),
+                "category": _intern_opt(r.category_id),
+                "sector_slug": _intern_opt(r.sector_slug),
+                "legal_nature_code": _intern_opt(r.legal_nature_code),
+                "title_raw": r.unclassified_title or "",
+                "prestation_type": None,
+                "_sec_identity": (_intern(r.sector_id), _intern(r.sector_label), bool(r.sector_unclassified)),
+                "_seg_identity": (_intern(r.segment_id), _intern(r.segment_label), bool(r.segment_unclassified)),
+                "_matched_profiles": mp_fs,
+            })
+        return out
+
+    return await asyncio.to_thread(_convert)
+
+
+async def refresh_radar_opp_award_facts(
+    session: AsyncSession,
+    *,
+    source_types: Tuple[str, ...] = ("bdc", "ao"),
+    tenant_id: Optional[str] = None,
+    batch_size: int = 4000,
+) -> Dict[str, int]:
+    """Rebuilds `radar_opp_award_facts` from `awards` (pre-classified + profile lexical matches)."""
+    from src.profiles.loader import load_all_profiles
+    from src.models.tenant import DEFAULT_TENANT_ID
+
+    cat_ver = sector_catalog_version()
+    now_utc = datetime.now(timezone.utc)
+    eff_tid = str(tenant_id or DEFAULT_TENANT_ID)
+    profiles = load_all_profiles(tenant_id=eff_tid)
+    compiled_matchers: List[Tuple[str, Callable[[Dict[str, Any]], Tuple[bool, bool, bool]]]] = []
+    for p in profiles:
+        pid = str(getattr(p, "profile_id", "") or "").strip()
+        if pid:
+            compiled_matchers.append((pid, _compile_profile_matcher(p)))
+
+    counts: Dict[str, int] = {}
+    for st in source_types:
+        st_clean = "ao" if (st or "bdc").strip().lower() == "ao" else "bdc"
+        raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=None)
+
+        def _build_fact_dicts() -> List[Dict[str, Any]]:
+            prepared = prepare_award_records_for_opportunities(
+                raw_rows,
+                source_type=st_clean,
+                resolve_segments=True,
+            )
+            fact_rows: List[Dict[str, Any]] = []
+            for r in prepared:
+                if r.get("_excluded_only"):
+                    continue
+                aid_raw = r.get("id")
+                if not aid_raw:
+                    continue
+                try:
+                    aid_uuid = uuid.UUID(str(aid_raw))
+                except Exception:
+                    continue
+                dt_local: datetime = r["dt_local"]
+                sec_id, sec_label, sec_unc = r["_sec_identity"]
+                seg_id, seg_label, seg_unc = r["_seg_identity"]
+                matched = [pid for pid, fn in compiled_matchers if fn(r)[0]]
+                unc_title = None
+                if sec_unc or seg_unc:
+                    unc_title = str(r.get("title_raw") or "")[:180] or None
+                fact_rows.append({
+                    "award_id": aid_uuid,
+                    "source_type": st_clean,
+                    "published_ts": dt_local.astimezone(timezone.utc),
+                    "year": int(dt_local.year),
+                    "month": int(dt_local.month),
+                    "amount_ttc": float(r["amount_ttc"]),
+                    "devis_received_count": (
+                        int(r["devis_received_count"])
+                        if isinstance(r.get("devis_received_count"), int) and r["devis_received_count"] > 0
+                        else None
+                    ),
+                    "buyer_key": str(r.get("buyer_key") or "")[:180],
+                    "buyer_name": str(r.get("buyer_name_raw") or "")[:255],
+                    "winner_key": str(r.get("winner_canon") or "")[:180],
+                    "winner_name": str(r.get("winner_name") or "")[:255],
+                    "region": str(r.get("region") or "")[:96],
+                    "category_id": (str(r.get("category"))[:96] if r.get("category") else None),
+                    "sector_slug": (str(r.get("sector_slug"))[:96] if r.get("sector_slug") else None),
+                    "legal_nature_code": (str(r.get("legal_nature_code"))[:96] if r.get("legal_nature_code") else None),
+                    "sector_id": str(sec_id)[:96],
+                    "sector_label": str(sec_label)[:180],
+                    "sector_unclassified": bool(sec_unc),
+                    "segment_id": str(seg_id)[:128],
+                    "segment_label": str(seg_label)[:255],
+                    "segment_unclassified": bool(seg_unc),
+                    "unclassified_title": unc_title,
+                    "matched_profiles": matched,
+                    "catalog_version": cat_ver,
+                    "refreshed_at": now_utc,
+                })
+            return fact_rows
+
+        fact_rows = await asyncio.to_thread(_build_fact_dicts)
+
+        await session.execute(delete(RadarOppAwardFact).where(RadarOppAwardFact.source_type == st_clean))
+        for i in range(0, len(fact_rows), batch_size):
+            await session.execute(insert(RadarOppAwardFact), fact_rows[i : i + batch_size])
+        await session.commit()
+        _FACTS_STATUS_CACHE[f"{st_clean}:{cat_ver}"] = (time.monotonic(), len(fact_rows) > 0)
+        counts[st_clean] = len(fact_rows)
+        logger.info("[RadarOppFacts] Refreshed source_type=%s rows=%d catalog=%s", st_clean, len(fact_rows), cat_ver)
+    return counts
 
 
 def prepare_award_records_for_opportunities(
@@ -2546,14 +2780,29 @@ async def get_radar_opportunities(
     win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
     now_utc = datetime.now(timezone.utc)
 
-    rows = await _get_prepared_dataset_for_opportunities(
+    now_local = now_utc.astimezone(MOROCCO_TZ)
+    facts_since: Optional[datetime] = None
+    if eff_mode in ("rolling", "active"):
+        facts_since = _subtract_months(now_local, win_m * 2 + 1).astimezone(timezone.utc)
+    elif eff_mode == "year":
+        target_y = int(year) if year else now_local.year
+        facts_since = datetime(target_y - 1, 1, 1, tzinfo=timezone.utc) - timedelta(days=2)
+
+    rows = await _load_award_facts_from_db(
         session,
         source_type=st_clean,
-        window_months=win_m,
+        since_ts=facts_since,
         level=level,
-        include_full_history=(eff_mode in ("overall", "year")),
-        use_process_cache=use_process_cache,
     )
+    if rows is None:
+        rows = await _get_prepared_dataset_for_opportunities(
+            session,
+            source_type=st_clean,
+            window_months=win_m,
+            level=level,
+            include_full_history=(eff_mode in ("overall", "year")),
+            use_process_cache=use_process_cache,
+        )
     return await asyncio.to_thread(
         evaluate_opportunities_from_records,
         rows,

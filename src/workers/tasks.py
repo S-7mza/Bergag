@@ -1858,6 +1858,12 @@ async def task_prewarm_platform_caches(
                 logger.debug(f"[PlatformPrewarm] Feed prewarm skipped: {e_feed}")
 
         if not split_secondary and recompute_niche_stats:
+            from src.engine.radar_opportunities import refresh_radar_opp_award_facts
+            try:
+                async with async_session_factory() as facts_sess:
+                    await refresh_radar_opp_award_facts(facts_sess, source_types=("bdc", "ao"), tenant_id=tenant_id)
+            except Exception as e_facts:
+                logger.warning(f"[PlatformPrewarm] radar_opp_award_facts refresh skipped: {e_facts}")
             async with async_session_factory() as session:
                 written_niche = int(
                     await refresh_radar_niche_stats(
@@ -1931,6 +1937,12 @@ async def task_prewarm_secondary_caches(
                 pass
 
         if need_niche_recompute:
+            from src.engine.radar_opportunities import refresh_radar_opp_award_facts
+            try:
+                async with async_session_factory() as facts_sess:
+                    await refresh_radar_opp_award_facts(facts_sess, source_types=("bdc", "ao"), tenant_id=tenant_id)
+            except Exception as e_facts:
+                logger.warning(f"[SecondaryPrewarm] radar_opp_award_facts refresh skipped: {e_facts}")
             async with async_session_factory() as session:
                 written_niche = int(
                     await refresh_radar_niche_stats(

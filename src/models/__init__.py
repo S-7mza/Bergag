@@ -2,7 +2,7 @@ from src.models.base import Base, TimestampMixin
 from src.models.raw import RawIngestionLog
 from src.models.tender import Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog, AoDetail, TenderOutcome
 from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
-from src.models.radar import RadarNicheStat
+from src.models.radar import RadarNicheStat, RadarOppAwardFact
 from src.models.batch import IngestionBatch
 from src.models.preparation import TenderPreparation
 from src.models.share import TenderShareLink
@@ -65,6 +65,7 @@ __all__ = [
     "ProfileFeedback",
     "TunerState",
     "RadarShareLink",
+    "RadarOppAwardFact",
     "DBUser",
     "ROLE_PERMISSIONS",
     "NotificationPreference",
