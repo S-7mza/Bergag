@@ -408,7 +408,7 @@ class BuyerRadar:
         has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
         nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
         is_ao_expr = _is_ao_award_expr()
-        named_expr = _named_winner_expr()
+        named_expr = _named_winner_expr(is_pg=is_pg)
         date_preds: List[Any] = []
         if year and int(year) > 0:
             yr_start, yr_end = _year_bounds(int(year))
@@ -427,7 +427,7 @@ class BuyerRadar:
                 func.sum(case((named_expr, 1), else_=0)).label("named_ao_count"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+            .outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
             .where(Award.status == "Attribué")
             .where(is_ao_expr)
             .where(*date_preds)
@@ -493,7 +493,7 @@ class BuyerRadar:
                         "amount_ttc": float(amt or 0.0),
                     })
             except Exception:
-                pass
+                logger.warning("AO buyer awards detail fetch failed", exc_info=True)
 
             try:
                 open_stmt = (
@@ -511,7 +511,7 @@ class BuyerRadar:
                     if getattr(orow, "official_name", None):
                         open_ao_map[orow.official_name] = _safe_int_col(orow, "open_ao_cnt", 0)
             except Exception:
-                pass
+                logger.warning("AO buyer awards detail fetch failed", exc_info=True)
 
         results: List[Dict[str, Any]] = []
         for r in rows:
@@ -800,7 +800,7 @@ class BuyerRadar:
                     func.coalesce(func.sum(AoDetail.estimation_mad), 0).label("ao_estimated_mad"),
                 )
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-                .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                .outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(is_ao_expr)
@@ -823,7 +823,7 @@ class BuyerRadar:
                         "ao_estimated_mad": round(float(getattr(ar, "ao_estimated_mad", 0.0) or 0.0), 2),
                     }
             except Exception:
-                pass
+                logger.warning("AO buyer awards detail fetch failed", exc_info=True)
 
         results = []
         is_scoped = bool(title_keyword and title_keyword.strip())

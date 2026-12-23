@@ -2233,33 +2233,41 @@ class CompetitorRadar:
         is never hidden in Market Radar.
         """
         is_ao_expr = _is_ao_award_expr()
-        stmt = (
-            select(Award, Tender.portal_id, AoDetail.estimation_mad, AoDetail.procedure_type)
-            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
-            .where(Award.status == "Attribué")
-            .where(is_ao_expr)
-        )
+        filters = [Award.status == "Attribué", is_ao_expr]
 
         nature_clean = (nature or "").strip()
         nature_expr = build_nature_filter_expr(nature_clean)
         if nature_expr is not None:
-            stmt = stmt.where(nature_expr)
+            filters.append(nature_expr)
 
         if title_keyword and title_keyword.strip():
-            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            filters.append(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
         if buyer_keyword and buyer_keyword.strip():
-            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+            filters.append(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
         if winner_keyword and winner_keyword.strip():
-            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            filters.append(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
 
         if year:
             yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
             yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+            filters.extend([Award.published_at >= yr_start, Award.published_at < yr_end])
         elif months and months > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
-            stmt = stmt.where(Award.published_at >= cutoff)
+            filters.append(Award.published_at >= cutoff)
+
+        stmt = (
+            select(
+                Award,
+                Tender.portal_id,
+                AoDetail.estimation_mad,
+                AoDetail.procedure_type,
+                AoDetail.lots_count,
+                AoDetail.portal_detail_url,
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
+            .where(*filters)
+        )
 
         stmt = stmt.order_by(desc(Award.published_at), desc(Award.amount_ttc)).limit(limit)
         res = await self.session.execute(stmt)
@@ -2277,8 +2285,10 @@ class CompetitorRadar:
                 t_pid = row[1]
                 est_raw = row[2] if len(row) > 2 else None
                 proc_raw = row[3] if len(row) > 3 else None
+                lots_raw = row[4] if len(row) > 4 else None
+                det_url_raw = row[5] if len(row) > 5 else None
             else:
-                a, t_pid, est_raw, proc_raw = row, getattr(row, "tender_id", None), None, None
+                a, t_pid, est_raw, proc_raw, lots_raw, det_url_raw = row, getattr(row, "tender_id", None), None, None, None, None
             amt = float(a.amount_ttc or 0.0)
             est_val = float(est_raw) if isinstance(est_raw, (int, float, Decimal)) and float(est_raw) > 0 else None
             total_mad += amt
@@ -2292,6 +2302,21 @@ class CompetitorRadar:
             if has_named:
                 named_winner_count += 1
             w_name = raw_w if has_named else AO_PLACEHOLDER_WINNER
+            ext_m = (getattr(a, "extraction_method", None) or "").strip().lower()
+            lots_cnt = int(lots_raw) if isinstance(lots_raw, (int, float, Decimal)) else 0
+            if has_named:
+                attr_status = "multi_lot" if (" / " in raw_w or lots_cnt > 1) else "named"
+            elif ext_m == "jal_no_pdf":
+                attr_status = "jal_no_pdf"
+            elif ext_m == "jal_unparsed":
+                attr_status = "jal_unparsed"
+            elif ext_m == "jal_infructueux":
+                attr_status = "infructueux"
+            else:
+                attr_status = "pending_jal_pdf"
+            tax_basis_raw = (getattr(a, "tax_basis", None) or "unknown").strip().lower()
+            if tax_basis_raw not in ("ttc", "ht", "unknown"):
+                tax_basis_raw = "unknown"
             items.append({
                 "award_id": str(a.id),
                 "tender_id": t_pid or a.tender_id,
@@ -2301,18 +2326,64 @@ class CompetitorRadar:
                 "buyer_name": a.buyer_name_raw,
                 "winner_name": w_name,
                 "has_named_winner": has_named,
+                "attribution_status": attr_status,
+                "extraction_method": ext_m or None,
+                "tax_basis": tax_basis_raw,
+                "lots_count": lots_cnt or None,
                 "amount_ttc": amt,
                 "estimation_mad": est_val,
                 "procedure_type": str(proc_raw).strip() if isinstance(proc_raw, str) and proc_raw.strip() else None,
+                "source_url": getattr(a, "source_url", None) or (str(det_url_raw).strip() if isinstance(det_url_raw, str) and det_url_raw.strip() else None),
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "—",
             })
 
-        total_count = len(items)
+        returned_count = len(items)
+        total_count = returned_count
+        truncated = False
+        # Compute exact SQL totals whenever the page may be truncated (prevents reporting cap as total)
+        if returned_count >= limit and limit > 0:
+            try:
+                is_pg = _is_postgres_session(self.session)
+                named_sql = _named_winner_expr(is_pg=is_pg)
+                agg_stmt = (
+                    select(
+                        func.count(Award.id).label("total_cnt"),
+                        func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_cnt"),
+                        func.sum(case((named_sql, 1), else_=0)).label("named_cnt"),
+                        func.sum(case((AoDetail.estimation_mad > 0, 1), else_=0)).label("est_cnt"),
+                        func.coalesce(func.sum(Award.amount_ttc), 0).label("sum_mad"),
+                        func.coalesce(func.sum(AoDetail.estimation_mad), 0).label("sum_est_mad"),
+                    )
+                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                    .outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
+                    .where(*filters)
+                )
+                agg_row = (await self.session.execute(agg_stmt)).first()
+                if agg_row is not None:
+                    tc = _safe_int_col(agg_row, "total_cnt", returned_count)
+                    if tc >= returned_count:
+                        total_count = tc
+                        priced_count = _safe_int_col(agg_row, "priced_cnt", priced_count)
+                        named_winner_count = _safe_int_col(agg_row, "named_cnt", named_winner_count)
+                        estimated_count = _safe_int_col(agg_row, "est_cnt", estimated_count)
+                        sm = getattr(agg_row, "sum_mad", None)
+                        se = getattr(agg_row, "sum_est_mad", None)
+                        if isinstance(sm, (int, float, Decimal)):
+                            total_mad = float(sm)
+                        if isinstance(se, (int, float, Decimal)):
+                            total_est_mad = float(se)
+                        truncated = total_count > returned_count
+            except Exception:
+                logger.warning("AO awards exact aggregate query failed; falling back to page totals", exc_info=True)
+
         return {
             "total_count": total_count,
+            "returned_count": returned_count,
+            "truncated": truncated,
             "priced_count": priced_count,
             "unpriced_count": max(0, total_count - priced_count),
             "named_winner_count": named_winner_count,
+            "unnamed_winner_count": max(0, total_count - named_winner_count),
             "estimated_count": estimated_count,
             "total_amount_mad": round(total_mad, 2),
             "total_estimation_mad": round(total_est_mad, 2),
@@ -2851,8 +2922,18 @@ class CompetitorRadar:
                     )
                 ).label("classification_conflict"),
                 func.count(func.distinct(Award.compound_ref_key)).label("distinct_refs"),
+                func.sum(case((Award.extraction_method == "jal_ocr", 1), else_=0)).label("jal_ocr_count"),
+                func.sum(case((Award.extraction_method == "jal_no_pdf", 1), else_=0)).label("jal_no_pdf_count"),
+                func.sum(case((Award.extraction_method == "jal_unparsed", 1), else_=0)).label("jal_unparsed_count"),
+                func.sum(case((Award.extraction_method == "jal_infructueux", 1), else_=0)).label("jal_infructueux_count"),
+                func.sum(case((Award.winner_name.like("% / %"), 1), else_=0)).label("multi_joined_count"),
+                func.sum(case((Award.tax_basis == "ht", 1), else_=0)).label("ht_only_count"),
+                func.sum(case((and_(is_ao_expr, AoDetail.tender_id.is_(None)), 1), else_=0)).label("missing_ao_detail_count"),
+                func.sum(case((and_(is_ao_expr, Award.amount_ttc <= 0, AoDetail.estimation_mad > 0), 1), else_=0)).label("ao_est_only_count"),
+                func.sum(case((Award.winner_name == AO_PLACEHOLDER_WINNER, 1), else_=0)).label("placeholder_winner_count"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
             .where(Award.status == "Attribué")
         )
         st_clean = (source_type or "bdc").strip().lower()
@@ -2901,6 +2982,15 @@ class CompetitorRadar:
         future_dated = _i("future_dated")
         classification_conflict = _i("classification_conflict")
         distinct_refs = _i("distinct_refs")
+        jal_ocr_count = _i("jal_ocr_count")
+        jal_no_pdf_count = _i("jal_no_pdf_count")
+        jal_unparsed_count = _i("jal_unparsed_count")
+        jal_infructueux_count = _i("jal_infructueux_count")
+        multi_joined_count = _i("multi_joined_count")
+        ht_only_count = _i("ht_only_count")
+        missing_ao_detail_count = _i("missing_ao_detail_count")
+        ao_est_only_count = _i("ao_est_only_count")
+        placeholder_winner_count = _i("placeholder_winner_count")
         dup_ref_count = max(0, total - distinct_refs) if distinct_refs > 0 else 0
         merged_variants = max(0, raw_w - canon_w) if canon_w else 0
 
@@ -3057,7 +3147,22 @@ class CompetitorRadar:
             "stale_count": stale,
             "low_confidence_pct": _pct(_i("low_confidence")),
             "priced_pct": _pct(priced),
+            "priced_count": priced,
+            "unpriced_count": max(0, total - priced),
             "named_winner_pct": _pct(named_n),
+            "named_winner_count": named_n,
+            "unnamed_winner_count": max(0, total - named_n),
+            "placeholder_winner_count": placeholder_winner_count,
+            "ao_diagnostics": {
+                "jal_ocr_count": jal_ocr_count,
+                "jal_no_pdf_count": jal_no_pdf_count,
+                "jal_unparsed_count": jal_unparsed_count,
+                "jal_infructueux_count": jal_infructueux_count,
+                "multi_joined_count": multi_joined_count,
+                "ht_only_count": ht_only_count,
+                "missing_ao_detail_count": missing_ao_detail_count,
+                "est_only_count": ao_est_only_count,
+            },
             "raw_winner_names": raw_w,
             "canonical_winners": canon_w,
             "merged_name_variants": merged_variants,

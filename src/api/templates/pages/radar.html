@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261223j"></script>
+<script src="/static/js/pages/radar.js?v=20261223k"></script>
 {% endblock %}
 
 {% block shell %}
@@ -219,12 +219,15 @@
                         </div>
                         <div class="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-800/50 text-[13px] sm:text-sm">
                             <div class="min-w-0">
-                                <span class="block text-[11px] text-slate-400">Volume</span>
-                                <span class="block font-bold text-slate-100 tabular-nums"
-                                      x-text="b.source_type === 'ao' ? formatCompactMad(b.ao_total_mad || b.ao_estimated_mad) : formatCompactMad(b.total_spent_mad)"></span>
+                                <span class="block text-[11px] text-slate-400"
+                                      x-text="b.source_type === 'ao' ? ((b.ao_total_mad || 0) > 0 ? 'Volume attribué' : ((b.ao_estimated_mad || 0) > 0 ? 'Est. MO (réf.)' : 'Volume')) : 'Volume'"></span>
+                                <span class="block font-bold tabular-nums"
+                                      :class="(b.source_type === 'ao' && (b.ao_total_mad || 0) <= 0 && (b.ao_estimated_mad || 0) > 0) ? 'text-amber-300' : 'text-slate-100'"
+                                      x-text="b.source_type === 'ao' ? ((b.ao_total_mad || 0) > 0 ? formatCompactMad(b.ao_total_mad) : ((b.ao_estimated_mad || 0) > 0 ? ('Est. ' + formatCompactMad(b.ao_estimated_mad)) : 'N/P')) : formatCompactMad(b.total_spent_mad)"></span>
                             </div>
                             <div class="min-w-0">
-                                <span class="block text-[11px] text-slate-400">Moyenne par marché</span>
+                                <span class="block text-[11px] text-slate-400"
+                                      x-text="b.source_type === 'ao' ? 'AO chiffrés' : 'Moyenne par marché'"></span>
                                 <span class="block font-bold text-emerald-400 tabular-nums"
                                       x-text="b.source_type === 'ao' ? ((b.ao_priced_count || 0) + '/' + (b.ao_count || 0) + ' ch.') : formatCompactMad(b.avg_bdc_mad)"></span>
                             </div>
@@ -1114,6 +1117,42 @@
                 <p>• Moyennes calculées strictement sur les marchés avec montant attribué publié (&gt; 0 DH).</p>
                 <p>• Les estimations (AoDetail) ne sont jamais additionnées aux montants attribués.</p>
             </div>
+            <template x-if="dataQuality?.source_type === 'ao' && dataQuality?.ao_diagnostics">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] tabular-nums">
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">OCR JAL OK</span>
+                        <span class="font-bold text-emerald-300" x-text="dataQuality.ao_diagnostics.jal_ocr_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">PDF absent</span>
+                        <span class="font-bold text-slate-200" x-text="dataQuality.ao_diagnostics.jal_no_pdf_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">PDF non lu</span>
+                        <span class="font-bold text-amber-300" x-text="dataQuality.ao_diagnostics.jal_unparsed_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">Sans AoDetail</span>
+                        <span class="font-bold text-rose-300" x-text="dataQuality.ao_diagnostics.missing_ao_detail_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">Multi-lots (/)</span>
+                        <span class="font-bold text-cyan-300" x-text="dataQuality.ao_diagnostics.multi_joined_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">Montant HT</span>
+                        <span class="font-bold text-amber-200" x-text="dataQuality.ao_diagnostics.ht_only_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">Est. MO seule</span>
+                        <span class="font-bold text-indigo-300" x-text="dataQuality.ao_diagnostics.est_only_count || 0"></span>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <span class="block text-slate-400 text-[10px]">Infructueux JAL</span>
+                        <span class="font-bold text-slate-300" x-text="dataQuality.ao_diagnostics.jal_infructueux_count || 0"></span>
+                    </div>
+                </div>
+            </template>
             <template x-if="(dataQuality?.findings || []).length > 0">
                 <div class="space-y-1.5">
                     <template x-for="(fn, fIdx) in (dataQuality?.findings || [])" :key="'dqf-' + fIdx">
@@ -1292,11 +1331,16 @@
     </button>
 
     <!-- Optional AO Awards Section (only shown if user switches away from BDC) -->
-    <div x-show="radarFilters.sourceType !== 'bdc' && mobileTab !== 'company' && mobileTab !== 'buyer' && mobileTab !== 'market'" x-cloak class="bg-slate-900 rounded-2xl border border-cyan-500/25 overflow-hidden shadow-xl">
+    <div x-show="radarFilters.sourceType !== 'bdc' && mobileTab !== 'company' && mobileTab !== 'buyer'" x-cloak class="bg-slate-900 rounded-2xl border border-cyan-500/25 overflow-hidden shadow-xl">
         <div class="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-cyan-950/15">
-            <h2 class="text-sm font-bold text-white">Appels d'Offres attribués (<span class="tabular-nums" x-text="marketRadar.aoAwardsTotalCount || marketRadar.aoAwards.length"></span>)</h2>
+            <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-bold text-white">Appels d'Offres attribués (<span class="tabular-nums" x-text="marketRadar.aoAwardsTotalCount || marketRadar.aoAwards.length"></span>)</h2>
+                <span x-show="marketRadar.aoAwardsTotalCount > Math.min(25, marketRadar.aoAwards.length)"
+                      class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 tabular-nums"
+                      x-text="Math.min(25, marketRadar.aoAwards.length) + ' sur ' + marketRadar.aoAwardsTotalCount + ' affichés'"></span>
+            </div>
             <span class="text-xs font-bold text-cyan-300 tabular-nums"
-                  x-text="(marketRadar.aoAwardsTotalMad || 0) > 0 ? ('Total : ' + formatCompactMad(marketRadar.aoAwardsTotalMad)) : ((marketRadar.aoAwardsTotalEstMad || 0) > 0 ? ('Est. MO : ' + formatCompactMad(marketRadar.aoAwardsTotalEstMad)) : 'Montants N/P')"></span>
+                  x-text="(marketRadar.aoAwardsTotalMad || 0) > 0 ? ('Total : ' + formatCompactMad(marketRadar.aoAwardsTotalMad) + ' · ' + (marketRadar.aoAwardsPricedCount || 0) + '/' + (marketRadar.aoAwardsTotalCount || 0) + ' ch.') : ((marketRadar.aoAwardsTotalEstMad || 0) > 0 ? ('Est. MO : ' + formatCompactMad(marketRadar.aoAwardsTotalEstMad)) : 'Montants N/P')"></span>
         </div>
 
         <div x-show="!loadingRadar && marketRadar.aoAwards.length === 0" class="p-6 text-center text-xs text-slate-400">
@@ -1315,13 +1359,19 @@
                                     @click="openCompetitorDossier(ao.winner_name)"
                                     class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 leading-snug break-words"
                                     x-text="ao.winner_name + ' ↗'"></button>
+                            <span x-show="!ao.has_named_winner"
+                                  class="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-800/90 text-slate-300 border border-slate-700"
+                                  x-text="ao.attribution_status === 'jal_no_pdf' ? 'PDF non publié' : (ao.attribution_status === 'jal_unparsed' ? 'PDF non lu (OCR)' : (ao.attribution_status === 'infructueux' ? 'Infructueux' : 'Attributaire en attente'))"></span>
+                            <span x-show="ao.attribution_status === 'multi_lot'"
+                                  class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">Multi-lots</span>
                         </div>
                         <div class="font-medium text-slate-100 leading-snug break-words" x-text="ao.title"></div>
                         <div class="text-xs text-slate-400 leading-snug break-words" x-text="ao.buyer_name"></div>
                     </div>
                     <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                        <span class="font-bold tabular-nums text-cyan-300"
-                              x-text="ao.amount_ttc > 0 ? formatCompactMad(ao.amount_ttc) : (ao.estimation_mad > 0 ? ('Est. ' + formatCompactMad(ao.estimation_mad)) : 'Montant N/P')"></span>
+                        <span class="font-bold tabular-nums"
+                              :class="ao.amount_ttc > 0 ? 'text-cyan-300' : (ao.estimation_mad > 0 ? 'text-amber-300' : 'text-slate-400')"
+                              x-text="ao.amount_ttc > 0 ? (formatCompactMad(ao.amount_ttc) + (ao.tax_basis === 'ht' ? ' HT' : '')) : (ao.estimation_mad > 0 ? ('Est. ' + formatCompactMad(ao.estimation_mad)) : (ao.tax_basis === 'ht' ? 'Prix HT (voir AO)' : 'Montant N/P'))"></span>
                         <a x-show="ao.tender_id" :href="'/ao/' + ao.tender_id"
                            class="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold text-xs border border-slate-700 inline-flex items-center">
                             Ouvrir AO &rarr;

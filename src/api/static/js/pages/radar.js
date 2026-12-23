@@ -78,6 +78,8 @@ function radarPage() {
             aoAwards: [],
             aoAwardsTotalCount: 0,
             aoAwardsPricedCount: 0,
+            aoAwardsUnnamedCount: 0,
+            aoAwardsTruncated: false,
             aoAwardsTotalMad: 0,
             aoAwardsTotalEstMad: 0,
             sectorOverview: {
@@ -2546,6 +2548,8 @@ function radarPage() {
                             this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
                             this.marketRadar.aoAwardsTotalCount = Number(aoData.total_count || this.marketRadar.aoAwards.length || 0);
                             this.marketRadar.aoAwardsPricedCount = Number(aoData.priced_count || 0);
+                            this.marketRadar.aoAwardsUnnamedCount = Number(aoData.unnamed_winner_count || 0);
+                            this.marketRadar.aoAwardsTruncated = Boolean(aoData.truncated);
                             this.marketRadar.aoAwardsTotalMad = Number(aoData.total_amount_mad || 0);
                             this.marketRadar.aoAwardsTotalEstMad = Number(aoData.total_estimation_mad || 0);
                         }
@@ -2556,6 +2560,8 @@ function radarPage() {
                             this.marketRadar.aoAwards = [];
                             this.marketRadar.aoAwardsTotalCount = 0;
                             this.marketRadar.aoAwardsPricedCount = 0;
+                            this.marketRadar.aoAwardsUnnamedCount = 0;
+                            this.marketRadar.aoAwardsTruncated = false;
                             this.marketRadar.aoAwardsTotalMad = 0;
                             this.marketRadar.aoAwardsTotalEstMad = 0;
                         }

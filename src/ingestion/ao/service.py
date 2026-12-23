@@ -351,11 +351,24 @@ class AoIngestionService:
                 existing_aw.winner_name = real_winner
             elif not real_winner and is_non_company_winner(existing_aw.winner_name):
                 existing_aw.winner_name = "Attribué (Voir Avis AO)"
-            if ao_amount_status == "published" and amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:
+            existing_amt = existing_aw.amount_ttc or Decimal("0.00")
+            if ao_amount_status == "published" and amt > 0 and existing_amt <= 0:
                 existing_aw.amount_ttc = amt
-            existing_aw.amount_status = ao_amount_status
-            existing_aw.tax_basis = prov_tax_basis
-            existing_aw.record_lifecycle_status = prov_lifecycle
+                existing_aw.amount_status = "published"
+                existing_aw.tax_basis = prov_tax_basis
+            elif existing_amt > 0:
+                # Preserve previously verified published amounts (e.g. JAL OCR) on card re-ingest
+                if not existing_aw.amount_status or existing_aw.amount_status in ("unpublished", "unknown", "estimated"):
+                    existing_aw.amount_status = "published"
+                if (existing_aw.tax_basis or "unknown") == "unknown" and prov_tax_basis in ("ttc", "ht"):
+                    existing_aw.tax_basis = prov_tax_basis
+            else:
+                existing_aw.amount_status = ao_amount_status
+                if prov_tax_basis in ("ttc", "ht") or not existing_aw.tax_basis:
+                    existing_aw.tax_basis = prov_tax_basis
+            # Do not downgrade a cancelled/superseded/duplicate lifecycle to active from a stale card
+            if prov_lifecycle == "cancelled" or not existing_aw.record_lifecycle_status:
+                existing_aw.record_lifecycle_status = prov_lifecycle
             if not existing_aw.source_category:
                 existing_aw.source_category = "ao_attribution"
             if prov_source_url and not existing_aw.source_url:

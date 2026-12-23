@@ -5,7 +5,7 @@
 
 {% block head_scripts %}
 <script src="/static/js/components/radar_dossiers.js?v=20261221a"></script>
-<script src="/static/js/pages/ao_detail.js?v=20261221a"></script>
+<script src="/static/js/pages/ao_detail.js?v=20261223a"></script>
 {% endblock %}
 
 {% block content %}
@@ -389,13 +389,14 @@
                                                     <span class="text-slate-200 line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="aw.title" :data-title-meta="(aw.winner_name || '') + (aw.buyer_name ? ' · ' + aw.buyer_name : '')" x-text="aw.title"></span>
                                                 </div>
                                                 <div class="text-[10px] text-slate-400 truncate mt-0.5">
-                                                    <template x-if="aw.winner_name && !/attribu[ée] \(voir avis ao\)/i.test(aw.winner_name)">
+                                                    <template x-if="(aw.has_named_winner ?? (Boolean(aw.winner_name) && !/attribu[ée] \(voir avis ao\)/i.test(aw.winner_name)))">
                                                         <button type="button" @click="openCompetitorDossier(aw.winner_name)"
                                                                 class="text-slate-300 hover:text-emerald-400 hover:underline font-medium"
                                                                 x-text="aw.winner_name"></button>
                                                     </template>
-                                                    <template x-if="!aw.winner_name || /attribu[ée] \(voir avis ao\)/i.test(aw.winner_name)">
-                                                        <span class="text-slate-500 italic" x-text="aw.winner_name || 'Attributaire en cours d\'extraction'"></span>
+                                                    <template x-if="!(aw.has_named_winner ?? (Boolean(aw.winner_name) && !/attribu[ée] \(voir avis ao\)/i.test(aw.winner_name)))">
+                                                        <span class="text-slate-500 italic"
+                                                              x-text="aw.attribution_status === 'jal_no_pdf' ? 'PDF JAL non publié' : (aw.attribution_status === 'jal_unparsed' ? 'PDF JAL non lu (OCR)' : (aw.winner_name || 'Attributaire en cours d\'extraction'))"></span>
                                                     </template>
                                                     <span x-text="' · ' + aw.buyer_name"></span>
                                                     <span x-show="(aw.matched_terms || []).length" class="text-indigo-300/80 font-mono ml-1"
@@ -403,8 +404,8 @@
                                                 </div>
                                             </div>
                                             <span class="font-mono font-bold shrink-0"
-                                                  :class="(aw.amount_ttc || 0) > 0 ? 'text-slate-100' : 'text-slate-500 text-[10px]'"
-                                                  x-text="(aw.amount_ttc || 0) > 0 ? (Math.round(aw.amount_ttc).toLocaleString('fr-FR') + ' DH') : 'Montant n.c.'"></span>
+                                                  :class="(aw.amount_ttc || 0) > 0 ? 'text-slate-100' : (aw.estimation_mad > 0 ? 'text-amber-300 text-[10px]' : 'text-slate-500 text-[10px]')"
+                                                  x-text="(aw.amount_ttc || 0) > 0 ? (Math.round(aw.amount_ttc).toLocaleString('fr-FR') + (aw.tax_basis === 'ht' ? ' DH HT' : ' DH')) : (aw.estimation_mad > 0 ? ('Est. ' + Math.round(aw.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Montant N/P')"></span>
                                         </div>
                                     </template>
                                 </div>

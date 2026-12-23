@@ -2208,11 +2208,17 @@ class AoIngestionPipeline:
         sample_updates: List[Dict[str, Any]] = []
 
         try:
+            from src.ingestion.ao.spider import JAL_PARSER_VERSION
+            from src.models.tender import Tender
+
             async with async_session_factory() as s:
                 stmt = (
-                    select(Award, AoDetail)
-                    .join(AoDetail, AoDetail.tender_id == Award.tender_id)
+                    select(Award, AoDetail, Tender)
+                    .outerjoin(Tender, Tender.portal_id == Award.tender_id)
+                    .outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
+                    # Defense-in-depth: strictly AO:% attributed rows only (never touch BDC awards with AO JAL OCR)
                     .where(Award.compound_ref_key.ilike("AO:%"))
+                    .where(Award.status == "Attribué")
                     .where(or_(Award.winner_name == "Attribué (Voir Avis AO)", Award.amount_ttc <= 0))
                 )
                 if not retry_checked:
@@ -2220,6 +2226,7 @@ class AoIngestionPipeline:
                         or_(
                             Award.extraction_method.is_(None),
                             ~Award.extraction_method.in_(["jal_no_pdf", "jal_unparsed"]),
+                            AoDetail.ao_type_meta.is_(None),
                         )
                     )
                 if keyword and keyword.strip():
@@ -2261,24 +2268,68 @@ class AoIngestionPipeline:
                         "award_id": aw_id,
                         "tender_id": tid,
                         "winner_name": enriched.get("winner_name"),
+                        "winner_names": enriched.get("winner_names"),
                         "awarded_amount_mad": enriched.get("awarded_amount_mad"),
+                        "awarded_amount_ht_mad": enriched.get("awarded_amount_ht_mad"),
+                        "tax_basis": enriched.get("tax_basis") or "unknown",
+                        "lots": enriched.get("lots"),
+                        "doc_type": enriched.get("doc_type"),
+                        "infructueux_detected": bool(enriched.get("infructueux_detected")),
                         "jal_status": enriched.get("jal_status") or "no_jal_link",
+                        "jal_ocr_applied": bool(enriched.get("jal_ocr_applied")),
+                        "jal_pdf_count": int(enriched.get("jal_pdf_count") or 0),
+                        "jal_urls_checked": int(enriched.get("jal_urls_checked") or 0),
+                        "jal_text_chars": int(enriched.get("jal_text_chars") or 0),
+                        "jal_pdf_hashes": enriched.get("jal_pdf_hashes") or [],
+                        "parser_version": enriched.get("parser_version") or JAL_PARSER_VERSION,
                     }
 
             tasks = []
-            for aw, det in rows:
+            for row in rows:
+                aw = row[0]
+                det = row[1] if len(row) > 1 else None
+                t_obj = row[2] if len(row) > 2 else None
+                # Skip rows already checked with the current parser unless retry_checked is True
+                if not retry_checked and det is not None and isinstance(getattr(det, "ao_type_meta", None), dict):
+                    jmeta = det.ao_type_meta.get("jal_check") or {}
+                    if (
+                        (aw.extraction_method or "") in ("jal_no_pdf", "jal_unparsed")
+                        and jmeta.get("parser_version") == JAL_PARSER_VERSION
+                    ):
+                        # Retry no_jal_link only after 7d cooldown if still unpublished
+                        checked_at_raw = jmeta.get("checked_at")
+                        skip_row = True
+                        if (aw.extraction_method or "") == "jal_no_pdf" and checked_at_raw:
+                            try:
+                                checked_dt = datetime.fromisoformat(str(checked_at_raw).replace("Z", "+00:00"))
+                                if (datetime.now(timezone.utc) - checked_dt).days >= 7:
+                                    skip_row = False
+                            except Exception:
+                                pass
+                        if skip_row:
+                            continue
+
                 scanned += 1
-                pid = int(aw.tender_id or det.tender_id)
-                ref_c = int(det.ref_consultation or (pid - 10_000_000_000 if pid > 10_000_000_000 else pid))
-                org_a = det.org_acronyme or ""
-                url = det.portal_detail_url or (
-                    f"https://www.marchespublics.gov.ma/?page=entreprise.EntrepriseDetailsConsultation"
-                    f"&refConsultation={ref_c}&orgAcronyme={org_a}"
+                pid = int(aw.tender_id or (det.tender_id if det else 0))
+                ref_c = int(
+                    (det.ref_consultation if det and det.ref_consultation else None)
+                    or (pid - 10_000_000_000 if pid > 10_000_000_000 else pid)
+                )
+                org_a = (det.org_acronyme if det else None) or ""
+                url = (
+                    (det.portal_detail_url if det else None)
+                    or (getattr(t_obj, "portal_url", None) if t_obj else None)
+                    or getattr(aw, "source_url", None)
+                    or (
+                        f"https://www.marchespublics.gov.ma/?page=entreprise.EntrepriseDetailsConsultation"
+                        f"&refConsultation={ref_c}&orgAcronyme={org_a}"
+                    )
                 )
                 tasks.append(_fetch_one(aw.id, pid, ref_c, org_a, url, aw.reference or f"#{pid}"))
 
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
+            any_db_update = False
             async with async_session_factory() as s_upd:
                 for item in results:
                     if isinstance(item, dict) and item.get("aborted"):
@@ -2289,35 +2340,81 @@ class AoIngestionPipeline:
                     aw_row = (await s_upd.execute(select(Award).where(Award.id == item["award_id"]))).scalar_one_or_none()
                     if not aw_row:
                         continue
-                    changed = False
+                    cleaned_suffix = False
+                    extracted_from_source = False
                     cur_w = (aw_row.winner_name or "").strip()
                     if cur_w.lower().endswith("acheteur public"):
-                        aw_row.winner_name = re.sub(r"\s+acheteur\s+public$", "", cur_w, flags=re.IGNORECASE).strip() or cur_w
-                        changed = True
+                        stripped = re.sub(r"\s+acheteur\s+public$", "", cur_w, flags=re.IGNORECASE).strip()
+                        if stripped and stripped != cur_w:
+                            aw_row.winner_name = stripped
+                            cleaned_suffix = True
                     new_w = (item.get("winner_name") or "").strip()
                     if new_w and (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
                         aw_row.winner_name = new_w
                         updated_winners += 1
-                        changed = True
+                        extracted_from_source = True
                     new_amt = item.get("awarded_amount_mad")
-                    if new_amt and float(new_amt) > 0 and float(aw_row.amount_ttc or 0) <= 0:
+                    new_tax = (item.get("tax_basis") or "unknown").strip().lower()
+                    new_ht = item.get("awarded_amount_ht_mad")
+                    if new_amt and float(new_amt) > 0 and float(aw_row.amount_ttc or 0) <= 0 and new_tax != "ht":
                         aw_row.amount_ttc = Decimal(str(round(float(new_amt), 2)))
                         aw_row.amount_status = "published"
+                        aw_row.tax_basis = new_tax if new_tax in ("ttc", "unknown") else "unknown"
                         updated_amounts += 1
-                        changed = True
+                        extracted_from_source = True
+                    elif new_ht and float(new_ht) > 0 and float(aw_row.amount_ttc or 0) <= 0:
+                        # Record HT tax basis explicitly without mixing HT into amount_ttc
+                        aw_row.tax_basis = "ht"
+                        extracted_from_source = True
+
                     j_stat = item.get("jal_status")
-                    if changed:
+                    if extracted_from_source:
                         aw_row.extraction_method = "jal_ocr"
                         aw_row.verification_status = "verified_source"
+                        any_db_update = True
+                    elif j_stat == "infructueux":
+                        aw_row.extraction_method = "jal_infructueux"
+                        any_db_update = True
                     elif j_stat == "no_jal_link":
                         aw_row.extraction_method = "jal_no_pdf"
+                        any_db_update = True
                     elif j_stat == "pdf_unparsed":
                         aw_row.extraction_method = "jal_unparsed"
-                    if changed and len(sample_updates) < 10:
+                        any_db_update = True
+                    elif cleaned_suffix:
+                        any_db_update = True
+
+                    # Persist lightweight provenance & multi-lot metadata on AoDetail when present
+                    det_row = (
+                        await s_upd.execute(select(AoDetail).where(AoDetail.tender_id == item["tender_id"]))
+                    ).scalar_one_or_none()
+                    if det_row is not None:
+                        meta = dict(det_row.ao_type_meta or {}) if isinstance(det_row.ao_type_meta, dict) else {}
+                        prev_check = meta.get("jal_check") if isinstance(meta.get("jal_check"), dict) else {}
+                        meta["jal_check"] = {
+                            "status": j_stat,
+                            "checked_at": datetime.now(timezone.utc).isoformat(),
+                            "parser_version": item.get("parser_version") or JAL_PARSER_VERSION,
+                            "attempts": int(prev_check.get("attempts") or 0) + 1,
+                            "pdf_count": int(item.get("jal_pdf_count") or 0),
+                            "urls_checked": int(item.get("jal_urls_checked") or 0),
+                            "ocr_applied": bool(item.get("jal_ocr_applied")),
+                            "text_chars": int(item.get("jal_text_chars") or 0),
+                            "pdf_hashes": item.get("jal_pdf_hashes") or [],
+                            "doc_type": item.get("doc_type"),
+                        }
+                        if item.get("lots"):
+                            meta["jal_lots"] = item["lots"]
+                        if new_ht and float(new_ht) > 0:
+                            meta["jal_amount_ht_mad"] = round(float(new_ht), 2)
+                        det_row.ao_type_meta = meta
+
+                    if (extracted_from_source or cleaned_suffix) and len(sample_updates) < 10:
                         sample_updates.append({
                             "tender_id": item["tender_id"],
                             "winner_name": aw_row.winner_name,
                             "amount_ttc": float(aw_row.amount_ttc or 0),
+                            "tax_basis": aw_row.tax_basis,
                         })
                 await s_upd.commit()
         finally:
@@ -2330,6 +2427,13 @@ class AoIngestionPipeline:
             _SIMILAR_AWARDS_CACHE.clear()
         except Exception:
             pass
+
+        if any_db_update:
+            try:
+                from src.core.redis_bus import invalidate_radar_caches
+                await invalidate_radar_caches()
+            except Exception as cache_err:
+                logger.debug(f"Radar cache invalidation skipped after AO backfill: {cache_err}")
 
         summary = {
             "started_at": started_at,

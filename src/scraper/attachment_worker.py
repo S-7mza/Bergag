@@ -49,10 +49,11 @@ except ImportError:
 _CID_GARBAGE_RE = re.compile(r"\(cid:\d+\)")
 _VALID_WORD_RE = re.compile(r"[A-Za-zÀ-ÿ0-9\u0600-\u06FF]{2,}")
 _VALID_CHAR_RE = re.compile(r"[A-Za-zÀ-ÿ0-9\u0600-\u06FF]")
+_OCR_NOISE_CHAR_RE = re.compile(r"[;*_=\[\]^\\<>~`|{}»«£§°¦¤¨¶†‡•„]")
 
 
 def _is_usable_native_text(text: str) -> bool:
-    """Validates that extracted PDF native text is real French/Arabic content rather than broken font encoding."""
+    """Validates that extracted PDF native text is real French/Arabic content rather than broken font/OCR encoding."""
     cleaned = (text or "").strip()
     if len(cleaned) < 25:
         return False
@@ -71,7 +72,18 @@ def _is_usable_native_text(text: str) -> bool:
         return False
 
     valid_chars = len(_VALID_CHAR_RE.findall(cleaned))
-    if (valid_chars / len(non_ws)) < 0.35:
+    valid_ratio = valid_chars / len(non_ws)
+    if valid_ratio < 0.35:
+        return False
+
+    # Reject broken embedded scanner OCR layers (lots of symbol noise / mojibake)
+    noise_chars = len(_OCR_NOISE_CHAR_RE.findall(cleaned))
+    noise_ratio = noise_chars / len(non_ws)
+    if len(cleaned) >= 100 and (noise_ratio > 0.04 or (valid_ratio < 0.65 and noise_ratio > 0.02)):
+        return False
+
+    # Reject heavily space-padded garbage OCR layers (e.g. legacy Acrobat scans)
+    if len(text or "") >= 500 and (len(non_ws) / len(text)) < 0.25 and noise_ratio > 0.015:
         return False
 
     words = _VALID_WORD_RE.findall(cleaned)

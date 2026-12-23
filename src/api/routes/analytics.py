@@ -1047,7 +1047,7 @@ async def prewarm_radar_analytics_caches(
     for raw_st in source_types:
         st = "ao" if str(raw_st).lower() == "ao" else "bdc"
         comp_key = f"bergag:radar:e:{radar_epoch}:comp:v5:30:0::::{cur_year}::amount::{st}"
-        buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v4::::::all:30:{st}"
+        buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v5::::::all:30:{st}"
         slots = [
             (
                 comp_key,

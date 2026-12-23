@@ -88,7 +88,7 @@ _RESULT_BOILERPLATE_RE = re.compile(
     r"^(?:concurrent\s+retenu|entreprise\s+(?:attributaire|retenue)|soci[ée]t[ée]\s+retenue|"
     r"titulaire(?:\s+du\s+march[ée])?|attributaire|montant\s+de\s+l['’]offre\s+retenue|"
     r"date\s+(?:d['’]ouverture|d['’]ach[èe]vement)|objet|r[ée]f[ée]rence|observations?|"
-    r"dhs?\s*(?:ttc|ht)?|mad|ttc|ht|cs\s+pus\s+la\s+commission|.*?\bla\s+commission\b)$",
+    r"dhs?[/\s]*(?:ttc|ht)?|mad[/\s]*(?:ttc|ht)?|ttc|ht|total(?:\s+(?:g[ée]n[ée]ral|global|ttc|ht|des\s+lots))?|cs\s+pus\s+la\s+commission|.*?\bla\s+commission\b)$",
     re.IGNORECASE,
 )
 
@@ -99,7 +99,7 @@ def _clean_award_winner_text(raw: str) -> str:
     s = clean_text(raw.replace("|", " "))
     # Strip trailing boilerplate / dates / labels captured from adjacent table columns
     s = re.sub(r"\bacheteur\s+public\b.*$", "", s, flags=re.IGNORECASE).strip()
-    s = re.sub(r"\b(?:dh|dhs|mad)\s*(?:ttc|ht)?$", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"\b(?:dh|dhs|mad)[/\s]*(?:ttc|ht)?$", "", s, flags=re.IGNORECASE).strip()
     s = re.sub(
         r"^(?:la\s+)?(?:soci[ée]t[ée]|entreprise|attributaire|concurrent\s+retenu|titulaire)\s*(?:[:\-]\s*)?",
         "",
@@ -116,7 +116,9 @@ def _clean_award_winner_text(raw: str) -> str:
     if any(bad in s.lower() for bad in (
         "travaux de la commission", "ouverture des plis", "d'achèvement",
         "achevement des travaux", "travaux de retenu", "offre retenue",
-        "montant de l'offre", "date d'ouverture",
+        "montant de l'offre", "date d'ouverture", "concurrent montant",
+        "retenue en", "dh/ttc", "dh/ht", "dhs/ttc", "dhs/ht",
+        "appel d'offres", "résultats définitifs", "resultats definitifs",
     )):
         return ""
     # If OCR concatenated title words before a legal suffix (e.g. "PLACE D'UN PROGICIEL ... AGIRH SARL"),
@@ -131,16 +133,58 @@ def _clean_award_winner_text(raw: str) -> str:
     return s[:180]
 
 
+JAL_PARSER_VERSION = "jal_v3"
+
+_BIDI_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
+_ARABIC_WORD_RE = re.compile(r"[\u0600-\u06FF]{2,}")
+_WINNER_TEXT_RE = re.compile(r"[A-Za-zÀ-ÿ\u0600-\u06FF]{2,}")
+_TOTAL_ROW_RE = re.compile(r"\b(?:total\s+(?:g[ée]n[ée]ral|global|ttc|ht|des\s+lots)|montant\s+total)\b", re.IGNORECASE)
+_INFRUCTUEUX_RE = re.compile(r"\b(?:infructueux|infructueuse|sans\s+suite|annul[ée]e?|غير\s+مثمر(?:ة)?|ملغ[ىا])\b", re.IGNORECASE)
+_PARTIAL_INFRUCTUEUX_RE = re.compile(r"\blots?\s+infructueux\b", re.IGNORECASE)
+_LOT_MARKER_RE = re.compile(r"\b(?:lot\s*(?:n[°o.]?\s*)?(\d+)|الحصة\s*(?:رقم\s*)?(\d+))\b", re.IGNORECASE)
+_WINNER_HDR_RE = re.compile(
+    r"\b(?:concurrent\s*retenu|entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire)\b"
+    r"|(?:المتنافس\s+الفائز|الشركة\s+الفائزة|صاحب\s+الصفقة|نال\s+الصفقة|الفائز\s+بالصفقة)",
+    re.IGNORECASE,
+)
+_DOC_HDR_TTC_RE = re.compile(r"\b(?:en\s+dhs?[/\s]+ttc|dh[/\s]+ttc|dhs?[/\s]+ttc|montant\s+ttc|offre\s+retenue[^\n]{0,30}ttc)\b", re.IGNORECASE)
+_DOC_HDR_HT_RE = re.compile(r"\b(?:en\s+dhs?[/\s]+ht|dh[/\s]+ht|dhs?[/\s]+ht|montant\s+ht|offre\s+retenue[^\n]{0,30}ht)\b", re.IGNORECASE)
+_RESULT_AMT_HDR_RE = re.compile(r"mont[aâ]nt\s+de\s+l['’]?offre\s+retenue|offre\s+retenue\s+en\s+dh|retenue\s+en\s+dhs?", re.IGNORECASE)
+_BARE_RESULT_AMT_RE = re.compile(r"(?<![/\d])(\d{1,3}(?:[\s.]\d{3})+,\d{2}|\d{4,9}[.,]\d{2})(?!\s*%|\d)")
+
+
 def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
     """
-    Extracts winning company (`winner_name`) and awarded amount (`awarded_amount_mad`)
-    from an Atexo AO 'Résultat définitif' PDF (native or Tesseract-OCR text).
+    Extracts winning company (`winner_name`), awarded amount (`awarded_amount_mad`),
+    explicit `tax_basis` (`'ttc' | 'ht' | 'unknown'`), structured per-lot rows (`lots`),
+    `doc_type`, and `parser_version` from an Atexo AO 'Résultat définitif' PDF
+    (native or Arabic/French Tesseract-OCR text).
     """
     if not text:
         return {}
 
-    norm = text.replace("\xa0", " ")
+    norm = _BIDI_ZERO_WIDTH_RE.sub("", text).replace("\xa0", " ")
     raw_lines = norm.splitlines()
+    norm_low = norm.lower()
+    norm_compact = re.sub(r"\s+", " ", norm_low)
+
+    doc_type = "unknown"
+    if re.search(r"r[ée]sultats?\s+d[ée]finitifs?|avis\s+d['’]attribution|النتائج\s+النهائية", norm_compact):
+        doc_type = "resultat_definitif"
+    elif re.search(r"extrait\s+du\s+pv|proc[èe]s[- ]verbal|محضر", norm_compact):
+        doc_type = "extrait_pv"
+
+    # Only flag whole-AO infructueux if there are no awarded-style result clauses (avoid partial lot lists)
+    has_partial_infructueux = bool(_PARTIAL_INFRUCTUEUX_RE.search(norm_compact))
+    infructueux_detected = bool(_INFRUCTUEUX_RE.search(norm_compact)) and not has_partial_infructueux
+
+    # Infer default table tax basis ONLY if explicitly stated in the table header
+    doc_tax_basis = "unknown"
+    if _DOC_HDR_TTC_RE.search(norm_compact):
+        doc_tax_basis = "ttc"
+    elif _DOC_HDR_HT_RE.search(norm_compact):
+        doc_tax_basis = "ht"
+    has_result_amount_header = bool(_RESULT_AMT_HDR_RE.search(norm_compact))
 
     # Detect header-aligned "Concurrent retenu" column (common in space-aligned Tesseract table OCR)
     winner_col_start: Optional[int] = None
@@ -148,10 +192,10 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
     for ln in raw_lines:
         if "|" in ln:
             continue
-        m_hdr = re.search(r"\b(?:concurrent\s+retenu|entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire)\b", ln, re.IGNORECASE)
+        m_hdr = _WINNER_HDR_RE.search(ln)
         if m_hdr:
             winner_col_start = max(0, m_hdr.start() - 4)
-            m_next = re.search(r"\b(?:mont[aâ]nt|offre\s+retenue|observations?)\b", ln[m_hdr.end():], re.IGNORECASE)
+            m_next = re.search(r"\b(?:mont[aâ]nt|offre\s+retenue|observations?)\b|المبلغ", ln[m_hdr.end():], re.IGNORECASE)
             if m_next:
                 winner_col_end = m_hdr.end() + m_next.start() - 1
             break
@@ -162,44 +206,45 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
     if m_obj:
         objet_norm = re.sub(r"\s+", " ", m_obj.group(1)).strip().lower()
 
-    # Match MAD/TTC monetary amounts like "4 677 334,36 2115 TTC", "3 295 200,00 DH TTC", "277.090,00 Dhs/TTC"
+    # Match MAD/TTC/HT monetary amounts and capture tax suffix explicitly
     amt_pattern = re.compile(
-        r"(\d[\d\s.]{1,16}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?|\d{3,4})?[/\s]*(?:ttc|ht)\b"
+        r"(\d[\d\s.]{1,16}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?|\d{3,4})?[/\s]*(ttc|ht)\b"
         r"|(\d[\d\s.]{1,16}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?)\b",
         re.IGNORECASE,
     )
 
-    amounts: List[float] = []
+    entries: List[Dict[str, Any]] = []
     winners: List[str] = []
 
-    for m in amt_pattern.finditer(norm):
-        raw_num = (m.group(1) or m.group(2) or "").strip()
-        # Handle OCR gluing adjacent 4-digit year (e.g. "2026 463 897,92")
+    def _process_amount_match(m_start: int, m_end: int, raw_num: str, row_tax: str) -> None:
         m_glued_year = re.match(r"^(202\d)\s+(\d[\d\s.]{2,}[.,]\d{2})$", raw_num)
         if m_glued_year:
             raw_num = m_glued_year.group(2)
         val = _parse_mad_amount(raw_num)
         if not val or val < 1000.0 or val > 500_000_000.0:
-            continue
-        ctx_before = norm[max(0, m.start() - 60) : m.start()].lower()
-        # Do not confuse administrative pre-bid "Estimation" with awarded price
+            return
+        ctx_before = norm[max(0, m_start - 60) : m_start].lower()
         if "estimation" in ctx_before and "montant" not in ctx_before and "offre retenue" not in ctx_before:
-            continue
-        amounts.append(val)
+            return
+
+        line_idx = norm[:m_start].count("\n")
+        current_line = raw_lines[line_idx] if 0 <= line_idx < len(raw_lines) else ""
+        is_total_row = bool(_TOTAL_ROW_RE.search(current_line))
+        m_lot = _LOT_MARKER_RE.search(current_line)
+        lot_no = int(m_lot.group(1) or m_lot.group(2)) if m_lot else None
 
         cand_raw = ""
         # 1) Prefer column-aligned multi-line winner when table uses space-aligned OCR columns
         if winner_col_start is not None:
-            line_idx = norm[: m.start()].count("\n")
             col_slices: List[str] = []
             for li in range(max(0, line_idx - 2), min(len(raw_lines), line_idx + 3)):
                 ln = raw_lines[li]
-                if re.search(r"\b(?:concurrent\s+retenu|mont[aâ]nt|ouverture\s+des\s+plis|travaux\s+de\s+la\s+commission|l['’]offre\s+retenue)\b", ln, re.IGNORECASE):
+                if re.search(r"\b(?:concurrent\s*retenu|mont[aâ]nt|ouverture\s+des\s+plis|travaux\s+de\s+la\s+commission|l['’]offre\s+retenue|fait\s+[àa]\b|signature\s+et\s+cachet)\b", ln, re.IGNORECASE):
                     continue
                 end_pos = winner_col_end if (winner_col_end and winner_col_end > winner_col_start + 8) else len(ln)
                 seg = ln[winner_col_start:end_pos]
-                # Remove the matched amount text and any adjacent date/year fragments from previous column
-                seg = amt_pattern.sub("", seg).strip()
+                seg = amt_pattern.sub("", seg)
+                seg = _BARE_RESULT_AMT_RE.sub("", seg).strip()
                 seg = re.sub(
                     r"^.*?\b(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)(?:\s+\d{4})?\s+",
                     "",
@@ -212,26 +257,84 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
             if col_slices:
                 cand_raw = _clean_award_winner_text(" ".join(col_slices))
 
-        # 2) Fallback: look immediately before the amount on the same line/row/column
+        # 2) Fallback: explicit "Société <NAME>" directly preceding amount on the same line (e.g. "25/11/2026 Société CK2L 913 548,48")
         if not cand_raw:
-            line_chunk = norm[max(0, m.start() - 180) : m.start()]
+            line_before = norm[max(0, m_start - 180) : m_start]
+            m_soc = re.search(r"\b(?:soci[ée]t[ée]|st[ée]\.?|entreprise)\s+([A-Za-zÀ-ÿ0-9&.'’\-\s]{2,80}?)\s*$", line_before, re.IGNORECASE)
+            if m_soc:
+                cleaned_soc = _clean_award_winner_text(m_soc.group(1))
+                if cleaned_soc and _WINNER_TEXT_RE.search(cleaned_soc):
+                    if not (objet_norm and len(cleaned_soc) >= 8 and cleaned_soc.lower() in objet_norm):
+                        cand_raw = cleaned_soc
+
+        # 3) Fallback: look immediately before the amount on the same line/row/column (French or Arabic)
+        if not cand_raw:
+            line_chunk = norm[max(0, m_start - 180) : m_start]
             parts = [p.strip() for p in re.split(r"[\n|]+|\s{2,}", line_chunk) if p.strip()]
             for p in reversed(parts):
                 cleaned_p = _clean_award_winner_text(p)
-                if not cleaned_p or not re.search(r"[A-Za-zÀ-ÿ]{2,}", cleaned_p):
+                if not cleaned_p or not _WINNER_TEXT_RE.search(cleaned_p):
                     continue
                 if objet_norm and len(cleaned_p) >= 8 and cleaned_p.lower() in objet_norm:
                     continue
                 cand_raw = cleaned_p
                 break
 
-        if cand_raw and cand_raw.lower() not in {w.lower() for w in winners}:
+        # 4) Fallback for wrapped Tesseract cells directly below a bare amount line (e.g. 10001075590: "1 693 609,34\nMYZ (avec une\nGARDIENNAGE majoration de\n0,01%)")
+        if not cand_raw and line_idx + 1 < len(raw_lines):
+            below_tokens: List[str] = []
+            for li in range(line_idx + 1, min(len(raw_lines), line_idx + 4)):
+                bl = raw_lines[li].strip()
+                if not bl or re.search(r"\b(?:fait\s+[àa]|signature|cachet|page\s+\d+|lots?\s+infructueux|commission)\b", bl, re.IGNORECASE):
+                    break
+                # Strip parenthetical notes like "(avec une majoration de 0,01%)"
+                bl_clean = re.sub(r"\(avec\s+une.*$", "", bl, flags=re.IGNORECASE).strip()
+                bl_clean = re.sub(r"\b(?:majoration|rabais|de\s+\d+[.,]\d+\s*%|0[.,]\d+\s*%)\b.*$", "", bl_clean, flags=re.IGNORECASE).strip(" (),;:")
+                if re.fullmatch(r"[\d\s.,/%()\-]+", bl_clean):
+                    continue
+                if bl_clean and _WINNER_TEXT_RE.search(bl_clean):
+                    below_tokens.append(bl_clean)
+            if below_tokens:
+                cand_below = _clean_award_winner_text(" ".join(below_tokens))
+                if cand_below and not (objet_norm and len(cand_below) >= 8 and cand_below.lower() in objet_norm):
+                    cand_raw = cand_below
+
+        if not is_total_row and cand_raw and cand_raw.lower() not in {w.lower() for w in winners}:
             winners.append(cand_raw)
 
-    # Explicit fallback if PDF has named winner without currency/TTC suffix
+        entries.append({
+            "lot_no": lot_no,
+            "winner_name": cand_raw or None,
+            "amount": round(val, 2),
+            "tax_basis": row_tax,
+            "is_total_row": is_total_row,
+            "status": "infructueux" if _INFRUCTUEUX_RE.search(current_line) else "attribue",
+        })
+
+    for m in amt_pattern.finditer(norm):
+        raw_num = (m.group(1) or m.group(3) or "").strip()
+        tax_tok = (m.group(2) or "").strip().lower()
+        row_tax = tax_tok if tax_tok in ("ttc", "ht") else doc_tax_basis
+        _process_amount_match(m.start(), m.end(), raw_num, row_tax)
+
+    # Second pass: when no currency-suffixed amount matched, accept bare amounts in Résultat Définitif tables
+    if not entries and (has_result_amount_header or doc_type == "resultat_definitif"):
+        # Start scanning only after the result table header (if present) to avoid dates/refs in letterhead
+        scan_start = 0
+        m_tbl = re.search(r"concurrent\s*\n?\s*retenu|mont[aâ]nt\s+de\s*\n?\s*l['’]?offre", norm, re.IGNORECASE)
+        if m_tbl:
+            scan_start = m_tbl.end()
+        tail_slice = norm[scan_start:]
+        for bm in _BARE_RESULT_AMT_RE.finditer(tail_slice):
+            abs_start = scan_start + bm.start()
+            abs_end = scan_start + bm.end()
+            _process_amount_match(abs_start, abs_end, bm.group(1).strip(), doc_tax_basis)
+
+    # Explicit fallback if PDF has named winner without currency/TTC suffix (French or Arabic)
     if not winners:
         m_win = re.search(
-            r"(?:concurrent\s+retenu|entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire\s+du\s+march[ée])\s*[:|\-]\s*([^\n|]{3,140})",
+            r"(?:concurrent\s+retenu|entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire\s+du\s+march[ée]"
+            r"|المتنافس\s+الفائز|الشركة\s+الفائزة|صاحب\s+الصفقة|نال\s+الصفقة|الفائز\s+بالصفقة)\s*[:|\-]\s*([^\n|]{3,140})",
             norm,
             re.IGNORECASE,
         )
@@ -240,33 +343,90 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
             if w:
                 winners.append(w)
 
+    # Filter out redundant Total rows when individual lot/item rows exist
+    non_total_entries = [e for e in entries if not e["is_total_row"]]
+    effective_entries = non_total_entries if non_total_entries else entries
+
+    # Separate HT and TTC cleanly so we never mix VAT bases in sum()
+    ttc_entries = [e for e in effective_entries if e["tax_basis"] == "ttc"]
+    unk_entries = [e for e in effective_entries if e["tax_basis"] == "unknown"]
+    ht_entries = [e for e in effective_entries if e["tax_basis"] == "ht"]
+
+    resolved_tax_basis = "unknown"
+    selected_entries: List[Dict[str, Any]] = []
+    if ttc_entries:
+        resolved_tax_basis = "ttc"
+        selected_entries = ttc_entries
+    elif unk_entries:
+        resolved_tax_basis = "unknown"
+        selected_entries = unk_entries
+    elif ht_entries:
+        resolved_tax_basis = "ht"
+        selected_entries = ht_entries
+
+    lots = [
+        {
+            "lot_no": e["lot_no"],
+            "winner_name": e["winner_name"],
+            "amount": e["amount"],
+            "tax_basis": e["tax_basis"],
+            "status": e["status"],
+        }
+        for e in (selected_entries if selected_entries else effective_entries)
+    ]
+
     out: Dict[str, Any] = {}
     if winners:
         out["winner_name"] = " / ".join(winners)[:255]
-    if amounts:
-        # Multi-lot definitive results list one awarded price per lot: sum distinct lot amounts
-        total_amt = round(sum(amounts), 2) if len(amounts) > 1 else round(amounts[0], 2)
+        out["winner_names"] = winners
+        out["is_multi_winner"] = len(winners) > 1
+    if selected_entries:
+        total_amt = round(sum(e["amount"] for e in selected_entries), 2)
         if total_amt > 0:
-            out["awarded_amount_mad"] = total_amt
+            if resolved_tax_basis == "ht":
+                out["awarded_amount_ht_mad"] = total_amt
+            else:
+                out["awarded_amount_mad"] = total_amt
+    out["tax_basis"] = resolved_tax_basis
+    if lots:
+        out["lots"] = lots
+    if doc_type != "unknown":
+        out["doc_type"] = doc_type
+    if infructueux_detected and not winners:
+        out["infructueux_detected"] = True
+    out["parser_version"] = JAL_PARSER_VERSION
     return out
 
 
+_JAL_RESULT_LINK_RE = re.compile(
+    r"r[ée]sultat|attribution|extrait|pv\b|proc[èe]s[- ]verbal|d[ée]finitif|النتائج|محضر|إسناد",
+    re.IGNORECASE,
+)
+
+
 def extract_jal_pdf_links(html: str, base_url: str = "https://www.marchespublics.gov.ma") -> List[str]:
-    """Extracts valid EntrepriseDownloadAvisJAL PDF links (with numeric idAvis) from an AO detail page."""
+    """Extracts valid EntrepriseDownloadAvisJAL PDF links (with numeric idAvis), prioritizing result/attribution docs."""
     if not html:
         return []
     soup = BeautifulSoup(html, "html.parser")
-    urls: List[str] = []
+    prioritized: List[tuple[int, int, str]] = []
     seen = set()
+    idx = 0
     for a in soup.select("a[href*='EntrepriseDownloadAvisJAL']"):
         href = (a.get("href") or "").strip()
         if not re.search(r"idAvis=\d+", href):
             continue
         full = href if href.startswith("http") else f"{base_url.rstrip('/')}/{href.lstrip('./')}"
-        if full not in seen:
-            seen.add(full)
-            urls.append(full)
-    return urls
+        if full in seen:
+            continue
+        seen.add(full)
+        label = clean_text(a.get_text(" ", strip=True) or "")
+        parent_txt = clean_text(a.parent.get_text(" ", strip=True) or "") if a.parent else ""
+        prio = 0 if _JAL_RESULT_LINK_RE.search(f"{label} {parent_txt}") else 1
+        prioritized.append((prio, idx, full))
+        idx += 1
+    prioritized.sort(key=lambda t: (t[0], t[1]))
+    return [u for _, _, u in prioritized]
 
 
 class AoIngestionSpider:
@@ -1349,34 +1509,82 @@ class AoIngestionSpider:
         jal_links = extract_jal_pdf_links(detail_html, base_url=self.client.base_url)
         if not jal_links:
             res["jal_status"] = "no_jal_link"
+            res["jal_urls_checked"] = 0
+            res["jal_pdf_count"] = 0
+            res["parser_version"] = JAL_PARSER_VERSION
             return res
 
+        import hashlib
+
         had_pdf = False
+        jal_urls_checked = 0
+        jal_pdf_count = 0
+        jal_ocr_applied = False
+        jal_text_chars = 0
+        jal_text_hashes: List[str] = []
+        collected_lots: List[Dict[str, Any]] = []
+        collected_winners: List[str] = []
         try:
             from src.scraper.attachment_worker import AttachmentWorker
 
             hc = await self.client._get_client()
             worker = AttachmentWorker()
-            for jal_url in jal_links[:2]:
+            for jal_url in jal_links[:6]:
+                jal_urls_checked += 1
                 try:
                     rj = await hc.get(jal_url, timeout=30.0)
                     if rj.status_code == 200 and rj.content[:4] == b"%PDF":
                         had_pdf = True
-                        ef = await asyncio.to_thread(worker._extract_pdf, rj.content, f"ao_rd_{ref_consultation}.pdf")
-                        parsed_pdf = extract_ao_award_result_from_text(ef.text or "")
+                        jal_pdf_count += 1
+                        ef = await asyncio.to_thread(worker._extract_pdf, rj.content, f"ao_rd_{ref_consultation}_{jal_pdf_count}.pdf")
+                        pdf_text = ef.text or ""
+                        jal_ocr_applied = jal_ocr_applied or bool(getattr(ef, "ocr_applied", False))
+                        jal_text_chars += len(pdf_text)
+                        if rj.content:
+                            jal_text_hashes.append(hashlib.sha256(rj.content).hexdigest()[:16])
+                        parsed_pdf = extract_ao_award_result_from_text(pdf_text)
+                        if parsed_pdf.get("doc_type") and not res.get("doc_type"):
+                            res["doc_type"] = parsed_pdf["doc_type"]
+                        if parsed_pdf.get("lots"):
+                            collected_lots.extend(parsed_pdf["lots"])
+                        for w_item in (parsed_pdf.get("winner_names") or []):
+                            if w_item and w_item.lower() not in {x.lower() for x in collected_winners}:
+                                collected_winners.append(w_item)
                         if parsed_pdf.get("winner_name") and not res.get("winner_name"):
                             res["winner_name"] = parsed_pdf["winner_name"]
                         if parsed_pdf.get("awarded_amount_mad") and not res.get("awarded_amount_mad"):
                             res["awarded_amount_mad"] = parsed_pdf["awarded_amount_mad"]
-                        if res.get("winner_name") and res.get("awarded_amount_mad"):
+                            res["tax_basis"] = parsed_pdf.get("tax_basis") or "unknown"
+                        elif parsed_pdf.get("awarded_amount_ht_mad") and not res.get("awarded_amount_mad") and not res.get("awarded_amount_ht_mad"):
+                            res["awarded_amount_ht_mad"] = parsed_pdf["awarded_amount_ht_mad"]
+                            res["tax_basis"] = "ht"
+                        if parsed_pdf.get("infructueux_detected"):
+                            res["infructueux_detected"] = True
+                        if res.get("winner_name") and res.get("awarded_amount_mad") and (res.get("tax_basis") == "ttc"):
                             break
                 except Exception as pdf_err:
                     logger.debug(f"AO JAL PDF extraction failed for #{ref_consultation}: {pdf_err}")
         except Exception as e_outer:
             logger.debug(f"AO JAL pipeline skipped for #{ref_consultation}: {e_outer}")
 
-        if res.get("winner_name") or res.get("awarded_amount_mad"):
+        res["jal_urls_checked"] = jal_urls_checked
+        res["jal_pdf_count"] = jal_pdf_count
+        res["jal_ocr_applied"] = jal_ocr_applied
+        res["jal_text_chars"] = jal_text_chars
+        res["jal_pdf_hashes"] = jal_text_hashes
+        res["parser_version"] = JAL_PARSER_VERSION
+        if collected_lots:
+            res["lots"] = collected_lots
+        if collected_winners:
+            res["winner_names"] = collected_winners
+            res["is_multi_winner"] = len(collected_winners) > 1
+            if not res.get("winner_name"):
+                res["winner_name"] = " / ".join(collected_winners)[:255]
+
+        if res.get("winner_name") or res.get("awarded_amount_mad") or res.get("awarded_amount_ht_mad"):
             res["jal_status"] = "extracted"
+        elif res.get("infructueux_detected"):
+            res["jal_status"] = "infructueux"
         elif had_pdf:
             res["jal_status"] = "pdf_unparsed"
         else:

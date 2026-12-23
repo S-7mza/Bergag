@@ -365,7 +365,7 @@ class RadarSegmentationEngine:
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
         )
         if need_ao_detail:
-            comp_stmt = comp_stmt.outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+            comp_stmt = comp_stmt.outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
         comp_stmt = (
             comp_stmt.where(*base_filters)
             .where(named_expr)
@@ -396,7 +396,7 @@ class RadarSegmentationEngine:
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
         )
         if need_ao_detail:
-            buyer_stmt = buyer_stmt.outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+            buyer_stmt = buyer_stmt.outerjoin(AoDetail, AoDetail.tender_id == Award.tender_id)
         buyer_stmt = (
             buyer_stmt.where(*base_filters)
             .group_by(Award.buyer_name_raw)
