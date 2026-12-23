@@ -1410,6 +1410,20 @@ function radarPage() {
             }, 700);
         },
 
+        formatOppComputedAt() {
+            const raw = this.oppData?.meta?.computed_at;
+            if (!raw) return '';
+            const dt = new Date(raw);
+            if (isNaN(dt.getTime())) return '';
+            try {
+                const datePart = dt.toLocaleDateString('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit' });
+                const timePart = dt.toLocaleTimeString('fr-FR', { timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit' });
+                return `${datePart} à ${timePart}`;
+            } catch (e) {
+                return '';
+            }
+        },
+
         async fetchOpportunities(opts = {}) {
             this._bindRadarSyncChannel();
             const cacheKey = this._buildOppCacheKey();

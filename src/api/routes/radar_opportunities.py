@@ -896,9 +896,11 @@ async def read_radar_opportunities(
         if ignored_ids:
             ignored_set = set(ignored_ids)
             res_local["niches"] = [n for n in res_local["niches"] if n["id"] not in ignored_set]
+        from datetime import datetime, timezone
         res_local["meta"]["ignored_niches"] = ignored_ids
         res_local["meta"]["active_offers_total"] = active_total
         res_local["meta"]["radar_epoch"] = radar_epoch
+        res_local["meta"]["computed_at"] = datetime.now(timezone.utc).isoformat()
         res_local["meta"]["stale"] = False
         res_local["meta"]["refreshing"] = False
         if use_cache:

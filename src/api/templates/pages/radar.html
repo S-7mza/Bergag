@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261223e"></script>
+<script src="/static/js/pages/radar.js?v=20261223f"></script>
 {% endblock %}
 
 {% block shell %}
@@ -449,11 +449,19 @@
                 <span class="text-[10px] font-semibold text-emerald-300 shrink-0 tabular-nums" x-text="oppProgress.elapsedText"></span>
             </div>
 
-            <!-- Discreet Inline Background Refresh Badge (cards remain 100% interactive) -->
-            <div x-show="oppRefreshingBg && !oppGlanceMode && oppAllNiches().length > 0" x-cloak
-                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] text-slate-400">
-                <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse"></span>
-                <span>Actualisation silencieuse en cours…</span>
+            <!-- Discreet Inline Freshness & Background Refresh Badge (cards remain 100% interactive) -->
+            <div x-show="(!oppGlanceMode && oppAllNiches().length > 0) && (oppRefreshingBg || formatOppComputedAt())" x-cloak
+                 class="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                <span x-show="formatOppComputedAt()"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 tabular-nums">
+                    <span class="w-1.5 h-1.5 rounded-full" :class="oppRefreshingBg ? 'bg-amber-400' : 'bg-emerald-400'"></span>
+                    <span x-text="'Calculé le ' + formatOppComputedAt()"></span>
+                </span>
+                <span x-show="oppRefreshingBg"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-indigo-500/35 text-indigo-300">
+                    <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse"></span>
+                    <span>Actualisation silencieuse en cours…</span>
+                </span>
             </div>
 
             <!-- Loading Skeletons (M12) -->
