@@ -90,78 +90,78 @@
 
     <div x-show="!nicheActiveLoading && !nicheActiveError && filteredNicheActiveOffers().length > 0"
          class="space-y-2 lg:max-h-[54vh] lg:overflow-y-auto lg:pr-1">
-        <template x-for="of in filteredNicheActiveOffers()" :key="'act-off-' + of.portal_id">
+        <template x-for="actOff in filteredNicheActiveOffers()" :key="'act-off-' + actOff.portal_id">
             <article class="p-3 rounded-xl bg-slate-950 border border-slate-800/90 hover:border-slate-700 transition-colors space-y-2 text-xs">
                 <!-- Top Badges Row -->
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                     <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border"
-                              :class="of.source_type === 'ao' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'"
-                              x-text="of.source_type === 'ao' ? (of.procedure_type || 'AO') : 'BDC'"></span>
+                              :class="actOff.source_type === 'ao' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'"
+                              x-text="actOff.source_type === 'ao' ? (actOff.procedure_type || 'AO') : 'BDC'"></span>
 
-                        <span x-show="of.match_score !== null && of.match_score !== undefined"
+                        <span x-show="actOff.match_score !== null && actOff.match_score !== undefined"
                               class="px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border"
-                              :class="(of.decision_verdict === 'GO' || of.match_score >= 80)
+                              :class="(actOff.decision_verdict === 'GO' || actOff.match_score >= 80)
                                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                  : ((of.decision_verdict === 'NO-GO' || of.match_score < 50)
+                                  : ((actOff.decision_verdict === 'NO-GO' || actOff.match_score < 50)
                                       ? 'bg-slate-800 border-slate-700 text-slate-300'
                                       : 'bg-amber-500/15 border-amber-500/40 text-amber-300')"
-                              x-text="(window.BergagLabels ? BergagLabels.verdict(of.decision_verdict || (of.match_score >= 80 ? 'GO' : 'CONSIDER')) : 'À étudier') + ' · ' + Math.round(of.match_score) + '%'"></span>
+                              x-text="(window.BergagLabels ? BergagLabels.verdict(actOff.decision_verdict || (actOff.match_score >= 80 ? 'GO' : 'CONSIDER')) : 'À étudier') + ' · ' + Math.round(actOff.match_score) + '%'"></span>
 
-                        <span x-show="of.reference" class="font-mono text-[10px] text-slate-400 truncate max-w-[140px]" x-text="of.reference"></span>
+                        <span x-show="actOff.reference" class="font-mono text-[10px] text-slate-400 truncate max-w-[140px]" x-text="actOff.reference"></span>
                     </div>
 
                     <span class="px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border shrink-0"
-                          :class="of.is_urgent_72h
-                              ? (of.hours_left <= 24 ? 'bg-rose-500/20 border-rose-500/45 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300')
+                          :class="actOff.is_urgent_72h
+                              ? (actOff.hours_left <= 24 ? 'bg-rose-500/20 border-rose-500/45 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300')
                               : 'bg-slate-900 border-slate-700 text-slate-300'"
-                          x-text="formatDeadlineCountdown(of.hours_left, of.deadline_at)"></span>
+                          x-text="formatDeadlineCountdown(actOff.hours_left, actOff.deadline_at)"></span>
                 </div>
 
                 <!-- Title & Buyer -->
                 <div>
-                    <a :href="of.detail_url"
+                    <a :href="actOff.detail_url"
                        class="text-[13px] sm:text-sm font-semibold text-slate-100 hover:text-emerald-300 leading-snug line-clamp-2 break-words block transition-colors"
-                       x-text="of.title"></a>
+                       x-text="actOff.title"></a>
                     <div class="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span class="font-medium text-slate-300 truncate max-w-[230px]" x-text="'🏛️ ' + of.buyer_name"></span>
-                        <span x-show="of.city || of.region" x-text="'· 📍 ' + (of.city || of.region)"></span>
+                        <span class="font-medium text-slate-300 truncate max-w-[230px]" x-text="'🏛️ ' + actOff.buyer_name"></span>
+                        <span x-show="actOff.city || actOff.region" x-text="'· 📍 ' + (actOff.city || actOff.region)"></span>
                     </div>
                 </div>
 
                 <!-- Financial / Lines / AO Clauses + Actions -->
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
                     <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                        <template x-if="of.source_type === 'ao'">
+                        <template x-if="actOff.source_type === 'ao'">
                             <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 font-bold"
-                                  x-text="of.estimation_mad ? ('Est. ' + formatCompactMad(of.estimation_mad)) : 'Estimation n.p.'"></span>
+                                  x-text="actOff.estimation_mad ? ('Est. ' + formatCompactMad(actOff.estimation_mad)) : 'Estimation n.p.'"></span>
                         </template>
-                        <template x-if="of.source_type === 'ao' && of.caution_provisoire_mad">
+                        <template x-if="actOff.source_type === 'ao' && actOff.caution_provisoire_mad">
                             <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-amber-300"
-                                  x-text="'Caution ' + formatCompactMad(of.caution_provisoire_mad)"></span>
+                                  x-text="'Caution ' + formatCompactMad(actOff.caution_provisoire_mad)"></span>
                         </template>
-                        <template x-if="of.source_type === 'ao' && of.visite_obligatoire">
+                        <template x-if="actOff.source_type === 'ao' && actOff.visite_obligatoire">
                             <span class="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-semibold">Visite oblig.</span>
                         </template>
-                        <template x-if="of.source_type !== 'ao'">
+                        <template x-if="actOff.source_type !== 'ao'">
                             <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300"
-                                  x-text="of.line_item_count > 0 ? (of.line_item_count + ' article(s)') : 'Détail sur avis'"></span>
+                                  x-text="actOff.line_item_count > 0 ? (actOff.line_item_count + ' article(s)') : 'Détail sur avis'"></span>
                         </template>
-                        <span x-show="of.attachment_available" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">📎 PJ</span>
+                        <span x-show="actOff.attachment_available" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">📎 PJ</span>
                     </div>
 
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button type="button"
-                                @click="shortlistActiveOffer(of)"
-                                :disabled="savingActiveOfferActionId === of.portal_id"
-                                :class="of.pipeline_action ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'"
+                                @click="shortlistActiveOffer(actOff)"
+                                :disabled="savingActiveOfferActionId === actOff.portal_id"
+                                :class="actOff.pipeline_action ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'"
                                 class="px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors"
-                                x-text="of.pipeline_action ? '✓ Retenu' : '⭐ Retenir'"></button>
-                        <a :href="of.prep_url"
+                                x-text="actOff.pipeline_action ? '✓ Retenu' : '⭐ Retenir'"></button>
+                        <a :href="actOff.prep_url"
                            class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-indigo-500/35 text-indigo-200 text-[11px] font-semibold">
                             📝 Préparer
                         </a>
-                        <a :href="of.detail_url"
+                        <a :href="actOff.detail_url"
                            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">
                             Ouvrir →
                         </a>
