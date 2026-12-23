@@ -2340,6 +2340,7 @@ async def _build_tender_detail(
                     select(TenderOutcome).where(TenderOutcome.tender_id == t.portal_id).limit(1)
                 )
             ).scalar_one_or_none()
+            from src.ingestion.awards.matcher import is_award_compatible_with_tender
             aw_row = (
                 await session.execute(
                     select(Award)
@@ -2348,6 +2349,18 @@ async def _build_tender_detail(
                     .limit(1)
                 )
             ).scalar_one_or_none()
+            # Defensive read-time guard: never surface a BDC / pre-publication / unrelated award on an AO detail page.
+            if aw_row is not None and not is_award_compatible_with_tender(
+                tender_source_type=t.source_type,
+                tender_published_at=t.published_at,
+                tender_title=t.title,
+                award_source_type="",
+                award_published_at=aw_row.published_at,
+                award_title=aw_row.title_raw,
+                award_devis_count=aw_row.devis_received_count,
+                award_compound_ref_key=aw_row.compound_ref_key,
+            ):
+                aw_row = None
             if aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
                 aw_row = await DossierFollowupService._find_unlinked_award_for_tender(session, t)
 

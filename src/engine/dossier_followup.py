@@ -170,25 +170,39 @@ class DossierFollowupService:
         session: AsyncSession,
         tender: Tender,
     ) -> Optional[Award]:
+        from src.ingestion.awards.matcher import is_award_compatible_with_tender
         buyer_name = tender.buyer.official_name if tender.buyer else ""
         clean_ref, year = clean_procurement_reference(tender.reference or "")
         if tender.published_at:
             year = tender.published_at.year
         compound_key = compute_compound_ref_key(buyer_name, tender.reference or "", year)
 
-        # 1. Compound ref key match in awards
-        aw = (
+        def _compatible(aw_cand: Award) -> bool:
+            return is_award_compatible_with_tender(
+                tender_source_type=tender.source_type,
+                tender_published_at=tender.published_at,
+                tender_title=tender.title,
+                award_source_type="",
+                award_published_at=aw_cand.published_at,
+                award_title=aw_cand.title_raw,
+                award_devis_count=aw_cand.devis_received_count,
+                award_compound_ref_key=aw_cand.compound_ref_key,
+            )
+
+        # 1. Compound ref key match in awards (strict compatibility guard)
+        cands_ck = (
             await session.execute(
                 select(Award)
                 .where(Award.compound_ref_key.ilike(compound_key))
                 .order_by(desc(Award.amount_ttc))
-                .limit(1)
+                .limit(5)
             )
-        ).scalars().first()
-        if aw:
-            return aw
+        ).scalars().all()
+        for aw in cands_ck:
+            if _compatible(aw):
+                return aw
 
-        # 2. Match by buyer_name_raw + normalized reference
+        # 2. Match by buyer_name_raw + normalized reference + same year (strict compatibility guard)
         if buyer_name and tender.reference:
             cands = (
                 await session.execute(
@@ -199,8 +213,8 @@ class DossierFollowupService:
                 )
             ).scalars().all()
             for cand in cands:
-                c_ref, _ = clean_procurement_reference(cand.reference or "")
-                if c_ref == clean_ref:
+                c_ref, c_yr = clean_procurement_reference(cand.reference or "")
+                if c_ref == clean_ref and c_yr == year and _compatible(cand):
                     return cand
         return None
 

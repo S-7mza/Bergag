@@ -84,12 +84,16 @@ class AwardsIngestionService:
         # 2. Compute canonical compound key
         compound_key = compute_compound_ref_key(buyer_name, reference)[:255]
 
-        # 3. Attempt multi-pass cross-linking with tender consultation
+        # 3. Attempt multi-pass cross-linking with strict source_type, date & title guards
         tender_id = await self.matcher.find_matching_tender(
             buyer_name=buyer_name,
             reference=reference,
             title=title,
-            published_at=award_data.get("published_at")
+            published_at=award_data.get("published_at"),
+            source_type=award_data.get("source_type"),
+            compound_ref_key=compound_key,
+            devis_received_count=award_data.get("devis_received_count"),
+            source_category=award_data.get("source_category"),
         )
 
         # 4. Safe datetime parsing with timezone
@@ -227,16 +231,30 @@ class AwardsIngestionService:
             self.session.add(award)
             logger.debug(f"Created new award {compound_key} [{winner_name}] -> #{tender_id or 'unlinked'}")
 
-        # 7. If linked to an active tender, transition its status and enrich sector with Tender context
+        # 7. If linked to an active tender, transition its status (never clobber 'annule' or cross-source)
         main_cat_hint = award_data.get("main_category")
         if tender_id:
+            from src.ingestion.awards.matcher import is_award_compatible_with_tender
             stmt_tender = select(Tender).where(Tender.portal_id == tender_id)
             tender_res = await self.session.execute(stmt_tender)
             linked_tender = tender_res.scalar_one_or_none()
-            if linked_tender:
-                linked_tender.status = "attribue" if status == "Attribué" else "infructueux"
+            if linked_tender and is_award_compatible_with_tender(
+                tender_source_type=linked_tender.source_type,
+                tender_published_at=linked_tender.published_at,
+                tender_title=linked_tender.title,
+                award_source_type=award_data.get("source_type") or "",
+                award_published_at=pub_dt,
+                award_title=title,
+                award_devis_count=devis_count,
+                award_compound_ref_key=compound_key,
+            ):
+                if (linked_tender.status or "").lower() not in ("annule", "cancelled"):
+                    linked_tender.status = "attribue" if status == "Attribué" else "infructueux"
                 if not main_cat_hint:
                     main_cat_hint = getattr(linked_tender, "main_category", None)
+            elif linked_tender:
+                award.tender_id = None
+                tender_id = None
 
         raw_line_items = award_data.get("line_items")
         if (main_cat_hint or raw_line_items) and getattr(award, "sector_source", None) != "manual":

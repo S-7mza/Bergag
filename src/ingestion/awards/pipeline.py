@@ -797,6 +797,9 @@ async def reconcile_orphan_awards(limit: int = 150) -> int:
                     reference=aw.reference,
                     title=aw.title_raw,
                     published_at=aw.published_at,
+                    compound_ref_key=aw.compound_ref_key,
+                    devis_received_count=aw.devis_received_count,
+                    source_category=getattr(aw, "source_category", None),
                 )
                 if tid:
                     aw.tender_id = tid
