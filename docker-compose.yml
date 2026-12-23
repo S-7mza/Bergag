@@ -105,7 +105,7 @@ services:
     volumes:
       - .:/app
       - app_logs:/app/logs
-    command: ["python", "-m", "src.scheduler.jobs", "--daemon", "--interval", "3600"]
+    command: ["python", "-m", "src.scheduler.jobs", "--daemon", "--interval", "10800"]
 
   # 5. Fast Async Worker (Scoring, DB Match Sync, Feed Prewarm, Alerts)
   worker-fast:

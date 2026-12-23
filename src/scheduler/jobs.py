@@ -1564,7 +1564,7 @@ async def dispatch_unified_arq_tick(
     return dispatched_now
 
 
-async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_emails: bool = False):
+async def run_daemon_loop(pages: int = 5, interval_seconds: int = 10800, send_emails: bool = False):
     """
     Runs the autonomous ingestion scheduler loop (Africa/Casablanca).
     When USE_UNIFIED_ARQ_SCHEDULER=True (default), acts as a thin non-blocking ARQ dispatcher:
@@ -1830,7 +1830,7 @@ if __name__ == "__main__":
     parser.add_argument("--daemon", action="store_true", help="Run continuously in background daemon loop")
     parser.add_argument("--digest", action="store_true", help="Run the 08:00 AM daily digest email job immediately")
     parser.add_argument("--ao", action="store_true", help="Run an Appels d'Offres (AO) ingestion cycle immediately")
-    parser.add_argument("--interval", type=int, default=3600, help="Interval between crawl cycles in seconds (default: 3600)")
+    parser.add_argument("--interval", type=int, default=10800, help="Interval between crawl cycles in seconds (default: 10800 / 3h)")
 
     args = parser.parse_args()
 

@@ -904,8 +904,9 @@ async def read_radar_opportunities(
         res_local["meta"]["stale"] = False
         res_local["meta"]["refreshing"] = False
         if use_cache:
-            await set_cached_json(cache_key, res_local, ttl_seconds=21600)
+            # Guarantee latest data is persisted in Redis BEFORE stale=False is ever served to clients.
             await set_cached_json(last_good_key, res_local, ttl_seconds=7 * 86400)
+            await set_cached_json(cache_key, res_local, ttl_seconds=10800)
         return res_local
 
     def _schedule_bg_rebuild() -> None:
