@@ -180,7 +180,7 @@ window.BergagDossierMixin = function () {
             const url = `/api/tenders/${portalId}/export-pdf?mode=${encodeURIComponent(effMode)}&profile_name=${encodeURIComponent(profile)}&margin_pct=${encodeURIComponent(margin)}`;
 
             try {
-                Alpine.store('app').showToast('📄 Génération du PDF A4 en cours...', 'info');
+                Alpine.store('app').showToast('Génération du PDF A4 en cours...', 'info');
                 const res = await window.BergagAPI.get(url);
                 if (!res.ok) {
                     throw new Error(`HTTP ${res.status}`);
@@ -200,7 +200,7 @@ window.BergagDossierMixin = function () {
                     URL.revokeObjectURL(objUrl);
                     a.remove();
                 }, 1500);
-                Alpine.store('app').showToast(`✅ PDF téléchargé : ${filename}`, 'success');
+                Alpine.store('app').showToast(`PDF téléchargé : ${filename}`, 'success');
             } catch (e) {
                 console.warn('[PDF Export] Falling back to browser print:', e);
                 Alpine.store('app').showToast('Impression navigateur activée (fallback)...', 'warning');
@@ -345,7 +345,7 @@ window.BergagDossierMixin = function () {
                 if (res.ok) {
                     const updated = await res.json();
                     this.applyPricingPayload(updated);
-                    Alpine.store('app').showToast('💾 Chiffrage enregistré dans le dossier.', 'success');
+                    Alpine.store('app').showToast('Chiffrage enregistré dans le dossier.', 'success');
                     return true;
                 } else {
                     const err = await res.json().catch(() => ({}));
@@ -451,8 +451,8 @@ window.BergagDossierMixin = function () {
             this.recalculatePricing();
             Alpine.store('app').showToast(
                 which === 'ai'
-                    ? '🤖 Paramètres IA chargés dans le simulateur (lecture libre).'
-                    : '⚙️ Estimation auto rechargée dans le simulateur (lecture libre).',
+                    ? 'Paramètres IA chargés dans le simulateur (lecture libre).'
+                    : 'Estimation auto rechargée dans le simulateur (lecture libre).',
                 'info'
             );
         },
@@ -467,7 +467,7 @@ window.BergagDossierMixin = function () {
             this.targetMarginPct = Math.max(-90, Math.min(200, impliedPct));
             this.recalculatePricing();
             Alpine.store('app').showToast(
-                `🎯 Marge calée sur le prix attributaire : ${impliedPct > 0 ? '+' : ''}${impliedPct}%`,
+                `Marge calée sur le prix attributaire : ${impliedPct > 0 ? '+' : ''}${impliedPct}%`,
                 impliedPct < 0 ? 'warning' : 'success'
             );
         },
@@ -646,12 +646,23 @@ window.BergagDossierMixin = function () {
             }
         },
 
+        _emitModalRadarContext(modalUrl) {
+            if (typeof window === 'undefined') return;
+            try {
+                if (modalUrl) window.__BERGAG_ACTIVE_MODAL_CTX__ = modalUrl;
+                else delete window.__BERGAG_ACTIVE_MODAL_CTX__;
+                const effCtx = modalUrl || `${window.location.pathname}${window.location.search || ''}`;
+                window.dispatchEvent(new CustomEvent('bergag:radar-context', { detail: { page_ctx: effCtx } }));
+            } catch (_) {}
+        },
+
         closeAllDossiers() {
             this.buyerDossierOpen = false;
             this.competitorDossierOpen = false;
             this.awardDetailOpen = false;
             this.dossierHistory = [];
             this.dossierHistoryIndex = -1;
+            this._emitModalRadarContext(null);
         },
 
         // Zone 2 expand & 4-step Je postule checklist state
@@ -707,7 +718,7 @@ window.BergagDossierMixin = function () {
                         const data = await res.json().catch(() => ({}));
                         if (!res.ok || !data.url) throw new Error(data.detail || 'Upload image échoué');
                         this._insertAtCursor(el, targetField, `\n![capture](${data.url})\n`);
-                        Alpine.store('app').showToast('🖼️ Image importée et insérée en Markdown !', 'success');
+                        Alpine.store('app').showToast('Image importée et insérée en Markdown !', 'success');
                     } catch (e) {
                         Alpine.store('app').showToast('Erreur collage image : ' + (e.message || e), 'error');
                     }
@@ -724,7 +735,7 @@ window.BergagDossierMixin = function () {
                 if (md && md.trim()) {
                     event.preventDefault();
                     this._insertAtCursor(el, targetField, md);
-                    Alpine.store('app').showToast('✨ Mise en forme, tableaux & liens convertis en Markdown !', 'success');
+                    Alpine.store('app').showToast('Mise en forme, tableaux & liens convertis en Markdown !', 'success');
                 }
             }
         },
@@ -785,7 +796,7 @@ window.BergagDossierMixin = function () {
                 : (this.textStudioMode === 'prompt' ? this.aoPromptText : this.aoBriefSummary);
             if (!txt) return;
             const ok = await this._copyPromptText(txt);
-            Alpine.store('app').showToast(ok ? '📋 Texte copié !' : 'Copie manuelle requise.', ok ? 'success' : 'warning');
+            Alpine.store('app').showToast(ok ? 'Texte copié !' : 'Copie manuelle requise.', ok ? 'success' : 'warning');
         },
 
         async copyTextStudio() {
@@ -819,10 +830,10 @@ window.BergagDossierMixin = function () {
                         }
                     } catch (e) {}
                 }
-                Alpine.store('app').showToast('✓ Trame d\'analyse mise à jour.', 'success');
+                Alpine.store('app').showToast('Trame d\'analyse mise à jour.', 'success');
             } else {
                 this.aoBriefSummary = nextVal;
-                Alpine.store('app').showToast('✓ Synthèse mise à jour (pensez à Enregistrer).', 'success');
+                Alpine.store('app').showToast('Synthèse mise à jour (pensez à Enregistrer).', 'success');
             }
             this.textStudioTab = 'read';
             this.renderTextStudioCharts();
@@ -918,7 +929,7 @@ window.BergagDossierMixin = function () {
                 const days = Math.floor(hrs / 24);
                 return `${days}j ${hrs % 24}h`;
             }
-            return `⏳ ${hrs}h ${String(mins).padStart(2, '0')}m`;
+            return `${hrs}h ${String(mins).padStart(2, '0')}m`;
         },
 
         countdownClass(deadlineIso) {
@@ -1083,7 +1094,7 @@ window.BergagDossierMixin = function () {
             if (dom && dom.name) {
                 return {
                     isAlert: true,
-                    concTitle: `⚠️ ${dom.name} (${dom.share_pct}%)`,
+                    concTitle: `${dom.name} (${dom.share_pct}%)`,
                     concSub: `${dom.wins}/${dom.total} marchés attribués chez cet acheteur →`,
                     capPct,
                     capLabel,
@@ -1101,8 +1112,8 @@ window.BergagDossierMixin = function () {
                     return {
                         isAlert: isConc,
                         concTitle: isConc
-                            ? `⚠️ ${aoConc.top_winner_name || 'Concentré'} (${topShare}% AO)`
-                            : `✓ ${aoWinCount} titulaire(s) AO (${aoTotal} AO)`,
+                            ? `${aoConc.top_winner_name || 'Concentré'} (${topShare}% AO)`
+                            : `${aoWinCount} titulaire(s) AO (${aoTotal} AO)`,
                         concSub: simComps > 0 ? `${simComps} concurrent(s) similaire(s) identifié(s) →` : 'Cliquer pour historique AO acheteur →',
                         capPct: 0,
                         capLabel: 'Budget AO',
@@ -1111,7 +1122,7 @@ window.BergagDossierMixin = function () {
                 }
                 return {
                     isAlert: simComps === 0 && drScore >= 35,
-                    concTitle: simComps > 0 ? `✓ ${simComps} concurrent(s) similaire(s)` : 'Historique AO acheteur',
+                    concTitle: simComps > 0 ? `${simComps} concurrent(s) similaire(s)` : 'Historique AO acheteur',
                     concSub: 'Ouvrir dossier acheteur & attributions →',
                     capPct: 0,
                     capLabel: 'Budget AO',
@@ -1127,8 +1138,8 @@ window.BergagDossierMixin = function () {
                 return {
                     isAlert: isConc,
                     concTitle: isConc
-                        ? `⚠️ Segment : ${seg.top_winner_name || 'Concentré'} (${topShare}%)`
-                        : `✓ Segment : ${segWin} titulaire(s) (${seg.bdc_count || 0} BDC)`,
+                        ? `Segment : ${seg.top_winner_name || 'Concentré'} (${topShare}%)`
+                        : `Segment : ${segWin} titulaire(s) (${seg.bdc_count || 0} BDC)`,
                     concSub: `${seg.ligne_label} · ${globalWin} tous secteurs →`,
                     capPct,
                     capLabel,
@@ -1138,7 +1149,7 @@ window.BergagDossierMixin = function () {
             if (hint?.found) {
                 return {
                     isAlert: drScore >= 35,
-                    concTitle: segLabelHint ? `✓ 0 BDC antérieur (${segLabelHint})` : `Acheteur : ${globalWin} titulaire(s) global`,
+                    concTitle: segLabelHint ? `0 BDC antérieur (${segLabelHint})` : `Acheteur : ${globalWin} titulaire(s) global`,
                     concSub: `${hint.total_bdc_count || 0} BDC tous secteurs →`,
                     capPct: 0,
                     capLabel,
@@ -1165,34 +1176,34 @@ window.BergagDossierMixin = function () {
             if (note.vigilances.length > 0) {
                 return {
                     tone: note.riskScore >= 55 ? 'danger' : 'warning',
-                    title: `⚠️ ${note.vigilances.length} point(s) de vigilance`,
+                    title: `${note.vigilances.length} point(s) de vigilance`,
                     sub: note.vigilances[0].text + (unread.length ? ` (+${unread.length} scan non lu)` : ''),
                 };
             }
             if (unread.length > 0) {
                 return {
                     tone: 'warning',
-                    title: `⚠️ ${unread.length} pièce(s) non lue(s) (scan)`,
+                    title: `${unread.length} pièce(s) non lue(s) (scan)`,
                     sub: `${unread[0]} — vérification manuelle requise`,
                 };
             }
             if (refs.length > 0) {
                 return {
                     tone: 'warning',
-                    title: `📋 ${refs.length} référence(s) requise(s)`,
+                    title: `${refs.length} référence(s) requise(s)`,
                     sub: refs[0],
                 };
             }
             if (hasPendingAttachments) {
                 return {
                     tone: 'info',
-                    title: '📎 Pièces RC / CPS non auditées',
+                    title: 'Pièces RC / CPS non auditées',
                     sub: 'Cliquer Analyser pour scanner toutes les pièces',
                 };
             }
             return {
                 tone: 'ok',
-                title: analyzed.length > 0 ? `✓ ${analyzed.length} pièce(s) auditée(s) · OK` : '✓ Aucun point bloquant détecté',
+                title: analyzed.length > 0 ? `${analyzed.length} pièce(s) auditée(s) · OK` : 'Aucun point bloquant détecté',
                 sub: analyzed.length > 0 ? analyzed.slice(0, 2).join(', ') : 'Vérifier CPS / BPDE ci-dessous',
             };
         },
@@ -1239,7 +1250,7 @@ window.BergagDossierMixin = function () {
 
         copyDirectLink() {
             navigator.clipboard?.writeText(window.location.href).then(() => {
-                Alpine.store('app').showToast('🔗 Lien direct copié !', 'success');
+                Alpine.store('app').showToast('Lien direct copié !', 'success');
             }).catch(() => {});
         },
 
@@ -1339,7 +1350,7 @@ window.BergagDossierMixin = function () {
         copyShareUrl(url) {
             if (!url) return;
             navigator.clipboard?.writeText(url).then(() => {
-                Alpine.store('app').showToast('🔗 Lien de partage copié !', 'success');
+                Alpine.store('app').showToast('Lien de partage copié !', 'success');
             }).catch(() => {});
         },
 
@@ -1363,7 +1374,7 @@ window.BergagDossierMixin = function () {
                         if (data.new_verdict) this.tender.decision_verdict = data.new_verdict;
                     }
                     Alpine.store('app').showToast(
-                        isAligned ? '✅ Pertinent confirmé (+15% IA)' : '👎 Signalé hors profil',
+                        isAligned ? 'Pertinent confirmé (+15% IA)' : 'Signalé hors profil',
                         isAligned ? 'success' : 'info'
                     );
                 } else {
@@ -1400,10 +1411,10 @@ window.BergagDossierMixin = function () {
                         }
                     }
                     const labels = {
-                        rejected: '⛔ Dossier classé No-Go.',
-                        shortlisted: '🔖 Ajouté aux dossiers À étudier.',
-                        in_preparation: '🚀 En préparation — passez à « Préparer Offre » pour chiffrer & exporter.',
-                        bidded: '✓ Offre marquée comme soumise.',
+                        rejected: 'Dossier classé No-Go.',
+                        shortlisted: 'Ajouté aux dossiers À étudier.',
+                        in_preparation: 'En préparation — passez à « Préparer Offre » pour chiffrer & exporter.',
+                        bidded: 'Offre marquée comme soumise.',
                     };
                     Alpine.store('app').showToast(labels[action] || `Statut mis à jour : ${action}`, action === 'rejected' ? 'info' : 'success');
                 } else {
@@ -1445,7 +1456,7 @@ window.BergagDossierMixin = function () {
                         }
                     }
                     this.editPostMortemBidOpen = false;
-                    Alpine.store('app').showToast('💾 Votre offre soumise a été enregistrée pour le comparatif.', 'success');
+                    Alpine.store('app').showToast('Votre offre soumise a été enregistrée pour le comparatif.', 'success');
                 } else {
                     const err = await res.json().catch(() => ({}));
                     Alpine.store('app').showToast(err.detail || 'Connexion requise pour enregistrer votre offre.', 'warning');
@@ -1479,6 +1490,8 @@ window.BergagDossierMixin = function () {
             if (yearOverride !== undefined) this.buyerDossierYear = yearOverride;
             const yr = this.buyerDossierYear;
             if (!fromHistory) this._pushDossierHistory('buyer', buyerName, yr);
+            const yrParam = (yr !== null && yr !== undefined && yr !== '') ? Number(yr) : 0;
+            this._emitModalRadarContext(`/radar/acheteur/${encodeURIComponent(buyerName)}?b_year=${encodeURIComponent(Number.isFinite(yrParam) ? yrParam : 0)}`);
             const qs = (yr !== null && yr !== undefined) ? `?year=${encodeURIComponent(yr)}` : '';
             try {
                 const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${qs}`);
@@ -1513,6 +1526,8 @@ window.BergagDossierMixin = function () {
             if (yearOverride !== undefined) this.competitorDossierYear = yearOverride;
             const yr = this.competitorDossierYear;
             if (!fromHistory) this._pushDossierHistory('competitor', winnerName, yr);
+            const compCtx = `/radar/concurrent/${encodeURIComponent(winnerName)}` + (yr ? `?c_year=${encodeURIComponent(yr)}` : '');
+            this._emitModalRadarContext(compCtx);
             const qs = yr ? `?year=${encodeURIComponent(yr)}` : '';
             try {
                 const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(winnerName)}${qs}`);
@@ -1755,14 +1770,14 @@ window.BergagDossierMixin = function () {
             const isBdc = (this.tender?.source_type || 'bdc') !== 'ao';
             const within500k = totalTtc <= 500000;
             const withinSeg = !this.buyerArt91Hint?.matching_ligne || totalTtc <= segRem;
-            let art91Msg = '✓ ≤ 500k';
+            let art91Msg = '≤ 500k';
             if (isBdc) {
                 if (!within500k) {
-                    art91Msg = '⚠️ > Plafond 500 000 DH';
+                    art91Msg = '> Plafond 500 000 DH';
                 } else if (!withinSeg) {
-                    art91Msg = `⚠️ > Reste ${segLabel || 'secteur'} (${Math.round(segRem).toLocaleString('fr-FR')} DH)`;
+                    art91Msg = `> Reste ${segLabel || 'secteur'} (${Math.round(segRem).toLocaleString('fr-FR')} DH)`;
                 } else if (this.buyerArt91Hint?.matching_ligne) {
-                    art91Msg = `✓ ≤ Reste ${Math.round(segRem).toLocaleString('fr-FR')} DH`;
+                    art91Msg = `≤ Reste ${Math.round(segRem).toLocaleString('fr-FR')} DH`;
                 }
             }
             return {
@@ -1810,9 +1825,9 @@ window.BergagDossierMixin = function () {
                     const cpsBadge = data.cps_included ? ' · CPS inclus' : (data.has_zip ? ' · PJ incluses' : ' · Sans PJ');
                     const copied = await this._copyPromptText(this.aoPromptText);
                     if (copied) {
-                        Alpine.store('app').showToast(`📋 Trame générée et copiée (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — prête à coller dans votre IA !`, 'success');
+                        Alpine.store('app').showToast(`Trame générée et copiée (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — prête à coller dans votre IA !`, 'success');
                     } else {
-                        Alpine.store('app').showToast(`✨ Trame générée (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — cliquez sur Copier.`, 'success');
+                        Alpine.store('app').showToast(`Trame générée (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — cliquez sur Copier.`, 'success');
                     }
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur préparation de la trame.', 'error');
@@ -1916,8 +1931,8 @@ window.BergagDossierMixin = function () {
                     this.aiValidationOpen = false;
                     Alpine.store('app')?.showToast?.(
                         data.cache_hit
-                            ? '⚡ Analyse en cache chargée — ouverture du rapport complet…'
-                            : '⚡ Analyse v3.0 terminée & appliquée — ouverture du rapport complet…',
+                            ? 'Analyse en cache chargée — ouverture du rapport complet…'
+                            : 'Analyse v3.0 terminée & appliquée — ouverture du rapport complet…',
                         'success'
                     );
                     window.location.href = `/dossier/${portalId}/analyse`;
@@ -1966,7 +1981,7 @@ window.BergagDossierMixin = function () {
             if (!this.aoPromptText) return;
             const copied = await this._copyPromptText(this.aoPromptText);
             if (copied) {
-                Alpine.store('app').showToast('📋 Trame copiée ! Collez-la dans votre IA puis collez sa réponse ici.', 'success');
+                Alpine.store('app').showToast('Trame copiée ! Collez-la dans votre IA puis collez sa réponse ici.', 'success');
             } else {
                 Alpine.store('app').showToast('Copie auto bloquée — passage à l’étape 3.', 'warning');
             }
@@ -1986,7 +2001,7 @@ window.BergagDossierMixin = function () {
             if (!this.aoPromptText) return;
             const copied = await this._copyPromptText(this.aoPromptText);
             if (copied) {
-                Alpine.store('app').showToast('📋 Trame copiée ! Collez-la dans votre IA.', 'success');
+                Alpine.store('app').showToast('Trame copiée ! Collez-la dans votre IA.', 'success');
             } else {
                 Alpine.store('app').showToast('Utilisez l’aperçu pour copier.', 'warning');
             }
@@ -2011,7 +2026,7 @@ window.BergagDossierMixin = function () {
                     this.aiProposals = data.proposals || null;
                     if (this.aiProposals?.is_prompt_echo) {
                         this.analysisWizardEchoWarning = true;
-                        Alpine.store('app').showToast('⚠️ Vous avez collé le prompt modèle. Collez plutôt la réponse générée par votre IA.', 'warning');
+                        Alpine.store('app').showToast('Vous avez collé le prompt modèle. Collez plutôt la réponse générée par votre IA.', 'warning');
                     } else if (this.aiProposals?.has_proposals) {
                         this._initAiProposalDraft(this.aiProposals);
                         if (!this.aoBriefDecision && this.aiProposals.detected_verdict) {
@@ -2022,12 +2037,12 @@ window.BergagDossierMixin = function () {
                         } else {
                             this.aiValidationOpen = true;
                         }
-                        Alpine.store('app').showToast('💾 Synthèse enregistrée — validez les chiffres proposés !', 'success');
+                        Alpine.store('app').showToast('Synthèse enregistrée — validez les chiffres proposés !', 'success');
                     } else {
                         if (this.analysisWizardOpen) {
                             this.analysisWizardNoProposalsNotice = true;
                         }
-                        Alpine.store('app').showToast('💾 Synthèse enregistrée !', 'success');
+                        Alpine.store('app').showToast('Synthèse enregistrée !', 'success');
                     }
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde synthèse.', 'error');
@@ -2106,7 +2121,7 @@ window.BergagDossierMixin = function () {
                 this.aiValidationOpen = false;
                 this.analysisWizardOpen = false;
                 const countApplied = (data.applied_sections || []).length;
-                Alpine.store('app').showToast(`🚀 ${countApplied} amélioration(s) IA validée(s) et appliquée(s) au dossier !`, 'success');
+                Alpine.store('app').showToast(`${countApplied} amélioration(s) IA validée(s) et appliquée(s) au dossier !`, 'success');
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau validation IA.', 'error');
             } finally {
@@ -2180,7 +2195,7 @@ window.BergagDossierMixin = function () {
             try {
                 const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch-server`, {});
                 if (res.ok) {
-                    if (!silent) Alpine.store('app').showToast('📦 Pièces récupérées depuis le serveur !', 'success');
+                    if (!silent) Alpine.store('app').showToast('Pièces récupérées depuis le serveur !', 'success');
                     const filesRes = await window.BergagAPI.get(`/api/tenders/${this.tender.portal_id}/attachment/files`);
                     if (filesRes.ok) {
                         const f = await filesRes.json();
@@ -2206,7 +2221,7 @@ window.BergagDossierMixin = function () {
         formatOcrBadge() {
             const st = this.ocrStatus;
             if (st && st.status === 'ready') {
-                const prefix = st.ocr_applied ? '✓ OCR' : '✓ Texte';
+                const prefix = st.ocr_applied ? 'OCR' : 'Texte';
                 const fTotal = Number(st.files_total || 0);
                 const fReady = Number(st.files_ready || 0);
                 const pRead = Number(st.pages_read || 0);
@@ -2220,7 +2235,7 @@ window.BergagDossierMixin = function () {
             if (st && st.status === 'running') {
                 const fTotal = Number(st.files_total || 0);
                 const fReady = Number(st.files_ready || 0);
-                return fTotal > 0 ? `⏳ OCR (${fReady}/${fTotal})...` : '⏳ OCR...';
+                return fTotal > 0 ? `OCR (${fReady}/${fTotal})...` : 'OCR...';
             }
             return this.attachmentFiles?.available ? 'Prêt' : 'Non chargé';
         },
@@ -2248,7 +2263,7 @@ window.BergagDossierMixin = function () {
                     this.tender.attachment_available = true;
                 }
                 const count = data.file_count || 0;
-                Alpine.store('app').showToast(`✅ DCE importé (${count} ${count > 1 ? 'documents' : 'document'}) · OCR en cours...`, 'success');
+                Alpine.store('app').showToast(`DCE importé (${count} ${count > 1 ? 'documents' : 'document'}) · OCR en cours...`, 'success');
                 if (this.pollOcrStatus) this.pollOcrStatus(pid);
                 if (this.analysisWizardOpen && this.analysisWizardStep === 1 && (this.fullAnalysisStep === 'awaiting_dce' || !this.aoPromptText)) {
                     this.runFullOfferAnalysis({ skipDceCheck: true });
@@ -2311,7 +2326,7 @@ window.BergagDossierMixin = function () {
                 jobsStore.trackLocalAction({
                     id: jobKey,
                     title: `Analyse Offre #${portalId}`,
-                    icon: '⚡',
+                    icon: '',
                     actionUrl: targetUrl,
                     message: 'Vérification des pièces...',
                     progress: 15,

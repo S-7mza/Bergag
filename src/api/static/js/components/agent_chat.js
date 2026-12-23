@@ -58,7 +58,11 @@
   const sheetArrow = document.getElementById("bergag-agent-sheet-arrow");
   const sheetLabel = document.getElementById("bergag-agent-sheet-label");
   const sheetCtxBtn = document.getElementById("bergag-agent-sheet-ctx-btn");
-  let mobileSheetState = "closed"; // "closed" | "split" | "expanded"
+  const minimizeBtn = document.getElementById("bergag-agent-minimize-btn");
+  const headerBar = document.getElementById("bergag-agent-header");
+  const voiceExpandBtn = document.getElementById("bergag-agent-voice-expand");
+  let mobileSheetState = "closed"; // "closed" | "split" | "expanded" | "minimized"
+  let isMinimizedCall = false;
   let sheetHistoryPushed = false;
   let lastCitedTargetId = null;
   let savedScrollYBeforeAgent = null;
@@ -621,6 +625,10 @@
   }
 
   function syncDockAndViewport() {
+    if (isMinimizedCall && window.innerWidth >= 768) {
+      panel.classList.add("hidden");
+      backdrop?.classList.add("hidden");
+    }
     const isDesktopDock = window.innerWidth >= 1280 && !panel.classList.contains("hidden");
     document.body.classList.toggle("bergag-agent-docked", isDesktopDock);
     if (window.innerWidth < 768 && !panel.classList.contains("hidden")) {
@@ -2065,7 +2073,7 @@
           viewport_hint: window.innerWidth < 768 ? "mobile" : "desktop",
           active_profile_slug: activeProfileSlug || null,
           lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
-          page_ctx: `${location.pathname}${location.search || ""}`.slice(0, 500),
+          page_ctx: getCurrentPageCtx(),
         }),
       });
       if (!res.ok) {
@@ -2296,7 +2304,8 @@
   }
 
   function getCurrentPageCtx() {
-    return `${location.pathname}${location.search || ""}`.slice(0, 500);
+    const activeModalCtx = (typeof window !== "undefined" && window.__BERGAG_ACTIVE_MODAL_CTX__) ? String(window.__BERGAG_ACTIVE_MODAL_CTX__) : "";
+    return (activeModalCtx || `${location.pathname}${location.search || ""}`).slice(0, 500);
   }
 
   function formatPageChipLabel(pageCtx) {
@@ -2407,6 +2416,10 @@
   }
 
   async function openPanel(initialMobileState = "expanded", opts = {}) {
+    isMinimizedCall = false;
+    if (window.BergagLiveVoice && typeof window.BergagLiveVoice.restoreFromDock === "function") {
+      window.BergagLiveVoice.restoreFromDock();
+    }
     if (window.innerWidth >= 768) {
       panel.classList.remove("hidden");
     }
@@ -2499,9 +2512,28 @@
     if (window.innerWidth >= 768) input?.focus();
   }
 
+  function isLiveVoiceActive() {
+    return Boolean(
+      window.BergagLiveVoice &&
+      typeof window.BergagLiveVoice.isCallActive === "function" &&
+      window.BergagLiveVoice.isCallActive()
+    );
+  }
+
   function closePanel(opts = {}) {
+    const keepCallAlive = isLiveVoiceActive() && opts.forceClose !== true;
+    if (keepCallAlive) {
+      isMinimizedCall = true;
+      window.BergagLiveVoice.minimizeToDock();
+    } else {
+      isMinimizedCall = false;
+      if (window.BergagLiveVoice && typeof window.BergagLiveVoice.restoreFromDock === "function") {
+        window.BergagLiveVoice.restoreFromDock();
+      }
+    }
     if (window.innerWidth < 768) {
       setMobileSheetState("closed", opts);
+      if (keepCallAlive) mobileSheetState = "minimized";
     } else {
       panel.classList.add("hidden");
       backdrop.classList.add("hidden");
@@ -2509,6 +2541,22 @@
       persistOpenState(false);
     }
   }
+
+  window.addEventListener("bergag:live-voice-state", (e) => {
+    const active = Boolean(e && e.detail && e.detail.active);
+    if (!active && isMinimizedCall) {
+      isMinimizedCall = false;
+      if (mobileSheetState === "minimized") mobileSheetState = "closed";
+    }
+  });
+
+  voiceExpandBtn?.addEventListener("click", () => {
+    openPanel(window.innerWidth < 768 ? "expanded" : undefined, { pushHistory: true });
+  });
+
+  minimizeBtn?.addEventListener("click", () => {
+    closePanel();
+  });
 
   let suppressNextToggleClick = false;
 
@@ -2567,6 +2615,9 @@
     let sheetDragging = false;
     let dragStartY = 0;
     let dragStartH = 0;
+    let dragLastY = 0;
+    let dragLastT = 0;
+    let dragVelocityY = 0;
     let dragMoved = false;
 
     sheetHandle.addEventListener("pointerdown", (e) => {
@@ -2575,6 +2626,9 @@
       sheetDragging = true;
       dragMoved = false;
       dragStartY = e.clientY;
+      dragLastY = e.clientY;
+      dragLastT = performance.now();
+      dragVelocityY = 0;
       dragStartH = panel.getBoundingClientRect().height;
       panel.classList.add("is-dragging");
       try { sheetHandle.setPointerCapture(e.pointerId); } catch {}
@@ -2582,10 +2636,16 @@
 
     sheetHandle.addEventListener("pointermove", (e) => {
       if (!sheetDragging) return;
+      const now = performance.now();
+      const dt = Math.max(1, now - dragLastT);
+      // Positive vy = dragging downward (closing/minimizing)
+      dragVelocityY = (e.clientY - dragLastY) / dt;
+      dragLastY = e.clientY;
+      dragLastT = now;
       const dy = dragStartY - e.clientY;
       if (Math.abs(dy) > 6) dragMoved = true;
       const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-      const nextH = Math.max(80, Math.min(Math.round(vh * 0.9), Math.round(dragStartH + dy)));
+      const nextH = Math.max(116, Math.min(Math.round(vh * 0.9), Math.round(dragStartH + dy)));
       panel.style.height = `${nextH}px`;
     });
 
@@ -2598,21 +2658,46 @@
       setTimeout(() => { suppressNextToggleClick = false; }, 120);
       const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
       const ratio = panel.getBoundingClientRect().height / Math.max(1, vh);
-      if (ratio < 0.28) {
+      if (dragVelocityY > 0.55 || ratio < 0.30) {
         closePanel();
-      } else if (ratio < 0.65) {
-        setMobileSheetState("split");
-      } else {
+      } else if (dragVelocityY < -0.55 || ratio >= 0.65) {
         setMobileSheetState("expanded");
+      } else {
+        setMobileSheetState("split");
       }
     };
     sheetHandle.addEventListener("pointerup", endDrag);
     sheetHandle.addEventListener("pointercancel", endDrag);
   }
 
-  // Android Back button steps out of the sheet before leaving the BDC/AO page
+  // Tablet/Desktop: dragging the header downward (>72px) during a live call minimizes to the floating call bar
+  if (headerBar) {
+    let hdrDragging = false;
+    let hdrStartY = 0;
+    headerBar.addEventListener("pointerdown", (e) => {
+      if (window.innerWidth < 768) return;
+      if (!isLiveVoiceActive()) return;
+      if (e.target && e.target.closest && e.target.closest("button, a, select, input")) return;
+      hdrDragging = true;
+      hdrStartY = e.clientY;
+      try { headerBar.setPointerCapture(e.pointerId); } catch {}
+    });
+    headerBar.addEventListener("pointermove", (e) => {
+      if (!hdrDragging) return;
+      const dy = e.clientY - hdrStartY;
+      if (dy > 72) {
+        hdrDragging = false;
+        closePanel();
+      }
+    });
+    const endHdrDrag = () => { hdrDragging = false; };
+    headerBar.addEventListener("pointerup", endHdrDrag);
+    headerBar.addEventListener("pointercancel", endHdrDrag);
+  }
+
+  // Android Back button steps out of the sheet (or minimizes live call) before leaving the BDC/AO page
   window.addEventListener("popstate", () => {
-    if (window.innerWidth < 768 && mobileSheetState !== "closed") {
+    if (window.innerWidth < 768 && mobileSheetState !== "closed" && mobileSheetState !== "minimized") {
       sheetHistoryPushed = false;
       closePanel({ fromPopState: true });
     }
@@ -2634,8 +2719,10 @@
   });
   window.BergagAgent = {
     open: () => openPanel(),
-    close: () => closePanel(),
+    close: (opts) => closePanel(opts),
+    minimize: () => closePanel(),
     setMobileState: (s) => setMobileSheetState(s),
+    getState: () => ({ mobileSheetState, minimizedCall: isMinimizedCall }),
     appendActionProposalCard: (prop) => appendActionProposalCard(prop),
   };
   backdrop?.addEventListener("click", closePanel);

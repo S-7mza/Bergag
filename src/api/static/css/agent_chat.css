@@ -677,3 +677,88 @@ html.light {
   border: 1px dashed rgba(245, 158, 11, 0.45);
   color: var(--chat-muted);
 }
+
+/* ── Live Voice Minimized Dock (single canonical #bergag-agent-voice-bar reparented here) ── */
+#bergag-agent-sheet-handle {
+  touch-action: none;
+}
+
+#bergag-agent-minimize-btn {
+  display: none !important;
+}
+@media (min-width: 768px) {
+  #bergag-agent-minimize-btn {
+    display: inline-flex !important;
+  }
+  #bergag-agent-header {
+    cursor: grab;
+  }
+  #bergag-agent-header button,
+  #bergag-agent-header a,
+  #bergag-agent-header select {
+    cursor: pointer;
+  }
+}
+
+#bergag-agent-minimized-dock {
+  position: fixed;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  z-index: 60;
+  width: min(410px, calc(100vw - 24px));
+  pointer-events: none;
+}
+#bergag-agent-minimized-dock.hidden {
+  display: none !important;
+}
+#bergag-agent-minimized-dock #bergag-agent-voice-bar {
+  display: block !important;
+  pointer-events: auto;
+  margin-bottom: 0 !important;
+  padding: 10px 12px;
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.36);
+  backdrop-filter: blur(8px);
+}
+#bergag-agent-minimized-dock #bergag-agent-voice-select {
+  display: none !important;
+}
+#bergag-agent-minimized-dock #bergag-agent-voice-expand {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+#bergag-agent-minimized-dock #bergag-agent-voice-mute,
+#bergag-agent-minimized-dock #bergag-agent-voice-stop,
+#bergag-agent-minimized-dock #bergag-agent-voice-expand,
+#bergag-agent-minimized-dock #bergag-agent-voice-output {
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 767px) {
+  #bergag-agent-minimized-dock {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    /* Sit clearly above #bergag-agent-mobile-bar + iOS/Android safe-area */
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  }
+  #bergag-agent-minimized-dock #bergag-agent-voice-bar {
+    padding: 10px 10px;
+    border-radius: 16px;
+  }
+  /* >= 44x44px touch targets + clear separation between Mute and End Call */
+  #bergag-agent-minimized-dock #bergag-agent-voice-expand,
+  #bergag-agent-minimized-dock #bergag-agent-voice-mute,
+  #bergag-agent-minimized-dock #bergag-agent-voice-stop {
+    min-height: 44px;
+    min-width: 44px;
+    padding-left: 12px;
+    padding-right: 12px;
+    font-size: 12px;
+  }
+  #bergag-agent-minimized-dock #bergag-agent-voice-stop {
+    margin-left: 8px;
+  }
+}

@@ -206,10 +206,44 @@
     voiceBtn.title = active ? "Arrêter la conversation vocale" : "Parler à Moustashar (Live Audio)";
     voiceBar?.classList.toggle("hidden", !active);
     if (!active) {
+      restoreFromDock();
       setAvatarState("is-idle");
       voiceMeter?.classList.remove("is-speaking", "is-muted");
       for (const b of meterBars) b.style.height = "4px";
     }
+    try {
+      window.dispatchEvent(new CustomEvent("bergag:live-voice-state", { detail: { active } }));
+    } catch (_) {}
+  }
+
+  function minimizeToDock() {
+    const dock = document.getElementById("bergag-agent-minimized-dock");
+    const expandBtn = document.getElementById("bergag-agent-voice-expand");
+    if (!isActive || !voiceBar || !dock) return false;
+    if (voiceBar.parentElement !== dock) {
+      dock.appendChild(voiceBar);
+    }
+    voiceBar.classList.remove("hidden");
+    dock.classList.remove("hidden");
+    if (expandBtn) expandBtn.setAttribute("aria-expanded", "false");
+    return true;
+  }
+
+  function restoreFromDock() {
+    const composerWrap = document.getElementById("bergag-agent-composer-wrap");
+    const form = document.getElementById("bergag-agent-form");
+    const dock = document.getElementById("bergag-agent-minimized-dock");
+    const expandBtn = document.getElementById("bergag-agent-voice-expand");
+    if (voiceBar && composerWrap && voiceBar.parentElement !== composerWrap) {
+      if (form && form.parentElement === composerWrap) {
+        composerWrap.insertBefore(voiceBar, form);
+      } else {
+        composerWrap.prepend(voiceBar);
+      }
+    }
+    dock?.classList.add("hidden");
+    if (expandBtn) expandBtn.setAttribute("aria-expanded", "true");
+    return true;
   }
 
   function updateMuteUi() {
@@ -952,8 +986,9 @@
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
-    if (location.pathname) {
-      const fullPath = `${location.pathname}${location.search || ""}`;
+    const activeModalCtx = (typeof window !== "undefined" && window.__BERGAG_ACTIVE_MODAL_CTX__) ? String(window.__BERGAG_ACTIVE_MODAL_CTX__) : "";
+    if (activeModalCtx || location.pathname) {
+      const fullPath = activeModalCtx || `${location.pathname}${location.search || ""}`;
       let decoded = fullPath;
       try { decoded = decodeURIComponent(fullPath); } catch (_) {}
       params.set("page_ctx", decoded.slice(0, 500));
@@ -1229,13 +1264,11 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && isActive) stopSession();
   });
-  document.addEventListener("click", (e) => {
-    if (isActive && e.target && e.target.closest && e.target.closest("[data-agent-close]")) {
-      stopSession();
-    }
-  });
+  // Decoupled: [data-agent-close] only minimizes during an active call (handled in agent_chat.js).
+  // ONLY #bergag-agent-voice-stop terminates the Live Voice session.
   window.addEventListener("bergag:radar-context", (e) => {
-    const raw = (e && e.detail && e.detail.page_ctx) || `${location.pathname}${location.search || ""}`;
+    const activeModalCtx = (typeof window !== "undefined" && window.__BERGAG_ACTIVE_MODAL_CTX__) ? String(window.__BERGAG_ACTIVE_MODAL_CTX__) : "";
+    const raw = (e && e.detail && e.detail.page_ctx) || activeModalCtx || `${location.pathname}${location.search || ""}`;
     if (!raw || !ws || ws.readyState !== WebSocket.OPEN) return;
     let decoded = raw;
     try { decoded = decodeURIComponent(raw); } catch (_) {}
@@ -1248,6 +1281,17 @@
     start: startSession,
     stop: stopSession,
     toggleMute,
+    minimizeToDock,
+    restoreFromDock,
+    isCallActive: () => isActive,
+    isCallMuted: () => isMuted,
+    getCallState: () => ({
+      active: isActive,
+      muted: isMuted,
+      threadId: activeThreadId,
+      wsOpen: Boolean(ws && ws.readyState === WebSocket.OPEN),
+      audioState: audioCtx ? audioCtx.state : null,
+    }),
     renderVisualCard,
     getThreadId: () => activeThreadId,
     setThreadId: (id) => { activeThreadId = id || null; },

@@ -40,6 +40,23 @@ def _safe_str(raw: Optional[str], max_len: int = 200) -> Optional[str]:
     return s[:max_len] if s else None
 
 
+_BUYER_SUBTABS = {"art91", "contrats", "contracts", "winners", "overview"}
+_COMPETITOR_SUBTABS = {"marches", "wins", "rivaux", "rivals", "overview"}
+
+
+def _split_entity_and_subtab(raw_tail: str, known_subtabs: set[str]) -> tuple[Optional[str], Optional[str]]:
+    parts = [p for p in str(raw_tail or "").split("/") if p]
+    if not parts:
+        return None, None
+    last_low = parts[-1].strip().lower()
+    subtab: Optional[str] = None
+    if len(parts) >= 2 and last_low in known_subtabs:
+        subtab = last_low
+        parts = parts[:-1]
+    name = _safe_str("/".join(parts), 200)
+    return name, subtab
+
+
 def parse_radar_page_context(page_ctx: Optional[str]) -> Optional[Dict[str, Any]]:
     """Parse a same-origin path+query string into a validated Radar/Feed context dict."""
     raw = (page_ctx or "").strip()
@@ -56,16 +73,21 @@ def parse_radar_page_context(page_ctx: Optional[str]) -> Optional[Dict[str, Any]
 
     ctx: Optional[Dict[str, Any]] = None
 
-    m_buyer = re.match(r"^/radar/acheteur/([^/]+?)/?$", path, re.IGNORECASE)
+    m_buyer = re.match(r"^/radar/acheteur/(.+?)/?$", path, re.IGNORECASE)
     if m_buyer:
-        name = _safe_str(m_buyer.group(1), 200)
+        name, raw_sub = _split_entity_and_subtab(m_buyer.group(1), _BUYER_SUBTABS)
         if name:
+            subtab = "contracts" if raw_sub in ("contrats", "contracts") else raw_sub
+            b_yr_raw = _q("b_year") or _q("year")
+            b_yr = 0 if (b_yr_raw is not None and str(b_yr_raw).strip() == "0") else _safe_int(b_yr_raw, _YEAR_MIN, _YEAR_MAX)
             ctx = {
                 "page_kind": "radar_buyer",
                 "entity_type": "buyer",
                 "entity_name": name,
                 "default_view": "buyer_detail",
-                "year": _safe_int(_q("b_year") or _q("year"), _YEAR_MIN, _YEAR_MAX),
+                "sub_tab": subtab,
+                "year": b_yr,
+                "all_years": b_yr == 0,
                 "source_type": _safe_source(_q("source_type") or _q("b_src")) or "all",
                 "sector": _safe_str(_q("b_sec"), 64),
                 "month": _safe_int(_q("b_mo"), 1, 12),
@@ -75,16 +97,21 @@ def parse_radar_page_context(page_ctx: Optional[str]) -> Optional[Dict[str, Any]
                 "raw_path": f"{path}?{parsed.query}"[:300] if parsed.query else path[:300],
             }
     else:
-        m_comp = re.match(r"^/radar/concurrent/([^/]+?)/?$", path, re.IGNORECASE)
+        m_comp = re.match(r"^/radar/concurrent/(.+?)/?$", path, re.IGNORECASE)
         if m_comp:
-            name = _safe_str(m_comp.group(1), 200)
+            name, raw_sub = _split_entity_and_subtab(m_comp.group(1), _COMPETITOR_SUBTABS)
             if name:
+                subtab = "wins" if raw_sub == "marches" else ("rivals" if raw_sub == "rivaux" else raw_sub)
+                c_yr_raw = _q("c_year") or _q("year")
+                c_yr = 0 if (c_yr_raw is not None and str(c_yr_raw).strip() == "0") else _safe_int(c_yr_raw, _YEAR_MIN, _YEAR_MAX)
                 ctx = {
                     "page_kind": "radar_competitor",
                     "entity_type": "competitor",
                     "entity_name": name,
                     "default_view": "competitor_detail",
-                    "year": _safe_int(_q("c_year") or _q("year"), _YEAR_MIN, _YEAR_MAX),
+                    "sub_tab": subtab,
+                    "year": c_yr,
+                    "all_years": c_yr == 0,
                     "source_type": _safe_source(_q("c_src") or _q("source_type")) or "all",
                     "nature": _safe_str(_q("c_nat"), 64),
                     "month": _safe_int(_q("c_mo"), 1, 12),
@@ -142,8 +169,12 @@ def format_radar_context_for_prompt(
     parts = []
     if kind == "radar_buyer" and radar_ctx.get("entity_name"):
         parts.append(f"Active buyer on screen (left pane): {radar_ctx['entity_name']}")
-        if radar_ctx.get("year"):
+        if radar_ctx.get("all_years") or radar_ctx.get("year") == 0:
+            parts.append("year=all (0)")
+        elif radar_ctx.get("year"):
             parts.append(f"year={radar_ctx['year']}")
+        if radar_ctx.get("sub_tab"):
+            parts.append(f"sub_tab={radar_ctx['sub_tab']}")
         if radar_ctx.get("source_type") and radar_ctx["source_type"] != "all":
             parts.append(f"source_type={radar_ctx['source_type']}")
         if radar_ctx.get("sector"):
@@ -152,9 +183,10 @@ def format_radar_context_for_prompt(
             parts.append(f"month={radar_ctx['month']}")
         line = " | ".join(parts)
         rule = (
-            "Pronouns like 'this buyer', 'ce client', 'had l'entreprise', 'هاد المشتري', or bare year questions "
-            "refer to THIS buyer & year filter. Call `query_radar_data(view='buyer_detail')` — query/year/source_type "
-            "default automatically to this screen."
+            "Pronouns like 'this buyer', 'this company', 'ce client', 'cette entreprise', 'had l'entreprise', 'هاد المشتري', 'هاد الشركة', or bare year questions (e.g. '2023') "
+            "refer to THIS displayed buyer (NOT the user's own workspace profile). "
+            "Call `query_radar_data(view='buyer_detail')` — query/year/source_type default automatically to this screen (pass year=0 for all years or year=2023 for a specific year). "
+            "All BDC/AO contracts, titles, amounts, Art. 91 lines, and winners shown on Radar are PUBLIC portal awards — NEVER say BDCs are private."
         )
         if pinned_portal_id and pinned_buyer_name and pinned_buyer_name.strip().lower() not in radar_ctx["entity_name"].lower():
             rule += f" NOTE: Current Radar buyer differs from pinned offer #{pinned_portal_id} ({pinned_buyer_name}) — keep figures strictly separate!"
@@ -162,8 +194,12 @@ def format_radar_context_for_prompt(
 
     if kind == "radar_competitor" and radar_ctx.get("entity_name"):
         parts.append(f"Active competitor on screen (left pane): {radar_ctx['entity_name']}")
-        if radar_ctx.get("year"):
+        if radar_ctx.get("all_years") or radar_ctx.get("year") == 0:
+            parts.append("year=all (0)")
+        elif radar_ctx.get("year"):
             parts.append(f"year={radar_ctx['year']}")
+        if radar_ctx.get("sub_tab"):
+            parts.append(f"sub_tab={radar_ctx['sub_tab']}")
         if radar_ctx.get("source_type") and radar_ctx["source_type"] != "all":
             parts.append(f"source_type={radar_ctx['source_type']}")
         if radar_ctx.get("nature"):
@@ -172,8 +208,11 @@ def format_radar_context_for_prompt(
             parts.append(f"month={radar_ctx['month']}")
         line = " | ".join(parts)
         rule = (
-            "Pronouns like 'this competitor', 'ce concurrent', 'هاد الشركة' refer to THIS competitor & year filter. "
-            "Call `query_radar_data(view='competitor_detail')` — query/year/source_type default automatically."
+            "Pronouns like 'this competitor', 'this company', 'ce concurrent', 'cette société', 'هاد الشركة' (even if ASR transcribes a distorted name like 'izod'/'izo') "
+            "refer to THIS displayed competitor (NOT the user's own workspace profile). "
+            "Call `query_radar_data(view='competitor_detail')` — query/year/source_type default automatically. "
+            "It returns public awarded BDC/AO contracts (`recent_wins`), product/sector breakdown (`top_sectors`/`product_families`), buyers (`top_buyers`), and direct competitors (`direct_rivals`). "
+            "For BPDE line items inside a won contract that has `tender_id`, call `get_line_items(portal_id=...)`. All Radar BDC/AO data is PUBLIC — NEVER claim BDCs are private."
         )
         return f"{line}\n{rule}"
 

@@ -6,7 +6,7 @@
      class="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
     <div @click.outside="closeAllDossiers()"
          class="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden">
-        <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2.5 bg-slate-950/70">
+        <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-950/70">
             <div class="flex items-center gap-2 min-w-0 flex-1">
                 <div x-show="dossierHistory.length > 1" class="flex items-center gap-1 shrink-0">
                     <button type="button" @click="dossierBack()" :disabled="!canDossierBack"
@@ -24,22 +24,27 @@
                     <h3 class="text-sm font-bold text-white truncate" x-text="competitorDossier?.winner_name || 'Chargement...'"></h3>
                 </div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0 w-full sm:w-auto sm:justify-end">
                 <template x-for="yr in (competitorDossier?.years_available || [new Date().getFullYear()])" :key="'myr-' + yr">
                     <button type="button" @click="openCompetitorDossier(competitorDossier?.winner_name, yr)"
                             :class="competitorDossierYear === yr ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
-                            class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold" x-text="yr"></button>
+                            class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold whitespace-nowrap" x-text="yr"></button>
                 </template>
                 <button type="button" @click="openCompetitorDossier(competitorDossier?.winner_name, null)"
                         :class="!competitorDossierYear ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
-                        class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
+                        class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold whitespace-nowrap">Tout</button>
                 <button type="button"
                         x-show="competitorDossier?.winner_name"
                         @click="$store.notifications && $store.notifications.toggleWatch('competitor', competitorDossier.winner_name, competitorDossier.winner_name)"
                         :class="$store.notifications?.isFollowing('competitor', competitorDossier?.winner_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'"
-                        class="px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0"
-                        x-text="$store.notifications?.isFollowing('competitor', competitorDossier?.winner_name) ? '🔔 Suivi' : '🔔 Suivre'"></button>
-                <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1" title="Fermer">✕</button>
+                        class="px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg>
+                    <span x-text="$store.notifications?.isFollowing('competitor', competitorDossier?.winner_name) ? 'Suivi' : 'Suivre'"></span>
+                </button>
+                <button type="button" @click="closeAllDossiers()" aria-label="Fermer"
+                        class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 inline-flex items-center justify-center shrink-0 ml-auto sm:ml-1" title="Fermer">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg>
+                </button>
             </div>
         </div>
 
@@ -56,7 +61,7 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div class="bg-cyan-950/20 border border-cyan-500/30 rounded-xl p-3 space-y-1">
                             <div class="flex items-center justify-between">
-                                <span class="text-[10px] font-mono font-bold uppercase text-cyan-300">🏛️ Appels d'Offres (AO)</span>
+                                <span class="text-[10px] font-mono font-bold uppercase text-cyan-300 inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>Appels d'Offres (AO)</span>
                                 <span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 font-mono font-bold text-[11px]" x-text="(competitorDossier.ao_summary?.count || 0) + ' AO'"></span>
                             </div>
                             <div class="text-base font-mono font-black text-white tabular-nums" x-text="Math.round(competitorDossier.ao_summary?.total_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
@@ -64,7 +69,7 @@
                         </div>
                         <div class="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-1">
                             <div class="flex items-center justify-between">
-                                <span class="text-[10px] font-mono font-bold uppercase text-emerald-300">📄 Bons de Commande (BDC)</span>
+                                <span class="text-[10px] font-mono font-bold uppercase text-emerald-300 inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>Bons de Commande (BDC)</span>
                                 <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 font-mono font-bold text-[11px]" x-text="(competitorDossier.bdc_summary?.count || 0) + ' BDC'"></span>
                             </div>
                             <div class="text-base font-mono font-black text-white tabular-nums" x-text="Math.round(competitorDossier.bdc_summary?.total_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
@@ -147,27 +152,33 @@
                     <h3 class="text-sm font-bold text-white truncate" x-text="buyerDossier?.buyer_name || 'Chargement...'"></h3>
                 </div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0 w-full sm:w-auto sm:justify-end">
                 <template x-for="yr in (buyerDossier?.years_available || [new Date().getFullYear()])" :key="'mbyr-' + yr">
                     <button type="button" @click="openBuyerDossier(buyerDossier?.buyer_name, yr)"
                             :class="buyerDossierYear === yr ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
-                            class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold" x-text="yr"></button>
+                            class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold whitespace-nowrap" x-text="yr"></button>
                 </template>
                 <button type="button" @click="openBuyerDossier(buyerDossier?.buyer_name, 0)"
                         :class="buyerDossierYear === 0 ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
-                        class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
+                        class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold whitespace-nowrap">Tout</button>
                 <a x-show="buyerDossier?.buyer_name"
                    :href="'/radar/acheteur/' + encodeURIComponent(buyerDossier?.buyer_name || '')"
-                   class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold shrink-0">
-                    📊 Fiche Complète 360° ↗
+                   class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>
+                    <span>Fiche 360°</span>
                 </a>
                 <button type="button"
                         x-show="buyerDossier?.buyer_name"
                         @click="$store.notifications && $store.notifications.toggleWatch('buyer', buyerDossier.buyer_name, buyerDossier.buyer_name)"
                         :class="$store.notifications?.isFollowing('buyer', buyerDossier?.buyer_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'"
-                        class="px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0"
-                        x-text="$store.notifications?.isFollowing('buyer', buyerDossier?.buyer_name) ? '🔔 Suivi' : '🔔 Suivre'"></button>
-                <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1" title="Fermer">✕</button>
+                        class="px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg>
+                    <span x-text="$store.notifications?.isFollowing('buyer', buyerDossier?.buyer_name) ? 'Suivi' : 'Suivre'"></span>
+                </button>
+                <button type="button" @click="closeAllDossiers()" aria-label="Fermer"
+                        class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 inline-flex items-center justify-center shrink-0 ml-auto sm:ml-1" title="Fermer">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg>
+                </button>
             </div>
         </div>
 
@@ -233,7 +244,7 @@
                                 </div>
                                 <div class="flex justify-between text-[11px] text-slate-400">
                                     <span x-text="lg.bdc_count + ' BDC'"></span>
-                                    <span x-text="lg.competition_verdict === 'monopoly' ? ('🔒 Captif : 1 société (' + lg.top_winner_name + ')') : (lg.competition_verdict === 'concentrated' ? ('⚠️ Concentré : ' + lg.top_winner_name + ' (' + lg.top_winner_share_pct + '%)') : ('⚖️ Concurrentiel (' + lg.distinct_winners_count + ' sociétés)'))"></span>
+                                    <span x-text="lg.competition_verdict === 'monopoly' ? ('Captif : 1 société (' + lg.top_winner_name + ')') : (lg.competition_verdict === 'concentrated' ? ('Concentré : ' + lg.top_winner_name + ' (' + lg.top_winner_share_pct + '%)') : ('Concurrentiel (' + lg.distinct_winners_count + ' sociétés)'))"></span>
                                 </div>
                             </button>
 
@@ -275,7 +286,7 @@
                     <template x-if="(buyerDossier.ao_awards || []).length > 0">
                         <div class="bg-cyan-950/15 border border-cyan-500/30 rounded-xl overflow-hidden">
                             <div class="px-3.5 py-2.5 border-b border-cyan-500/20 flex items-center justify-between gap-2 text-xs">
-                                <span class="font-bold text-cyan-200">🏛️ Appels d'Offres (AO) Attribués (<span x-text="buyerDossier.total_ao_count || buyerDossier.ao_awards.length"></span>)</span>
+                                <span class="font-bold text-cyan-200 inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>Appels d'Offres (AO) Attribués (<span x-text="buyerDossier.total_ao_count || buyerDossier.ao_awards.length"></span>)</span>
                                 <span class="font-mono font-bold text-cyan-300" x-text="Math.round(buyerDossier.total_ao_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                             </div>
                             <div class="divide-y divide-slate-800/60">
@@ -328,7 +339,7 @@
                     <h3 class="text-sm font-bold text-white truncate" x-text="awardDetailData?.reference || 'Chargement...'"></h3>
                 </div>
             </div>
-            <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Fermer">✕</button>
+            <button type="button" @click="closeAllDossiers()" aria-label="Fermer" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 inline-flex items-center justify-center shrink-0" title="Fermer"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg></button>
         </div>
 
         <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
@@ -395,12 +406,14 @@
                         </button>
                         <a x-show="awardDetailData.portal_id && awardDetailData.attachment_available"
                            :href="'/api/tenders/' + awardDetailData.portal_id + '/attachment/download'" download
-                           class="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 text-xs font-bold">
-                            📦 Télécharger Dossier CPS (.ZIP)
+                           class="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 text-xs font-bold inline-flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg>
+                            <span>Télécharger Dossier CPS (.ZIP)</span>
                         </a>
                         <a x-show="awardDetailData.portal_url" :href="awardDetailData.portal_url" target="_blank" rel="noopener noreferrer"
-                           class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold">
-                            🏛️ Portail TGR ↗
+                           class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-external-link"></use></svg>
+                            <span>Portail TGR</span>
                         </a>
                     </div>
                 </div>

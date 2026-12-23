@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import quote
 
@@ -76,7 +77,12 @@ class QueryRadarDataArgs(BaseModel):
         max_length=200,
         description="Buyer name, competitor name, keyword, or award_id depending on view.",
     )
-    year: Optional[int] = Field(default=None, ge=2020, le=2035, description="Filter by calendar year (e.g. 2023).")
+    year: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=2035,
+        description="Filter by calendar year (e.g. 2023), or 0 for all years.",
+    )
     months: Optional[int] = Field(default=None, ge=1, le=60)
     window_months: int = Field(default=12, ge=6, le=24)
     mode: Optional[Literal["rolling", "overall", "year", "active"]] = None
@@ -116,10 +122,43 @@ class GetDossierDataArgs(BaseModel):
 
 
 _PRONOUN_ENTITY_QUERIES = {
-    "this", "this buyer", "this client", "this competitor", "current", "current buyer",
-    "ce client", "cet acheteur", "ce concurrent", "cette entreprise", "lui", "elle",
-    "had l'entreprise", "had acheteur", "هاد المشتري", "هاد الشركة", "هاد الكليان", "هادا",
+    "this", "this buyer", "this client", "this competitor", "this company", "current", "current buyer",
+    "ce client", "cet acheteur", "ce concurrent", "cette entreprise", "cette société", "lui", "elle",
+    "had l'entreprise", "had charika", "had acheteur", "هاد المشتري", "هاد الشركة", "هاد الكليان", "هادا", "هادي",
 }
+
+
+_AR_TO_LAT_MAP = str.maketrans({
+    "ا": "a", "أ": "a", "إ": "i", "آ": "a", "ب": "b", "ت": "t", "ث": "t",
+    "ج": "j", "ح": "h", "خ": "kh", "د": "d", "ذ": "d", "ر": "r", "ز": "z",
+    "س": "s", "ش": "ch", "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a",
+    "غ": "gh", "ف": "f", "ق": "q", "ك": "k", "ل": "l", "م": "m", "ن": "n",
+    "ه": "h", "و": "o", "ي": "i", "ى": "a", "ة": "a", "ؤ": "o", "ئ": "i",
+})
+
+
+def _looks_like_phonetic_alias(query: str, target: str) -> bool:
+    """Detect ASR phonetic distortions of the active screen entity (e.g. 'izod' / 'ايزو' for 'ISOMED')."""
+    raw_q = (query or "").strip().lower()
+    if not raw_q:
+        return False
+    # Check Latin first, then rough Arabic transliteration (for ASR like 'ايزو' / 'إيزوميد')
+    q_lat = re.sub(r"[^a-z0-9]", "", raw_q.translate(_AR_TO_LAT_MAP))
+    if q_lat.startswith("ai") and len(q_lat) >= 3:
+        q_lat = q_lat[1:]  # Arabic prosthetic alif before ya: 'ايزو' -> 'izo'
+    q_al = re.sub(r"[^a-z0-9]", "", raw_q) or q_lat
+    t_al = re.sub(r"[^a-z0-9]", "", (target or "").lower())
+    if not q_al or not t_al:
+        return False
+    # Normalize z/s phonetic equivalence (izod/izo vs iso)
+    q_norm = q_al.replace("z", "s")
+    t_norm = t_al.replace("z", "s")
+    if len(q_norm) >= 3 and (q_norm in t_norm or t_norm in q_norm):
+        return True
+    from difflib import SequenceMatcher
+    if len(q_norm) <= 12 and q_norm[0] == t_norm[0] and SequenceMatcher(None, q_norm, t_norm).ratio() >= 0.45:
+        return True
+    return SequenceMatcher(None, q_norm, t_norm).ratio() >= 0.65
 
 
 async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str, Any]:
@@ -136,14 +175,26 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         rc_kind = rc.get("page_kind")
         rc_entity = (rc.get("entity_name") or "").strip() or None
         is_pronoun = bool(q and q.lower() in _PRONOUN_ENTITY_QUERIES)
-        if view == "buyer_detail" and rc_kind == "radar_buyer" and rc_entity and (not q or is_pronoun):
+        if view == "buyer_detail" and rc_kind == "radar_buyer" and rc_entity and (
+            not q or is_pronoun or _looks_like_phonetic_alias(q, rc_entity)
+        ):
             q = rc_entity
-        elif view == "competitor_detail" and rc_kind == "radar_competitor" and rc_entity and (not q or is_pronoun):
+        elif view == "competitor_detail" and rc_kind == "radar_competitor" and rc_entity and (
+            not q or is_pronoun or _looks_like_phonetic_alias(q, rc_entity)
+        ):
             q = rc_entity
-        if yr is None and rc.get("year") and view in ("buyer_detail", "competitor_detail", "buyers_ranking", "competitors_ranking", "opportunities"):
-            yr = int(rc["year"])
+        if yr is None and view in ("buyer_detail", "competitor_detail", "buyers_ranking", "competitors_ranking", "opportunities"):
+            if rc.get("all_years"):
+                yr = 0
+            elif rc.get("year") is not None:
+                yr = int(rc["year"])
         if st == "all" and rc.get("source_type") in ("bdc", "ao"):
             st = rc["source_type"]
+
+    # Normalize year=0 ("all years"): get_buyer_dossier takes 0=all, others take None=all.
+    yr_explicit = args.year
+    eff_yr_other: Optional[int] = None if (yr is None or yr == 0) else int(yr)
+    eff_yr_buyer: Optional[int] = int(yr) if yr is not None else None
 
     lim = max(1, min(20, int(args.limit)))
     ref = f"radar:{view}:{st}:{yr or 'all'}:{(q or '')[:40]}"
@@ -174,7 +225,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         if view == "opportunities":
             from src.engine.radar_opportunities import get_radar_opportunities
             eff_st = "ao" if st == "ao" else "bdc"
-            eff_mode = args.mode or ("year" if yr else "rolling")
+            eff_mode = args.mode or ("year" if eff_yr_other else "rolling")
             eff_level = args.level or "sector"
             win_m = 6 if args.window_months <= 6 else (24 if args.window_months >= 24 else 12)
             # Load active profile if available
@@ -192,7 +243,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                     source_type=eff_st,
                     window_months=win_m,
                     mode=eff_mode,
-                    year=yr,
+                    year=eff_yr_other,
                     level=eff_level,
                     scope="profile" if active_profile is not None else "all",
                     search_query=q,
@@ -247,7 +298,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         if view == "buyers_ranking":
             eff_st = st if st in ("bdc", "ao") else "bdc"
             res = await buyer_radar.get_buyer_spending_velocity(
-                year=yr,
+                year=eff_yr_other,
                 months=args.months,
                 buyer_keyword=q,
                 nature=args.nature,
@@ -259,8 +310,19 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(items),
                 "view": view,
                 "source_type": eff_st,
-                "year": yr,
-                "buyers": _trim_dict_list(items, lim, ["buyer_name", "total_mad", "bdc_count", "contracts_count", "ytd_spend_mad", "cap_pct", "remaining_cap_mad", "alert_level", "avg_devis"]),
+                "year": eff_yr_other,
+                "buyers": _trim_dict_list(
+                    items,
+                    lim,
+                    [
+                        "buyer_name", "year", "source_type", "bdc_count", "ao_count",
+                        "total_spent_mad", "total_mad", "avg_bdc_mad", "budget_exhaustion_pct",
+                        "cap_pct", "remaining_cap_mad", "cap_status", "alert_level",
+                        "ao_total_mad", "distinct_winners_count", "competition_verdict",
+                        "top_winner_name", "top_winner_share_pct", "top_ligne",
+                        "contracts_count", "ytd_spend_mad", "avg_devis",
+                    ],
+                ),
                 "radar_url": "/radar",
                 "label": "indicatif",
             }
@@ -270,36 +332,91 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 return {"found": False, "view": view, "error": "Précisez le nom de l'acheteur dans `query`."}
             dossier = await buyer_radar.get_buyer_dossier(
                 buyer_name=q,
-                year=yr,
+                year=eff_yr_buyer,
                 source_type=st,
             )
+            # Fuzzy canonical buyer fallback if literal ilike returned not found
+            if not dossier.get("found") and not (dossier.get("years_available") or []):
+                try:
+                    cands = await buyer_radar.search_buyers(query=q, limit=3)
+                    best_b = next((c.get("buyer_name") for c in (cands or []) if isinstance(c, dict) and c.get("buyer_name")), None)
+                    if best_b and best_b.strip().lower() != q.lower():
+                        q = best_b.strip()
+                        dossier = await buyer_radar.get_buyer_dossier(
+                            buyer_name=q,
+                            year=eff_yr_buyer,
+                            source_type=st,
+                        )
+                except Exception:
+                    pass
+            # If user asked without explicit year and current default year is empty while older years exist, inspect all years (0)
+            if not dossier.get("found") and yr_explicit is None and eff_yr_buyer is None and (dossier.get("years_available") or []):
+                dossier_all = await buyer_radar.get_buyer_dossier(buyer_name=q, year=0, source_type=st)
+                if dossier_all.get("found"):
+                    dossier = dossier_all
+
             top_w_clean = [
                 w for w in (dossier.get("top_winners") or [])
                 if _is_real_winner(w.get("winner_name") or w.get("name"))
-            ][:6]
+            ][:8]
+            art91_raw_lines = dossier.get("art91_yaml_lines") or dossier.get("lignes_budgetaires") or []
+            art91_lines_trimmed = _trim_dict_list(
+                art91_raw_lines,
+                8,
+                [
+                    "legal_nature_code", "ligne_label", "macro_category", "bdc_count",
+                    "total_spent_mad", "remaining_mad", "exhaustion_pct", "cap_status",
+                    "is_unresolved", "top_winner_name", "top_winner_share_pct", "competition_verdict",
+                ],
+            )
+            eff_year_out = dossier.get("active_year") if dossier.get("active_year") is not None else eff_yr_other
             ctx.collected_citations.append({
                 "source_type": "radar",
                 "source_ref": ref,
-                "page_or_article": f"Radar Acheteur · {q[:48]}" + (f" ({yr})" if yr else ""),
-                "excerpt_preview": f"Dossier acheteur {dossier.get('buyer_name') or q} (type={st}, année={yr or 'toutes'}).",
+                "page_or_article": f"Radar Acheteur · {q[:48]}" + (f" ({eff_year_out})" if eff_year_out else ""),
+                "excerpt_preview": f"Dossier acheteur {dossier.get('buyer_name') or q} (type={st}, année={eff_year_out or 'toutes'}).",
                 "verification_status": "INDICATIF",
                 "verified": False,
             })
+            rec_info = dossier.get("reconciliation") if isinstance(dossier.get("reconciliation"), dict) else {}
+            act_cnt = dossier.get("active_tenders_count")
+            if act_cnt is None:
+                act_cnt = dossier.get("active_count")
+            if act_cnt is None:
+                act_cnt = rec_info.get("active_tenders_count")
+            summary_out = dossier.get("summary") or dossier.get("kpis") or dossier.get("summary_kpis")
             return {
-                "found": bool(dossier.get("found", True)),
+                "found": bool(dossier.get("found", True)) or bool(dossier.get("years_available")),
+                "has_records_in_scope": bool(dossier.get("found", True)),
                 "view": view,
                 "buyer_name": dossier.get("buyer_name") or q,
                 "source_type": st,
-                "year": yr,
-                "summary": dossier.get("summary") or dossier.get("kpis"),
-                "art91_cap": dossier.get("art91") or dossier.get("art91_status") or dossier.get("cap_status"),
-                "concentration": dossier.get("concentration"),
+                "year": eff_year_out,
+                "years_available": list(dossier.get("years_available") or []),
+                "summary": summary_out,
+                "channel_mix": dossier.get("channel_mix"),
+                "price_corridor": dossier.get("price_corridor"),
+                "ao_analytics": dossier.get("ao_analytics"),
+                "art91_cap": dossier.get("art91") or dossier.get("art91_status") or dossier.get("cap_status") or dossier.get("art91_summary"),
+                "art91_lines": art91_lines_trimmed,
+                "concentration": dossier.get("concentration") or dossier.get("supplier_concentration") or dossier.get("overall_concentration"),
                 "yearly_breakdown": _trim_dict_list(dossier.get("yearly_breakdown") or dossier.get("by_year"), 6),
-                "monthly_breakdown": _trim_dict_list(dossier.get("monthly_breakdown") or dossier.get("monthly"), 12),
-                "top_winners_named": _trim_dict_list(top_w_clean, 6),
-                "top_sectors": _trim_dict_list(dossier.get("top_sectors") or dossier.get("sectors"), 5),
-                "active_tenders_count": dossier.get("active_tenders_count") or dossier.get("active_count"),
-                "recent_awards": _trim_dict_list(dossier.get("recent_awards") or dossier.get("awards"), lim, ["reference", "title_raw", "winner_name", "amount_ttc", "published_at", "devis_received_count", "status"]),
+                "monthly_breakdown": _trim_dict_list(dossier.get("monthly_breakdown") or dossier.get("monthly") or dossier.get("monthly_seasonality"), 12),
+                "top_winners_named": _trim_dict_list(top_w_clean, 8),
+                "top_sectors": _trim_dict_list(dossier.get("top_sectors") or dossier.get("sectors") or dossier.get("sector_breakdown"), 8),
+                "active_tenders_count": act_cnt,
+                "active_tenders": _trim_dict_list(dossier.get("active_tenders"), 6, ["portal_id", "reference", "title", "source_type", "deadline_at", "detail_url"]),
+                "before_sales_insights": _trim_dict_list(dossier.get("before_sales_insights"), 6),
+                "recent_awards": _trim_dict_list(
+                    dossier.get("recent_awards") or dossier.get("awards"),
+                    lim,
+                    [
+                        "award_id", "tender_id", "reference", "title", "title_raw",
+                        "winner_name", "amount_ttc", "estimation_mad", "awarded_at",
+                        "published_at", "devis_count", "devis_received_count",
+                        "source_type", "ligne_label", "award_status", "status",
+                    ],
+                ),
                 "radar_url": f"/radar/acheteur/{quote(str(dossier.get('buyer_name') or q), safe='')}",
                 "label": "indicatif",
             }
@@ -308,7 +425,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             rows = await comp_radar.get_top_competitors(
                 limit=lim,
                 title_keyword=q,
-                year=yr,
+                year=eff_yr_other,
                 months=args.months,
                 nature=args.nature,
                 source_type=st,
@@ -318,8 +435,17 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(items),
                 "view": view,
                 "source_type": st,
-                "year": yr,
-                "competitors": _trim_dict_list(items, lim, ["winner_name", "total_wins", "wins_count", "total_mad", "avg_mad", "avg_devis", "distinct_buyers", "top_sector"]),
+                "year": eff_yr_other,
+                "competitors": _trim_dict_list(
+                    items,
+                    lim,
+                    [
+                        "winner_name", "total_wins", "wins_count", "ao_wins", "bdc_wins",
+                        "total_awarded_mad", "total_mad", "avg_contract_mad", "avg_mad",
+                        "ao_total_mad", "bdc_total_mad", "total_devis", "avg_devis",
+                        "distinct_buyers", "top_sector",
+                    ],
+                ),
                 "radar_url": "/radar",
                 "label": "indicatif",
             }
@@ -329,23 +455,107 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 return {"found": False, "view": view, "error": "Précisez le nom du concurrent dans `query`."}
             prof = await comp_radar.get_competitor_profile(
                 winner_name=q,
-                year=yr,
+                year=eff_yr_other,
                 months=args.months,
                 nature=args.nature,
                 source_type=st,
             )
+            # Fuzzy canonical competitor lookup if exact winner_name/key missed
+            if not prof.get("found") and not (prof.get("years_available") or []):
+                try:
+                    cands = await comp_radar.get_top_competitors(winner_keyword=q, limit=5, source_type=st)
+                    cand_items = cands if isinstance(cands, list) else (cands.get("competitors") or cands.get("items") or [])
+                    best_w = next((c.get("winner_name") for c in cand_items if isinstance(c, dict) and c.get("winner_name")), None)
+                    if best_w and best_w.strip().lower() != q.lower():
+                        q = best_w.strip()
+                        prof = await comp_radar.get_competitor_profile(
+                            winner_name=q,
+                            year=eff_yr_other,
+                            months=args.months,
+                            nature=args.nature,
+                            source_type=st,
+                        )
+                except Exception:
+                    pass
+
+            resolved_name = prof.get("winner_name") or q
+            yearly_raw = (
+                prof.get("yearly_breakdown")
+                or prof.get("by_year")
+                or ((prof.get("yearly_trend") or {}).get("years") if isinstance(prof.get("yearly_trend"), dict) else None)
+            )
+            kpis_out = prof.get("kpis") or prof.get("summary") or {
+                "total_recorded_wins": prof.get("total_recorded_wins"),
+                "priced_wins_count": prof.get("priced_wins_count"),
+                "unpriced_wins_count": prof.get("unpriced_wins_count"),
+                "total_awarded_mad": prof.get("total_awarded_mad"),
+                "avg_amount_mad": prof.get("avg_amount_mad"),
+                "unique_buyers_count": prof.get("unique_buyers_count"),
+                "ao_summary": prof.get("ao_summary"),
+                "bdc_summary": prof.get("bdc_summary"),
+                "channel_mix": prof.get("channel_mix"),
+                "price_corridor": prof.get("price_corridor"),
+                "competition_profile": prof.get("competition_profile"),
+                "buyer_concentration": prof.get("buyer_concentration"),
+                "yoy_momentum": (prof.get("yearly_trend") or {}).get("momentum_label") if isinstance(prof.get("yearly_trend"), dict) else None,
+            }
+            kpis_out = {k: v for k, v in kpis_out.items() if v is not None} if isinstance(kpis_out, dict) else kpis_out
+            wins_raw = prof.get("recent_wins") or prof.get("recent_awards") or prof.get("awards") or []
+            sectors_raw = prof.get("nature_breakdown") or prof.get("top_sectors") or prof.get("sectors") or []
+            buyers_raw = prof.get("top_client_buyers_detail") or prof.get("top_buyers") or prof.get("buyers") or []
+            rivals_raw = prof.get("rivals_summary") or []
+            ctx.collected_citations.append({
+                "source_type": "radar",
+                "source_ref": ref,
+                "page_or_article": f"Radar Concurrent · {str(resolved_name)[:48]}" + (f" ({eff_yr_other})" if eff_yr_other else ""),
+                "excerpt_preview": f"Profil concurrent {resolved_name} ({prof.get('total_recorded_wins', len(wins_raw))} marché(s), type={st}, année={eff_yr_other or 'toutes'}).",
+                "verification_status": "INDICATIF",
+                "verified": False,
+            })
             return {
-                "found": bool(prof.get("found", True)),
+                "found": bool(prof.get("found", True)) or bool(prof.get("years_available")),
+                "has_records_in_scope": bool(prof.get("found", True)),
                 "view": view,
-                "winner_name": prof.get("winner_name") or q,
+                "winner_name": resolved_name,
                 "source_type": st,
-                "year": yr,
-                "kpis": prof.get("kpis") or prof.get("summary"),
-                "yearly_breakdown": _trim_dict_list(prof.get("yearly_breakdown") or prof.get("by_year"), 6),
-                "top_buyers": _trim_dict_list(prof.get("top_buyers") or prof.get("buyers"), 6),
-                "top_sectors": _trim_dict_list(prof.get("top_sectors") or prof.get("sectors"), 5),
-                "recent_awards": _trim_dict_list(prof.get("recent_awards") or prof.get("awards"), lim, ["reference", "title_raw", "buyer_name_raw", "amount_ttc", "published_at", "devis_received_count"]),
-                "radar_url": f"/radar/concurrent/{quote(str(prof.get('winner_name') or q), safe='')}",
+                "year": prof.get("active_year") if prof.get("active_year") is not None else eff_yr_other,
+                "years_available": list(prof.get("years_available") or []),
+                "kpis": kpis_out,
+                "yearly_breakdown": _trim_dict_list(yearly_raw, 8),
+                "top_buyers": _trim_dict_list(
+                    buyers_raw,
+                    8,
+                    ["buyer_name", "wins_count", "bdc_count", "ao_count", "total_mad", "avg_mad", "share_pct", "share_count_pct"],
+                ),
+                "top_sectors": _trim_dict_list(
+                    sectors_raw,
+                    8,
+                    ["nature", "sector", "label", "count", "bdc_count", "ao_count", "total_mad", "avg_mad", "share_pct", "share_count_pct"],
+                ),
+                "product_families": _trim_dict_list(prof.get("product_families"), 8),
+                "direct_rivals": _trim_dict_list(
+                    rivals_raw,
+                    8,
+                    ["winner_name", "wins_count", "same_sector_wins", "total_mad", "same_sector"],
+                ),
+                "rival_recent_awards": _trim_dict_list(
+                    prof.get("rival_awards_at_buyers"),
+                    6,
+                    ["award_id", "reference", "title", "buyer", "winner_name", "amount_ttc", "nature", "same_sector", "awarded_at"],
+                ),
+                "before_sales_insights": _trim_dict_list(prof.get("before_sales_insights"), 6),
+                "recent_awards": _trim_dict_list(
+                    wins_raw,
+                    lim,
+                    [
+                        "award_id", "tender_id", "reference", "title", "title_raw",
+                        "nature", "source_type", "buyer", "buyer_name_raw",
+                        "amount_ttc", "estimation_mad", "discount_vs_est_pct",
+                        "devis_count", "devis_received_count", "awarded_at",
+                        "published_at", "award_year",
+                    ],
+                ),
+                "radar_url": f"/radar/concurrent/{quote(str(resolved_name), safe='')}",
                 "label": "indicatif",
             }
 
@@ -353,18 +563,26 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             res = await buyer_radar.get_seasonality_radar(
                 nature=args.nature,
                 title_keyword=q,
-                year=yr,
+                year=eff_yr_other,
                 months=args.months,
                 source_type=st,
                 date_basis="award",
             )
+            monthly_rows = ((res.get("monthly_distribution") or res.get("monthly")) if isinstance(res, dict) else []) or []
             return {
-                "found": bool(res),
+                "found": bool(res) and not bool(res.get("is_filtered_empty") if isinstance(res, dict) else False),
                 "view": view,
                 "source_type": st,
-                "year": yr,
-                "peak_months": res.get("peak_months") if isinstance(res, dict) else None,
-                "monthly": _trim_dict_list((res.get("monthly") if isinstance(res, dict) else []) or [], 12),
+                "year": eff_yr_other,
+                "date_basis": res.get("date_basis") if isinstance(res, dict) else "award",
+                "peak_month": res.get("peak_month") if isinstance(res, dict) else None,
+                "sweet_spot_month": res.get("sweet_spot_month") if isinstance(res, dict) else None,
+                "q4_concentration_pct": res.get("q4_concentration_pct") if isinstance(res, dict) else None,
+                "q4_awards_pct": res.get("q4_awards_pct") if isinstance(res, dict) else None,
+                "total_awards": res.get("total_awards") if isinstance(res, dict) else None,
+                "total_mad": res.get("total_mad") if isinstance(res, dict) else None,
+                "seasonality_insight": res.get("seasonality_insight") if isinstance(res, dict) else None,
+                "monthly": _trim_dict_list(monthly_rows, 12),
                 "by_year": _trim_dict_list((res.get("by_year") if isinstance(res, dict) else []) or [], 6),
                 "radar_url": "/radar",
                 "label": "indicatif",
@@ -374,7 +592,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             eff_st = st if st in ("bdc", "ao") else "bdc"
             res = await comp_radar.get_sector_market_overview(
                 title_keyword=q,
-                year=yr,
+                year=eff_yr_other,
                 months=args.months,
                 source_type=eff_st,
             )
@@ -383,8 +601,17 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                 "found": bool(sectors),
                 "view": view,
                 "source_type": eff_st,
-                "year": yr,
-                "sectors": _trim_dict_list(sectors, lim, ["sector", "label", "count", "total_mad", "avg_ticket", "median_mad", "avg_devis"]),
+                "year": eff_yr_other,
+                "sectors": _trim_dict_list(
+                    sectors,
+                    lim,
+                    [
+                        "nature", "sector", "label", "awards_count", "count",
+                        "total_mad", "avg_ticket_mad", "avg_ticket", "median_ticket_mad",
+                        "median_mad", "share_pct", "distinct_winners", "distinct_buyers",
+                        "avg_devis", "peak_month", "sweet_spot_month", "q4_share_pct",
+                    ],
+                ),
                 "radar_url": "/radar",
                 "label": "indicatif",
             }
@@ -392,18 +619,35 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
         if view == "ao_awards":
             res = await comp_radar.get_ao_awards(
                 title_keyword=q,
-                year=yr,
+                year=eff_yr_other,
                 months=args.months,
                 nature=args.nature,
                 limit=lim,
             )
-            items = (res.get("awards") or res.get("items") or []) if isinstance(res, dict) else (res or [])
+            items = (res.get("items") or res.get("awards") or []) if isinstance(res, dict) else (res or [])
+            summary_ao = res.get("summary") if isinstance(res, dict) and res.get("summary") is not None else (
+                {
+                    k: res[k]
+                    for k in ("total_count", "priced_count", "unpriced_count", "named_winner_count", "estimated_count", "total_amount_mad", "total_estimation_mad")
+                    if k in res
+                }
+                if isinstance(res, dict) else None
+            )
             return {
                 "found": bool(items),
                 "view": view,
-                "year": yr,
-                "summary": (res.get("summary") if isinstance(res, dict) else None),
-                "awards": _trim_dict_list(items, lim, ["id", "reference", "title_raw", "buyer_name_raw", "winner_name", "amount_ttc", "published_at", "sector_slug"]),
+                "year": eff_yr_other,
+                "summary": summary_ao,
+                "awards": _trim_dict_list(
+                    items,
+                    lim,
+                    [
+                        "award_id", "id", "tender_id", "reference", "title", "title_raw",
+                        "nature", "buyer_name", "buyer_name_raw", "winner_name",
+                        "amount_ttc", "estimation_mad", "procedure_type", "awarded_at",
+                        "published_at", "sector_slug",
+                    ],
+                ),
                 "radar_url": "/radar",
                 "label": "indicatif",
             }
@@ -423,7 +667,48 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             if not q:
                 return {"found": False, "view": view, "error": "Précisez l'UUID `award_id` dans `query`."}
             res = await comp_radar.get_award_detail(q)
-            return {"found": bool(res), "view": view, "award": res, "label": "indicatif"}
+            if isinstance(res, dict) and res.get("linked") and res.get("tender_id"):
+                try:
+                    tid_int = int(res["tender_id"])
+                    t_row = (
+                        await ctx.session.execute(
+                            select(Tender, Buyer.official_name)
+                            .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+                            .where(Tender.portal_id == tid_int)
+                        )
+                    ).first()
+                    li_rows = (
+                        await ctx.session.execute(
+                            select(LineItem)
+                            .where(LineItem.tender_id == tid_int)
+                            .order_by(LineItem.item_order)
+                            .limit(15)
+                        )
+                    ).scalars().all()
+                    if t_row:
+                        t_obj, b_name = t_row
+                        res["tender"] = {
+                            "portal_id": int(t_obj.portal_id),
+                            "source_type": t_obj.source_type,
+                            "reference": t_obj.reference,
+                            "title": t_obj.title,
+                            "buyer_name": b_name,
+                            "status": t_obj.status,
+                            "url": f"/{'ao' if (t_obj.source_type or '').lower() == 'ao' else 'avis'}/{int(t_obj.portal_id)}",
+                        }
+                    res["line_items"] = [
+                        {
+                            "line_no": int(li.item_order),
+                            "designation": (li.designation or "")[:200],
+                            "technical_specs": (li.technical_specs or "")[:260] if li.technical_specs else None,
+                            "unit": li.unit,
+                            "quantity": float(li.quantity) if li.quantity is not None else None,
+                        }
+                        for li in li_rows
+                    ]
+                except Exception:
+                    pass
+            return {"found": bool(res and res.get("found", True)), "view": view, "award": res, "label": "indicatif"}
 
         return {"found": False, "error": f"Vue Radar non supportée : {view}"}
     except asyncio.TimeoutError:

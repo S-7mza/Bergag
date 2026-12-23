@@ -143,7 +143,7 @@ function radarPage() {
         selectedCompetitor: null,
         dossierOpen: false,
         competitorDossierLoading: false,
-        competitorYear: null,
+        competitorYear: new Date().getFullYear(),
         competitorSourceFilter: 'all',
         competitorNatureScope: 'all',
         compareCompetitor: null,
@@ -187,7 +187,7 @@ function radarPage() {
         buyerDossierOpen: false,
         buyerDossierLoading: false,
         buyerDossierYear: new Date().getFullYear(),
-        buyerDashboardYear: 0,
+        buyerDashboardYear: new Date().getFullYear(),
         buyerSubTab: 'winners',
         buyerSectorFilter: 'all',
         buyerMonthFilter: null,
@@ -462,6 +462,9 @@ function radarPage() {
             if (this.mobileTab === 'company' && this.selectedCompetitor?.winner_name) {
                 if (this.competitorYear !== null && this.competitorYear !== undefined && this.competitorYear !== '') {
                     params.set('c_year', String(this.competitorYear));
+                } else {
+                    // Explicit 0 preserves "Tout l'historique" across reloads instead of reverting to current year
+                    params.set('c_year', '0');
                 }
                 if (this.competitorNatureScope && this.competitorNatureScope !== 'all') {
                     params.set('c_nat', this.competitorNatureScope);
@@ -474,8 +477,10 @@ function radarPage() {
                 if (this.companyDevisBandFilter) params.set('c_dev', this.companyDevisBandFilter);
                 if (this.companyDiscountBandFilter) params.set('c_disc', this.companyDiscountBandFilter);
             } else if (this.mobileTab === 'buyer' && this.selectedBuyer?.buyer_name) {
-                if (Number(this.buyerDashboardYear) > 0) {
-                    params.set('b_year', String(this.buyerDashboardYear));
+                const bYr = Number(this.buyerDashboardYear || 0);
+                params.set('b_year', String(Number.isFinite(bYr) && bYr > 0 ? bYr : 0));
+                if (this.radarFilters.sourceType && this.radarFilters.sourceType !== 'all') {
+                    params.set('b_src', this.radarFilters.sourceType);
                 }
                 if (this.buyerSectorFilter && this.buyerSectorFilter !== 'all') {
                     params.set('b_sec', this.buyerSectorFilter);
@@ -651,9 +656,16 @@ function radarPage() {
                 this.mobileTab = 'market';
             }
 
-            // Restore Competitor 360 sub-filters
+            // Restore Competitor 360 sub-filters (absent c_year defaults to current year; explicit 0 = all years)
+            const currentCalYear = new Date().getFullYear();
+            const hasCompYear = params.has('c_year');
             const compYearRaw = params.get('c_year');
-            const compYearVal = compYearRaw && Number.isFinite(Number(compYearRaw)) ? Number(compYearRaw) : null;
+            let compYearVal = currentCalYear;
+            if (hasCompYear) {
+                const parsedC = Number(compYearRaw);
+                if (compYearRaw === '0' || parsedC === 0) compYearVal = null;
+                else if (Number.isFinite(parsedC) && parsedC >= 2020) compYearVal = parsedC;
+            }
             const compNatVal = params.get('c_nat') || 'all';
             this.competitorYear = compYearVal;
             this.competitorNatureScope = compNatVal;
@@ -667,9 +679,12 @@ function radarPage() {
             this.companyDevisBandFilter = params.get('c_dev') || null;
             this.companyDiscountBandFilter = params.get('c_disc') || null;
 
-            // Restore Buyer 360 sub-filters
+            // Restore Buyer 360 sub-filters (absent b_year defaults to current year; explicit 0 = all years)
+            const hasBuyerYear = params.has('b_year');
             const bYearRaw = Number(params.get('b_year') || 0);
-            const buyerYearVal = Number.isFinite(bYearRaw) && bYearRaw > 0 ? bYearRaw : 0;
+            const buyerYearVal = hasBuyerYear
+                ? (Number.isFinite(bYearRaw) && bYearRaw > 0 ? bYearRaw : 0)
+                : currentCalYear;
             this.buyerDashboardYear = buyerYearVal;
             const rawBSub = pp.buyerSubTab || params.get('b_sub');
             this.buyerSubTab = ['winners', 'art91', 'contracts'].includes(rawBSub) ? rawBSub : 'winners';
@@ -1772,10 +1787,10 @@ function radarPage() {
             }
             const h = Number(hoursLeft);
             if (h <= 0) return 'Clôture imminente';
-            if (h < 24) return `⏰ ${Math.max(1, Math.round(h))}h`;
+            if (h < 24) return `${Math.max(1, Math.round(h))}h`;
             const days = Math.floor(h / 24);
             const remH = Math.round(h % 24);
-            if (days < 3) return `⏰ ${days}j ${remH}h`;
+            if (days < 3) return `${days}j ${remH}h`;
             return `${days}j`;
         },
 
@@ -1803,7 +1818,7 @@ function radarPage() {
                 });
                 if (res && res.ok) {
                     offer.pipeline_action = 'shortlisted';
-                    Alpine.store('app')?.showToast?.(`⭐ Ajouté à Mes Dossiers (#${offer.portal_id}).`, 'success');
+                    Alpine.store('app')?.showToast?.(`Ajouté à Mes Dossiers (#${offer.portal_id}).`, 'success');
                 } else {
                     Alpine.store('app')?.showToast?.('Impossible d\'ajouter ce dossier au suivi.', 'error');
                 }
@@ -2142,9 +2157,9 @@ function radarPage() {
 
         marketAttractivenessMeta(sec) {
             const d = Number(sec?.avg_devis || 0);
-            if (d > 0 && d <= 2.5) return { label: '🟢 Ouvert (' + d + 'd)', cls: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' };
-            if (d > 2.5 && d <= 4.5) return { label: '🟡 Modéré (' + d + 'd)', cls: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300' };
-            if (d > 4.5) return { label: '🔴 Dense (' + d + 'd)', cls: 'bg-amber-500/15 border-amber-500/30 text-amber-300' };
+            if (d > 0 && d <= 2.5) return { label: 'Ouvert (' + d + 'd)', cls: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' };
+            if (d > 2.5 && d <= 4.5) return { label: 'Modéré (' + d + 'd)', cls: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300' };
+            if (d > 4.5) return { label: 'Dense (' + d + 'd)', cls: 'bg-amber-500/15 border-amber-500/30 text-amber-300' };
             return null;
         },
 
@@ -2929,15 +2944,15 @@ function radarPage() {
         companyStyleBadge(comp) {
             const style = comp?.competition_profile?.competitiveness_style || 'unknown';
             if (style === 'price_fighter') {
-                return { icon: '📊', label: comp?.competition_profile?.style_label || 'Concurrence élevée observée', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' };
+                return { icon: '', label: comp?.competition_profile?.style_label || 'Concurrence élevée observée', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' };
             }
             if (style === 'captive_specialist') {
-                return { icon: '🔒', label: comp?.competition_profile?.style_label || 'Ancrage Acheteur', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
+                return { icon: '', label: comp?.competition_profile?.style_label || 'Ancrage Acheteur', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
             }
             if (style === 'balanced') {
-                return { icon: '⚖️', label: comp?.competition_profile?.style_label || 'Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' };
+                return { icon: '', label: comp?.competition_profile?.style_label || 'Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' };
             }
-            return { icon: '🏢', label: 'Société', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+            return { icon: '', label: 'Société', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
         },
 
         maxCompanyMonthlyMad() {
@@ -3670,7 +3685,7 @@ function radarPage() {
             if (!name || this.radarPdfExporting) return;
             this.radarPdfExporting = true;
             try {
-                Alpine.store('app').showToast('📄 Génération du PDF A4 en cours...', 'info');
+                Alpine.store('app').showToast('Génération du PDF A4 en cours...', 'info');
                 const params = new URLSearchParams({
                     entity_type: entityType,
                     name,
@@ -3693,7 +3708,7 @@ function radarPage() {
                     URL.revokeObjectURL(objUrl);
                     a.remove();
                 }, 1500);
-                Alpine.store('app').showToast(`✅ PDF téléchargé : ${filename}`, 'success');
+                Alpine.store('app').showToast(`PDF téléchargé : ${filename}`, 'success');
             } catch (e) {
                 Alpine.store('app').showToast('Erreur génération PDF.', 'error');
             } finally {
@@ -3777,7 +3792,7 @@ function radarPage() {
         async copyRadarShareUrl(url) {
             try {
                 await navigator.clipboard.writeText(url);
-                Alpine.store('app').showToast('🔗 Lien de partage copié !', 'success');
+                Alpine.store('app').showToast('Lien de partage copié !', 'success');
             } catch (e) {
                 Alpine.store('app').showToast('Lien créé — copiez-le ci-dessous.', 'info');
             }
@@ -3902,17 +3917,17 @@ function radarPage() {
 
         segProfileBadge(code, isBuyer = false) {
             const map = isBuyer ? {
-                locked_captive: { label: '🔒 Captif', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' },
-                ao_imminent: { label: '⚠️ Art. 91', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
-                open_competitive: { label: '🟢 Ouvert', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
-                high_volume_ao: { label: '🏛️ AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
-                standard: { label: '📋 Standard', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
+                locked_captive: { label: 'Captif', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' },
+                ao_imminent: { label: 'Art. 91', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
+                open_competitive: { label: 'Ouvert', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
+                high_volume_ao: { label: 'AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
+                standard: { label: 'Standard', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
             } : {
-                price_fighter: { label: '📊 Forte concurrence', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
-                captive_specialist: { label: '🔒 Captif', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
-                balanced: { label: '⚖️ Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
-                ao_specialist: { label: '🏛️ Spéc. AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
-                unknown: { label: '📊 Partiel', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
+                price_fighter: { label: 'Forte concurrence', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
+                captive_specialist: { label: 'Captif', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
+                balanced: { label: 'Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
+                ao_specialist: { label: 'Spéc. AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
+                unknown: { label: 'Partiel', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
             };
             return map[code] || { label: code || '—', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
         },

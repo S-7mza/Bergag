@@ -285,6 +285,83 @@ async def _persist_live_turn(
         return None
 
 
+async def _preload_radar_voice_snapshot(
+    *,
+    radar_context: Optional[Dict[str, Any]],
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role: str,
+    allowed_profiles: List[str],
+    active_profile_slug: Optional[str],
+    portal_id: Optional[int],
+    lot_num: Optional[int],
+    is_platform_admin: bool,
+) -> Optional[str]:
+    """Fetch a compact (<1.4 KB) snapshot of the active Radar entity so Voice answers turn 1 accurately."""
+    if not isinstance(radar_context, dict):
+        return None
+    kind = radar_context.get("page_kind")
+    entity = (radar_context.get("entity_name") or "").strip()
+    if kind not in ("radar_buyer", "radar_competitor") or not entity:
+        return None
+    view = "buyer_detail" if kind == "radar_buyer" else "competitor_detail"
+    args: Dict[str, Any] = {
+        "view": view,
+        "query": entity,
+        "source_type": radar_context.get("source_type") or "all",
+        "limit": 5,
+    }
+    if radar_context.get("all_years"):
+        args["year"] = 0
+    elif radar_context.get("year") is not None:
+        args["year"] = int(radar_context["year"])
+    try:
+        out = await asyncio.wait_for(
+            execute_live_tool_call(
+                name="query_radar_data",
+                args=args,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                role=role,
+                allowed_profiles=allowed_profiles,
+                active_profile_slug=active_profile_slug,
+                portal_id=portal_id,
+                lot_num=lot_num,
+                session_factory=tenant_db_session,
+                is_platform_admin=is_platform_admin,
+                radar_context=radar_context,
+            ),
+            timeout=2.0,
+        )
+    except Exception:
+        return None
+    res = out.get("result") if isinstance(out, dict) and out.get("ok") else None
+    if not isinstance(res, dict) or not res.get("found"):
+        return None
+    compact: Dict[str, Any] = {
+        "view": view,
+        "entity": res.get("winner_name") or res.get("buyer_name") or entity,
+        "year": res.get("year"),
+        "years_available": (res.get("years_available") or [])[:6],
+        "source_type": res.get("source_type"),
+    }
+    if view == "competitor_detail":
+        compact["kpis"] = res.get("kpis")
+        compact["top_sectors"] = (res.get("top_sectors") or [])[:4]
+        compact["top_buyers"] = (res.get("top_buyers") or [])[:4]
+        compact["direct_rivals"] = (res.get("direct_rivals") or [])[:4]
+        compact["recent_awards"] = (res.get("recent_awards") or [])[:4]
+    else:
+        compact["summary"] = res.get("summary")
+        compact["art91_cap"] = res.get("art91_cap")
+        compact["art91_lines"] = (res.get("art91_lines") or [])[:3]
+        compact["top_sectors"] = (res.get("top_sectors") or [])[:4]
+        compact["top_winners_named"] = (res.get("top_winners_named") or [])[:4]
+        compact["active_tenders_count"] = res.get("active_tenders_count")
+        compact["recent_awards"] = (res.get("recent_awards") or [])[:4]
+    return json.dumps(compact, ensure_ascii=False, default=str)[:1400]
+
+
 @router.websocket("/ws/agent/live")
 async def agent_live_voice_ws(websocket: WebSocket) -> None:
     """Bidirectional audio conversation proxied to Gemini Live API."""
@@ -377,6 +454,17 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     radar_context = parse_radar_page_context(page_ctx)
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
+    radar_preload_snap = await _preload_radar_voice_snapshot(
+        radar_context=radar_context,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        role=str(getattr(user, "role", "viewer")),
+        allowed_profiles=allowed_profiles,
+        active_profile_slug=active_profile,
+        portal_id=portal_id,
+        lot_num=lot_num,
+        is_platform_admin=is_super,
+    )
     system_prompt = build_live_voice_system_prompt(
         portal_id=portal_id,
         lot_num=lot_num,
@@ -384,6 +472,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         ao_award_regime=ao_award_regime,
         page_ctx=page_ctx,
         radar_context=radar_context,
+        preloaded_radar_summary=radar_preload_snap,
     )
 
     try:
@@ -400,15 +489,22 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     in_tr_cfg = types.AudioTranscriptionConfig()
+    vocab_terms = [
+        "BDC", "AO", "CPS", "RC", "BPDE", "DCE", "MAD", "HT", "TTC", "TVA",
+        "avis d'achat", "bon de commande", "bons de commande", "appel d'offres", "résumé", "offre",
+        "délai d'exécution", "cautionnement", "signature électronique", "devis",
+        "marge", "médiane", "Radar", "Annexe A", "fournisseur", "concurrent",
+        "concurrents directs", "acheteur", "attributions", "secteurs", "Article 91",
+        "titulaire", "montant TTC", "chiffre d'affaires",
+    ]
+    if isinstance(radar_context, dict) and radar_context.get("entity_name"):
+        ent_name = str(radar_context["entity_name"]).strip()
+        if ent_name and ent_name not in vocab_terms:
+            vocab_terms.append(ent_name[:60])
     try:
         in_tr_cfg = types.AudioTranscriptionConfig(
             language_codes=["ar-MA", "fr-FR", "en-US"],
-            custom_vocabulary=[
-                "BDC", "AO", "CPS", "RC", "BPDE", "DCE", "MAD", "HT", "TTC", "TVA",
-                "avis d'achat", "bon de commande", "appel d'offres", "résumé", "offre",
-                "délai d'exécution", "cautionnement", "signature électronique", "devis",
-                "marge", "médiane", "Radar", "Annexe A", "fournisseur",
-            ],
+            custom_vocabulary=vocab_terms[:45],
         )
     except Exception:
         in_tr_cfg = types.AudioTranscriptionConfig()
@@ -712,12 +808,41 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 page_ctx = new_pctx
                                 radar_context = parse_radar_page_context(page_ctx)
                                 ctx_note = format_radar_context_for_prompt(radar_context, pinned_portal_id=portal_id)
-                                if ctx_note:
-                                    logger.info("[LiveVoice] live page_context updated portal=%s ctx=%s", portal_id, page_ctx[:120])
-                                    await live_session.send_client_content(
-                                        turns={"role": "user", "parts": [{"text": f"[SYSTEM EVENT: Left pane filter/page changed.\n{ctx_note}\nDo NOT speak yet; apply on the next user question.]"}]},
-                                        turn_complete=False,
+                                if not ctx_note:
+                                    ctx_note = f"Left pane navigated to `{page_ctx}` (no buyer/competitor dossier currently open)."
+                                expected_ctx = page_ctx
+
+                                async def _push_live_context_update(
+                                    target_ctx: str,
+                                    rc_snap: Optional[Dict[str, Any]],
+                                    base_note: str,
+                                ) -> None:
+                                    snap_txt = await _preload_radar_voice_snapshot(
+                                        radar_context=rc_snap,
+                                        tenant_id=tenant_id,
+                                        user_id=user_id,
+                                        role=str(getattr(user, "role", "viewer")),
+                                        allowed_profiles=allowed_profiles,
+                                        active_profile_slug=active_profile,
+                                        portal_id=portal_id,
+                                        lot_num=lot_num,
+                                        is_platform_admin=is_super,
                                     )
+                                    if closed.is_set() or page_ctx != target_ctx:
+                                        return
+                                    full_note = base_note + (f"\nACTIVE_RADAR_CONTEXT_DATA:\n{snap_txt}" if snap_txt else "")
+                                    logger.info("[LiveVoice] live page_context updated portal=%s ctx=%s", portal_id, target_ctx[:120])
+                                    try:
+                                        await live_session.send_client_content(
+                                            turns={"role": "user", "parts": [{"text": f"[SYSTEM EVENT: Screen view/filter changed.\n{full_note}\nDo NOT speak yet; apply on the next user question.]"}]},
+                                            turn_complete=False,
+                                        )
+                                    except Exception:
+                                        pass
+
+                                t_ctx = asyncio.create_task(_push_live_context_update(expected_ctx, radar_context, ctx_note))
+                                bg_tasks.add(t_ctx)
+                                t_ctx.add_done_callback(bg_tasks.discard)
                 except WebSocketDisconnect:
                     closed.set()
                 except Exception as exc:

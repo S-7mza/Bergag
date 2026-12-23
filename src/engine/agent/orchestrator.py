@@ -1019,7 +1019,9 @@ async def run_agent_turn(
                 "query": radar_ctx["entity_name"],
                 "source_type": radar_ctx.get("source_type") or "all",
             }
-            if radar_ctx.get("year"):
+            if radar_ctx.get("all_years") or radar_ctx.get("year") == 0:
+                _r_args["year"] = 0
+            elif radar_ctx.get("year"):
                 _r_args["year"] = int(radar_ctx["year"])
             await _safe_preload("query_radar_data", _r_args, "ACTIVE_RADAR_CONTEXT_DATA")
 

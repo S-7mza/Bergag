@@ -34,24 +34,29 @@
     </div>
 
     <!-- Right: Focused 2-Step Workflow + Unified Export/Share Menu -->
-    <div class="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
-        <div class="flex items-center gap-1.5">
+    <div class="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto min-w-0">
+        <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
             <button type="button" @click="hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
                     :title="hasAiAnalysis ? 'Ouvrir le rapport complet d\'Étude IA (v3.0)' : 'Préparer pièces/OCR et lancer l\'Étude IA'"
-                    class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60 transition-all"
+                    class="px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap disabled:opacity-60 transition-all"
                     :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
                         ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
                         : 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950'">
-                <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
-                <span x-text="fullAnalysisRunning ? 'Étude...' : (hasAiAnalysis ? 'Consulter Étude IA' : 'Étude IA')"></span>
+                <svg class="w-3.5 h-3.5 shrink-0" :class="fullAnalysisRunning ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use :href="fullAnalysisRunning ? '#i-loader' : '#i-zap'"></use>
+                </svg>
+                <span class="sm:hidden" x-text="fullAnalysisRunning ? 'Étude...' : 'Étude IA'"></span>
+                <span class="hidden sm:inline" x-text="fullAnalysisRunning ? 'Étude...' : (hasAiAnalysis ? 'Consulter Étude IA' : 'Étude IA')"></span>
             </button>
 
             <a href="/dossier/{{ portal_id }}/preparer"
-               class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all"
+               class="px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition-all"
                :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
                    ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 shadow-sm'
                    : 'bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300'">
-                <span>📝</span> <span>Préparer Offre</span>
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg>
+                <span class="sm:hidden">Préparer</span>
+                <span class="hidden sm:inline">Préparer Offre</span>
             </a>
 
             {{ info_plus(
@@ -62,60 +67,77 @@
             ) }}
         </div>
 
-        <!-- Mobile Quick Conversation Button (vector icon, aligned with toolbar style) -->
-        <button type="button"
-                onclick="const b=document.querySelector('#bergag-agent-mobile-bar [data-agent-open]'); if(b) b.click();"
-                aria-label="Ouvrir la conversation Moustashar AI"
-                title="Ouvrir Moustashar AI"
-                class="md:hidden w-8 h-8 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 inline-flex items-center justify-center shrink-0 transition-colors">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                <path d="M8 9h8M8 13h5"/>
-            </svg>
-        </button>
-
-        <!-- Unified Utilities Dropdown (PDF + Share + Portal Link) -->
-        <div class="relative shrink-0">
-            <button type="button" @click="pdfMenuOpen = !pdfMenuOpen" :disabled="pdfGenerating"
-                    class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-60"
-                    title="Exporter PDF, Partager ou Ouvrir sur le portail">
-                <span x-text="pdfGenerating ? '⏳' : '📤'"></span>
-                <span class="hidden md:inline" x-text="pdfGenerating ? 'PDF...' : 'Exporter'"></span>
-                <span class="text-[10px] text-slate-400">▾</span>
+        <div class="flex items-center gap-1.5 shrink-0 ml-auto sm:ml-0">
+            <!-- Mobile Quick Conversation Button (vector icon, aligned with toolbar style) -->
+            <button type="button"
+                    onclick="const b=document.querySelector('#bergag-agent-mobile-bar [data-agent-open]'); if(b) b.click();"
+                    aria-label="Ouvrir la conversation Moustashar AI"
+                    title="Ouvrir Moustashar AI"
+                    class="md:hidden w-8 h-8 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 inline-flex items-center justify-center shrink-0 transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                    <path d="M8 9h8M8 13h5"/>
+                </svg>
             </button>
-            <div x-show="pdfMenuOpen" x-cloak @click.away="pdfMenuOpen = false"
-                 class="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-40 text-left">
-                <div class="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Exporter en PDF A4</div>
-                <button type="button" @click="exportPdf('full')"
-                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-xs text-slate-100 space-y-0.5">
-                    <div class="font-bold">📋 Dossier Complet</div>
-                    <div class="text-[10px] text-slate-400">Toutes les lignes &amp; annexes ouvertes</div>
+
+            <!-- Unified Utilities Dropdown (PDF + Share + Portal Link) -->
+            <div class="relative shrink-0">
+                <button type="button" @click="pdfMenuOpen = !pdfMenuOpen" :disabled="pdfGenerating"
+                        aria-label="Exporter PDF, Partager ou Ouvrir sur le portail"
+                        class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-60"
+                        title="Exporter PDF, Partager ou Ouvrir sur le portail">
+                    <svg class="w-3.5 h-3.5 shrink-0" :class="pdfGenerating ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <use :href="pdfGenerating ? '#i-loader' : '#i-upload'"></use>
+                    </svg>
+                    <span class="hidden sm:inline" x-text="pdfGenerating ? 'PDF...' : 'Exporter'"></span>
+                    <span class="text-[10px] text-slate-400" aria-hidden="true">▾</span>
                 </button>
-                <button type="button" @click="exportPdf('exec')"
-                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-slate-100 space-y-0.5">
-                    <div class="font-bold">⚡ Fiche Exécutive (1–2 p.)</div>
-                    <div class="text-[10px] text-slate-400">Synthèse Go/No-Go, prix &amp; concurrence</div>
-                </button>
-                <button type="button" @click="exportPdf('rfq')"
-                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-500/15 text-xs text-slate-100 space-y-0.5">
-                    <div class="font-bold">🏭 Demande Prix Fournisseur</div>
-                    <div class="text-[10px] text-slate-400">Sans marge ni notes internes</div>
-                </button>
-                <div class="border-t border-white/10 my-1"></div>
-                <a href="/dossier/{{ portal_id }}/analyse"
-                   @click="pdfMenuOpen = false"
-                   class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-xs text-cyan-300 font-semibold flex items-center gap-2">
-                    <span>📊</span> <span>Page Rapport IA (v3.0)</span>
-                </a>
-                <button type="button" @click="pdfMenuOpen = false; openShareModal()"
-                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-200 font-semibold flex items-center gap-2">
-                    <span>🔗</span> <span>Partager en lecture seule</span>
-                </button>
-                <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
-                   @click="pdfMenuOpen = false"
-                   class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/[0.06] text-xs text-slate-200 font-semibold flex items-center gap-2">
-                    <span>🏛️</span> <span>Voir sur le Portail ↗</span>
-                </a>
+                <div x-show="pdfMenuOpen" x-cloak @click.away="pdfMenuOpen = false"
+                     class="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-1.5rem)] rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-40 text-left">
+                    <div class="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Exporter en PDF A4</div>
+                    <button type="button" @click="exportPdf('full')"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-xs text-slate-100 space-y-0.5">
+                        <div class="font-bold inline-flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+                            <span>Dossier Complet</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400">Toutes les lignes &amp; annexes ouvertes</div>
+                    </button>
+                    <button type="button" @click="exportPdf('exec')"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-slate-100 space-y-0.5">
+                        <div class="font-bold inline-flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5 text-indigo-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg>
+                            <span>Fiche Exécutive (1–2 p.)</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400">Synthèse Go/No-Go, prix &amp; concurrence</div>
+                    </button>
+                    <button type="button" @click="exportPdf('rfq')"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-500/15 text-xs text-slate-100 space-y-0.5">
+                        <div class="font-bold inline-flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5 text-amber-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-factory"></use></svg>
+                            <span>Demande Prix Fournisseur</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400">Sans marge ni notes internes</div>
+                    </button>
+                    <div class="border-t border-white/10 my-1"></div>
+                    <a href="/dossier/{{ portal_id }}/analyse"
+                       @click="pdfMenuOpen = false"
+                       class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-xs text-cyan-300 font-semibold flex items-center gap-2">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>
+                        <span>Page Rapport IA (v3.0)</span>
+                    </a>
+                    <button type="button" @click="pdfMenuOpen = false; openShareModal()"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-200 font-semibold flex items-center gap-2">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-link"></use></svg>
+                        <span>Partager en lecture seule</span>
+                    </button>
+                    <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
+                       @click="pdfMenuOpen = false"
+                       class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/[0.06] text-xs text-slate-200 font-semibold flex items-center gap-2">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-external-link"></use></svg>
+                        <span>Voir sur le Portail</span>
+                    </a>
+                </div>
             </div>
         </div>
     </div>
