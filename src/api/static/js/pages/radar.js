@@ -1107,11 +1107,12 @@ function radarPage() {
                 const map = JSON.parse(raw);
                 const entry = map && typeof map === 'object' ? map[key] : null;
                 const knownEpoch = window.BergagAPI?.getKnownRadarEpoch?.() || '';
-                if (knownEpoch && entry?.radarEpoch && entry.radarEpoch !== knownEpoch) {
+                const staleEpoch = Boolean(knownEpoch && entry?.radarEpoch && entry.radarEpoch !== knownEpoch);
+                if (staleEpoch && !withMeta) {
                     return null;
                 }
                 if (entry && entry.data && Array.isArray(entry.data.niches)) {
-                    return withMeta ? { data: entry.data, ts: Number(entry.ts || 0) } : entry.data;
+                    return withMeta ? { data: entry.data, ts: Number(entry.ts || 0), staleEpoch } : entry.data;
                 }
             } catch (e) {}
             return null;
@@ -1451,11 +1452,12 @@ function radarPage() {
             }
             const localEntry = cachedMeta?.data || null;
             const isCompactOnly = Boolean(localEntry?.meta?.compact_local);
+            const isStaleEpoch = Boolean(cachedMeta?.staleEpoch);
             let silentRefresh = false;
             if (localEntry && Array.isArray(localEntry.niches)) {
                 this._applyOppPayload(localEntry, { persistLocal: false });
                 this._oppDisplayedKey = cacheKey;
-                if (!isCompactOnly && cachedMeta.ts > 0 && (nowMs - cachedMeta.ts) < SOFT_TTL_MS) {
+                if (!isCompactOnly && !isStaleEpoch && cachedMeta.ts > 0 && (nowMs - cachedMeta.ts) < SOFT_TTL_MS) {
                     this._oppCache[cacheKey] = { ts: cachedMeta.ts, data: localEntry };
                     this.oppLoading = false;
                     this.oppGlanceMode = false;
@@ -1466,6 +1468,8 @@ function radarPage() {
                     this.oppProgress.active = false;
                     return;
                 }
+                // Keep previous view visible with timestamp while refreshing in the background
+                this.oppRefreshingBg = true;
                 silentRefresh = !opts.force;
             }
 
@@ -1610,21 +1614,43 @@ function radarPage() {
                 if (seq !== this._oppRequestSeq) return;
 
                 if (okResp && data) {
+                    const isServerStale = Boolean(data?.meta?.stale && data?.meta?.refreshing);
                     this.oppGlanceMode = false;
-                    this.oppRefreshingBg = false;
+                    this.oppRefreshingBg = isServerStale;
                     this._oppDisplayedKey = cacheKey;
-                    this._oppCache[cacheKey] = { ts: Date.now(), data };
-                    this._applyOppPayload(data, { persistLocal: true, cacheKey });
+                    if (!isServerStale) {
+                        this._oppCache[cacheKey] = { ts: Date.now(), data };
+                    }
+                    this._applyOppPayload(data, { persistLocal: !isServerStale, cacheKey });
                     this._finishOppProgress({
                         ok: true,
                         count: Array.isArray(data?.niches) ? data.niches.length : 0,
-                        fromCache: fromSwCache || silentRefresh,
+                        fromCache: fromSwCache || silentRefresh || isServerStale,
                         startedAt,
                     });
+                    if (isServerStale) {
+                        this._oppStalePollTries = (this._oppStalePollTries || 0) + 1;
+                        if (this._oppStalePollTries <= 6 && !this._oppStalePollTimer) {
+                            this._oppStalePollTimer = setTimeout(() => {
+                                this._oppStalePollTimer = null;
+                                if (this._buildOppCacheKey() === cacheKey && this.mobileTab === 'market') {
+                                    this.fetchOpportunities({ target, bgPoll: true });
+                                }
+                            }, 5000);
+                        }
+                    } else {
+                        this._oppStalePollTries = 0;
+                        if (this._oppStalePollTimer) {
+                            clearTimeout(this._oppStalePollTimer);
+                            this._oppStalePollTimer = null;
+                        }
+                    }
                 } else {
                     this.oppGlanceMode = false;
                     this.oppRefreshingBg = false;
-                    const errMsg = `Impossible de charger l'analyse « Où jouer ? » (HTTP ${errStatus}).`;
+                    const errMsg = (silentRefresh && this.oppAllNiches().length > 0 && this._oppDisplayedKey === cacheKey)
+                        ? `Actualisation différée (HTTP ${errStatus}) — dernière vue conservée.`
+                        : `Impossible de charger l'analyse « Où jouer ? » (HTTP ${errStatus}).`;
                     this.oppError = errMsg;
                     this._finishOppProgress({ ok: false, startedAt, errorMsg: errMsg });
                 }

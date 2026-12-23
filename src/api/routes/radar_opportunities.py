@@ -72,6 +72,7 @@ _ACTIVE_OFFERS_CACHE: Dict[str, Tuple[float, int, Dict[str, int]]] = {}
 _ACTIVE_OFFERS_DETAIL_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _ACTIVE_OFFERS_LOCKS: Dict[str, asyncio.Lock] = {}
 _OPP_ROUTE_LOCKS: Dict[str, asyncio.Lock] = {}
+_OPP_BG_REBUILD_TASKS: Dict[str, asyncio.Task] = {}
 
 
 def clear_radar_opportunities_route_cache() -> None:
@@ -853,22 +854,16 @@ async def read_radar_opportunities(
         f"bergag:radar:e:{radar_epoch}:opp:v3:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{scope}:"
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}:{len(ignored_ids)}"
     )
-    if use_cache:
-        cached = await get_cached_json(cache_key)
-        if isinstance(cached, dict) and "niches" in cached:
-            return cached
+    last_good_key = (
+        f"bergag:radar:last_good:opp:v1:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{scope}:"
+        f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}"
+    )
 
-    lock = _OPP_ROUTE_LOCKS.setdefault(cache_key, asyncio.Lock())
-    async with lock:
-        if use_cache:
-            cached = await get_cached_json(cache_key)
-            if isinstance(cached, dict) and "niches" in cached:
-                return cached
-
+    async def _compute_and_store(target_session: AsyncSession) -> Dict[str, Any]:
         active_summary_by_niche = None
         if mode == "active":
             act_det = await _fetch_active_offers_detail_for_radar(
-                session,
+                target_session,
                 source_type=type,
                 level=level,
                 tenant_id=user.tenant_id,
@@ -878,45 +873,92 @@ async def read_radar_opportunities(
             active_by_niche = act_det.get("counts_by_niche") or {}
             active_summary_by_niche = act_det.get("summary_by_niche") or {}
         else:
-            active_total, active_by_niche = await _count_active_offers_snapshot(session, type, level)
+            active_total, active_by_niche = await _count_active_offers_snapshot(target_session, type, level)
+        res_local = await asyncio.wait_for(
+            get_radar_opportunities(
+                target_session,
+                profile=active_profile,
+                source_type=type,
+                window_months=int(window),
+                mode=mode,
+                year=year,
+                level=level,
+                scope=scope,
+                search_query=q,
+                margin_pct=margin_pct,
+                hours_per_bid=hours_per_bid,
+                hourly_cost_mad=hourly_cost_mad,
+                active_offers_by_niche=active_by_niche or None,
+                active_offers_summary_by_niche=active_summary_by_niche,
+            ),
+            timeout=45.0,
+        )
+        if ignored_ids:
+            ignored_set = set(ignored_ids)
+            res_local["niches"] = [n for n in res_local["niches"] if n["id"] not in ignored_set]
+        res_local["meta"]["ignored_niches"] = ignored_ids
+        res_local["meta"]["active_offers_total"] = active_total
+        res_local["meta"]["radar_epoch"] = radar_epoch
+        res_local["meta"]["stale"] = False
+        res_local["meta"]["refreshing"] = False
+        if use_cache:
+            await set_cached_json(cache_key, res_local, ttl_seconds=21600)
+            await set_cached_json(last_good_key, res_local, ttl_seconds=7 * 86400)
+        return res_local
 
+    def _schedule_bg_rebuild() -> None:
+        existing = _OPP_BG_REBUILD_TASKS.get(cache_key)
+        if existing is not None and not existing.done():
+            return
+
+        async def _runner() -> None:
+            try:
+                from src.database.session import tenant_db_session
+                async with tenant_db_session(user.tenant_id, is_platform_admin=bool(getattr(user, "is_platform_admin", False))) as bg_sess:
+                    await _compute_and_store(bg_sess)
+            except Exception as bg_exc:
+                logger.warning("[radar_opp_swr] bg rebuild failed key=%s err=%s:%s", cache_key[:60], type(bg_exc).__name__, str(bg_exc)[:160])
+            finally:
+                _OPP_BG_REBUILD_TASKS.pop(cache_key, None)
+
+        _OPP_BG_REBUILD_TASKS[cache_key] = asyncio.create_task(_runner())
+
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "niches" in cached:
+            response.headers["X-Bergag-Cache"] = "HIT"
+            return cached
+        # Durable SWR: return last_good immediately (<30ms) & rebuild in background
+        last_good = await get_cached_json(last_good_key)
+        if isinstance(last_good, dict) and "niches" in last_good:
+            meta = dict(last_good.get("meta") or {})
+            meta["stale"] = True
+            meta["refreshing"] = True
+            if ignored_ids:
+                ignored_set = set(ignored_ids)
+                last_good = {**last_good, "niches": [n for n in last_good["niches"] if n["id"] not in ignored_set], "meta": meta}
+            else:
+                last_good = {**last_good, "meta": meta}
+            _schedule_bg_rebuild()
+            response.headers["X-Bergag-Cache"] = "STALE"
+            return last_good
+
+    lock = _OPP_ROUTE_LOCKS.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        if use_cache:
+            cached = await get_cached_json(cache_key)
+            if isinstance(cached, dict) and "niches" in cached:
+                response.headers["X-Bergag-Cache"] = "HIT"
+                return cached
         try:
-            res = await asyncio.wait_for(
-                get_radar_opportunities(
-                    session,
-                    profile=active_profile,
-                    source_type=type,
-                    window_months=int(window),
-                    mode=mode,
-                    year=year,
-                    level=level,
-                    scope=scope,
-                    search_query=q,
-                    margin_pct=margin_pct,
-                    hours_per_bid=hours_per_bid,
-                    hourly_cost_mad=hourly_cost_mad,
-                    active_offers_by_niche=active_by_niche or None,
-                    active_offers_summary_by_niche=active_summary_by_niche,
-                ),
-                timeout=45.0,
-            )
+            res = await _compute_and_store(session)
         except asyncio.TimeoutError:
             raise HTTPException(
                 status_code=503,
                 detail="Calcul Radar en cours (forte charge). Réessayez dans quelques secondes.",
                 headers={"Retry-After": "5"},
             )
-
-        # Filter out user-ignored niches cleanly from primary list while preserving ignored list in meta
-        if ignored_ids:
-            ignored_set = set(ignored_ids)
-            res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
-        res["meta"]["ignored_niches"] = ignored_ids
-        res["meta"]["active_offers_total"] = active_total
-        res["meta"]["radar_epoch"] = radar_epoch
-
-        if use_cache:
-            await set_cached_json(cache_key, res, ttl_seconds=21600)
+        response.headers["X-Bergag-Cache"] = "MISS"
         return res
 
 
