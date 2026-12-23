@@ -1634,14 +1634,22 @@ function radarPage() {
                 if (okResp && data) {
                     const isWarmingEmpty = Boolean(data?.meta?.warming && (!Array.isArray(data?.niches) || data.niches.length === 0));
                     const isServerStale = Boolean((data?.meta?.stale && data?.meta?.refreshing) || isWarmingEmpty);
+                    const prevDisplayedKey = this._oppDisplayedKey;
                     this.oppRefreshingBg = isServerStale;
-                    this._oppDisplayedKey = cacheKey;
                     if (!isServerStale) {
-                        this.oppGlanceMode = false;
-                        this._oppCache[cacheKey] = { ts: Date.now(), data };
-                        this._applyOppPayload(data, { persistLocal: true, cacheKey });
+                        const curTs = Date.parse(this.oppData?.meta?.computed_at || '') || 0;
+                        const nextTs = Date.parse(data?.meta?.computed_at || '') || 0;
+                        const sameKeyDisplayed = prevDisplayedKey === cacheKey && this.oppAllNiches().length > 0;
+                        // Monotonic guard: never overwrite a newer displayed snapshot with an older payload for the same key.
+                        if (!(sameKeyDisplayed && curTs > 0 && nextTs > 0 && nextTs < curTs)) {
+                            this._oppDisplayedKey = cacheKey;
+                            this.oppGlanceMode = false;
+                            this._oppCache[cacheKey] = { ts: Date.now(), data };
+                            this._applyOppPayload(data, { persistLocal: true, cacheKey });
+                        }
                     } else if (!(isWarmingEmpty && this.oppAllNiches().length > 0)) {
                         // Keep instant glance cards visible if we already have them; only apply empty warming state if blank.
+                        this._oppDisplayedKey = cacheKey;
                         this.oppGlanceMode = false;
                         this._applyOppPayload(data, { persistLocal: false, cacheKey });
                     }

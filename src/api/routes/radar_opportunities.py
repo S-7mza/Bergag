@@ -76,6 +76,39 @@ _OPP_BG_REBUILD_TASKS: Dict[str, asyncio.Task] = {}
 _OPP_BG_SEMAPHORE = asyncio.Semaphore(1)
 
 
+def _build_opp_cache_keys(
+    *,
+    radar_epoch: str,
+    tenant_id: Any,
+    resolved_pid: str,
+    source_type: str,
+    mode: str,
+    year: Optional[int],
+    window: int,
+    level: str,
+    scope: str,
+    cat_ver: str,
+    ignored_count: int,
+    margin_pct: Optional[float] = None,
+    hours_per_bid: Optional[float] = None,
+    hourly_cost_mad: Optional[float] = None,
+) -> Tuple[str, str]:
+    """Single source of truth for epoch-keyed and durable last_good Radar Opportunities Redis keys."""
+    m = margin_pct if margin_pct is not None else "d"
+    h = hours_per_bid if hours_per_bid is not None else "d"
+    hc = hourly_cost_mad if hourly_cost_mad is not None else "d"
+    y = year or "d"
+    cache_key = (
+        f"bergag:radar:e:{radar_epoch}:opp:v3:{tenant_id}:{resolved_pid}:{source_type}:{mode}:{y}:{window}:{level}:{scope}:"
+        f"{m}:{h}:{hc}:{cat_ver}:{ignored_count}"
+    )
+    last_good_key = (
+        f"bergag:radar:last_good:opp:v1:{tenant_id}:{resolved_pid}:{source_type}:{mode}:{y}:{window}:{level}:{scope}:"
+        f"{m}:{h}:{hc}:{cat_ver}"
+    )
+    return cache_key, last_good_key
+
+
 def clear_radar_opportunities_route_cache() -> None:
     """Clears in-process active-offers snapshot cache when ingestion or mappings update."""
     _ACTIVE_OFFERS_CACHE.clear()
@@ -1013,13 +1046,21 @@ async def read_radar_opportunities(
     )
     radar_epoch = await get_radar_cache_epoch() if use_cache else "test"
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
-    cache_key = (
-        f"bergag:radar:e:{radar_epoch}:opp:v3:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{eff_scope}:"
-        f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}:{len(ignored_ids)}"
-    )
-    last_good_key = (
-        f"bergag:radar_last_good:opp:v1:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{eff_scope}:"
-        f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}"
+    cache_key, last_good_key = _build_opp_cache_keys(
+        radar_epoch=radar_epoch,
+        tenant_id=user.tenant_id,
+        resolved_pid=resolved_pid,
+        source_type=type,
+        mode=mode,
+        year=year,
+        window=int(window),
+        level=level,
+        scope=eff_scope,
+        cat_ver=cat_ver,
+        ignored_count=len(ignored_ids),
+        margin_pct=margin_pct,
+        hours_per_bid=hours_per_bid,
+        hourly_cost_mad=hourly_cost_mad,
     )
 
     async def _compute_and_store(target_session: AsyncSession, *, timeout_s: float = 75.0) -> Dict[str, Any]:
@@ -1146,7 +1187,13 @@ async def read_radar_opportunities(
             response.headers["X-Bergag-Cache"] = "WARMING"
             return _warming_payload()
 
-    # Local fallback (pytest or ARQ unavailable): single-flight guarded rebuild inside current process.
+    if not use_cache:
+        # Non-cached requests (search queries or mocked pytest sessions) run directly on the request session.
+        res = await _compute_and_store(session)
+        response.headers["X-Bergag-Cache"] = "MISS"
+        return res
+
+    # Local fallback (ARQ unavailable): single-flight guarded rebuild inside current process.
     _schedule_bg_rebuild()
     bg_task = _OPP_BG_REBUILD_TASKS.get(cache_key)
     if bg_task is not None:
@@ -1258,17 +1305,30 @@ async def prewarm_radar_opportunities_cache(
                             continue
 
                     ignored_ids = await _load_ignored_niches(tid_str, resolved_pid)
-                    cache_key = (
-                        f"bergag:radar:e:{radar_epoch}:opp:v3:{tid_str}:{resolved_pid}:{st}:{mode_val}:{year_val or 'd'}:{window}:{lvl}:"
-                        f"{scope_val}:d:d:d:{cat_ver}:{len(ignored_ids)}"
-                    )
-                    last_good_key = (
-                        f"bergag:radar_last_good:opp:v1:{tid_str}:{resolved_pid}:{st}:{mode_val}:{year_val or 'd'}:{window}:{lvl}:"
-                        f"{scope_val}:d:d:d:{cat_ver}"
+                    cache_key, last_good_key = _build_opp_cache_keys(
+                        radar_epoch=radar_epoch,
+                        tenant_id=tid_str,
+                        resolved_pid=resolved_pid,
+                        source_type=st,
+                        mode=mode_val,
+                        year=year_val,
+                        window=window,
+                        level=lvl,
+                        scope=scope_val,
+                        cat_ver=cat_ver,
+                        ignored_count=len(ignored_ids),
                     )
                     try:
+                        from datetime import datetime, timezone
                         existing = await get_cached_json(cache_key)
                         if isinstance(existing, dict) and "niches" in existing:
+                            # Backfill durable last_good_key or computed_at if missing on an older warm hit
+                            existing_lg = await get_cached_json(last_good_key)
+                            if not (isinstance(existing_lg, dict) and "niches" in existing_lg):
+                                meta_bf = dict(existing.get("meta") or {})
+                                if not meta_bf.get("computed_at"):
+                                    meta_bf["computed_at"] = datetime.now(timezone.utc).isoformat()
+                                await set_cached_json(last_good_key, {**existing, "meta": meta_bf}, ttl_seconds=7 * 86400)
                             continue
                         active_summary_by_niche = None
                         eff_active_by_niche = active_by_niche
@@ -1304,10 +1364,11 @@ async def prewarm_radar_opportunities_cache(
                         res["meta"]["ignored_niches"] = ignored_ids
                         res["meta"]["active_offers_total"] = eff_active_total
                         res["meta"]["radar_epoch"] = radar_epoch
+                        res["meta"]["computed_at"] = datetime.now(timezone.utc).isoformat()
                         res["meta"]["stale"] = False
                         res["meta"]["refreshing"] = False
                         await set_cached_json(last_good_key, res, ttl_seconds=7 * 86400)
-                        await set_cached_json(cache_key, res, ttl_seconds=21600)
+                        await set_cached_json(cache_key, res, ttl_seconds=10800)
                         warmed += 1
                     except Exception as exc:
                         logger.debug(f"[RadarOppPrewarm] Skipped {resolved_pid}/{st}/{mode_val}/{lvl}: {exc}")
