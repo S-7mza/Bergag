@@ -167,7 +167,7 @@ async def run_pilot(
     *,
     count: int = 100,
     base_dir: Path = Path("data/jal_learning"),
-    model: str = "gemini-2.5-flash-lite",
+    model: str = "gemini-3.5-flash-lite",
     allow_vision: bool = True,
     offline_only: bool = False,
     reset_state: bool = True,
@@ -438,7 +438,7 @@ async def run_pilot(
 def main() -> None:
     parser = argparse.ArgumentParser(description="100-case shadow-mode self-learning AO JAL OCR pilot")
     parser.add_argument("--count", type=int, default=100)
-    parser.add_argument("--model", default="gemini-2.5-flash-lite")
+    parser.add_argument("--model", default="gemini-3.5-flash-lite")
     parser.add_argument("--no-vision", action="store_true")
     parser.add_argument("--offline-only", action="store_true")
     parser.add_argument("--keep-state", action="store_true")

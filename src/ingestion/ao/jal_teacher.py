@@ -123,7 +123,7 @@ async def ask_jal_teacher(
     reference: str,
     ocr_text: str,
     pdf_bytes: Optional[bytes] = None,
-    model: str = "gemini-2.5-flash-lite",
+    model: str = "gemini-3.5-flash-lite",
     allow_vision_fallback: bool = True,
     api_key: Optional[str] = None,
     timeout_s: float = 35.0,
