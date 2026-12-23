@@ -918,7 +918,7 @@ async def read_radar_opportunities(
                     # Generous 180s budget so cold builds actually finish and populate last_good!
                     await _compute_and_store(bg_sess, timeout_s=180.0)
             except Exception as bg_exc:
-                logger.warning("[radar_opp_swr] bg rebuild failed key=%s err=%s:%s", cache_key[:60], type(bg_exc).__name__, str(bg_exc)[:160])
+                logger.warning("[radar_opp_swr] bg rebuild failed key=%s err=%s:%s", cache_key[:60], bg_exc.__class__.__name__, str(bg_exc)[:200])
             finally:
                 _OPP_BG_REBUILD_TASKS.pop(cache_key, None)
 

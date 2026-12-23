@@ -473,8 +473,18 @@
                 </button>
             </div>
 
+            <!-- Warming / Background Calculation State (never confuse with empty results!) -->
+            <div x-show="(oppRefreshingBg || oppData?.meta?.warming) && !oppError && (oppData?.brief || []).length === 0 && oppAllNiches().length === 0" x-cloak
+                 class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 text-center space-y-2" aria-busy="true">
+                <div class="inline-flex items-center gap-2 text-sm font-semibold text-indigo-200">
+                    <span class="w-4 h-4 rounded-full border-2 border-indigo-400/30 border-t-indigo-400 animate-spin" aria-hidden="true"></span>
+                    <span>Calcul de l'analyse en cours…</span>
+                </div>
+                <p class="text-xs text-slate-400">Première mise en cache du serveur — les résultats apparaîtront automatiquement dans quelques instants.</p>
+            </div>
+
             <!-- Empty State (M12) -->
-            <div x-show="!oppLoading && !oppError && (oppData?.brief || []).length === 0 && oppAllNiches().length === 0" x-cloak
+            <div x-show="!oppLoading && !oppRefreshingBg && !oppData?.meta?.warming && !oppError && (oppData?.brief || []).length === 0 && oppAllNiches().length === 0" x-cloak
                  class="bg-slate-900 border border-slate-800 rounded-2xl p-5 text-center space-y-2">
                 <p class="text-sm font-semibold text-white">Aucune niche ne correspond encore à ces filtres.</p>
                 <p class="text-xs text-slate-400">Élargissez le périmètre sur « Tous » ou passez sur une fenêtre de 24 mois.</p>
