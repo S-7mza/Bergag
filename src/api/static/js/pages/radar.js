@@ -3263,16 +3263,16 @@ function radarPage() {
                     );
                     if (exactBuyer && !exactComp) {
                         this.companySuggestOpen = false;
-                        await this.openBuyerDashboard(exactBuyer.buyer_name, 0);
+                        await this.openBuyerDashboard(exactBuyer.buyer_name);
                     } else if (exactComp && !exactBuyer) {
                         this.companySuggestOpen = false;
-                        await this.openCompetitorDossier(exactComp.winner_name, null);
+                        await this.openCompetitorDossier(exactComp.winner_name);
                     } else if (totalHits === 1) {
                         this.companySuggestOpen = false;
                         if (this.buyerSuggestions.length === 1) {
-                            await this.openBuyerDashboard(this.buyerSuggestions[0].buyer_name, 0);
+                            await this.openBuyerDashboard(this.buyerSuggestions[0].buyer_name);
                         } else {
-                            await this.openCompetitorDossier(this.companySuggestions[0].winner_name, null);
+                            await this.openCompetitorDossier(this.companySuggestions[0].winner_name);
                         }
                     } else {
                         this.companySuggestOpen = true;
@@ -3322,6 +3322,7 @@ function radarPage() {
             this.compareCompetitor = null;
             this.compareTargetName = '';
             if (yearOverride !== undefined) this.competitorYear = yearOverride;
+            else if (isDifferentCompany) this.competitorYear = new Date().getFullYear();
             if (natureOverride !== undefined) {
                 this.competitorNatureScope = natureOverride || 'all';
             } else if (isDifferentCompany) {
@@ -3500,7 +3501,9 @@ function radarPage() {
                 this.buyerAwardSortDir = 'desc';
                 this.buyerExpandedLine = 0;
             }
+            const isDifferentBuyer = (this.selectedBuyer?.buyer_name || '') !== cleanName;
             if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
+            else if (isDifferentBuyer) this.buyerDashboardYear = new Date().getFullYear();
             this.selectedBuyer = { buyer_name: cleanName };
             this.syncUrl('push');
             const yr = this.buyerDashboardYear !== null && this.buyerDashboardYear !== undefined ? this.buyerDashboardYear : 0;
