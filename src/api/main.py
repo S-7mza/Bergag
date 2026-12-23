@@ -31,6 +31,7 @@ from src.api.routes.profiles import router as profiles_router
 from src.api.routes.attachments import router as attachments_router
 from src.api.routes.pipeline import router as pipeline_router
 from src.api.routes.analytics import router as analytics_router
+from src.api.routes.entity_search import router as entity_search_router
 from src.api.routes.auth import router as auth_router
 from src.api.routes.crawler import router as crawler_router
 from src.api.routes.batches import router as batches_router, email_router as email_history_router, ao_router as admin_ao_router
@@ -209,6 +210,7 @@ app.include_router(profiles_router)
 app.include_router(attachments_router)
 app.include_router(pipeline_router)
 app.include_router(analytics_router)
+app.include_router(entity_search_router)
 app.include_router(batches_router)
 app.include_router(email_history_router)
 app.include_router(admin_ao_router)

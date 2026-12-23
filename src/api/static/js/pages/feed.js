@@ -90,6 +90,18 @@
 
 
                 searchQuery: '',
+                selectedBuyerFilterId: '',
+                selectedBuyerFilterName: '',
+                entitySearchResults: [],
+                entitySearchMeta: { total_count: 0, buyer_count: 0, company_count: 0, can_open_radar: false, buyers_list_url: null, companies_list_url: null },
+                entitySearchLoading: false,
+                entitySearchError: '',
+                scopeCounts: { other_tab: null, other_tab_count: 0, closed_count: 0 },
+                _entitySearchAbort: null,
+                _entitySearchSeq: 0,
+                _entitySearchTimer: null,
+                _scopeCountsAbort: null,
+                _scopeCountsSeq: 0,
 
                 selectedRegion: 'all',
 
@@ -932,6 +944,10 @@
                     if (urlSearch) {
                         this.searchQuery = urlSearch;
                         hasOverride = true;
+                        setTimeout(() => {
+                            this.fetchEntityMatches(urlSearch);
+                            this.fetchScopeCounts(urlSearch);
+                        }, 0);
                     }
 
                     const urlStatus = (qs.get('status_filter') || qs.get('status') || '').trim().toLowerCase();
@@ -1328,14 +1344,31 @@
                         : [];
                     const cat = (this.selectedCategory || 'all').toLowerCase();
                     const minSc = Number(this.minScore || 0);
-                    const q = (this.searchQuery || '').trim().toLowerCase();
+                    const _fold = (v) => String(v || '').toLowerCase()
+                        .replace(/['’ʼ`]/g, "'")
+                        .replace(/œ/g, 'oe').replace(/æ/g, 'ae')
+                        .normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+                    const q = _fold(this.searchQuery).trim();
+                    const qDigits = q.replace(/^#/, '').trim();
+                    const qWords = q && !/^\d+$/.test(qDigits) ? q.split(/\s+/).filter(Boolean) : [];
 
                     return pool.filter((it) => {
                         if (!it) return false;
                         if (minSc > 0 && (it.match_score || 0) < minSc) return false;
+                        if (this.selectedBuyerFilterId && String(it.buyer_id || '') !== String(this.selectedBuyerFilterId)) return false;
                         if (q) {
-                            const hay = `${it.portal_id} ${it.reference || ''} ${it.title || ''} ${it.buyer_name || ''} ${it.execution_location || ''} ${it.normalized_region || ''}`.toLowerCase();
-                            if (!hay.includes(q)) return false;
+                            if (/^\d+$/.test(qDigits)) {
+                                const idMatch = String(it.portal_id || '') === qDigits || _fold(it.reference).includes(qDigits);
+                                if (!idMatch) return false;
+                            } else if (qWords.length > 0) {
+                                // Note: server also searches line_items; do not drop server-matched offers solely missing from title
+                                const hay = _fold(`${it.portal_id} ${it.reference || ''} ${it.title || ''} ${it.buyer_name || ''} ${it.execution_location || ''} ${it.normalized_region || ''}`);
+                                const hasLineItems = Array.isArray(it.line_items) && it.line_items.length > 0;
+                                if (!qWords.every((w) => hay.includes(w)) && hasLineItems) {
+                                    const liHay = _fold(it.line_items.map((l) => `${l.designation || ''} ${l.technical_specs || ''}`).join(' '));
+                                    if (!qWords.every((w) => (hay + ' ' + liHay).includes(w))) return false;
+                                }
+                            }
                         }
                         const dlMs = this._parseFrDateMs(it.deadline_at);
                         const isClosed = it.decision_verdict === 'CLÔTURÉ' || (!isNaN(dlMs) && dlMs <= nowMs);
@@ -1389,6 +1422,7 @@
                 buildFeedUrl(limitVal = 300, offsetVal = 0) {
                     let url = `/api/feed?profile_name=${this.selectedProfile}&min_score=${this.minScore}&role=${this.currentUser.role}&sort_by=${this.sortBy}&source_type=${this.sourceType || 'bdc'}&limit=${limitVal}&offset=${offsetVal}&slim=true`;
                     if (this.searchQuery) url += `&search=${encodeURIComponent(this.searchQuery)}`;
+                    if (this.selectedBuyerFilterId) url += `&buyer_id=${encodeURIComponent(this.selectedBuyerFilterId)}`;
                     if (this.selectedRegion !== 'all') url += `&region=${encodeURIComponent(this.selectedRegion)}`;
                     if (this.selectedCategory !== 'all') url += `&category=${encodeURIComponent(this.selectedCategory)}`;
                     if (this.selectedSegment && this.selectedSegment !== 'all') url += `&segment=${encodeURIComponent(this.selectedSegment)}`;
@@ -1921,6 +1955,8 @@
 
                     let chips = [];
 
+                    if (this.selectedBuyerFilterId) chips.push({ key: 'buyerEntity', label: 'Acheteur : ' + (this.selectedBuyerFilterName || this.selectedBuyerFilterId.slice(0, 8)) });
+
                     if (this.searchQuery) chips.push({ key: 'search', label: 'Recherche: ' + this.searchQuery });
 
                     if (this.studioFilter && this.studioFilter !== 'all') {
@@ -2054,7 +2090,18 @@
                         this.sortLocalItems();
                     }
 
-                    if (key === 'search') this.searchQuery = '';
+                    if (key === 'buyerEntity') {
+                        this.selectedBuyerFilterId = '';
+                        this.selectedBuyerFilterName = '';
+                    }
+
+                    if (key === 'search') {
+                        this.searchQuery = '';
+                        this.entitySearchResults = [];
+                        this.entitySearchMeta = { total_count: 0, buyer_count: 0, company_count: 0, can_open_radar: false, buyers_list_url: null, companies_list_url: null };
+                        this.scopeCounts = { other_tab: null, other_tab_count: 0, closed_count: 0 };
+                        this.syncSearchUrl();
+                    }
 
                     if (key === 'minScore') this.minScore = 0;
 
@@ -2599,6 +2646,142 @@
                     await Promise.allSettled(tasks);
                 },
 
+                syncSearchUrl() {
+                    if (typeof window === 'undefined' || !window.history || !window.location) return;
+                    try {
+                        const params = new URLSearchParams(window.location.search);
+                        const q = String(this.searchQuery || '').trim();
+                        if (q) params.set('q', q);
+                        else { params.delete('q'); params.delete('search'); }
+                        if (this.sourceType && this.sourceType !== 'bdc') params.set('source_type', this.sourceType);
+                        const nextQs = params.toString();
+                        const nextUrl = window.location.pathname + (nextQs ? '?' + nextQs : '') + (window.location.hash || '');
+                        if (nextUrl !== (window.location.pathname + window.location.search + window.location.hash)) {
+                            window.history.replaceState(null, document.title, nextUrl);
+                        }
+                    } catch (e) {}
+                },
+
+                onUnifiedSearchInput() {
+                    this.syncSearchUrl();
+                    clearTimeout(this._entitySearchTimer);
+                    const q = String(this.searchQuery || '').trim();
+                    if (!q) {
+                        this.selectedBuyerFilterId = '';
+                        this.selectedBuyerFilterName = '';
+                        this.entitySearchResults = [];
+                        this.entitySearchError = '';
+                        this.entitySearchLoading = false;
+                        this.entitySearchMeta = { total_count: 0, buyer_count: 0, company_count: 0, can_open_radar: false, buyers_list_url: null, companies_list_url: null };
+                        this.scopeCounts = { other_tab: null, other_tab_count: 0, closed_count: 0 };
+                        this.fetchFeed();
+                        return;
+                    }
+                    this._entitySearchTimer = setTimeout(() => {
+                        this.fetchFeed();
+                        this.fetchEntityMatches(q);
+                        this.fetchScopeCounts(q);
+                    }, 250);
+                },
+
+                clearUnifiedSearch() {
+                    this.searchQuery = '';
+                    this.selectedBuyerFilterId = '';
+                    this.selectedBuyerFilterName = '';
+                    this.entitySearchResults = [];
+                    this.entitySearchError = '';
+                    this.entitySearchLoading = false;
+                    this.entitySearchMeta = { total_count: 0, buyer_count: 0, company_count: 0, can_open_radar: false, buyers_list_url: null, companies_list_url: null };
+                    this.scopeCounts = { other_tab: null, other_tab_count: 0, closed_count: 0 };
+                    this.syncSearchUrl();
+                    this.fetchFeed();
+                },
+
+                filterByBuyerEntity(ent) {
+                    if (!ent || !ent.entity_id) return;
+                    this.selectedBuyerFilterId = String(ent.entity_id);
+                    this.selectedBuyerFilterName = String(ent.display_name || '');
+                    this.statusFilter = 'open';
+                    this.fetchFeed();
+                },
+
+                formatEntityMad(val) {
+                    const n = Number(val || 0);
+                    if (!Number.isFinite(n) || n <= 0) return '0 DH';
+                    if (n >= 1e6) return (n / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' M DH';
+                    if (n >= 1e3) return Math.round(n / 1e3).toLocaleString('fr-FR') + ' k DH';
+                    return Math.round(n).toLocaleString('fr-FR') + ' DH';
+                },
+
+                async fetchEntityMatches(rawQ) {
+                    const q = String(rawQ || this.searchQuery || '').trim();
+                    if (q.length < 2) {
+                        this.entitySearchResults = [];
+                        this.entitySearchMeta = { total_count: 0, buyer_count: 0, company_count: 0, can_open_radar: false, buyers_list_url: null, companies_list_url: null };
+                        this.entitySearchLoading = false;
+                        this.entitySearchError = '';
+                        return;
+                    }
+                    if (this._entitySearchAbort) { try { this._entitySearchAbort.abort(); } catch (e) {} }
+                    const controller = new AbortController();
+                    this._entitySearchAbort = controller;
+                    const seq = ++this._entitySearchSeq;
+                    const isStale = () => controller.signal.aborted || seq !== this._entitySearchSeq;
+                    this.entitySearchLoading = true;
+                    this.entitySearchError = '';
+                    try {
+                        const res = await window.BergagAPI.get('/api/search/entities?q=' + encodeURIComponent(q) + '&limit=3', { signal: controller.signal });
+                        if (isStale()) return;
+                        if (!res || !res.ok) {
+                            this.entitySearchError = 'indisponible';
+                            return;
+                        }
+                        const data = await res.json();
+                        if (isStale()) return;
+                        this.entitySearchResults = Array.isArray(data.items) ? data.items : [];
+                        this.entitySearchMeta = {
+                            total_count: Number(data.total_count || 0),
+                            buyer_count: Number(data.buyer_count || 0),
+                            company_count: Number(data.company_count || 0),
+                            can_open_radar: Boolean(data.can_open_radar),
+                            buyers_list_url: data.buyers_list_url || null,
+                            companies_list_url: data.companies_list_url || null,
+                        };
+                    } catch (e) {
+                        if (e && e.name === 'AbortError') return;
+                        if (!isStale()) this.entitySearchError = 'indisponible';
+                    } finally {
+                        if (!isStale()) this.entitySearchLoading = false;
+                    }
+                },
+
+                async fetchScopeCounts(rawQ) {
+                    const q = String(rawQ || this.searchQuery || '').trim();
+                    if (q.length < 2) {
+                        this.scopeCounts = { other_tab: null, other_tab_count: 0, closed_count: 0 };
+                        return;
+                    }
+                    if (this._scopeCountsAbort) { try { this._scopeCountsAbort.abort(); } catch (e) {} }
+                    const controller = new AbortController();
+                    this._scopeCountsAbort = controller;
+                    const seq = ++this._scopeCountsSeq;
+                    const isStale = () => controller.signal.aborted || seq !== this._scopeCountsSeq;
+                    try {
+                        const res = await window.BergagAPI.get(
+                            `/api/search/scope-counts?q=${encodeURIComponent(q)}&source_type=${encodeURIComponent(this.sourceType || 'bdc')}`,
+                            { signal: controller.signal }
+                        );
+                        if (isStale() || !res || !res.ok) return;
+                        const data = await res.json();
+                        if (isStale()) return;
+                        this.scopeCounts = {
+                            other_tab: data.other_tab || null,
+                            other_tab_count: Number(data.other_tab_count || 0),
+                            closed_count: Number(data.closed_count || 0),
+                        };
+                    } catch (e) {}
+                },
+
                 async fetchFeed({ forceRefresh = false } = {}) {
                     if (this._feedDebounceTimer) {
                         clearTimeout(this._feedDebounceTimer);
@@ -2623,6 +2806,7 @@
                     const signal = currentController.signal;
 
                     const isDefaultFeed = !this.searchQuery
+                        && !this.selectedBuyerFilterId
                         && this.selectedRegion === 'all'
                         && this.selectedCategory === 'all'
                         && (!this.selectedSegment || this.selectedSegment === 'all')

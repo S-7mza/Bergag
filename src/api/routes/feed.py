@@ -1184,6 +1184,7 @@ async def get_tender_feed(
     profile_name: str = Query("it_hardware", description="Profile configuration to score against"),
     min_score: float = Query(0.0, description="Minimum overall alignment score (0-100)"),
     search: Optional[str] = Query(None, description="Search keyword in title, reference, or line items"),
+    buyer_id: Optional[str] = Query(None, description="Filter strictly by Buyer UUID"),
     region: Optional[str] = Query(None, description="Filter by location/region"),
     category: Optional[str] = Query(None, description="Filter by category (Fournitures, Services, etc.)"),
     segment: Optional[str] = Query(None, description="Filter by Annexe 4 segment code (e.g. annexe4_fourn_it_logiciels)"),
@@ -1218,6 +1219,7 @@ async def get_tender_feed(
     profile_name = _q(profile_name)
     min_score = _q(min_score)
     search = _q(search)
+    buyer_id = (_q(buyer_id) or "").strip() or None
     region = _q(region)
     category = _q(category)
     segment = _q(segment)
@@ -1261,7 +1263,7 @@ async def get_tender_feed(
 
     use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
     search_clean = (search or "").strip().lower()
-    has_search = bool(search_clean)
+    has_search = bool(search_clean) or bool(buyer_id)
     seg_clean = (segment or "").strip()
     if seg_clean.lower() in ("all", "tous"):
         seg_clean = ""
@@ -1282,7 +1284,7 @@ async def get_tender_feed(
     else:
         response.headers["X-Bergag-Feed-Epoch"] = "test"
     cache_key = (
-        (tid_str, "search", profile_name, source_type, search_clean, region or "all", category or "all", seg_clean or "all", urgency or "all", published_within or "all", status_filter or "all", ao_type or "all", bool(exclude_closed))
+        (tid_str, "search", profile_name, source_type, search_clean, buyer_id or "", region or "all", category or "all", seg_clean or "all", urgency or "all", published_within or "all", status_filter or "all", ao_type or "all", bool(exclude_closed))
         if (has_search or has_segment or not use_active_pool_cache)
         else base_key
     )
@@ -1455,6 +1457,12 @@ async def get_tender_feed(
                     stmt = stmt.where(Tender.status == "active")
                 if source_type != "all":
                     stmt = stmt.where(Tender.source_type == source_type)
+                if buyer_id:
+                    try:
+                        import uuid as _uuid_mod
+                        stmt = stmt.where(Tender.buyer_id == _uuid_mod.UUID(buyer_id))
+                    except (ValueError, TypeError):
+                        return []
 
                 if fast_scoped_recency:
                     now_utc = datetime.now(timezone.utc)
@@ -1475,20 +1483,30 @@ async def get_tender_feed(
                     else:
                         search_words = [w for w in search_raw.split() if w.strip()]
                         if search_words:
+                            def _esc_like(s: str) -> str:
+                                return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
                             word_clauses = []
                             for w in search_words:
                                 variant_ors = []
-                                for variant in _expand_search_word_variants(w):
-                                    w_pattern = f"%{variant}%"
+                                expanded = set(_expand_search_word_variants(w))
+                                # Unify straight and curly apostrophes
+                                for v in list(expanded):
+                                    if "'" in v:
+                                        expanded.add(v.replace("'", "’"))
+                                    if "’" in v:
+                                        expanded.add(v.replace("’", "'"))
+                                for variant in expanded:
+                                    w_pattern = f"%{_esc_like(variant)}%"
                                     variant_ors.extend([
-                                        Tender.title.ilike(w_pattern),
-                                        Tender.reference.ilike(w_pattern),
-                                        Tender.execution_location.ilike(w_pattern),
-                                        Tender.buyer.has(Buyer.official_name.ilike(w_pattern)),
+                                        Tender.title.ilike(w_pattern, escape="\\"),
+                                        Tender.reference.ilike(w_pattern, escape="\\"),
+                                        Tender.execution_location.ilike(w_pattern, escape="\\"),
+                                        Tender.buyer.has(Buyer.official_name.ilike(w_pattern, escape="\\")),
                                         Tender.line_items.any(
                                             or_(
-                                                LineItem.designation.ilike(w_pattern),
-                                                LineItem.technical_specs.ilike(w_pattern)
+                                                LineItem.designation.ilike(w_pattern, escape="\\"),
+                                                LineItem.technical_specs.ilike(w_pattern, escape="\\")
                                             )
                                         )
                                     ])

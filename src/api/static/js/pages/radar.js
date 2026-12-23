@@ -616,7 +616,11 @@ function radarPage() {
                 ? pp.sourceType
                 : (['bdc', 'ao', 'all'].includes(qSrc) ? qSrc : 'bdc');
             this.radarFilters.winner = params.get('winner') || '';
-            this.radarFilters.keyword = params.get('keyword') || params.get('q') || '';
+            const rawQ = params.get('q') || '';
+            if (rawQ && (pp.tab === 'buyers' || pp.tab === 'competitors')) {
+                this.companyQuery = rawQ;
+            }
+            this.radarFilters.keyword = params.get('keyword') || ((pp.tab === 'buyers' || pp.tab === 'competitors') ? '' : rawQ);
             this.oppFilters.q = this.radarFilters.keyword;
             this.radarFilters.buyer = params.get('buyer') || '';
             const rawNat = (pp.nature || params.get('nature') || '').trim();

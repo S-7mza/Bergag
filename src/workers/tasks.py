@@ -1698,17 +1698,22 @@ async def task_sync_sector_catalog(ctx: Dict[str, Any], force: bool = False) -> 
 
 
 async def _refresh_mv_awards_global_stats(session: Any) -> None:
-    """Refreshes PostgreSQL materialized view `mv_awards_global_stats` cleanly when present."""
+    """Refreshes PostgreSQL materialized views (`mv_awards_global_stats`, `mv_entity_search_index`) cleanly when present."""
     try:
         bind = session.get_bind() if hasattr(session, "get_bind") else None
         if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
             from sqlalchemy import text
-            try:
-                await session.execute(text("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_awards_global_stats"))
-            except Exception:
-                await session.rollback()
-                await session.execute(text("REFRESH MATERIALIZED VIEW mv_awards_global_stats"))
-            await session.commit()
+            for mv_name in ("mv_awards_global_stats", "mv_entity_search_index"):
+                try:
+                    await session.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {mv_name}"))
+                except Exception:
+                    await session.rollback()
+                    try:
+                        await session.execute(text(f"REFRESH MATERIALIZED VIEW {mv_name}"))
+                    except Exception:
+                        await session.rollback()
+                else:
+                    await session.commit()
     except Exception:
         pass
 

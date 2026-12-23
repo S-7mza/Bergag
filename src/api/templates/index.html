@@ -1956,13 +1956,17 @@
                 </div>
 
                 <!-- Native Mobile Search & Swipeable Quick-Filter Chip Rail -->
-                <div class="md:hidden space-y-2.5">
+                <div class="md:hidden sticky top-0 z-20 bg-[#0a0c10]/95 backdrop-blur-md py-1 space-y-2.5">
                     <div class="flex items-center gap-2">
                         <div class="relative flex-1">
                             <svg class="w-4 h-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                            <input type="search" aria-label="Rechercher un marché ou un acheteur" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher un marché, acheteur..."
-                                   class="w-full bg-[#11141b] border border-white/[0.09] pl-10 pr-11 py-2.5 rounded-2xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 shadow-sm">
-                            <button type="button" x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" aria-label="Effacer la recherche" class="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white text-base leading-none">&times;</button>
+                            <input type="search" aria-label="Rechercher un marché, acheteur ou entreprise" x-model="searchQuery"
+                                   @input="onUnifiedSearchInput()"
+                                   @keydown.enter.prevent="$el.blur()"
+                                   @keydown.escape="if (searchQuery) { clearUnifiedSearch(); }"
+                                   placeholder="Rechercher un marché, acheteur..."
+                                   class="w-full min-h-[44px] bg-[#11141b] border border-white/[0.09] pl-10 pr-11 py-2.5 rounded-2xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 shadow-sm">
+                            <button type="button" x-show="searchQuery" @click="clearUnifiedSearch()" aria-label="Effacer la recherche" class="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white text-base leading-none">&times;</button>
                         </div>
                         <button type="button" @click="mobileFilterSheetOpen = true"
                                 :class="activeFilterChips.length > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-[#11141b] text-slate-200 border-white/[0.09]'"
@@ -1992,9 +1996,13 @@
                         <!-- Search Box -->
                         <div class="relative flex-1 min-w-[240px]">
                             <svg class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                            <input type="search" aria-label="Rechercher par mot-clé, objet, référence ou acheteur" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher par mot-clé, objet, référence, acheteur..."
-                                   class="w-full bg-[#0a0c10] border border-white/[0.08] pl-9 pr-8 py-2 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors">
-                            <button type="button" x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" aria-label="Effacer la recherche" class="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-1 text-slate-500 hover:text-slate-300 text-xs">&times;</button>
+                            <input type="search" aria-label="Rechercher par mot-clé, objet, référence, acheteur ou entreprise" x-model="searchQuery"
+                                   @input="onUnifiedSearchInput()"
+                                   @keydown.enter.prevent="$el.blur()"
+                                   @keydown.escape="if (searchQuery) { clearUnifiedSearch(); }"
+                                   placeholder="Rechercher par mot-clé, objet, référence, acheteur..."
+                                   class="w-full min-h-[38px] bg-[#0a0c10] border border-white/[0.08] pl-9 pr-8 py-2 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors">
+                            <button type="button" x-show="searchQuery" @click="clearUnifiedSearch()" aria-label="Effacer la recherche" class="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-1 text-slate-500 hover:text-slate-300 text-xs">&times;</button>
                         </div>
 
                         <!-- Sorting Dropdown -->
@@ -2260,6 +2268,88 @@
                         Actualisation en cours... (vous pouvez changer de filtre à tout moment)
                     </span>
                     <span class="font-mono text-[10px] text-emerald-400/80" x-text="items.length + ' affichés'"></span>
+                </div>
+
+                <!-- Unified Entity Matches Block ("Acheteurs et entreprises · tous secteurs", max 3 rows) -->
+                <div x-show="entitySearchResults.length > 0" x-cloak
+                     id="unified-entity-results"
+                     aria-live="polite"
+                     :class="entitySearchLoading ? 'opacity-60' : ''"
+                     class="bg-[#11141b] rounded-xl border border-white/[0.08] overflow-hidden transition-opacity duration-150">
+                    <div class="px-3.5 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+                        <span class="font-semibold text-slate-200">Acheteurs et entreprises · tous secteurs</span>
+                        <span class="text-slate-400 tabular-nums" x-text="entitySearchMeta.total_count + ' résultat(s)'"></span>
+                    </div>
+                    <div class="divide-y divide-white/[0.05]">
+                        <template x-for="ent in entitySearchResults" :key="ent.entity_type + ':' + (ent.entity_id || ent.display_name)">
+                            <div class="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                <div class="min-w-0 flex-1 space-y-0.5">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 border"
+                                              :class="ent.entity_type === 'buyer' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'"
+                                              x-text="ent.entity_type === 'buyer' ? 'Acheteur' : 'Entreprise'"></span>
+                                        <span class="text-xs sm:text-[13px] font-semibold text-white truncate" x-text="ent.display_name"></span>
+                                    </div>
+                                    <p class="text-[11px] text-slate-400 tabular-nums"
+                                       x-text="ent.entity_type === 'buyer'
+                                           ? (ent.active_offers + ' offre(s) active(s) · ' + ent.past_publications + ' publication(s) passée(s)')
+                                           : (ent.total_wins + ' attribution(s) · ' + formatEntityMad(ent.total_awarded_mad))"></p>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0 flex-wrap">
+                                    <button type="button"
+                                            x-show="ent.entity_type === 'buyer' && ent.active_offers > 0 && ent.entity_id"
+                                            @click="filterByBuyerEntity(ent)"
+                                            class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold whitespace-nowrap"
+                                            x-text="'Voir ses ' + ent.active_offers + ' offre(s)'"></button>
+                                    <a x-show="ent.dashboard_url"
+                                       :href="ent.dashboard_url"
+                                       class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/[0.10] text-slate-100 text-xs font-semibold inline-flex items-center whitespace-nowrap">
+                                        Tableau de bord &rsaquo;
+                                    </a>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                    <div x-show="entitySearchMeta.total_count > entitySearchResults.length && entitySearchMeta.can_open_radar"
+                         class="px-3.5 py-2 border-t border-white/[0.06] flex flex-wrap items-center gap-3 text-[11px]">
+                        <a x-show="entitySearchMeta.buyer_count > 0 && entitySearchMeta.buyers_list_url"
+                           :href="entitySearchMeta.buyers_list_url"
+                           class="text-emerald-300 hover:underline font-semibold"
+                           x-text="'Voir tous les ' + entitySearchMeta.buyer_count + ' acheteurs'"></a>
+                        <a x-show="entitySearchMeta.company_count > 0 && entitySearchMeta.companies_list_url"
+                           :href="entitySearchMeta.companies_list_url"
+                           class="text-cyan-300 hover:underline font-semibold"
+                           x-text="'Voir toutes les ' + entitySearchMeta.company_count + ' entreprises'"></a>
+                    </div>
+                </div>
+
+                <!-- Scope Hints & Empty State for Unified Search (never widens silently) -->
+                <div x-show="!loading && (searchQuery || selectedBuyerFilterId) && filteredItems.length === 0" x-cloak
+                     id="unified-search-empty"
+                     role="status"
+                     aria-live="polite"
+                     class="bg-[#11141b] rounded-xl border border-white/[0.08] px-4 py-5 text-center space-y-3">
+                    <p class="text-sm font-semibold text-slate-100"
+                       x-text="entitySearchResults.length > 0
+                           ? ('Aucune offre active pour « ' + (searchQuery || selectedBuyerFilterName) + ' ».')
+                           : ('Aucun résultat pour « ' + (searchQuery || selectedBuyerFilterName) + ' ».')"></p>
+                    <div class="flex flex-wrap items-center justify-center gap-2">
+                        <button type="button"
+                                x-show="scopeCounts.other_tab_count > 0 && scopeCounts.other_tab"
+                                @click="sourceType = scopeCounts.other_tab; fetchFeed(); fetchScopeCounts(searchQuery)"
+                                class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 text-xs font-semibold"
+                                x-text="scopeCounts.other_tab_count + ' offre(s) dans ' + (scopeCounts.other_tab === 'ao' ? 'Appels d\'Offres' : 'BDC') + ' — Voir'"></button>
+                        <button type="button"
+                                x-show="scopeCounts.closed_count > 0 && statusFilter !== 'closed'"
+                                @click="statusFilter = 'closed'; fetchFeed()"
+                                class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/[0.12] text-slate-200 text-xs font-semibold"
+                                x-text="scopeCounts.closed_count + ' offre(s) clôturée(s) — Voir'"></button>
+                        <button type="button"
+                                @click="clearUnifiedSearch()"
+                                class="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.10] border border-white/[0.10] text-slate-200 text-xs font-semibold">
+                            Effacer
+                        </button>
+                    </div>
                 </div>
 
                 <!-- VISIBLE LOADING STATE WITH SPINNER & TABLE SKELETON -->
@@ -5571,7 +5661,7 @@
         <span class="truncate max-w-[260px]" x-text="$store.pwa.prewarmStatus.label || 'Préchargement Redis…'"></span>
     </div>
 
-    <script src="/static/js/pages/feed.js?v=20261219a"></script>
+    <script src="/static/js/pages/feed.js?v=20261223a"></script>
 
 </body>
 
