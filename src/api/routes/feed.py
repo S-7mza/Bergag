@@ -2390,6 +2390,34 @@ async def _build_tender_detail(
                     serialized_out["bid_delta_mad"] = round(float(bid_amt) - float(serialized_out["awarded_amount_ttc"]), 2)
 
             if serialized_out.get("status") in ("attribue", "infructueux", "annule", "replaced"):
+                try:
+                    from src.models.tender import AoAwardLot
+                    lot_rows = (
+                        await session.execute(
+                            select(AoAwardLot)
+                            .where(AoAwardLot.tender_id == t.portal_id)
+                            .order_by(AoAwardLot.lot_no.asc().nulls_last(), AoAwardLot.created_at.asc())
+                        )
+                    ).scalars().all()
+                    if lot_rows:
+                        serialized_out["award_lots"] = [
+                            {
+                                "lot_no": lr.lot_no,
+                                "lot_title": lr.lot_title,
+                                "lot_status": lr.lot_status,
+                                "winner_name": lr.winner_name,
+                                "is_groupement": bool(lr.is_groupement),
+                                "groupement_members": lr.groupement_members,
+                                "amount_mad": float(lr.amount_mad) if lr.amount_mad is not None else None,
+                                "tax_basis": lr.tax_basis or "unknown",
+                                "award_date": lr.award_date.strftime("%d/%m/%Y") if lr.award_date else None,
+                                "source_url": lr.source_url,
+                                "notes": lr.notes,
+                            }
+                            for lr in lot_rows
+                        ]
+                except Exception:
+                    pass
                 attribution_outcome = serialized_out
         except Exception:
             attribution_outcome = None

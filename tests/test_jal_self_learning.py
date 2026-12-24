@@ -295,3 +295,73 @@ def test_deterministic_lot_sum_and_infructueux_outcome_serializer():
     assert out["status"] == "infructueux"
     assert out["winner_name"] is None
     assert out["awarded_at"] == "22/12/2026"
+
+
+def test_ao_award_lots_builder_and_migration_041_chain():
+    import ast
+    import uuid
+    from datetime import date
+    from decimal import Decimal
+    from pathlib import Path
+    from src.ingestion.ao.award_lots import build_ao_award_lot_dicts
+    from src.models import AoAwardLot
+
+    aid = uuid.uuid4()
+    eid = uuid.uuid4()
+    # Multi-lot + Groupement + Total row skip + observations note
+    lots_1076252 = build_ao_award_lot_dicts(
+        {
+            "outcome": "attribue",
+            "tax_basis": "ttc",
+            "observations": "Non cumulables",
+            "lots": [
+                {"lot_no": 1, "title": "LOT 1", "winner_name": "Groupement SNI TRAVAUX-EGCA", "amount_mad": 88994170.80, "tax_basis": "ttc", "status": "attribue"},
+                {"lot_no": 2, "title": "LOT 2", "winner_name": "VIAS SA", "amount_mad": 101773692.00, "tax_basis": "ttc", "status": "attribue"},
+                {"lot_no": None, "title": "Total général", "winner_name": None, "amount_mad": 190767862.80, "tax_basis": "ttc", "status": "attribue"},
+            ],
+        },
+        award_id=aid,
+        tender_id=10001076252,
+        jal_extraction_id=eid,
+        source_url="https://example.com/pv.pdf",
+        award_date=date(2026, 12, 23),
+    )
+    assert len(lots_1076252) == 2
+    assert lots_1076252[0]["is_groupement"] is True
+    assert lots_1076252[0]["amount_mad"] == Decimal("88994170.80")
+    assert lots_1076252[1]["winner_name"] == "VIAS SA"
+    assert lots_1076252[1]["amount_mad"] == Decimal("101773692.00")
+    assert lots_1076252[1]["is_groupement"] is False
+    assert lots_1076252[1]["notes"] == "Non cumulables"
+    assert lots_1076252[0]["winner_key"] != lots_1076252[1]["winner_key"]
+
+    # Partial infructueux: infructueux lot keeps winner_name=None & amount_mad=None
+    lots_1075827 = build_ao_award_lot_dicts(
+        {
+            "outcome": "attribue",
+            "tax_basis": "unknown",
+            "lots": [
+                {"lot_no": 1, "title": "Lot 1", "winner_name": "SHOULD BE DROPPED", "amount_mad": 100000, "status": "infructueux"},
+                {"lot_no": 2, "title": "Lot 2", "winner_name": "SOCIETE SOMAPADIVE", "amount_mad": 6760543.92, "status": "attribue"},
+            ],
+        },
+        award_id=aid,
+        tender_id=10001075827,
+    )
+    assert len(lots_1075827) == 2
+    assert lots_1075827[0]["lot_status"] == "infructueux"
+    assert lots_1075827[0]["winner_name"] is None
+    assert lots_1075827[0]["amount_mad"] is None
+    assert lots_1075827[1]["winner_name"] == "SOCIETE SOMAPADIVE"
+    assert lots_1075827[1]["amount_mad"] == Decimal("6760543.92")
+
+    # Migration 041 chain check
+    assert AoAwardLot.__tablename__ == "ao_award_lots"
+    mig_src = Path("alembic/versions/041_ao_award_lots.py").read_text(encoding="utf-8")
+    tree = ast.parse(mig_src)
+    assigns = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and isinstance(node.value, ast.Constant):
+            assigns[node.target.id] = node.value.value
+    assert assigns.get("revision") == "041_ao_award_lots"
+    assert assigns.get("down_revision") == "040_ao_jal_extractions"

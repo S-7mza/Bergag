@@ -179,6 +179,25 @@ async def run_audit(*, year: Optional[int] = None, json_out: Optional[Path] = No
                     ORDER BY a.published_at DESC NULLS LAST LIMIT 10
                 )
             """,
+            "ao_award_lots_parity": """
+                WITH per_award AS (
+                    SELECT
+                        l.award_id,
+                        COUNT(*)::int AS lots_cnt,
+                        COUNT(*) FILTER (WHERE l.lot_status = 'attribue' AND l.winner_name IS NOT NULL)::int AS attrib_winners_cnt,
+                        COALESCE(SUM(CASE WHEN l.lot_status = 'attribue' AND l.tax_basis <> 'ht' THEN l.amount_mad ELSE 0 END), 0)::numeric(15,2) AS sum_lots_mad,
+                        a.amount_ttc
+                    FROM ao_award_lots l
+                    JOIN awards a ON a.id = l.award_id
+                    GROUP BY l.award_id, a.amount_ttc
+                )
+                SELECT
+                    COALESCE(SUM(lots_cnt), 0)::int AS lot_rows_total,
+                    COUNT(*)::int AS aos_with_lots,
+                    COUNT(*) FILTER (WHERE attrib_winners_cnt > 1)::int AS lot_multi_winner_aos,
+                    COUNT(*) FILTER (WHERE sum_lots_mad > 0 AND ABS(sum_lots_mad - COALESCE(amount_ttc, 0)) > 1.0)::int AS lot_sum_mismatches
+                FROM per_award
+            """,
         }
 
         for name, sql in queries.items():
@@ -239,6 +258,16 @@ async def run_audit(*, year: Optional[int] = None, json_out: Optional[Path] = No
                 "actual": ep["data_quality_total_awards"],
                 "delta": ep["data_quality_total_awards"] - sql_total,
             })
+        lot_rows = report["sql_sections"].get("ao_award_lots_parity") or []
+        if lot_rows and isinstance(lot_rows[0], dict):
+            mm = int(lot_rows[0].get("lot_sum_mismatches") or 0)
+            if mm > 0:
+                report["deltas"].append({
+                    "metric": "ao_award_lots_sum_mismatches",
+                    "expected_sql": 0,
+                    "actual": mm,
+                    "delta": mm,
+                })
 
     if json_out:
         json_out.parent.mkdir(parents=True, exist_ok=True)

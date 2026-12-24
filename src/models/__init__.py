@@ -1,7 +1,7 @@
 from src.models.base import Base, TimestampMixin
 from src.models.raw import RawIngestionLog
 from src.models.tender import (
-    Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog, AoDetail, TenderOutcome, AoJalExtraction
+    Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog, AoDetail, TenderOutcome, AoJalExtraction, AoAwardLot
 )
 from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
 from src.models.radar import RadarNicheStat, RadarOppAwardFact
@@ -55,6 +55,7 @@ __all__ = [
     "AoDetail",
     "TenderOutcome",
     "AoJalExtraction",
+    "AoAwardLot",
     "CompanyProfile",
     "ProfileMatch",
     "UserTenderAction",

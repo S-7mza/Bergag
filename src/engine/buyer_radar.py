@@ -3,9 +3,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract, case, and_, or_
+from sqlalchemy import select, func, desc, extract, case, and_, or_, exists
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.models.tender import AoDetail, Award, Buyer, Tender
+from src.models.tender import AoAwardLot, AoDetail, Award, Buyer, Tender
 from src.engine.competitor_radar import (
     AO_INFRUCTUEUX_WINNER,
     AO_PLACEHOLDER_WINNER,
@@ -32,6 +32,24 @@ from src.ingestion.utils import company_group_key
 logger = logging.getLogger(__name__)
 
 LEGAL_BDC_ANNUAL_CEILING_MAD = 500000.0  # Decree 2-22-431 Article 91
+
+
+def _buyer_winner_filter(session: AsyncSession, winner_keyword: str):
+    """Matches direct `Award.winner_name` or per-lot `ao_award_lots.winner_name` on PostgreSQL."""
+    wk = winner_keyword.strip()
+    cond = Award.winner_name.ilike(f"%{wk}%")
+    if _is_postgres_session(session):
+        return or_(
+            cond,
+            exists(
+                select(1).where(
+                    AoAwardLot.award_id == Award.id,
+                    AoAwardLot.lot_status == "attribue",
+                    AoAwardLot.winner_name.ilike(f"%{wk}%"),
+                )
+            ),
+        )
+    return cond
 
 
 def _year_bounds(year: int) -> tuple[datetime, datetime]:
@@ -438,7 +456,7 @@ class BuyerRadar:
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
         if winner_keyword and winner_keyword.strip():
-            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            stmt = stmt.where(_buyer_winner_filter(self.session, winner_keyword))
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
 
@@ -475,7 +493,7 @@ class BuyerRadar:
             if title_keyword and title_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
-                detail_stmt = detail_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+                detail_stmt = detail_stmt.where(_buyer_winner_filter(self.session, winner_keyword))
             if nature_expr is not None:
                 detail_stmt = detail_stmt.where(nature_expr)
             try:
@@ -676,7 +694,7 @@ class BuyerRadar:
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
 
         if winner_keyword and winner_keyword.strip():
-            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            stmt = stmt.where(_buyer_winner_filter(self.session, winner_keyword))
 
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
@@ -768,7 +786,7 @@ class BuyerRadar:
             if title_keyword and title_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
-                detail_stmt = detail_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+                detail_stmt = detail_stmt.where(_buyer_winner_filter(self.session, winner_keyword))
             if nature_expr is not None:
                 detail_stmt = detail_stmt.where(nature_expr)
             detail_res = await self.session.execute(detail_stmt)
@@ -810,7 +828,7 @@ class BuyerRadar:
             if title_keyword and title_keyword.strip():
                 ao_agg_stmt = ao_agg_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
-                ao_agg_stmt = ao_agg_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+                ao_agg_stmt = ao_agg_stmt.where(_buyer_winner_filter(self.session, winner_keyword))
             if nature_expr is not None:
                 ao_agg_stmt = ao_agg_stmt.where(nature_expr)
             ao_agg_stmt = ao_agg_stmt.group_by(Award.buyer_name_raw)
@@ -2037,7 +2055,7 @@ class BuyerRadar:
             if buyer_keyword and buyer_keyword.strip():
                 stmt = stmt.where(Buyer.official_name.ilike(f"%{buyer_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
-                stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+                stmt = stmt.where(_buyer_winner_filter(self.session, winner_keyword))
             if year:
                 yr_start, yr_end = _year_bounds(int(year))
                 stmt = stmt.where(Tender.published_at >= yr_start, Tender.published_at < yr_end)
@@ -2072,7 +2090,7 @@ class BuyerRadar:
             if buyer_keyword and buyer_keyword.strip():
                 stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
-                stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+                stmt = stmt.where(_buyer_winner_filter(self.session, winner_keyword))
             if year:
                 yr_start, yr_end = _year_bounds(int(year))
                 stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)

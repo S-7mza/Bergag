@@ -423,3 +423,54 @@ class AoJalExtraction(Base):
         nullable=False,
     )
 
+
+class AoAwardLot(Base):
+    """Normalized per-lot attribution child table for AO awards.
+
+    Keeps `awards` strictly 1 row per AO (preserving all AO counts, seasonality,
+    and buyer/radar parity invariants) while modeling multi-lot / multi-winner
+    attributions, partial infructueux lots, Groupements, and audit provenance.
+    """
+    __tablename__ = "ao_award_lots"
+    __table_args__ = (
+        Index("idx_ao_award_lots_award_id", "award_id"),
+        Index("idx_ao_award_lots_tender_lot", "tender_id", "lot_no"),
+        Index("idx_ao_award_lots_winner_key", "winner_key"),
+        Index("idx_ao_award_lots_status_tax", "lot_status", "tax_basis"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    award_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("awards.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    tender_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("tenders.portal_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    jal_extraction_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("ao_jal_extractions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    lot_no: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    lot_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    lot_status: Mapped[str] = mapped_column(String(24), nullable=False, default="attribue")
+    winner_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    winner_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    is_groupement: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    groupement_members: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    amount_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    tax_basis: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
+    award_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+

@@ -37,6 +37,7 @@ from sqlalchemy import select, text
 
 from scripts.run_jal_clustered_backfill import buyer_family_key
 from src.database.session import async_session_factory
+from src.ingestion.ao.award_lots import sync_ao_award_lots
 from src.ingestion.ao.jal_rules import JalExtraction, check_evidence_anchor
 from src.ingestion.ao.jal_teacher import (
     JAL_ENRICHED_PROMPT_VERSION,
@@ -296,6 +297,7 @@ async def run_wave(
         "vision_calls": 0,
         "vision_verified": 0,
         "saved_to_ao_jal_extractions": 0,
+        "award_lots_synced": 0,
         "awards_updated_winners": 0,
         "awards_updated_amounts": 0,
         "awards_healed_dates": 0,
@@ -438,7 +440,7 @@ async def run_wave(
             op_dt = parse_safe_iso_date(rec.get("opening_date"))
             aw_dt = parse_safe_iso_date(rec.get("award_date"))
 
-            s_db.add(AoJalExtraction(
+            ext_row = AoJalExtraction(
                 tender_id=it["tender_id"],
                 ref_consultation=it["ref_consultation"],
                 source_url=it.get("pdf_url"),
@@ -461,13 +463,27 @@ async def run_wave(
                 tokens_in=int(ar["tokens_in"]),
                 tokens_out=int(ar["tokens_out"]),
                 cost_usd=Decimal(str(round(float(ar["cost_usd"]), 6))),
-            ))
+            )
+            s_db.add(ext_row)
+            await s_db.flush()
             stats["saved_to_ao_jal_extractions"] += 1
 
             if apply_db:
                 aw_row = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(it["award_id"])))).scalar_one_or_none()
                 if not aw_row:
                     continue
+                synced_lots = await sync_ao_award_lots(
+                    s_db,
+                    award_id=aw_row.id,
+                    tender_id=it["tender_id"],
+                    jal_extraction_id=ext_row.id,
+                    raw_json=rec,
+                    source_url=it.get("pdf_url"),
+                    award_date=aw_dt,
+                )
+                if synced_lots:
+                    stats["award_lots_synced"] += synced_lots
+                    any_award_update = True
                 det_row = (await s_db.execute(select(AoDetail).where(AoDetail.tender_id == it["tender_id"]))).scalar_one_or_none()
                 changed = False
 

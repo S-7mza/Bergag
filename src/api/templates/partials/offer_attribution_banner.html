@@ -43,11 +43,72 @@
                     class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors">
                 🎯 Simuler marge gagnante
             </button>
-            <a x-show="tender.outcome?.winner_name"
+            <a x-show="tender.outcome?.winner_name && !(tender.outcome?.award_lots && tender.outcome.award_lots.filter(l => l.lot_status === 'attribue' && l.winner_name).length > 1)"
                :href="'/radar/concurrent/' + encodeURIComponent(tender.outcome?.winner_name || '')"
                class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40">
                 Voir fiche concurrent →
             </a>
+        </div>
+    </div>
+
+    <!-- Per-Lot Attribution Breakdown (Multi-Lot & Double-Check Provenance) -->
+    <div x-show="tender.outcome?.award_lots && tender.outcome.award_lots.length > 0" x-cloak
+         class="pt-2.5 border-t border-emerald-500/20 space-y-1.5">
+        <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-300">
+            <span x-text="'Détail par lot (' + (tender.outcome?.award_lots?.length || 0) + ' lot' + ((tender.outcome?.award_lots?.length || 0) > 1 ? 's' : '') + ')'"></span>
+            <a x-show="tender.outcome?.award_lots?.[0]?.source_url"
+               :href="tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
+               class="no-print text-cyan-300 hover:text-cyan-200 normal-case underline">Vérifier Avis PDF ↗</a>
+        </div>
+        <div class="overflow-x-auto rounded-lg border border-slate-800/90 bg-slate-950/60">
+            <table class="w-full text-left text-[11px] border-collapse">
+                <thead class="bg-slate-900/90 text-[9px] font-mono uppercase text-slate-400 border-b border-slate-800">
+                    <tr>
+                        <th class="px-2 py-1.5 w-12">Lot</th>
+                        <th class="px-2 py-1.5">Intitulé</th>
+                        <th class="px-2 py-1.5">Statut</th>
+                        <th class="px-2 py-1.5">Attributaire</th>
+                        <th class="px-2 py-1.5 text-right">Montant</th>
+                        <th class="px-2 py-1.5">Note</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                    <template x-for="(lot, lIdx) in (tender.outcome?.award_lots || [])" :key="'lot-' + (lot.lot_no ?? lIdx)">
+                        <tr class="hover:bg-slate-900/40">
+                            <td class="px-2 py-1.5 font-mono text-slate-300 whitespace-nowrap" x-text="lot.lot_no ? ('Lot ' + lot.lot_no) : '—'"></td>
+                            <td class="px-2 py-1.5 text-slate-200 max-w-xs break-words" x-text="lot.lot_title || '—'"></td>
+                            <td class="px-2 py-1.5 whitespace-nowrap">
+                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border"
+                                      :class="lot.lot_status === 'attribue' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-200'"
+                                      x-text="lot.lot_status === 'attribue' ? 'Attribué' : (lot.lot_status === 'infructueux' ? 'Infructueux' : lot.lot_status)"></span>
+                            </td>
+                            <td class="px-2 py-1.5">
+                                <template x-if="lot.winner_name">
+                                    <div class="flex flex-wrap items-center gap-1">
+                                        <a :href="'/radar/concurrent/' + encodeURIComponent(lot.winner_name)"
+                                           class="font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40"
+                                           x-text="lot.winner_name"></a>
+                                        <span x-show="lot.is_groupement" class="px-1 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-200 text-[9px] font-mono">GME</span>
+                                    </div>
+                                </template>
+                                <template x-if="!lot.winner_name">
+                                    <span class="text-slate-500">—</span>
+                                </template>
+                            </td>
+                            <td class="px-2 py-1.5 text-right font-mono whitespace-nowrap">
+                                <template x-if="lot.amount_mad">
+                                    <span class="text-emerald-300 font-bold"
+                                          x-text="Math.round(lot.amount_mad).toLocaleString('fr-FR') + ' DH' + (lot.tax_basis === 'ht' ? ' HT' : (lot.tax_basis === 'ttc' ? ' TTC' : ''))"></span>
+                                </template>
+                                <template x-if="!lot.amount_mad">
+                                    <span class="text-slate-500">—</span>
+                                </template>
+                            </td>
+                            <td class="px-2 py-1.5 text-[10px] text-slate-400 max-w-[180px] break-words" x-text="lot.notes || '—'"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
         </div>
     </div>
 

@@ -5,15 +5,53 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional, Tuple
-from sqlalchemy import select, func, desc, extract, or_, and_, case, literal
+from sqlalchemy import select, func, desc, extract, or_, and_, case, literal, exists, union_all, cast, Numeric
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.models.tender import AoDetail, Award, Tender
+from src.models.tender import AoAwardLot, AoDetail, Award, Tender
 from src.ingestion.utils import normalize_company_key, company_group_key, is_non_company_winner
 from src.engine.data_trust import classify_amount_status, compute_priced_average
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
 AO_INFRUCTUEUX_WINNER = "Infructueux (Voir Avis AO)"
 # Dossier loads every award of a company up to this safety cap (flagged via `rows_truncated`).
+
+
+async def _load_award_lots_map(session: AsyncSession, award_ids: List[Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """Batch-loads normalized `ao_award_lots` rows keyed by `str(award_id)`."""
+    if not award_ids or not _is_postgres_session(session):
+        return {}
+    try:
+        rows = (
+            await session.execute(
+                select(AoAwardLot)
+                .where(AoAwardLot.award_id.in_(award_ids))
+                .order_by(AoAwardLot.award_id, AoAwardLot.lot_no.asc().nulls_last(), AoAwardLot.created_at.asc())
+            )
+        ).scalars().all()
+    except Exception:
+        logger.warning("Failed to load ao_award_lots batch", exc_info=True)
+        return {}
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for lr in rows:
+        amt = float(lr.amount_mad) if lr.amount_mad is not None else None
+        out.setdefault(str(lr.award_id), []).append({
+            "id": str(lr.id),
+            "award_id": str(lr.award_id),
+            "tender_id": int(lr.tender_id),
+            "lot_no": lr.lot_no,
+            "lot_title": lr.lot_title,
+            "lot_status": lr.lot_status,
+            "winner_name": lr.winner_name,
+            "winner_key": lr.winner_key,
+            "is_groupement": bool(lr.is_groupement),
+            "groupement_members": lr.groupement_members,
+            "amount_mad": amt,
+            "tax_basis": lr.tax_basis or "unknown",
+            "award_date": lr.award_date.isoformat() if lr.award_date else None,
+            "source_url": lr.source_url,
+            "notes": lr.notes,
+        })
+    return out
 PROFILE_ROW_CAP = 5000
 
 
@@ -1421,58 +1459,148 @@ class CompetitorRadar:
         }
         order_col = sort_map.get(sort_by, desc("total_awarded_mad"))
 
-        # Exact unsearched rank + true total_count on PostgreSQL via window CTE
+        # Exact unsearched rank + true total_count on PostgreSQL via lot-aware window CTE
         winner_clean = (winner_keyword or "").strip()
         base_ranks: Dict[str, int] = {}
         total_count_override: Optional[int] = None
         if is_pg:
+            def _apply_common_award_filters(q):
+                q = q.outerjoin(Tender, Award.tender_id == Tender.portal_id).where(Award.status == "Attribué")
+                if st_clean == "ao":
+                    q = q.where(is_ao_expr)
+                elif st_clean == "bdc":
+                    q = q.where(is_bdc_expr)
+                if nature_expr is not None:
+                    q = q.where(nature_expr)
+                if title_keyword and title_keyword.strip():
+                    q = q.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+                if buyer_keyword and buyer_keyword.strip():
+                    q = q.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+                if year and yr_cur_start is not None and yr_cur_end is not None and yr_prev_start is not None and yr_prev_end is not None:
+                    q = q.where(or_(
+                        and_(Award.published_at >= yr_cur_start, Award.published_at < yr_cur_end),
+                        and_(Award.published_at >= yr_prev_start, Award.published_at < yr_prev_end),
+                    ))
+                elif not year and months and months > 0:
+                    cutoff = now_utc - timedelta(days=months * 30)
+                    q = q.where(Award.published_at >= cutoff)
+                return q
+
+            has_attrib_lot = exists(
+                select(1).where(
+                    AoAwardLot.award_id == Award.id,
+                    AoAwardLot.lot_status == "attribue",
+                )
+            )
+            flat_rows = _apply_common_award_filters(
+                select(
+                    Award.id.label("row_id"),
+                    group_expr.label("gkey"),
+                    Award.winner_name.label("winner_name"),
+                    Award.amount_ttc.label("amount_ttc"),
+                    Award.devis_received_count.label("devis_received_count"),
+                    Award.published_at.label("published_at"),
+                    is_ao_expr.label("is_ao"),
+                )
+            ).where(_named_winner_expr(is_pg=True)).where(~has_attrib_lot)
+
+            lot_rows = _apply_common_award_filters(
+                select(
+                    AoAwardLot.id.label("row_id"),
+                    func.coalesce(func.nullif(AoAwardLot.winner_key, ""), AoAwardLot.winner_name).label("gkey"),
+                    AoAwardLot.winner_name.label("winner_name"),
+                    case(
+                        (AoAwardLot.tax_basis == "ht", literal(0)),
+                        else_=func.coalesce(AoAwardLot.amount_mad, 0),
+                    ).cast(Numeric(15, 2)).label("amount_ttc"),
+                    literal(None).label("devis_received_count"),
+                    Award.published_at.label("published_at"),
+                    literal(True).label("is_ao"),
+                ).join(AoAwardLot, AoAwardLot.award_id == Award.id)
+            ).where(
+                AoAwardLot.lot_status == "attribue",
+                AoAwardLot.winner_name.isnot(None),
+                AoAwardLot.winner_name != "",
+                ~AoAwardLot.winner_name.ilike("%voir avis%"),
+            )
+
+            lot_aware_cte = union_all(flat_rows, lot_rows).cte("comp_lot_aware")
+            la_c = lot_aware_cte.c
+
             if year and yr_cur_start is not None and yr_cur_end is not None and yr_prev_start is not None and yr_prev_end is not None:
-                b_in_cur = and_(Award.published_at >= yr_cur_start, Award.published_at < yr_cur_end)
-                b_in_prev = and_(Award.published_at >= yr_prev_start, Award.published_at < yr_prev_end)
-                base_stmt = (
+                b_in_cur = and_(la_c.published_at >= yr_cur_start, la_c.published_at < yr_cur_end)
+                b_in_prev = and_(la_c.published_at >= yr_prev_start, la_c.published_at < yr_prev_end)
+                base_cte = (
                     select(
-                        group_expr.label("gkey"),
-                        func.count(Award.id).filter(b_in_cur).label("total_wins"),
-                        func.coalesce(func.sum(Award.amount_ttc).filter(b_in_cur), 0).label("total_awarded_mad"),
-                        func.avg(Award.amount_ttc).filter(and_(b_in_cur, Award.amount_ttc > 0)).label("avg_contract_mad"),
-                        func.coalesce(func.sum(Award.devis_received_count).filter(b_in_cur), 0).label("total_devis"),
-                        func.count(Award.id).filter(b_in_prev).label("prev_wins"),
-                        func.coalesce(func.sum(Award.amount_ttc).filter(b_in_prev), 0).label("prev_awarded_mad"),
+                        la_c.gkey.label("gkey"),
+                        func.count(la_c.row_id).filter(b_in_cur).label("total_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc).filter(b_in_cur), 0).label("total_awarded_mad"),
+                        func.avg(la_c.amount_ttc).filter(and_(b_in_cur, la_c.amount_ttc > 0)).label("avg_contract_mad"),
+                        func.coalesce(func.sum(la_c.devis_received_count).filter(b_in_cur), 0).label("total_devis"),
+                        func.count(la_c.row_id).filter(b_in_prev).label("prev_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc).filter(b_in_prev), 0).label("prev_awarded_mad"),
                     )
-                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-                    .where(Award.status == "Attribué")
-                    .where(_named_winner_expr(is_pg=True))
-                    .where(or_(b_in_cur, b_in_prev))
+                    .group_by(la_c.gkey)
+                    .cte("comp_base_agg")
+                )
+                filt_stmt = (
+                    select(
+                        func.max(la_c.winner_name).label("winner_name"),
+                        func.count(la_c.row_id).filter(b_in_cur).label("total_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc).filter(b_in_cur), 0).label("total_awarded_mad"),
+                        func.avg(la_c.amount_ttc).filter(and_(b_in_cur, la_c.amount_ttc > 0)).label("avg_contract_mad"),
+                        func.coalesce(func.sum(la_c.devis_received_count).filter(b_in_cur), 0).label("total_devis"),
+                        func.count(la_c.row_id).filter(and_(b_in_cur, la_c.is_ao)).label("ao_wins"),
+                        func.count(la_c.row_id).filter(and_(b_in_cur, ~la_c.is_ao)).label("bdc_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc).filter(and_(b_in_cur, la_c.is_ao)), 0).label("ao_total_mad"),
+                        func.coalesce(func.sum(la_c.amount_ttc).filter(and_(b_in_cur, ~la_c.is_ao)), 0).label("bdc_total_mad"),
+                        func.count(la_c.row_id).filter(and_(b_in_cur, la_c.amount_ttc > 0)).label("priced_wins"),
+                        func.count(la_c.row_id).filter(and_(b_in_cur, la_c.is_ao, la_c.amount_ttc > 0)).label("ao_priced_wins"),
+                        func.count(la_c.row_id).filter(b_in_prev).label("prev_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc).filter(b_in_prev), 0).label("prev_awarded_mad"),
+                        func.max(la_c.published_at).filter(b_in_cur).label("last_award_at"),
+                        la_c.gkey.label("gkey"),
+                    )
+                    .group_by(la_c.gkey)
+                    .having(func.count(la_c.row_id).filter(b_in_cur) > 0)
                 )
             else:
-                base_stmt = (
+                base_cte = (
                     select(
-                        group_expr.label("gkey"),
-                        func.count(Award.id).label("total_wins"),
-                        func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
-                        func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
-                        func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
+                        la_c.gkey.label("gkey"),
+                        func.count(la_c.row_id).label("total_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc), 0).label("total_awarded_mad"),
+                        func.avg(case((la_c.amount_ttc > 0, la_c.amount_ttc), else_=None)).label("avg_contract_mad"),
+                        func.coalesce(func.sum(la_c.devis_received_count), 0).label("total_devis"),
                         literal(0).label("prev_wins"),
                         literal(0.0).label("prev_awarded_mad"),
                     )
-                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-                    .where(Award.status == "Attribué")
-                    .where(_named_winner_expr(is_pg=True))
+                    .group_by(la_c.gkey)
+                    .cte("comp_base_agg")
                 )
-            if st_clean == "ao":
-                base_stmt = base_stmt.where(is_ao_expr)
-            elif st_clean == "bdc":
-                base_stmt = base_stmt.where(is_bdc_expr)
-            if nature_expr is not None:
-                base_stmt = base_stmt.where(nature_expr)
-            if title_keyword and title_keyword.strip():
-                base_stmt = base_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
-            if buyer_keyword and buyer_keyword.strip():
-                base_stmt = base_stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
-            if not year and months and months > 0:
-                cutoff = now_utc - timedelta(days=months * 30)
-                base_stmt = base_stmt.where(Award.published_at >= cutoff)
-            base_cte = base_stmt.group_by(group_expr).cte("comp_base_agg")
+                filt_stmt = (
+                    select(
+                        func.max(la_c.winner_name).label("winner_name"),
+                        func.count(la_c.row_id).label("total_wins"),
+                        func.coalesce(func.sum(la_c.amount_ttc), 0).label("total_awarded_mad"),
+                        func.avg(case((la_c.amount_ttc > 0, la_c.amount_ttc), else_=None)).label("avg_contract_mad"),
+                        func.coalesce(func.sum(la_c.devis_received_count), 0).label("total_devis"),
+                        func.sum(case((la_c.is_ao, 1), else_=0)).label("ao_wins"),
+                        func.sum(case((la_c.is_ao, 0), else_=1)).label("bdc_wins"),
+                        func.coalesce(func.sum(case((la_c.is_ao, la_c.amount_ttc), else_=0)), 0).label("ao_total_mad"),
+                        func.coalesce(func.sum(case((la_c.is_ao, 0), else_=la_c.amount_ttc)), 0).label("bdc_total_mad"),
+                        func.sum(case((la_c.amount_ttc > 0, 1), else_=0)).label("priced_wins"),
+                        func.sum(case((and_(la_c.is_ao, la_c.amount_ttc > 0), 1), else_=0)).label("ao_priced_wins"),
+                        literal(0).label("prev_wins"),
+                        literal(0.0).label("prev_awarded_mad"),
+                        func.max(la_c.published_at).label("last_award_at"),
+                        la_c.gkey.label("gkey"),
+                    )
+                    .group_by(la_c.gkey)
+                )
+            if winner_clean:
+                filt_stmt = filt_stmt.where(la_c.winner_name.ilike(f"%{winner_clean}%"))
+
             sort_cte_map = {
                 "wins": desc(base_cte.c.total_wins),
                 "avg_amount": desc(base_cte.c.avg_contract_mad).nulls_last(),
@@ -1496,13 +1624,7 @@ class CompetitorRadar:
                 ).label("prev_rank"),
             ).cte("comp_ranked")
 
-            filtered_agg = (
-                stmt.add_columns(
-                    group_expr.label("gkey"),
-                )
-                .group_by(group_expr)
-                .cte("comp_filtered")
-            )
+            filtered_agg = filt_stmt.cte("comp_filtered")
             joined_q = (
                 select(
                     filtered_agg,
@@ -1681,10 +1803,34 @@ class CompetitorRadar:
         if is_non_company_winner(clean_winner):
             return {"found": False, "winner_name": clean_winner}
         winner_key = company_group_key(clean_winner)
+        is_pg = _is_postgres_session(self.session)
         # Same definition as the competitor list: canonical key (all spellings) OR literal name match
+        # On PostgreSQL, also match individual per-lot winners stored in `ao_award_lots`.
         winner_match = Award.winner_name.ilike(_escape_like(clean_winner), escape="\\")
         if winner_key:
             winner_match = or_(func.coalesce(Award.winner_key, "") == winner_key, winner_match)
+        if is_pg:
+            lot_w_match = AoAwardLot.winner_name.ilike(_escape_like(clean_winner), escape="\\")
+            if winner_key:
+                lot_w_match = or_(func.coalesce(AoAwardLot.winner_key, "") == winner_key, lot_w_match)
+            winner_match = or_(
+                and_(
+                    winner_match,
+                    ~exists(
+                        select(1).where(
+                            AoAwardLot.award_id == Award.id,
+                            AoAwardLot.lot_status == "attribue",
+                        )
+                    ),
+                ),
+                exists(
+                    select(1).where(
+                        AoAwardLot.award_id == Award.id,
+                        AoAwardLot.lot_status == "attribue",
+                        lot_w_match,
+                    )
+                ),
+            )
 
         # Fetch distinct years available for this winner (for UI year tabs)
         years_stmt = (
@@ -1848,26 +1994,67 @@ class CompetitorRadar:
                 ao_tender_ids.append(int(a.tender_id))
 
         ao_meta_map = await _load_ao_meta_map(self.session, ao_tender_ids)
+        # Expand per-lot attributions so multi-lot winners see ONLY their own lot(s) & exact amount!
+        lots_map = await _load_award_lots_map(
+            self.session,
+            [a.id for a, t_src in normalized_rows if _resolve_award_source_type(a, t_src) == "ao"],
+        ) if is_pg else {}
+        clean_winner_l = clean_winner.lower()
 
+        def _lot_belongs_to_winner(ld: Dict[str, Any]) -> bool:
+            if ld.get("lot_status") != "attribue":
+                return False
+            lk = (ld.get("winner_key") or "").strip()
+            ln = (ld.get("winner_name") or "").strip().lower()
+            if winner_key and lk and lk == winner_key:
+                return True
+            return bool(ln and clean_winner_l in ln)
+
+        expanded_entries: List[Tuple[Any, Optional[str], Optional[Dict[str, Any]]]] = []
         for a, t_src in normalized_rows:
+            a_lots = lots_map.get(str(a.id)) or []
+            matching_lots = [ld for ld in a_lots if _lot_belongs_to_winner(ld)]
+            if matching_lots:
+                for ld in matching_lots:
+                    expanded_entries.append((a, t_src, ld))
+            else:
+                expanded_entries.append((a, t_src, None))
+
+        total_mad = 0.0
+        for a, t_src, ld in expanded_entries:
+            if ld is not None:
+                lot_amt = 0.0 if ld.get("tax_basis") == "ht" else float(ld.get("amount_mad") or 0.0)
+                total_mad += lot_amt
+            else:
+                total_mad += float(a.amount_ttc or 0.0)
+
+        for a, t_src, ld in expanded_entries:
             nature = classify_award_nature(a.title_raw)
             src_type = _resolve_award_source_type(a, t_src)
-            amt = float(a.amount_ttc or 0.0)
+            if ld is not None:
+                amt = 0.0 if ld.get("tax_basis") == "ht" else float(ld.get("amount_mad") or 0.0)
+            else:
+                amt = float(a.amount_ttc or 0.0)
             pub_dt = a.published_at if isinstance(getattr(a, "published_at", None), datetime) else None
             tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
             ao_meta = ao_meta_map.get(tid_int, {}) if tid_int is not None else {}
             est_mad = ao_meta.get("estimation_mad")
             discount_vs_est = (
                 round(((amt - est_mad) / est_mad) * 100.0, 1)
-                if (est_mad and est_mad > 0 and amt > 0)
+                if (est_mad and est_mad > 0 and amt > 0 and ld is None)
                 else None
             )
             devis_cnt = a.devis_received_count if isinstance(getattr(a, "devis_received_count", None), int) else None
+            win_title = a.title_raw
+            if ld is not None and ld.get("lot_title"):
+                lno = ld.get("lot_no")
+                prefix = f"Lot {lno} · " if lno is not None else "Lot · "
+                win_title = f"{prefix}{ld['lot_title']}"
             wins.append({
                 "award_id": str(a.id),
                 "tender_id": tid_int,
                 "reference": a.reference,
-                "title": a.title_raw,
+                "title": win_title,
                 "nature": nature,
                 "source_type": src_type,
                 "buyer": a.buyer_name_raw,
@@ -1878,6 +2065,13 @@ class CompetitorRadar:
                 "procedure_type": ao_meta.get("procedure_type"),
                 "attribution_mode": ao_meta.get("attribution_mode"),
                 "lots_count": ao_meta.get("lots_count", 0),
+                "lot_no": ld.get("lot_no") if ld is not None else None,
+                "lot_title": ld.get("lot_title") if ld is not None else None,
+                "lot_tax_basis": ld.get("tax_basis") if ld is not None else (getattr(a, "tax_basis", None) or "unknown"),
+                "lot_amount_mad": ld.get("amount_mad") if ld is not None else None,
+                "is_groupement": bool(ld.get("is_groupement")) if ld is not None else False,
+                "source_url": (ld.get("source_url") if ld is not None else None) or getattr(a, "source_url", None),
+                "notes": ld.get("notes") if ld is not None else None,
                 "devis_count": devis_cnt,
                 "awarded_at": pub_dt.strftime("%d/%m/%Y") if pub_dt else "",
                 "award_year": pub_dt.year if pub_dt else None,
@@ -1918,6 +2112,27 @@ class CompetitorRadar:
                 b_entry["total_mad"] += amt
             if est_mad and est_mad > 0:
                 b_entry["estimated_mad"] += float(est_mad)
+
+        # Recompute unfiltered yearly trajectory from exact per-lot amounts when multi-lot rows matched
+        if any(ld is not None for _, _, ld in expanded_entries) and year is None and months is None:
+            yr_map: Dict[int, Dict[str, Any]] = {}
+            for w in wins:
+                yv = w.get("award_year")
+                if not yv:
+                    continue
+                ye = yr_map.setdefault(int(yv), {
+                    "year": int(yv),
+                    "count": 0,
+                    "priced_count": 0,
+                    "total_mad": 0.0,
+                    "estimated_mad": 0.0,
+                })
+                ye["count"] += 1
+                w_amt = float(w.get("amount_ttc") or 0.0)
+                if w_amt > 0:
+                    ye["priced_count"] += 1
+                    ye["total_mad"] = round(ye["total_mad"] + w_amt, 2)
+            unfiltered_yearly_rows = [yr_map[k] for k in sorted(yr_map)]
 
         product_families = _extract_product_families_summary(wins, float(total_mad))
         # Sort awards strictly chronologically newest-first for the audit contract register
@@ -2247,7 +2462,20 @@ class CompetitorRadar:
         if buyer_keyword and buyer_keyword.strip():
             filters.append(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
         if winner_keyword and winner_keyword.strip():
-            filters.append(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            wk_s = winner_keyword.strip()
+            if _is_postgres_session(self.session):
+                filters.append(or_(
+                    Award.winner_name.ilike(f"%{wk_s}%"),
+                    exists(
+                        select(1).where(
+                            AoAwardLot.award_id == Award.id,
+                            AoAwardLot.lot_status == "attribue",
+                            AoAwardLot.winner_name.ilike(f"%{wk_s}%"),
+                        )
+                    ),
+                ))
+            else:
+                filters.append(Award.winner_name.ilike(f"%{wk_s}%"))
 
         if year:
             yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
@@ -2340,6 +2568,18 @@ class CompetitorRadar:
             })
 
         returned_count = len(items)
+        # Attach normalized per-lot attributions when available (0 extra queries on SQLite mocks)
+        if items and _is_postgres_session(self.session):
+            item_lots_map = await _load_award_lots_map(
+                self.session,
+                [row[0].id for row in rows if getattr(row[0], "id", None) is not None],
+            )
+            for it_d in items:
+                l_list = item_lots_map.get(it_d["award_id"])
+                if l_list:
+                    it_d["award_lots"] = l_list
+                    if len([x for x in l_list if x.get("lot_status") == "attribue" and x.get("winner_name")]) > 1:
+                        it_d["attribution_status"] = "multi_lot"
         total_count = returned_count
         truncated = False
         # Compute exact SQL totals whenever the page may be truncated (prevents reporting cap as total)
