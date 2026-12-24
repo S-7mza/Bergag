@@ -357,6 +357,38 @@
             ⚠️ Attention : votre devis dépasse le plafond légal Art. 91 de 500 000 DH TTC pour un Bon de Commande.
         </div>
 
+        <!-- Decree 2-22-431 (Art. 43-44) AO Rejection-Zone Bar (when MO estimation is known) -->
+        <div x-show="aoPriceZoneAnalysis" x-cloak
+             class="rounded-xl bg-slate-950/80 border border-slate-800/90 p-3 space-y-2 text-[11px]">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-semibold text-slate-200"
+                      x-text="'Zones de recevabilité · Décret 2-22-431 (' + (aoPriceZoneAnalysis?.ruleLabel || '') + ')'"></span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                      :class="{
+                          'bg-rose-500/15 border-rose-500/40 text-rose-300': aoPriceZoneAnalysis?.status === 'oab' || aoPriceZoneAnalysis?.status === 'excessive',
+                          'bg-emerald-500/15 border-emerald-500/40 text-emerald-300': aoPriceZoneAnalysis?.status === 'ok',
+                          'bg-slate-900 border-slate-700 text-slate-300': aoPriceZoneAnalysis?.status === 'none'
+                      }"
+                      x-text="aoPriceZoneAnalysis?.label"></span>
+            </div>
+            <div class="relative h-3 rounded-full overflow-hidden bg-slate-800 flex">
+                <div class="h-full bg-rose-500/45" :style="'width:' + (aoPriceZoneAnalysis?.oabPos ?? 18.75) + '%'"></div>
+                <div class="h-full bg-emerald-500/45" :style="'width:' + ((aoPriceZoneAnalysis?.excPos ?? 75) - (aoPriceZoneAnalysis?.oabPos ?? 18.75)) + '%'"></div>
+                <div class="h-full bg-rose-500/45 flex-1"></div>
+                <div x-show="aoPriceZoneAnalysis?.markerPos !== null"
+                     class="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)] -translate-x-1/2"
+                     :style="'left:' + (aoPriceZoneAnalysis?.markerPos ?? 50) + '%'"></div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span x-text="'OAB (' + (aoPriceZoneAnalysis?.oabPct ?? -25) + '%) : ' + formatMadAmount(aoPriceZoneAnalysis?.oabMad)"></span>
+                <span class="text-slate-300 font-semibold" x-text="'EMO : ' + formatMadAmount(aoPriceZoneAnalysis?.emo)"></span>
+                <span x-text="'Excessive (+' + (aoPriceZoneAnalysis?.excPct ?? 20) + '%) : ' + formatMadAmount(aoPriceZoneAnalysis?.excMad)"></span>
+            </div>
+            <div class="text-[10px] text-slate-500">
+                Prix de référence = (EMO + moyenne des offres retenues) / 2 · Attributaire = offre la plus proche par défaut (Art. 43–44).
+            </div>
+        </div>
+
         <!-- Single Compact Devis Download Menu (auto-saves unsaved edits before export) -->
         <div x-show="$store.app.user?.role !== 'viewer'"
              class="pt-2.5 border-t border-slate-800/70 flex items-center justify-between gap-2">

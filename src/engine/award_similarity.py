@@ -73,6 +73,15 @@ _HIGH_SIGNAL_SHORT_TOKENS: Set[str] = {
     "gpu", "llm", "ocr", "api", "nas", "san", "ups", "led", "gis", "iot",
 }
 
+# Broad category nouns that should NOT inflate a single-word match to ~70% similarity on their own.
+_BROAD_CATEGORY_SINGLE_WORDS: Set[str] = {
+    "informatique", "bureautique", "mobilier", "materiel", "fourniture",
+    "vehicule", "travaux", "equipement", "logiciel", "medical", "electricite",
+    "construction", "amenagement", "nettoyage", "gardiennage", "location",
+    "impression", "transport", "climatisation", "plomberie", "peinture",
+    "restauration", "reprographie", "consommable",
+}
+
 
 def _stem_fr(tok: str) -> str:
     """Lightweight French singular/feminine suffix normalization for matching (preserves display tokens)."""
@@ -234,6 +243,12 @@ class AwardSimilarityEngine:
                     effective_dice = combined_dice * 0.80
 
         lexical_pts = min(68.0, effective_dice * 78.0)
+
+        # Single broad category word (e.g. "informatique" alone) must not inflate similarity to ~74%.
+        if len(matched) == 1:
+            m_stem = _stem_fr(matched[0])
+            if matched[0] in _BROAD_CATEGORY_SINGLE_WORDS or m_stem in _BROAD_CATEGORY_SINGLE_WORDS:
+                lexical_pts = min(lexical_pts, 28.0)
 
         # Bigram phrase bonus (stemmed bigrams catch plural phrases too)
         tender_subject_bigrams = extract_bigrams([_stem_fr(t) for t in tender_subject_tokens])

@@ -181,6 +181,37 @@ def _estimate_line_unit_cost(
     return 2500.0, 5000.0, 15000.0, "Poste non classifié (À sourcer)", "low", "Heuristique générique — saisir un coût fournisseur"
 
 
+# Configurable Decree n° 2-22-431 (Art. 43–44) rejection thresholds relative to MO estimation (EMO).
+DECREE_2_22_431_PRICE_THRESHOLDS: Dict[str, Dict[str, float]] = {
+    "travaux": {"oab_pct": -20.0, "excessive_pct": 20.0},
+    "default": {"oab_pct": -25.0, "excessive_pct": 20.0},  # fournitures, services, études
+}
+
+
+def compute_ao_price_zones(
+    ao_estimation_mad: Optional[float],
+    category_hint: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Computes Decree 2-22-431 Art. 43–44 abnormally low (OAB) and excessive thresholds from MO estimation."""
+    if ao_estimation_mad is None or float(ao_estimation_mad) <= 0:
+        return None
+    emo = float(ao_estimation_mad)
+    low = (category_hint or "").lower()
+    is_travaux = any(k in low for k in ("travaux", "construction", "aménagement", "amenagement", "génie civil", "genie civil", "route", "voirie", "bâtiment", "batiment"))
+    rule_key = "travaux" if is_travaux else "default"
+    cfg = DECREE_2_22_431_PRICE_THRESHOLDS[rule_key]
+    return {
+        "rule_key": rule_key,
+        "rule_label": "Travaux" if is_travaux else "Fournitures / Services / Études",
+        "estimation_mad": round(emo, 2),
+        "oab_pct": cfg["oab_pct"],
+        "excessive_pct": cfg["excessive_pct"],
+        "oab_threshold_mad": round(emo * (1.0 + cfg["oab_pct"] / 100.0), 2),
+        "excessive_threshold_mad": round(emo * (1.0 + cfg["excessive_pct"] / 100.0), 2),
+        "legal_basis": "Décret 2-22-431 (Art. 43–44)",
+    }
+
+
 def compute_selling_price_ht(
     cost_ht: float,
     margin_pct: float,
@@ -477,6 +508,7 @@ class CostEstimator:
             "is_priceable": is_priceable,
             "has_unquantified_ao_lots": has_unquantified_ao_lots,
             "unreliable_reason": unreliable_reason,
+            "price_zone_rules": compute_ao_price_zones(ao_estimation_mad, title or "") if source_type == "ao" else None,
             "line_estimates": line_estimates,
             "warnings": warnings,
         }

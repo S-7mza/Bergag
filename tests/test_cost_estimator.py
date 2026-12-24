@@ -151,3 +151,39 @@ def test_unquantified_ao_lot_placeholders_never_use_5k_fallback():
     assert res_est["is_priceable"] is True
     assert res_est["has_unquantified_ao_lots"] is False
     assert res_est["base_cost_ht"] > 0
+
+
+def test_decree_2_22_431_price_zones_and_single_word_similarity_cap():
+    from src.engine.cost_estimator import compute_ao_price_zones
+    from src.engine.award_similarity import AwardSimilarityEngine
+
+    z_fourn = compute_ao_price_zones(1_000_000.0, "Fourniture de matériel informatique")
+    assert z_fourn is not None
+    assert z_fourn["rule_key"] == "default"
+    assert z_fourn["oab_pct"] == -25.0
+    assert z_fourn["oab_threshold_mad"] == 750_000.0
+    assert z_fourn["excessive_threshold_mad"] == 1_200_000.0
+
+    z_trav = compute_ao_price_zones(2_000_000.0, "Travaux de construction de voirie")
+    assert z_trav is not None
+    assert z_trav["rule_key"] == "travaux"
+    assert z_trav["oab_pct"] == -20.0
+    assert z_trav["oab_threshold_mad"] == 1_600_000.0
+    assert z_trav["excessive_threshold_mad"] == 2_400_000.0
+
+    assert compute_ao_price_zones(None, "Fournitures") is None
+
+    # Single broad word "informatique" must NOT score ~74%
+    from datetime import datetime, timezone
+    score, same_buyer, matched = AwardSimilarityEngine.score_award_similarity(
+        tender_tokens=["informatique", "logiciels"],
+        tender_bigrams=set(),
+        tender_buyer_norm="chu rabat",
+        award_title="Fourniture de consommables informatique",
+        award_buyer="Ministere Sante",
+        published_at=datetime.now(timezone.utc),
+        title_tokens=["informatique"],
+    )
+    assert matched == ["informatique"]
+    assert score <= 35.0
+    assert same_buyer is False

@@ -645,6 +645,52 @@ window.BergagDossierMixin = function () {
             };
         },
 
+        get aoPriceZoneAnalysis() {
+            const t = this.tender;
+            if (!t || t.source_type !== 'ao') return null;
+            const rules = this.pricing?.price_zone_rules;
+            const emo = Number(rules?.estimation_mad || t?.ao_detail?.estimation_mad || 0);
+            if (!Number.isFinite(emo) || emo <= 0) return null;
+            const titleLow = String(t?.main_category || t?.prestation_type || t?.title || '').toLowerCase();
+            const isTravaux = rules ? rules.rule_key === 'travaux' : /travaux|construction|am[ée]nagement|g[ée]nie civil|voirie|b[âa]timent/i.test(titleLow);
+            const oabPct = Number(rules?.oab_pct ?? (isTravaux ? -20 : -25));
+            const excPct = Number(rules?.excessive_pct ?? 20);
+            const oabMad = Math.round(emo * (1 + oabPct / 100));
+            const excMad = Math.round(emo * (1 + excPct / 100));
+            const bidTtc = Number(this.calculatedQuoteTtc || 0);
+            const gapPct = bidTtc > 0 ? Math.round((((bidTtc - emo) / emo) * 100) * 10) / 10 : null;
+            // Map [-40%, +40%] onto [0%, 100%] bar
+            const toPos = (p) => Math.max(0, Math.min(100, ((p + 40) / 80) * 100));
+            let status = 'none';
+            let label = 'Saisir une offre';
+            if (gapPct !== null) {
+                if (gapPct < oabPct) {
+                    status = 'oab';
+                    label = `Anormalement basse (${gapPct}%) — rejet d'office`;
+                } else if (gapPct > excPct) {
+                    status = 'excessive';
+                    label = `Excessive (+${gapPct}%) — rejet d'office`;
+                } else {
+                    status = 'ok';
+                    label = `Recevable (${gapPct > 0 ? '+' : ''}${gapPct}% vs EMO)`;
+                }
+            }
+            return {
+                ruleLabel: isTravaux ? 'Travaux' : 'Fournitures / Services / Études',
+                emo: Math.round(emo),
+                oabPct,
+                excPct,
+                oabMad,
+                excMad,
+                oabPos: toPos(oabPct),
+                excPos: toPos(excPct),
+                markerPos: gapPct !== null ? toPos(gapPct) : null,
+                gapPct,
+                status,
+                label,
+            };
+        },
+
         // Modal navigation history stack (Back / Forward across Buyer <-> Competitor <-> Closed Avis popups)
         dossierHistory: [],
         dossierHistoryIndex: -1,
