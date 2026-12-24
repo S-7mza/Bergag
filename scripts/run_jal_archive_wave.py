@@ -98,6 +98,49 @@ def _record_to_extraction(rec: Dict[str, Any], source: str) -> JalExtraction:
     if amt_val is not None and (amt_val < 1000.0 or amt_val > 500_000_000.0):
         amt_val = None
     winners = [str(w).strip() for w in (rec.get("winner_names") or []) if str(w).strip()]
+
+    # Deterministic Python sum across awarded lots[]: never trust LLM mental arithmetic
+    # (e.g. AO #10001076252 where 88,994,170.80 + 101,773,692.00 was returned as 19,076,862.80).
+    raw_lots = rec.get("lots")
+    if outcome == "attribue" and isinstance(raw_lots, list) and raw_lots:
+        awarded_amts: List[float] = []
+        lot_winners: List[str] = []
+        lot_taxes: set[str] = set()
+        for lot in raw_lots:
+            if not isinstance(lot, dict):
+                continue
+            lot_title = str(lot.get("title") or "").strip().lower()
+            if re.match(r"^total\b", lot_title):
+                continue
+            lot_status = str(lot.get("status") or "").strip().lower()
+            lot_w = str(lot.get("winner_name") or "").strip()
+            if lot_status in ("infructueux", "annule", "sans_suite"):
+                continue
+            if lot_w:
+                lot_winners.append(lot_w)
+            l_tax = str(lot.get("tax_basis") or "").strip().lower()
+            if l_tax in ("ttc", "ht"):
+                lot_taxes.add(l_tax)
+            l_raw_amt = lot.get("amount_mad")
+            try:
+                l_amt = float(l_raw_amt) if l_raw_amt not in (None, "", 0) else None
+            except (TypeError, ValueError):
+                l_amt = None
+            if l_amt is not None and 1000.0 <= l_amt <= 500_000_000.0:
+                awarded_amts.append(l_amt)
+        if awarded_amts:
+            computed_sum = round(sum(awarded_amts), 2)
+            if 1000.0 <= computed_sum <= 500_000_000.0:
+                amt_val = computed_sum
+        if lot_winners:
+            seen_w = {w.lower() for w in winners}
+            for lw in lot_winners:
+                if lw.lower() not in seen_w:
+                    winners.append(lw)
+                    seen_w.add(lw.lower())
+        if tax == "unknown" and len(lot_taxes) == 1:
+            tax = next(iter(lot_taxes))
+
     return JalExtraction(
         outcome=outcome,
         winner_names=winners,
@@ -466,6 +509,8 @@ async def run_wave(
                 elif ext.outcome == "infructueux":
                     aw_row.extraction_method = "jal_infructueux"
                     aw_row.verification_status = "verified_source"
+                    if (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
+                        aw_row.winner_name = "Infructueux (Voir Avis AO)"
                     if aw_dt is not None:
                         _record_meta_dates()
                         aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)

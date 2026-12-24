@@ -237,3 +237,61 @@ def test_ao_jal_archive_date_bounds_and_migration_chain():
     assert assigns.get("revision") == "040_ao_jal_extractions"
     assert assigns.get("down_revision") == "039_radar_opp_award_facts"
     assert mig_indexes == model_indexes
+
+
+def test_deterministic_lot_sum_and_infructueux_outcome_serializer():
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from scripts.run_jal_archive_wave import _record_to_extraction
+    from src.engine.dossier_followup import _serialize_outcome
+
+    # Regression for AO #10001076252: LLM returned 19,076,862.80 instead of 88,994,170.80 + 101,773,692.00
+    ext = _record_to_extraction(
+        {
+            "outcome": "attribue",
+            "amount_mad": 19076862.80,
+            "tax_basis": "unknown",
+            "is_multi_lot": True,
+            "winner_names": ["Groupement SNI TRAVAUX-EGCA"],
+            "lots": [
+                {"lot_no": 1, "title": "LOT 1", "winner_name": "Groupement SNI TRAVAUX-EGCA", "amount_mad": 88994170.80, "tax_basis": "ttc", "status": "attribue"},
+                {"lot_no": 2, "title": "LOT 2", "winner_name": "VIAS SA", "amount_mad": 101773692.00, "tax_basis": "ttc", "status": "attribue"},
+                {"lot_no": None, "title": "Total général TTC", "winner_name": None, "amount_mad": 190767862.80, "tax_basis": "ttc", "status": "attribue"},
+            ],
+        },
+        "llm_vision",
+    )
+    assert ext.amount_mad == 190767862.80
+    assert ext.tax_basis == "ttc"
+    assert ext.winner_names == ["Groupement SNI TRAVAUX-EGCA", "VIAS SA"]
+
+    # Regression for AO #10001075827: partial infructueux lot excluded from sum & winners
+    ext_partial = _record_to_extraction(
+        {
+            "outcome": "attribue",
+            "amount_mad": 999999.0,
+            "tax_basis": "unknown",
+            "is_multi_lot": True,
+            "lots": [
+                {"lot_no": 1, "title": "Lot 1", "winner_name": None, "amount_mad": None, "status": "infructueux"},
+                {"lot_no": 2, "title": "Lot 2", "winner_name": "SOCIETE SOMAPADIVE", "amount_mad": 6760543.92, "status": "attribue"},
+            ],
+        },
+        "llm_vision",
+    )
+    assert ext_partial.amount_mad == 6760543.92
+    assert ext_partial.winner_names == ["SOCIETE SOMAPADIVE"]
+
+    # Regression for jal_infructueux outcome serializer
+    aw_inf = SimpleNamespace(
+        status="Attribué",
+        extraction_method="jal_infructueux",
+        winner_name="Infructueux (Voir Avis AO)",
+        amount_ttc=0.0,
+        devis_received_count=None,
+        published_at=datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc),
+    )
+    out = _serialize_outcome(None, tender=None, award=aw_inf)
+    assert out["status"] == "infructueux"
+    assert out["winner_name"] is None
+    assert out["awarded_at"] == "22/12/2026"

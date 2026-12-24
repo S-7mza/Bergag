@@ -12,6 +12,7 @@ from src.ingestion.utils import normalize_company_key, company_group_key, is_non
 from src.engine.data_trust import classify_amount_status, compute_priced_average
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
+AO_INFRUCTUEUX_WINNER = "Infructueux (Voir Avis AO)"
 # Dossier loads every award of a company up to this safety cap (flagged via `rows_truncated`).
 PROFILE_ROW_CAP = 5000
 
@@ -26,7 +27,7 @@ def _fast_named_winner_expr():
     """Lightweight index-friendly SQL pre-filter excluding empty and static placeholder winner names."""
     return and_(
         Award.winner_name.isnot(None),
-        Award.winner_name.notin_(["", "-", "—", AO_PLACEHOLDER_WINNER]),
+        Award.winner_name.notin_(["", "-", "—", AO_PLACEHOLDER_WINNER, AO_INFRUCTUEUX_WINNER]),
     )
 
 
@@ -42,6 +43,7 @@ def _named_winner_expr(*, is_pg: Optional[bool] = None):
         Award.winner_name != "-",
         Award.winner_name != "—",
         Award.winner_name != AO_PLACEHOLDER_WINNER,
+        Award.winner_name != AO_INFRUCTUEUX_WINNER,
         ~Award.winner_name.ilike("%plus avantageuse%"),
         ~Award.winner_name.ilike("%moins disant%"),
         ~Award.winner_name.ilike("%moins-disant%"),
@@ -2301,8 +2303,8 @@ class CompetitorRadar:
             has_named = not is_non_company_winner(raw_w)
             if has_named:
                 named_winner_count += 1
-            w_name = raw_w if has_named else AO_PLACEHOLDER_WINNER
             ext_m = (getattr(a, "extraction_method", None) or "").strip().lower()
+            w_name = raw_w if has_named else (AO_INFRUCTUEUX_WINNER if ext_m == "jal_infructueux" else AO_PLACEHOLDER_WINNER)
             lots_cnt = int(lots_raw) if isinstance(lots_raw, (int, float, Decimal)) else 0
             if has_named:
                 attr_status = "multi_lot" if (" / " in raw_w or lots_cnt > 1) else "named"

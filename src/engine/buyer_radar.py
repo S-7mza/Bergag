@@ -7,6 +7,7 @@ from sqlalchemy import select, func, desc, extract, case, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Buyer, Tender
 from src.engine.competitor_radar import (
+    AO_INFRUCTUEUX_WINNER,
     AO_PLACEHOLDER_WINNER,
     build_nature_filter_expr,
     build_tender_nature_filter_expr,
@@ -50,7 +51,7 @@ def _compute_concentration_metrics(bdcs: List[Dict[str, Any]]) -> Dict[str, Any]
     winner_map: Dict[str, Dict[str, Any]] = {}
     for b in bdcs:
         w = (b.get("winner_name") or "").strip()
-        if not w or w in ("—", AO_PLACEHOLDER_WINNER):
+        if not w or w in ("—", AO_PLACEHOLDER_WINNER, AO_INFRUCTUEUX_WINNER):
             w = "Non précisé"
         entry = winner_map.setdefault(w, {"winner_name": w, "wins_count": 0, "total_mad": 0.0})
         entry["wins_count"] += 1
@@ -545,7 +546,7 @@ class BuyerRadar:
 
             named_only_items = [
                 it for it in b_items
-                if (it.get("winner_name") or "").strip() not in ("", "—", AO_PLACEHOLDER_WINNER)
+                if (it.get("winner_name") or "").strip() not in ("", "—", AO_PLACEHOLDER_WINNER, AO_INFRUCTUEUX_WINNER)
             ]
             overall_conc = _compute_concentration_metrics(named_only_items) if named_only_items else {
                 "distinct_winners_count": 0,
@@ -1456,7 +1457,7 @@ class BuyerRadar:
         unnamed_ao_count = 0
         for x in scoped_awards:
             w_raw = (x.get("winner_name") or "").strip()
-            if not w_raw or w_raw in ("—", AO_PLACEHOLDER_WINNER):
+            if not w_raw or w_raw in ("—", AO_PLACEHOLDER_WINNER, AO_INFRUCTUEUX_WINNER):
                 if x.get("source_type") == "ao":
                     unnamed_ao_count += 1
                 continue

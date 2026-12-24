@@ -55,15 +55,16 @@ def _serialize_outcome(
         check_source = outcome.check_source or "db"
 
     if award is not None and status in ("open", "awaiting_result", "attribue", "infructueux"):
-        if award.status == "Attribué":
+        if (getattr(award, "extraction_method", None) or "").strip().lower() == "jal_infructueux" or award.status == "Infructueux":
+            status = "infructueux"
+            awarded_at = awarded_at or (award.published_at.strftime("%d/%m/%Y") if award.published_at else None)
+        elif award.status == "Attribué":
             status = "attribue"
             winner_name = winner_name or award.winner_name
             if awarded_amount is None and award.amount_ttc is not None:
                 awarded_amount = float(award.amount_ttc)
             devis_count = devis_count if devis_count is not None else award.devis_received_count
             awarded_at = awarded_at or (award.published_at.strftime("%d/%m/%Y") if award.published_at else None)
-        elif award.status == "Infructueux":
-            status = "infructueux"
 
     if tender is not None and status in ("open", "awaiting_result"):
         t_status = (tender.status or "active").lower().strip()
