@@ -1212,6 +1212,25 @@ class BuyerRadar:
             seen_out_pids: set[int] = set()
             raw_outcomes: List[Dict[str, Any]] = []
 
+            max_plausible_year = datetime.now(timezone.utc).year + 1
+
+            def _eff_outcome_dt_expr(fallback_col):
+                return case(
+                    (
+                        and_(
+                            Tender.deadline_at.isnot(None),
+                            extract("year", Tender.deadline_at).between(2015, max_plausible_year),
+                        ),
+                        Tender.deadline_at,
+                    ),
+                    else_=fallback_col,
+                )
+
+            def _plausible_outcome_dt(dl_val, fallback_val):
+                if dl_val is not None and 2015 <= dl_val.year <= max_plausible_year:
+                    return dl_val
+                return fallback_val
+
             out_conds = [
                 Buyer.official_name.ilike(clean_buyer),
                 TenderOutcome.outcome_status.in_(["annule", "infructueux", "replaced"]),
@@ -1219,9 +1238,8 @@ class BuyerRadar:
             if st_clean in ("bdc", "ao"):
                 out_conds.append(Tender.source_type == st_clean)
             if target_year is not None:
-                out_conds.append(
-                    extract("year", func.coalesce(Tender.deadline_at, Tender.published_at, TenderOutcome.last_checked_at)) == int(target_year)
-                )
+                eff_dt_o = _eff_outcome_dt_expr(func.coalesce(Tender.published_at, TenderOutcome.last_checked_at))
+                out_conds.append(extract("year", eff_dt_o) == int(target_year))
 
             out_rows = (
                 await self.session.execute(
@@ -1230,7 +1248,7 @@ class BuyerRadar:
                     .join(Buyer, Tender.buyer_id == Buyer.id)
                     .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
                     .where(*out_conds)
-                    .order_by(func.coalesce(Tender.deadline_at, TenderOutcome.last_checked_at).desc())
+                    .order_by(_eff_outcome_dt_expr(func.coalesce(Tender.published_at, TenderOutcome.last_checked_at)).desc())
                     .limit(100)
                 )
             ).all()
@@ -1252,7 +1270,9 @@ class BuyerRadar:
                 seen_out_pids.add(pid_o)
                 src_o = (getattr(t_obj, "source_type", None) or "ao").lower()
                 dl_o = getattr(t_obj, "deadline_at", None)
+                pub_o = getattr(t_obj, "published_at", None)
                 chk_o = getattr(to_obj, "last_checked_at", None)
+                eff_o = _plausible_outcome_dt(dl_o, pub_o or chk_o)
                 sup_o = getattr(to_obj, "superseded_by_portal_id", None)
                 raw_outcomes.append({
                     "portal_id": pid_o,
@@ -1261,8 +1281,8 @@ class BuyerRadar:
                     "source_type": src_o,
                     "outcome_status": st_code,
                     "status_label": _pick_status_label(st_code),
-                    "date_label": dl_o.strftime("%d/%m/%Y") if dl_o else (chk_o.strftime("%d/%m/%Y") if chk_o else ""),
-                    "sort_ts": (dl_o or chk_o).timestamp() if (dl_o or chk_o) else 0.0,
+                    "date_label": eff_o.strftime("%d/%m/%Y") if eff_o else "",
+                    "sort_ts": eff_o.timestamp() if eff_o else 0.0,
                     "estimation_mad": float(est_o) if est_o is not None else None,
                     "reason": (str(getattr(to_obj, "cancellation_reason", None) or "").strip() or None),
                     "cancellation_mode": (str(getattr(to_obj, "cancellation_mode", None) or "").strip() or None),
@@ -1287,7 +1307,7 @@ class BuyerRadar:
                 aw_out_conds.append(Tender.source_type == st_clean)
             if target_year is not None:
                 aw_out_conds.append(
-                    extract("year", func.coalesce(Tender.deadline_at, Award.published_at)) == int(target_year)
+                    extract("year", _eff_outcome_dt_expr(func.coalesce(Tender.published_at, Award.published_at))) == int(target_year)
                 )
 
             aw_out_rows = (
@@ -1297,7 +1317,7 @@ class BuyerRadar:
                     .join(Buyer, Tender.buyer_id == Buyer.id)
                     .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
                     .where(*aw_out_conds)
-                    .order_by(func.coalesce(Tender.deadline_at, Award.published_at).desc())
+                    .order_by(_eff_outcome_dt_expr(func.coalesce(Tender.published_at, Award.published_at)).desc())
                     .limit(100)
                 )
             ).all()
@@ -1323,7 +1343,7 @@ class BuyerRadar:
                     st_code = "infructueux"
                 seen_out_pids.add(pid_ao)
                 src_ao = (getattr(t_obj, "source_type", None) or "ao").lower()
-                dl_ao = getattr(t_obj, "deadline_at", None) or getattr(aw_obj, "published_at", None)
+                dl_ao = _plausible_outcome_dt(getattr(t_obj, "deadline_at", None), getattr(t_obj, "published_at", None) or getattr(aw_obj, "published_at", None))
                 raw_outcomes.append({
                     "portal_id": pid_ao,
                     "reference": getattr(t_obj, "reference", None) or "",

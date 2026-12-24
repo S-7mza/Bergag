@@ -51,12 +51,14 @@ def evaluate_ao_lots(
             y_score = 65.0
         else:
             y_score = 45.0
-    if ao_info.get("attribution_mode") == "Mieux-disant":
+    attr_low = str(ao_info.get("attribution_mode") or "").lower()
+    is_mieux_tech = "mieux-disant" in attr_low and "art. 43" not in attr_low
+    if is_mieux_tech:
         y_score = min(100.0, y_score + 10.0)
 
     # Z: Win probability & RC/CPS eliminatory risks
     z_score = 68.0
-    if ao_info.get("attribution_mode") == "Mieux-disant":
+    if is_mieux_tech:
         z_score += 8.0
     if ao_info.get("visite_obligatoire"):
         z_score -= 12.0

@@ -355,7 +355,7 @@ def build_ao_ai_prompt(
     ao_type_meta = getattr(ao_detail, "ao_type_meta", None) or {}
     form_display = ao_type_meta.get("form_display") or contract_form
     is_offre_spontanee = bool(getattr(ao_detail, "is_offre_spontanee", False))
-    attribution_mode = getattr(ao_detail, "attribution_mode", None) or "Moins-disant"
+    attribution_mode = getattr(ao_detail, "attribution_mode", None) or "Mieux-disante (Art. 43–44)"
     visite_oblig = getattr(ao_detail, "visite_obligatoire", False)
     visite_date = getattr(ao_detail, "visite_date", None)
     lots = getattr(ao_detail, "lots", None) or []

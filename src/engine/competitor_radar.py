@@ -342,7 +342,7 @@ async def _load_ao_meta_map(session: AsyncSession, ao_tender_ids: List[int]) -> 
                 "estimation_mad": float(est_r) if est_r is not None and float(est_r) > 0 else None,
                 "caution_provisoire_mad": float(caut_r) if caut_r is not None and float(caut_r) > 0 else None,
                 "procedure_type": (getattr(row, "procedure_type", None) or "AOO").strip(),
-                "attribution_mode": (getattr(row, "attribution_mode", None) or "Moins-disant").strip(),
+                "attribution_mode": (getattr(row, "attribution_mode", None) or "Mieux-disante (Art. 43–44)").strip(),
                 "lots_count": len(lots_r) if isinstance(lots_r, list) else 0,
                 "visite_obligatoire": bool(getattr(row, "visite_obligatoire", False)),
             }

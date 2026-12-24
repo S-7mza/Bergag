@@ -767,10 +767,20 @@ class AoIngestionSpider:
             obj_span = _summary_val("objet")
             if obj_span:
                 data["title"] = obj_span
-        if "moins-disant" in low or "moins disant" in low:
+        # Only read structured mode_passation/procedure spans — NEVER scan whole HTML `low`
+        # (boilerplates/help menus on TGR mention "moins-disant" unrelated to the consultation).
+        _mode_proc_low = f"{mode_span or ''} {proc_span or ''}".lower()
+        _proc_code = str(data.get("procedure_type") or "").upper()
+        if "moins-disant" in _mode_proc_low or "moins disant" in _mode_proc_low:
             data["attribution_mode"] = "Moins-disant"
-        elif "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low or "mieux" in mode_span.lower():
+        elif (
+            "mieux-disant" in _mode_proc_low
+            or "mieux disant" in _mode_proc_low
+            or "offre économiquement la plus avantageuse" in _mode_proc_low
+        ):
             data["attribution_mode"] = "Mieux-disant"
+        elif _proc_code in ("CONCOURS", "NEGOCIE", "AOR", "AUTRE"):
+            data["attribution_mode"] = "À vérifier (RC)"
         else:
             data["attribution_mode"] = "Mieux-disante (Art. 43–44)"
 

@@ -263,7 +263,7 @@
                         <div class="space-y-1">
                             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Procédures &amp; Caution</span>
                             <span class="block text-base sm:text-lg font-bold text-indigo-300 tabular-nums truncate"
-                                  x-text="(profile.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (profile.ao_analytics?.attribution_split?.[0]?.label || 'Moins-disant')"></span>
+                                  x-text="(profile.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (profile.ao_analytics?.attribution_split?.[0]?.label || 'Mieux-disante (Art. 43–44)')"></span>
                             <span class="block text-[10px] font-mono text-slate-400 truncate"
                                   x-text="profile.ao_analytics?.caution_stats?.sample_size ? ('Caution méd. ' + fmtMad(profile.ao_analytics.caution_stats.median_caution_mad)) : ((profile.ao_analytics?.priced_ratio_pct || 0) + '% AO chiffrés')"></span>
                         </div>

@@ -1623,7 +1623,7 @@
                             <div class="space-y-1">
                                 <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Procédures &amp; Caution</span>
                                 <span class="block text-base sm:text-lg font-bold text-indigo-300 tabular-nums truncate"
-                                      x-text="(selectedCompetitor.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (selectedCompetitor.ao_analytics?.attribution_split?.[0]?.label || 'Moins-disant')"></span>
+                                      x-text="(selectedCompetitor.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (selectedCompetitor.ao_analytics?.attribution_split?.[0]?.label || 'Mieux-disante (Art. 43–44)')"></span>
                                 <span class="block text-[10px] font-mono text-slate-400 truncate"
                                       x-text="selectedCompetitor.ao_analytics?.caution_stats?.sample_size ? ('Caution méd. ' + formatCompactMad(selectedCompetitor.ao_analytics.caution_stats.median_caution_mad)) : ((selectedCompetitor.ao_analytics?.priced_ratio_pct || 0) + '% AO chiffrés')"></span>
                             </div>
@@ -2340,7 +2340,7 @@
                             <div class="space-y-1">
                                 <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Procédures &amp; Caution</span>
                                 <span class="block text-base sm:text-lg font-bold text-indigo-300 tabular-nums truncate"
-                                      x-text="(selectedBuyer.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (selectedBuyer.ao_analytics?.attribution_split?.[0]?.label || 'Moins-disant')"></span>
+                                      x-text="(selectedBuyer.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (selectedBuyer.ao_analytics?.attribution_split?.[0]?.label || 'Mieux-disante (Art. 43–44)')"></span>
                                 <span class="block text-[10px] font-mono text-slate-400 truncate"
                                       x-text="selectedBuyer.ao_analytics?.caution_stats?.sample_size ? ('Caution méd. ' + formatCompactMad(selectedBuyer.ao_analytics.caution_stats.median_caution_mad)) : ((selectedBuyer.ao_analytics?.priced_ratio_pct || 0) + '% AO chiffrés')"></span>
                             </div>

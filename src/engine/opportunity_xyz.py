@@ -270,13 +270,28 @@ class OpportunityXYZEngine:
                     ))
             attr_mode = str(ao_detail.get("attribution_mode") or "").strip()
             if attr_mode:
-                if "mieux" in attr_mode.lower():
+                attr_low = attr_mode.lower()
+                if "mieux-disant" in attr_low and "art. 43" not in attr_low:
                     z_score += 5.0
                     drivers.append(AttentionDriver(
                         axis="Z",
                         impact="+5 pts",
                         label="Attribution Mieux-Disant",
                         detail="La qualité du mémoire technique pèse dans la notation (pas uniquement le prix).",
+                    ))
+                elif "art. 43" in attr_low or "mieux-disante" in attr_low:
+                    drivers.append(AttentionDriver(
+                        axis="Z",
+                        impact="INFO",
+                        label=f"Mode : {attr_mode}",
+                        detail="Régime Décret 2-22-431 (prix de référence) ; vérifier le RC pour éventuelle note technique.",
+                    ))
+                elif "vérifier" in attr_low:
+                    drivers.append(AttentionDriver(
+                        axis="Z",
+                        impact="INFO",
+                        label="Mode d'attribution : À vérifier (RC)",
+                        detail="Consulter le Règlement de Consultation (RC) pour confirmer le critère d'attribution.",
                     ))
                 else:
                     drivers.append(AttentionDriver(
