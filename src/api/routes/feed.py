@@ -2392,7 +2392,7 @@ async def _build_tender_detail(
 
             if serialized_out.get("status") in ("attribue", "infructueux", "annule", "replaced"):
                 try:
-                    from src.models.tender import AoAwardLot
+                    from src.models.tender import AoAwardLot, AoJalExtraction
                     lot_rows = (
                         await session.execute(
                             select(AoAwardLot)
@@ -2400,6 +2400,7 @@ async def _build_tender_detail(
                             .order_by(AoAwardLot.lot_no.asc().nulls_last(), AoAwardLot.created_at.asc())
                         )
                     ).scalars().all()
+                    jal_source_url = None
                     if lot_rows:
                         serialized_out["award_lots"] = [
                             {
@@ -2417,6 +2418,21 @@ async def _build_tender_detail(
                             }
                             for lr in lot_rows
                         ]
+                        jal_source_url = next((lr.source_url for lr in lot_rows if lr.source_url), None)
+                    if not jal_source_url:
+                        jal_source_url = (
+                            await session.execute(
+                                select(AoJalExtraction.source_url)
+                                .where(
+                                    AoJalExtraction.tender_id == t.portal_id,
+                                    AoJalExtraction.source_url.isnot(None),
+                                )
+                                .order_by(AoJalExtraction.created_at.desc())
+                                .limit(1)
+                            )
+                        ).scalar_one_or_none()
+                    if jal_source_url:
+                        serialized_out["jal_source_url"] = jal_source_url
                 except Exception:
                     pass
                 attribution_outcome = serialized_out

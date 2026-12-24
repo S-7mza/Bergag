@@ -43,6 +43,11 @@
                     class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors">
                 🎯 Simuler marge gagnante
             </button>
+            <a x-show="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url"
+               :href="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
+               class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
+                Vérifier Avis PDF ↗
+            </a>
             <a x-show="tender.outcome?.winner_name && !(tender.outcome?.award_lots && tender.outcome.award_lots.filter(l => l.lot_status === 'attribue' && l.winner_name).length > 1)"
                :href="'/radar/concurrent/' + encodeURIComponent(tender.outcome?.winner_name || '')"
                class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40">
@@ -56,9 +61,6 @@
          class="pt-2.5 border-t border-emerald-500/20 space-y-1.5">
         <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-300">
             <span x-text="'Détail par lot (' + (tender.outcome?.award_lots?.length || 0) + ' lot' + ((tender.outcome?.award_lots?.length || 0) > 1 ? 's' : '') + ')'"></span>
-            <a x-show="tender.outcome?.award_lots?.[0]?.source_url"
-               :href="tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
-               class="no-print text-cyan-300 hover:text-cyan-200 normal-case underline">Vérifier Avis PDF ↗</a>
         </div>
         <div class="overflow-x-auto rounded-lg border border-slate-800/90 bg-slate-950/60">
             <table class="w-full text-left text-[11px] border-collapse">
@@ -192,11 +194,18 @@
             <span x-show="tender.outcome?.last_checked_at" class="text-[10px] font-mono text-slate-400"
                   x-text="'Vérifié le ' + (tender?.outcome?.last_checked_at || '')"></span>
         </div>
-        <a x-show="tender.outcome?.superseded_by_portal_id"
-           :href="(tender?.source_type === 'ao' ? '/ao/' : '/avis/') + (tender?.outcome?.superseded_by_portal_id || '')"
-           class="no-print px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 font-semibold text-[11px]">
-            Voir consultation de remplacement →
-        </a>
+        <div class="no-print flex flex-wrap items-center gap-2 shrink-0">
+            <a x-show="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url"
+               :href="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
+               class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
+                Vérifier Avis PDF ↗
+            </a>
+            <a x-show="tender.outcome?.superseded_by_portal_id"
+               :href="(tender?.source_type === 'ao' ? '/ao/' : '/avis/') + (tender?.outcome?.superseded_by_portal_id || '')"
+               class="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 font-semibold text-[11px]">
+                Voir consultation de remplacement →
+            </a>
+        </div>
     </div>
     <p x-show="tender.outcome?.cancellation_reason" class="text-[11px] text-slate-200 leading-snug"
        x-text="tender?.outcome?.cancellation_reason || ''"></p>
