@@ -728,6 +728,7 @@ async def run_wave(
                     return
                 if not it.get("has_pdf"):
                     stats["no_pdf"] += 1
+                    print(f"[no_pdf] tid={it['tender_id']} ref={it['ref_consultation']} ref_ao={it.get('reference')}")
                     await write_q.put(("no_pdf", it["award_id"]))
                     return
                 if (it["tender_id"], it["pdf_sha256"]) in existing_pairs:
@@ -799,16 +800,25 @@ async def run_wave(
             any_award_update = any_award_update or changed
             stats["flush_count"] += 1
             for ar in pending_ext:
+                it_p = ar["item"]
+                ext_p = ar["ext"]
+                w_short = (" / ".join(ext_p.winner_names[:2]))[:40] if ext_p.winner_names else "-"
+                amt_short = f"{ext_p.amount_mad:,.2f}".replace(",", " ") if ext_p.amount_mad else "-"
+                print(
+                    f"[done] tid={it_p['tender_id']} ref={it_p['ref_consultation']} "
+                    f"kind={ar['extractor_kind']} outcome={ext_p.outcome} "
+                    f"winner=\"{w_short}\" amount={amt_short} tax={ext_p.tax_basis}"
+                )
                 if len(samples) < 15:
                     samples.append({
-                        "tid": ar["item"]["tender_id"],
-                        "ref_c": ar["item"]["ref_consultation"],
+                        "tid": it_p["tender_id"],
+                        "ref_c": it_p["ref_consultation"],
                         "kind": ar["extractor_kind"],
                         "doc_type": ar["rec"].get("doc_type"),
-                        "outcome": ar["ext"].outcome,
-                        "winners": ar["ext"].winner_names[:3],
-                        "amount": ar["ext"].amount_mad,
-                        "tax": ar["ext"].tax_basis,
+                        "outcome": ext_p.outcome,
+                        "winners": ext_p.winner_names[:3],
+                        "amount": ext_p.amount_mad,
+                        "tax": ext_p.tax_basis,
                         "opening_date": ar["rec"].get("opening_date"),
                         "award_date": ar["rec"].get("award_date"),
                         "price_adj": ar["rec"].get("price_adjustment"),
