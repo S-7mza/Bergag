@@ -163,7 +163,7 @@ async def test_streaming_pipeline_flushes_before_last_fetch_finishes(tmp_path):
     assert stats["no_pdf_marked"] == 1
     assert stats["saved_to_ao_jal_extractions"] == 2
     assert set(persisted_tids) == {10001070000, 10001070001}
-    assert persisted_no_pdf == [rows[2]["award_id"]]
+    assert persisted_no_pdf == [(rows[2]["award_id"], "jal_no_pdf")]
     # Key streaming invariant: at least one micro-batch flushed BEFORE the last fetch finished!
     assert any(flushed_before_last_fetch), f"expected streaming flush before final fetch, got {flushed_before_last_fetch}"
     assert report_file.exists()

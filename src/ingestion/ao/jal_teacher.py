@@ -234,13 +234,14 @@ async def ask_jal_enriched_vision(
     tender_id: int,
     reference: str,
     pdf_bytes: bytes,
+    mime_type: str = "application/pdf",
     ocr_text: str = "",
     model: str = "gemini-3.5-flash-lite",
     feedback_hint: Optional[str] = None,
     api_key: Optional[str] = None,
     timeout_s: float = 55.0,
 ) -> Dict[str, Any]:
-    """Direct PDF-vision extraction returning the full enriched JSON record (for scans, rotations & anchor misses)."""
+    """Direct PDF/image-vision extraction returning the full enriched JSON record."""
     import asyncio
     from google import genai
     from google.genai import types
@@ -250,7 +251,8 @@ async def ask_jal_enriched_vision(
         raise RuntimeError("GEMINI_API_KEY is not set")
 
     hint = f"\nNote: {feedback_hint}\n" if feedback_hint else ""
-    base_prompt = f"Extract Example 1 (ref={reference or tender_id}) directly from this official PDF.{hint}"
+    doc_label = "PDF" if mime_type == "application/pdf" else "image"
+    base_prompt = f"Extract Example 1 (ref={reference or tender_id}) directly from this official {doc_label}.{hint}"
     client = genai.Client(api_key=key)
 
     total_in = 0
@@ -270,7 +272,7 @@ async def ask_jal_enriched_vision(
         ]
     ):
         contents = [
-            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+            types.Part.from_bytes(data=pdf_bytes, mime_type=mime_type),
             base_prompt + compact_note,
         ]
         cfg_kwargs: Dict[str, Any] = {

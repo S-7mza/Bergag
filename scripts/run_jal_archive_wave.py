@@ -39,6 +39,12 @@ from sqlalchemy import select, text
 from scripts.run_jal_clustered_backfill import buyer_family_key
 from src.database.session import async_session_factory
 from src.ingestion.ao.award_lots import sync_ao_award_lots
+from src.ingestion.ao.jal_media import (
+    extract_doc_text,
+    extract_docx_text,
+    sniff_jal_attachment,
+    unwrap_jal_zip,
+)
 from src.ingestion.ao.jal_rules import JalExtraction, check_evidence_anchor
 from src.ingestion.ao.jal_teacher import (
     JAL_ENRICHED_PROMPT_VERSION,
@@ -240,15 +246,19 @@ async def _select_wave_rows(
     max_ref: Optional[int],
     buyer_filter: Optional[str],
     prompt_version: str,
+    include_no_pdf: bool = False,
 ) -> List[Dict[str, Any]]:
     conds = [
         "a.compound_ref_key LIKE 'AO:%'",
         "a.status = 'Attribué'",
         "(a.winner_name = 'Attribué (Voir Avis AO)' OR a.amount_ttc <= 0)",
-        "COALESCE(a.extraction_method, '') <> 'jal_no_pdf'",
         # Skip AOs already archived under this exact prompt_version (idempotent resume!)
         "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
     ]
+    if include_no_pdf:
+        conds.append("a.extraction_method = 'jal_no_pdf'")
+    else:
+        conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported')")
     params: Dict[str, Any] = {"lim": limit, "pv": prompt_version}
     if min_ref is not None:
         conds.append("ad.ref_consultation >= :min_ref")
@@ -297,10 +307,16 @@ async def _fetch_one_pdf(
     pdf_dir: Optional[Path],
     gate: _AdaptivePortalGate,
 ) -> Dict[str, Any]:
-    """Fetches a single AO detail HTML + optional PDF under adaptive polite gating."""
+    """Fetches a single AO detail HTML + official result attachment (PDF, image, DOC/DOCX, ZIP)."""
     res = {
         **r,
         "has_pdf": False,
+        "has_link": False,
+        "unsupported_format": False,
+        "media_kind": None,
+        "media_ext": None,
+        "mime_type": "application/pdf",
+        "filename": "",
         "pdf_url": None,
         "pdf_sha256": None,
         "pdf_bytes": None,
@@ -316,25 +332,64 @@ async def _fetch_one_pdf(
             html = await client.get(r["portal_detail_url"])
             links = extract_jal_pdf_links(html, base_url=client.base_url)
             if links:
+                res["has_link"] = True
                 res["pdf_url"] = links[0]
                 rj = await hc.get(links[0], timeout=30.0)
                 res["http_status"] = int(getattr(rj, "status_code", 0) or 0)
                 if _is_rate_limit_signal(status_code=res["http_status"]):
                     rate_limited = True
                     res["fetch_error"] = f"HTTP {res['http_status']}"
-                elif rj.status_code == 200 and rj.content[:4] == b"%PDF":
-                    sha = hashlib.sha256(rj.content).hexdigest()
-                    res["has_pdf"] = True
-                    res["pdf_sha256"] = sha
-                    res["pdf_bytes"] = rj.content
-                    if pdf_dir is not None:
-                        p_out = pdf_dir / f"{sha}.pdf"
-                        if not p_out.exists():
-                            p_out.write_bytes(rj.content)
-                        res["pdf_local_path"] = str(p_out)
-                    ntxt, usable = fast_native_pdf_text(rj.content)
-                    res["native_text"] = ntxt
-                    res["native_usable"] = usable
+                elif rj.status_code == 200 and rj.content:
+                    raw_bytes = rj.content
+                    ct = str(rj.headers.get("content-type") or "")
+                    cd = str(rj.headers.get("content-disposition") or "")
+                    info = sniff_jal_attachment(raw_bytes, content_type=ct, content_disposition=cd)
+
+                    # Unwrap ZIP archives containing a PDF/DOCX/DOC/image notice
+                    if info["kind"] == "zip":
+                        unwrapped = unwrap_jal_zip(raw_bytes)
+                        if unwrapped is not None:
+                            raw_bytes, inner_name = unwrapped
+                            info = sniff_jal_attachment(raw_bytes, content_disposition=f'filename="{inner_name}"')
+
+                    res["media_kind"] = info["kind"]
+                    res["media_ext"] = info["ext"]
+                    res["mime_type"] = info["mime_type"]
+                    res["filename"] = info.get("filename") or ""
+
+                    if info["kind"] in ("pdf", "image", "docx", "doc"):
+                        sha = hashlib.sha256(raw_bytes).hexdigest()
+                        res["pdf_sha256"] = sha
+                        if pdf_dir is not None:
+                            p_out = pdf_dir / f"{sha}{info['ext']}"
+                            if not p_out.exists():
+                                p_out.write_bytes(raw_bytes)
+                            res["pdf_local_path"] = str(p_out)
+
+                        if info["kind"] == "pdf":
+                            res["has_pdf"] = True
+                            res["pdf_bytes"] = raw_bytes
+                            ntxt, usable = fast_native_pdf_text(raw_bytes)
+                            res["native_text"] = ntxt
+                            res["native_usable"] = usable
+                        elif info["kind"] == "image":
+                            res["has_pdf"] = True
+                            res["pdf_bytes"] = raw_bytes
+                            res["native_text"] = ""
+                            res["native_usable"] = False
+                        elif info["kind"] in ("docx", "doc"):
+                            ntxt = extract_docx_text(raw_bytes) if info["kind"] == "docx" else extract_doc_text(raw_bytes)
+                            res["native_text"] = ntxt
+                            if len(ntxt.strip()) >= 80:
+                                res["has_pdf"] = True
+                                res["pdf_bytes"] = None  # Never pass raw Word bytes to PDF vision!
+                                res["native_usable"] = True
+                            else:
+                                res["unsupported_format"] = True
+                    else:
+                        res["unsupported_format"] = True
+                elif rj.status_code != 200:
+                    res["fetch_error"] = f"HTTP {res['http_status']}"
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
             res["fetch_error"] = err_msg
@@ -527,14 +582,21 @@ async def _persist_micro_batch(
                     any_award_update = True
 
         if apply_db and pending_no_pdf_ids:
-            for np_aid in pending_no_pdf_ids:
+            for item_np in pending_no_pdf_ids:
+                if isinstance(item_np, tuple):
+                    np_aid, target_method = item_np
+                else:
+                    np_aid, target_method = item_np, "jal_no_pdf"
                 aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
                 if aw_np is not None and (
                     not aw_np.extraction_method
-                    or aw_np.extraction_method not in ("jal_no_pdf", "jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr")
+                    or aw_np.extraction_method not in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr")
                 ):
-                    aw_np.extraction_method = "jal_no_pdf"
-                    stats["no_pdf_marked"] += 1
+                    aw_np.extraction_method = target_method
+                    if target_method == "jal_no_pdf":
+                        stats["no_pdf_marked"] += 1
+                    else:
+                        stats["non_pdf_unsupported_marked"] += 1
 
         await s_db.commit()
     return any_award_update
@@ -555,6 +617,7 @@ async def run_wave(
     extract_concurrency: int = 12,
     flush_every: int = 10,
     report_path: Optional[str] = None,
+    include_no_pdf: bool = False,
 ) -> Dict[str, Any]:
     """Streaming 3-stage pipeline: Fetcher (adaptive polite sem) -> Extractor (overlapped Gemini) -> Micro-batch Writer."""
     t_start = time.monotonic()
@@ -567,7 +630,12 @@ async def run_wave(
     eff_flush = max(1, int(flush_every))
 
     rows = await _select_wave_rows(
-        limit=limit, min_ref=min_ref, max_ref=max_ref, buyer_filter=buyer_filter, prompt_version=pv,
+        limit=limit,
+        min_ref=min_ref,
+        max_ref=max_ref,
+        buyer_filter=buyer_filter,
+        prompt_version=pv,
+        include_no_pdf=include_no_pdf,
     )
     print(
         f"[wave] selected {len(rows)} rows (ORDER BY ref_consultation DESC, apply={apply_db}, "
@@ -599,6 +667,8 @@ async def run_wave(
         "ref_max": max(r["ref_consultation"] for r in rows),
         "no_pdf": 0,
         "no_pdf_marked": 0,
+        "non_pdf_unsupported": 0,
+        "non_pdf_unsupported_marked": 0,
         "fetch_errors": 0,
         "skipped_existing_sha": 0,
         "batch_text_calls": 0,
@@ -645,6 +715,7 @@ async def run_wave(
                     tender_id=it["tender_id"],
                     reference=it["reference"],
                     pdf_bytes=pdf_b,
+                    mime_type=it.get("mime_type") or "application/pdf",
                     model=model,
                     feedback_hint=(f"Anchor check missed: {it.get('anchor_reasons')}" if it.get("anchor_reasons") else None),
                 )
@@ -693,7 +764,21 @@ async def run_wave(
             ext = _record_to_extraction(rec, "llm_text")
             ok_anc, reasons = check_evidence_anchor(it["native_text"], ext)
             if not ok_anc or ext.outcome not in ("attribue", "infructueux", "annule"):
-                _spawn_extract(_run_vision_item({**it, "anchor_reasons": reasons}))
+                if it.get("pdf_bytes"):
+                    _spawn_extract(_run_vision_item({**it, "anchor_reasons": reasons}))
+                    continue
+                if ext.outcome not in ("attribue", "infructueux", "annule"):
+                    print(f"[doc] unresolved tid={it['tender_id']} kind={it.get('media_kind')} reasons={reasons}")
+                    continue
+                # Word doc/docx without binary vision fallback: persist with anchor_verified=False for audit
+                stats["batch_text_verified"] += 1
+                stats["outcomes"][ext.outcome] += 1
+                await write_q.put(("extraction", {
+                    "item": it, "rec": rec, "ext": ext,
+                    "extractor_kind": "llm_text", "ocr_text": it["native_text"],
+                    "ocr_applied": False, "anchor_verified": False,
+                    "tokens_in": per_in, "tokens_out": per_out, "cost_usd": per_cost,
+                }))
                 continue
             stats["batch_text_verified"] += 1
             stats["outcomes"][ext.outcome] += 1
@@ -726,10 +811,18 @@ async def run_wave(
                 if it.get("fetch_error"):
                     stats["fetch_errors"] += 1
                     return
+                if it.get("unsupported_format"):
+                    stats["non_pdf_unsupported"] += 1
+                    print(
+                        f"[non_pdf] tid={it['tender_id']} ref={it['ref_consultation']} "
+                        f"kind={it.get('media_kind')} ext={it.get('media_ext')} file=\"{it.get('filename') or ''}\""
+                    )
+                    await write_q.put(("non_pdf_unsupported", (it["award_id"], "jal_non_pdf_unsupported")))
+                    return
                 if not it.get("has_pdf"):
                     stats["no_pdf"] += 1
                     print(f"[no_pdf] tid={it['tender_id']} ref={it['ref_consultation']} ref_ao={it.get('reference')}")
-                    await write_q.put(("no_pdf", it["award_id"]))
+                    await write_q.put(("no_pdf", (it["award_id"], "jal_no_pdf")))
                     return
                 if (it["tender_id"], it["pdf_sha256"]) in existing_pairs:
                     stats["skipped_existing_sha"] += 1
@@ -840,7 +933,7 @@ async def run_wave(
             kind, payload = msg
             if kind == "extraction":
                 pending_ext.append(payload)
-            elif kind == "no_pdf":
+            elif kind in ("no_pdf", "non_pdf_unsupported"):
                 pending_np.append(payload)
             if len(pending_ext) + len(pending_np) >= eff_flush:
                 await _flush()
@@ -890,6 +983,7 @@ def main() -> None:
     parser.add_argument("--extract-concurrency", type=int, default=12, help="Parallel Gemini calls behind fetcher (1..20)")
     parser.add_argument("--flush-every", type=int, default=10, help="Commit to PostgreSQL every N completed items")
     parser.add_argument("--report-path", default="data/jal_learning/archive_wave_report.json")
+    parser.add_argument("--include-no-pdf", action="store_true", help="Re-scan previously marked jal_no_pdf rows for .doc/.docx/image/zip attachments")
     parser.add_argument("--no-save-pdfs", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -908,6 +1002,7 @@ def main() -> None:
         extract_concurrency=args.extract_concurrency,
         flush_every=args.flush_every,
         report_path=args.report_path,
+        include_no_pdf=args.include_no_pdf,
     ))
     print("\n=== ARCHIVE WAVE REPORT ===")
     print(json.dumps({k: v for k, v in stats.items() if k != "samples"}, indent=2, ensure_ascii=False))
