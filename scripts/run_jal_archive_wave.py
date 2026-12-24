@@ -244,8 +244,10 @@ def is_tgr_homepage_shell(html: str) -> bool:
     """Detects TGR's ~50KB generic homepage returned (HTTP 200) for removed/superseded consultations."""
     if not html or len(html) >= 75_000:
         return False
-    low = html.lower()
-    return "0 consultations en ligne" in low and "0 entit" in low
+    if "entreprisedownloadavisjal" in html.lower():
+        return False
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).lower()
+    return "0 consultations en ligne" in plain and "0 entit" in plain
 
 
 async def find_newer_replacement_tender(

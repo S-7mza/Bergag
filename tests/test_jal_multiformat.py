@@ -154,7 +154,7 @@ def test_unwrap_jal_rar_handles_missing_and_present_bsdtar():
 
 @pytest.mark.asyncio
 async def test_tgr_homepage_shell_and_replacement_lookup():
-    fake_home = "<html>0 consultations en ligne 0 entités publiques inscrites</html>" + (" " * 50000)
+    fake_home = "<html><span>0</span> <div>consultations en ligne</div> <span>0</span> entités publiques inscrites</html>" + (" " * 50000)
     real_page = "<html>EntrepriseDownloadAvisJAL idAvis=123</html>" + (" " * 120000)
     assert is_tgr_homepage_shell(fake_home) is True
     assert is_tgr_homepage_shell(real_page) is False
