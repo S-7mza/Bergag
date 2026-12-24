@@ -1066,21 +1066,30 @@ class BuyerRadar:
         awaiting_tenders: List[Dict[str, Any]] = []
         awaiting_tenders_count = 0
         try:
+            from collections.abc import Sequence as _Sequence
             import re as _re
             import unicodedata as _ud
             from sqlalchemy import exists as sa_exists
             from src.models.tender import TenderOutcome
             now_dt = datetime.now(timezone.utc)
+            _stop_toks = {
+                "de", "du", "des", "la", "le", "les", "un", "une", "et", "ou", "en",
+                "au", "aux", "pour", "dans", "avec", "sur", "par", "l", "d", "a",
+                "acquisition", "achat", "fourniture", "travaux", "prestation", "profit",
+                "commune", "province", "region", "rurale", "urbaine", "equivalent",
+            }
 
-            def _norm_toks(raw_s: str) -> set[str]:
+            def _norm_toks(raw_s: str, extra_stop: Optional[set[str]] = None) -> set[str]:
                 plain_s = "".join(
                     c for c in _ud.normalize("NFKD", (raw_s or "").lower())
                     if not _ud.combining(c)
                 )
+                stop_all = _stop_toks | extra_stop if extra_stop else _stop_toks
                 return {
                     tok for tok in _re.findall(r"[a-z0-9]{3,}", plain_s)
-                    if tok not in _stop_toks
+                    if tok not in stop_all
                 }
+            _buyer_toks = _norm_toks(clean_buyer)
             aw_conds = [
                 Buyer.official_name.ilike(clean_buyer),
                 Tender.status.in_(["closed", "active"]),
@@ -1119,15 +1128,9 @@ class BuyerRadar:
                         .limit(25)
                     )
                 ).all()
-                _stop_toks = {
-                    "de", "du", "des", "la", "le", "les", "un", "une", "et", "ou", "en",
-                    "au", "aux", "pour", "dans", "avec", "sur", "par", "l", "d", "a",
-                    "acquisition", "achat", "fourniture", "travaux", "prestation", "profit",
-                    "commune", "province", "region", "rurale", "urbaine", "equivalent",
-                }
                 parsed_aw: List[Dict[str, Any]] = []
                 for row_aw in aw_rows:
-                    if not isinstance(row_aw, (tuple, list)) or len(row_aw) < 1:
+                    if isinstance(row_aw, (str, bytes)) or not isinstance(row_aw, _Sequence) or len(row_aw) < 1:
                         continue
                     t_aw = row_aw[0]
                     est_aw = row_aw[1] if len(row_aw) > 1 else None
@@ -1148,7 +1151,7 @@ class BuyerRadar:
                     else:
                         bucket, lbl = "stale", "Sans retour > 45j"
                     title_aw = str(getattr(t_aw, "title", None) or "")
-                    toks_aw = _norm_toks(title_aw)
+                    toks_aw = _norm_toks(title_aw, _buyer_toks)
                     parsed_aw.append({
                         "portal_id": pid_aw,
                         "reference": getattr(t_aw, "reference", None) or "",

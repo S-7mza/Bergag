@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -5,6 +6,19 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.engine.buyer_radar import BuyerRadar
+
+
+class _FakeSqlAlchemyRow(Sequence):
+    """Mimics sqlalchemy.engine.row.Row (Sequence, NOT tuple/list)."""
+
+    def __init__(self, *items):
+        self._items = items
+
+    def __getitem__(self, idx):
+        return self._items[idx]
+
+    def __len__(self):
+        return len(self._items)
 
 
 @pytest.mark.asyncio
@@ -21,7 +35,7 @@ async def test_buyer_radar_surfaces_awaiting_tenders_and_relaunch_hint_without_p
     t_old = SimpleNamespace(
         portal_id=10001057485,
         reference="01/2026",
-        title="l'acquisition d'une tractopelle Cat 426 -07 ou équivalent au profit de la commune",
+        title="l’acquisition d’une tractopelle Cat 426 -07 ou équivalent au profit de la Commune Bni Oulid, Province de Taounate.",
         source_type="ao",
         published_at=now - timedelta(days=26),
         deadline_at=now - timedelta(days=23),
@@ -39,8 +53,8 @@ async def test_buyer_radar_surfaces_awaiting_tenders_and_relaunch_hint_without_p
     awaiting_cnt_res.scalar.return_value = 2
     awaiting_rows_res = MagicMock()
     awaiting_rows_res.all.return_value = [
-        (t_new, 980000.0, "https://www.marchespublics.gov.ma/?refConsultation=1071550"),
-        (t_old, 980000.0, "https://www.marchespublics.gov.ma/?refConsultation=1057485"),
+        _FakeSqlAlchemyRow(t_new, 980000.0, "https://www.marchespublics.gov.ma/?refConsultation=1071550"),
+        _FakeSqlAlchemyRow(t_old, 910000.0, "https://www.marchespublics.gov.ma/?refConsultation=1057485"),
     ]
 
     session = AsyncMock()

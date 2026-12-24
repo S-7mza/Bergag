@@ -2266,7 +2266,12 @@
                     <div x-show="selectedBuyer.scoped_empty" x-cloak
                          class="p-3 rounded-xl bg-amber-950/25 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
                         <span x-text="radarFilters.sourceType === 'ao' ? 'Aucun AO attribué pour cet acheteur sur la période.' : 'Aucun BDC attribué pour cet acheteur sur la période.'"></span>
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <a x-show="(selectedBuyer.awaiting_tenders || []).length > 0"
+                               href="#buyer-awaiting-tenders"
+                               class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-semibold">
+                                Voir clôturés en attente (<span x-text="selectedBuyer.reconciliation?.awaiting_tenders_count || 0"></span>) &darr;
+                            </a>
                             <button type="button" @click="setContractScope('all')"
                                     class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">
                                 Voir BDC + AO (<span x-text="(selectedBuyer.total_bdc_count || 0) + (selectedBuyer.total_ao_count || 0)"></span>)
