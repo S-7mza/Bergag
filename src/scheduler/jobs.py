@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 from src.database.session import async_session_factory
 from src.scraper.client import PortalHttpClient
@@ -849,14 +849,59 @@ async def _run_daily_digest_for_tenant(
             if ao_ids:
                 ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
                 for aod in ao_res.scalars().all():
+                    vis_dt = getattr(aod, "visite_date", None)
                     ao_map[int(aod.tender_id)] = {
                         "ref_consultation": aod.ref_consultation,
                         "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
                         "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
                         "attribution_mode": aod.attribution_mode,
+                        "procedure_type": getattr(aod, "procedure_type", None),
+                        "visite_obligatoire": bool(getattr(aod, "visite_obligatoire", False)),
+                        "visite_date": vis_dt.isoformat() if isinstance(vis_dt, datetime) else (str(vis_dt) if vis_dt else None),
+                        "dce_status": getattr(aod, "dce_status", None),
                         "lots": aod.lots or [],
                         "portal_detail_url": aod.portal_detail_url,
                     }
+
+            def _extract_email_risks(
+                t_obj: Tender,
+                t_dict: Dict[str, Any],
+                t_src: str,
+                ao_inf: Optional[Dict[str, Any]],
+                base_flags: list[str],
+            ) -> tuple[list[str], list[str]]:
+                flags = [str(f) for f in (base_flags or []) if f]
+                seen_low = {f.lower() for f in flags}
+                unreadable: list[str] = []
+
+                def _add_flag(msg: str) -> None:
+                    if msg.lower() not in seen_low:
+                        seen_low.add(msg.lower())
+                        flags.append(msg)
+
+                if t_src == "ao" and ao_inf:
+                    if ao_inf.get("visite_obligatoire"):
+                        vd = str(ao_inf.get("visite_date") or "")[:10]
+                        _add_flag(f"Visite des lieux obligatoire{(' (' + vd + ')') if vd else ''}")
+                    dce_st = str(ao_inf.get("dce_status") or "").strip().lower()
+                    if dce_st not in ("parsed", "ready", "done"):
+                        unreadable.append("DCE non lu (vérifier RC/CPS)")
+                elif getattr(t_obj, "attachment_available", False):
+                    unreadable.append("Pièce jointe / avis officiel à lire")
+
+                li_joined = " ".join(str(li.get("designation") or "") + " " + str(li.get("technical_specs") or "") for li in (t_dict.get("line_items") or []))
+                corpus = f"{t_dict.get('title') or ''} {li_joined}".lower()
+                if "visite des lieux" in corpus and "visite" not in " ".join(seen_low):
+                    _add_flag("Visite des lieux mentionnée")
+                if "échantillon" in corpus or "echantillon" in corpus:
+                    _add_flag("Échantillon requis / mentionné")
+                if "agrément" in corpus or "agrement" in corpus:
+                    _add_flag("Agrément / autorisation mentionné(e)")
+                if "certification" in corpus or "iso " in corpus:
+                    _add_flag("Certification exigée / mentionnée")
+                if ("garantie" in corpus) and ("an" in corpus or "mois" in corpus):
+                    _add_flag("Garantie contractuelle mentionnée")
+                return flags, unreadable
 
             from src.engine.ao_scorer import evaluate_ao_lots
 
@@ -1071,16 +1116,16 @@ async def _run_daily_digest_for_tenant(
                         if pid_int not in headroom_cache:
                             mkt_info: Dict[str, Any] = {}
                             hr_val = None
-                            if t_source != "ao":
-                                try:
-                                    mkt_info = await fetch_market_context_for_tender(session, t) or {}
+                            try:
+                                mkt_info = await fetch_market_context_for_tender(session, t) or {}
+                                if t_source != "ao":
                                     spent_ytd = mkt_info.get("buyer_spent_ytd_mad")
-                                    # Global buyer spend is NOT sector Art. 91 margin; pass only positive indicator or None
                                     hr_val = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
-                                except Exception:
-                                    hr_val = None
+                            except Exception:
+                                hr_val = None
                             headroom_cache[pid_int] = (hr_val, mkt_info)
                         hr_cached, mkt_cached = headroom_cache[pid_int]
+                        eff_flags, unread_files = _extract_email_risks(t, tender_dict, t_source, ao_info, red_flags)
 
                         p_url = (
                             ao_info["portal_detail_url"]
@@ -1096,9 +1141,20 @@ async def _run_daily_digest_for_tenant(
                             "cascade_score": cascade_score,
                             "ai_domain": diag.primary_domain,
                             "art91_headroom_mad": hr_cached,
+                            "art91_sector_remaining_mad": mkt_cached.get("art91_sector_remaining_mad"),
+                            "art91_sector_pct": mkt_cached.get("art91_sector_pct"),
+                            "art91_sector_label": mkt_cached.get("art91_sector_label"),
+                            "buyer_sector_bdc": mkt_cached.get("buyer_sector_bdc"),
+                            "buyer_total_bdc": mkt_cached.get("buyer_total_bdc"),
+                            "buyer_ytd_bdc": mkt_cached.get("buyer_ytd_bdc"),
+                            "buyer_sector_ao": mkt_cached.get("buyer_sector_ao"),
+                            "buyer_total_ao": mkt_cached.get("buyer_total_ao"),
+                            "buyer_top_competitors": mkt_cached.get("buyer_top_competitors") or [],
+                            "incumbent_share_pct": mkt_cached.get("incumbent_share_pct"),
                             "similar_awards_median_mad": mkt_cached.get("similar_awards_median_mad"),
                             "similar_awards_count": mkt_cached.get("similar_awards_count", 0),
-                            "red_flags": red_flags,
+                            "red_flags": eff_flags,
+                            "unreadable_files": unread_files,
                             "deadline_dt": t.deadline_at,
                             "alert_reason": alert_reason,
                         })
@@ -1115,6 +1171,7 @@ async def _run_daily_digest_for_tenant(
                         user_items,
                         digest_date=today_str,
                         min_score=float(eff_cfg.get("min_score_bdc", threshold)),
+                        min_score_ao=float(eff_cfg.get("min_score_ao", eff_cfg.get("min_score_bdc", threshold))),
                         recipient_override=target_addr,
                         profile_name=label,
                     )
@@ -1222,13 +1279,15 @@ async def _run_daily_digest_for_tenant(
                     continue
 
                 headroom = None
-                if t_source != "ao":
-                    try:
-                        mkt = await fetch_market_context_for_tender(session, t)
+                mkt: Dict[str, Any] = {}
+                try:
+                    mkt = await fetch_market_context_for_tender(session, t) or {}
+                    if t_source != "ao":
                         spent_ytd = mkt.get("buyer_spent_ytd_mad")
                         headroom = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
-                    except Exception:
-                        headroom = None
+                except Exception:
+                    headroom = None
+                eff_flags, unread_files = _extract_email_risks(t, tender_dict, t_source, ao_info, red_flags)
 
                 p_url = (
                     ao_info["portal_detail_url"]
@@ -1245,7 +1304,20 @@ async def _run_daily_digest_for_tenant(
                     "cascade_score": cascade_score,
                     "ai_domain": diag.primary_domain,
                     "art91_headroom_mad": headroom,
-                    "red_flags": red_flags,
+                    "art91_sector_remaining_mad": mkt.get("art91_sector_remaining_mad"),
+                    "art91_sector_pct": mkt.get("art91_sector_pct"),
+                    "art91_sector_label": mkt.get("art91_sector_label"),
+                    "buyer_sector_bdc": mkt.get("buyer_sector_bdc"),
+                    "buyer_total_bdc": mkt.get("buyer_total_bdc"),
+                    "buyer_ytd_bdc": mkt.get("buyer_ytd_bdc"),
+                    "buyer_sector_ao": mkt.get("buyer_sector_ao"),
+                    "buyer_total_ao": mkt.get("buyer_total_ao"),
+                    "buyer_top_competitors": mkt.get("buyer_top_competitors") or [],
+                    "incumbent_share_pct": mkt.get("incumbent_share_pct"),
+                    "similar_awards_median_mad": mkt.get("similar_awards_median_mad"),
+                    "similar_awards_count": mkt.get("similar_awards_count", 0),
+                    "red_flags": eff_flags,
+                    "unreadable_files": unread_files,
                     "deadline_dt": t.deadline_at,
                     "alert_reason": alert_reason,
                 })

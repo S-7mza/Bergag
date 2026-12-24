@@ -26,9 +26,20 @@ def render_decision_card_html(
     title = tender_data.get("title", "")
     deadline = tender_data.get("deadline_at", "N/A")
     location = tender_data.get("execution_location", "Maroc")
-    portal_url = f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
-    app_base_url = (settings.app_url or "http://localhost:8000").rstrip("/")
-    fiche_url = f"{app_base_url}/#tender={portal_id}"
+    src_t = str(tender_data.get("source_type") or "bdc").lower()
+    ao_d = tender_data.get("ao_detail") or {}
+    if src_t == "ao":
+        portal_url = (
+            tender_data.get("portal_url")
+            or ao_d.get("portal_detail_url")
+            or f"https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDetailConsultation&refConsultation={ao_d.get('ref_consultation', portal_id)}"
+        )
+        app_base_url = (settings.app_url or "http://localhost:8000").rstrip("/")
+        fiche_url = f"{app_base_url}/ao/{portal_id}"
+    else:
+        portal_url = tender_data.get("portal_url") or f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
+        app_base_url = (settings.app_url or "http://localhost:8000").rstrip("/")
+        fiche_url = f"{app_base_url}/#tender={portal_id}"
 
     # Badge styling
     if result.overall_score >= 80.0:
@@ -82,7 +93,7 @@ def render_decision_card_html(
         <!-- Header -->
         <div style="background-color: #1E293B; color: #FFFFFF; padding: 20px 24px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <span style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #94A3B8;">Avis d'Achat BDC #{portal_id} &bull; Réf: {ref}</span>
+                <span style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #94A3B8;">{"Appel d'Offres AO" if src_t == "ao" else "Avis d'Achat BDC"} #{portal_id} &bull; Réf: {ref}</span>
                 <span style="background-color: {badge_color}; color: #FFFFFF; font-size: 12px; font-weight: bold; padding: 4px 8px; border-radius: 4px;">
                     {badge_text}
                 </span>
@@ -178,14 +189,25 @@ def render_decision_card_text(
     buyer = tender_data.get("buyer_name", "Acheteur Inconnu")
     title = tender_data.get("title", "")
     deadline = tender_data.get("deadline_at", "N/A")
-    portal_url = f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
-    app_base_url = (settings.app_url or "http://localhost:8000").rstrip("/")
-    fiche_url = f"{app_base_url}/#tender={portal_id}"
+    src_t = str(tender_data.get("source_type") or "bdc").lower()
+    ao_d = tender_data.get("ao_detail") or {}
+    if src_t == "ao":
+        portal_url = (
+            tender_data.get("portal_url")
+            or ao_d.get("portal_detail_url")
+            or f"https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDetailConsultation&refConsultation={ao_d.get('ref_consultation', portal_id)}"
+        )
+        app_base_url = (settings.app_url or "http://localhost:8000").rstrip("/")
+        fiche_url = f"{app_base_url}/ao/{portal_id}"
+    else:
+        portal_url = tender_data.get("portal_url") or f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
+        app_base_url = (settings.app_url or "http://localhost:8000").rstrip("/")
+        fiche_url = f"{app_base_url}/#tender={portal_id}"
     verdict_label = "RECOMMENDED GO" if result.decision_recommendation == "GO" else result.decision_recommendation
 
     return f"""===================================================================
 DECISION CARD: Moroccan Procurement Intelligence
-Avis BDC #{portal_id} | Ref: {ref}
+{"Appel d'Offres AO" if src_t == "ao" else "Avis BDC"} #{portal_id} | Ref: {ref}
 OVERALL ALIGNMENT: {result.overall_score:.0f}% ({verdict_label})
 ===================================================================
 
@@ -637,6 +659,7 @@ class EmailDispatcher:
         min_score: float = 70.0,
         recipient_override: Optional[str] = None,
         profile_name: Optional[str] = None,
+        min_score_ao: Optional[float] = None,
     ) -> bool:
         """Dispatches the consolidated daily digest of new offers >= min_score and logs full history."""
         if not items:
@@ -662,8 +685,8 @@ class EmailDispatcher:
             )
             urg_txt = f" ({urgent_cnt} urgente{'s' if urgent_cnt > 1 else ''})" if urgent_cnt else ""
             subject = f"{prefix}[Bergag] {count} nouvelles offres{urg_txt} · {digest_date}"
-        html_body = render_daily_digest_html(items, digest_date, min_score)
-        text_body = render_daily_digest_text(items, digest_date, min_score)
+        html_body = render_daily_digest_html(items, digest_date, min_score, min_score_ao=min_score_ao)
+        text_body = render_daily_digest_text(items, digest_date, min_score, min_score_ao=min_score_ao)
         ok, status, err = await asyncio.to_thread(
             self._send_sync_with_status, subject, text_body, html_body, target_recipient
         )
@@ -788,12 +811,13 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
     type_bg = "#EEF2FF" if source_type == "ao" else "#EEF1FF"
 
     # Gate 1: Délai & Visite
-    visite = bool(ao_info.get("visite_obligatoire"))
+    visite = bool(ao_info.get("visite_obligatoire") or item.get("visite_obligatoire"))
+    visite_date = str(ao_info.get("visite_date") or item.get("visite_date") or "").strip()
     if dl["closed"]:
         g1_bg, g1_fg, g1_val = "#F1F5F9", "#475569", "Clôturé"
     elif dl["urgent"] or visite:
         g1_bg, g1_fg = "#FFF5F3", "#9A2F25"
-        g1_val = "Visite obligatoire" if visite else dl["badge"]
+        g1_val = f"Visite obligatoire{(' · ' + visite_date[:10]) if visite_date else ''}" if visite else dl["badge"]
     else:
         g1_bg, g1_fg, g1_val = "#F0FDF4", "#166534", dl["badge"]
     g1_sub = f"{dl['short']} · Maroc" if dl["short"] else "Date à vérifier"
@@ -802,9 +826,18 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
     if source_type == "ao":
         est = ao_info.get("estimation_mad")
         caut = ao_info.get("caution_provisoire_mad")
+        proc = str(ao_info.get("procedure_type") or "").strip()
+        attr_mode = str(ao_info.get("attribution_mode") or "").strip()
         g2_title = "2. Caution &amp; Budget MO"
         g2_val = f"Caution : {caut:,.0f} DH".replace(",", " ") if caut is not None else "Caution : voir RC"
-        g2_sub = f"Est. MO : {est:,.0f} DH".replace(",", " ") if est is not None else "Budget : non communiqué"
+        parts_g2 = []
+        if est is not None:
+            parts_g2.append(f"Est. {est:,.0f} DH".replace(",", " "))
+        if proc:
+            parts_g2.append(proc)
+        if attr_mode:
+            parts_g2.append(attr_mode)
+        g2_sub = _esc(" · ".join(parts_g2)) if parts_g2 else "Budget : non communiqué"
         g2_bg, g2_fg = "#F8FAFC", "#1E293B"
     else:
         g2_title = "2. Plafond Art. 91 (secteur)"
@@ -813,7 +846,8 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
         hr_legacy = item.get("art91_headroom_mad")
         if hr_pct is not None:
             g2_val = f"{float(hr_pct):.0f} % consommé"
-            g2_sub = _esc(item.get("art91_sector_label") or "Secteur actif")
+            rem_txt = f" ({float(hr_sector):,.0f} DH rest.)".replace(",", " ") if hr_sector is not None else ""
+            g2_sub = _esc((str(item.get("art91_sector_label") or "Secteur actif"))[:40] + rem_txt)
             if float(hr_pct) >= 90:
                 g2_bg, g2_fg = "#FFF5F3", "#9A2F25"
             elif float(hr_pct) >= 70:
@@ -833,24 +867,48 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
         else:
             g2_val, g2_sub, g2_bg, g2_fg = "Non calculée", "À vérifier sur la fiche", "#F8FAFC", "#475569"
 
-    # Gate 3: Concurrence Acheteur
-    b_sec = item.get("buyer_sector_bdc")
-    b_all = item.get("buyer_total_bdc")
+    # Gate 3: Concurrence Acheteur (strictly BDC vs AO + top competitor when available)
+    b_sec = item.get("buyer_sector_bdc") if source_type != "ao" else item.get("buyer_sector_ao")
+    b_all = item.get("buyer_total_bdc") if source_type != "ao" else item.get("buyer_total_ao")
+    b_ytd = item.get("buyer_ytd_bdc") if source_type != "ao" else None
+    top_comps = item.get("buyer_top_competitors") or []
+    inc_share = item.get("incumbent_share_pct")
+    unit_lbl = "AO" if source_type == "ao" else "BDC"
     if b_sec is not None:
-        g3_val = f"{int(b_sec)} BDC antérieur (secteur)"
-        g3_sub = f"{int(b_all)} BDC tous secteurs" if b_all is not None else "Historique observé"
-        g3_bg, g3_fg = ("#FFFBEB", "#92400E") if int(b_sec) >= 5 else ("#F0FDF4", "#166534")
+        g3_val = f"{int(b_sec)} {unit_lbl} (même secteur)"
+        if top_comps and top_comps[0].get("name"):
+            tc_name = str(top_comps[0]["name"])[:24]
+            tc_sh = f" ({top_comps[0]['share_pct']:.0f}%)" if top_comps[0].get("share_pct") is not None else ""
+            g3_sub = f"Top : {tc_name}{tc_sh}"
+        else:
+            g3_sub = f"{int(b_all)} {unit_lbl} au total" if b_all is not None else "Historique observé"
+        g3_bg, g3_fg = ("#FFFBEB", "#92400E") if (int(b_sec) >= 5 or (inc_share is not None and float(inc_share) >= 50)) else ("#F0FDF4", "#166534")
+    elif b_all is not None:
+        ytd_part = f" ({int(b_ytd)} cette année)" if b_ytd is not None else ""
+        g3_val = f"{int(b_all)} {unit_lbl} observé{'s' if int(b_all) > 1 else ''}{ytd_part}"
+        if top_comps and top_comps[0].get("name"):
+            tc_name = str(top_comps[0]["name"])[:24]
+            tc_sh = f" ({top_comps[0]['share_pct']:.0f}%)" if top_comps[0].get("share_pct") is not None else ""
+            g3_sub = f"Top : {tc_name}{tc_sh}"
+        else:
+            g3_sub = "Historique acheteur" if int(b_all) > 0 else "Aucun historique connu"
+        g3_bg, g3_fg = ("#FFFBEB", "#92400E") if (inc_share is not None and float(inc_share) >= 50) else ("#F0FDF4", "#166534")
+    elif top_comps and top_comps[0].get("name"):
+        tc_name = str(top_comps[0]["name"])[:24]
+        g3_val = f"Leader : {tc_name}"
+        g3_sub = f"Part {float(inc_share):.0f}% (marchés sim.)" if inc_share is not None else "Concurrents similaires"
+        g3_bg, g3_fg = "#FFFBEB", "#92400E"
     else:
         g3_val, g3_sub, g3_bg, g3_fg = "À vérifier sur la fiche", "Historique acheteur", "#F8FAFC", "#475569"
 
     # Gate 4: Exigences & Risques
     red_flags = [str(f) for f in (item.get("red_flags") or []) if f]
     unreadable = [str(f) for f in (item.get("unreadable_files") or []) if f]
-    total_vigs = len(red_flags) + (1 if unreadable else 0)
+    total_vigs = len(red_flags) + len(unreadable)
     if total_vigs:
         g4_bg, g4_fg = "#FFFBEB", "#92400E"
         g4_val = f"{total_vigs} point{'s' if total_vigs > 1 else ''} de vigilance"
-        g4_sub = _esc((red_flags[0] if red_flags else f"Scan à lire : {unreadable[0]}")[:62])
+        g4_sub = _esc((red_flags[0] if red_flags else f"À lire : {unreadable[0]}")[:62])
     else:
         g4_bg, g4_fg, g4_val, g4_sub = "#F0FDF4", "#166534", "Aucun blocage détecté", "Vérifier pièces officielles"
 
@@ -909,6 +967,7 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
             <tr>
               <td valign="middle" style="font-family:Arial,Helvetica,sans-serif;">
                 <span style="display:inline-block;background:{type_bg};color:{type_color};font-size:10px;line-height:16px;letter-spacing:.7px;font-weight:700;padding:3px 8px;border-radius:4px;">{type_badge}</span>
+                {('<span style="display:inline-block;background:#FEF3C7;color:#92400E;font-size:10px;line-height:16px;letter-spacing:.5px;font-weight:700;padding:3px 7px;border-radius:4px;margin-left:4px;">PROLONGATION</span>') if item.get("alert_reason") == "deadline_extended" else ''}
                 <span style="display:inline-block;color:#66748A;font-size:11px;padding-left:6px;">#{idx} · Réf. {_esc(ref)}</span>
               </td>
               <td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:11px;white-space:nowrap;">Bergag #{_esc(portal_id)}</td>
@@ -1010,11 +1069,20 @@ def render_daily_digest_html(
     items: List[Dict[str, Any]],
     digest_date: str,
     min_score: float = 70.0,
+    min_score_ao: Optional[float] = None,
 ) -> str:
     """Responsive table-based Bergag Workspace Digest V2 (adaptive 1-offer vs multi-offer + 4-gate limits)."""
     app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
     count = len(items)
     compact = count > 2
+    has_ao = any(str(i.get("source_type") or "bdc").lower() == "ao" for i in items)
+    has_bdc = any(str(i.get("source_type") or "bdc").lower() != "ao" for i in items)
+    if min_score_ao is not None and has_ao and has_bdc and float(min_score_ao) != float(min_score):
+        threshold_label = f"Seuils actifs : BDC ≥ {min_score:.0f} % · AO ≥ {float(min_score_ao):.0f} %"
+    elif min_score_ao is not None and has_ao and not has_bdc:
+        threshold_label = f"Seuil AO actif : ≥ {float(min_score_ao):.0f} %"
+    else:
+        threshold_label = f"Seuil de pertinence actif : ≥ {min_score:.0f} %"
 
     # Preheader (first visible inbox preview line)
     if count == 1:
@@ -1106,7 +1174,7 @@ def render_daily_digest_html(
             <td bgcolor="#FFFFFF" class="content-pad" style="padding:22px 28px 14px;border-left:1px solid #E5EAF1;border-right:1px solid #E5EAF1;">
               <div style="font-family:Arial,Helvetica,sans-serif;color:#4258C8;font-size:10px;letter-spacing:1.1px;font-weight:700;text-transform:uppercase;">Votre sélection du jour</div>
               <div style="font-family:Arial,Helvetica,sans-serif;color:#17243A;font-size:22px;line-height:28px;font-weight:700;padding-top:5px;">{_esc(headline)}</div>
-              <div style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:12px;line-height:18px;padding-top:4px;">Seuil de pertinence actif : <strong style="color:#344054;">≥ {min_score:.0f} %</strong> · Scores indicatifs à vérifier dans la publication officielle.</div>
+              <div style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:12px;line-height:18px;padding-top:4px;">{_esc(threshold_label)} · Scores indicatifs à vérifier dans la publication officielle.</div>
             </td>
           </tr>
           <tr>
@@ -1133,11 +1201,20 @@ def render_daily_digest_text(
     items: List[Dict[str, Any]],
     digest_date: str,
     min_score: float = 70.0,
+    min_score_ao: Optional[float] = None,
 ) -> str:
     """Plain-text fallback with localized Casablanca deadlines and exact BDC/AO links."""
     app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+    has_ao = any(str(i.get("source_type") or "bdc").lower() == "ao" for i in items)
+    has_bdc = any(str(i.get("source_type") or "bdc").lower() != "ao" for i in items)
+    if min_score_ao is not None and has_ao and not has_bdc:
+        thr_txt = f">= {float(min_score_ao):.0f} % (AO)"
+    elif min_score_ao is not None and has_ao and has_bdc and float(min_score_ao) != float(min_score):
+        thr_txt = f"BDC >= {min_score:.0f} % · AO >= {float(min_score_ao):.0f} %"
+    else:
+        thr_txt = f">= {min_score:.0f} %"
     lines = [
-        f"BERGAG WORKSPACE — SYNTHÈSE DU {digest_date} ({len(items)} offre(s) >= {min_score:.0f} %)",
+        f"BERGAG WORKSPACE — SYNTHÈSE DU {digest_date} ({len(items)} offre(s) {thr_txt})",
         "=" * 72,
         "",
     ]

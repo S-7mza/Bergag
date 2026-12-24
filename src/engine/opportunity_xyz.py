@@ -314,11 +314,22 @@ class OpportunityXYZEngine:
 
 async def fetch_market_context_for_tender(session: Any, tender: Any) -> Dict[str, Any]:
     """
-    Safely fetches Buyer YTD Art. 91 spend + historical AwardSimilarityEngine
-    corridor & incumbent concentration for a Tender ORM object.
+    Safely fetches strictly separated (BDC vs AO) Art. 91 per-nature/sector spend,
+    buyer historical contract counts, top incumbent competitors, and similar awards
+    for a Tender ORM object (used by detail pages AND notification emails).
     """
     ctx: Dict[str, Any] = {
         "buyer_spent_ytd_mad": None,
+        "art91_sector_spent_mad": None,
+        "art91_sector_remaining_mad": None,
+        "art91_sector_pct": None,
+        "art91_sector_label": None,
+        "buyer_total_bdc": None,
+        "buyer_sector_bdc": None,
+        "buyer_ytd_bdc": None,
+        "buyer_total_ao": None,
+        "buyer_sector_ao": None,
+        "buyer_top_competitors": [],
         "similar_awards_median_mad": None,
         "similar_awards_count": 0,
         "incumbent_share_pct": None,
@@ -327,35 +338,186 @@ async def fetch_market_context_for_tender(session: Any, tender: Any) -> Dict[str
         return ctx
 
     try:
-        from datetime import datetime
-        from sqlalchemy import select, func, extract
+        from datetime import datetime, timezone
+        from sqlalchemy import select, func, extract, or_, desc
         from src.models.tender import Award
         from src.engine.award_similarity import AwardSimilarityEngine
+        from src.engine.art91_mapping import (
+            build_art91_text_bundle,
+            load_art91_mappings,
+            match_annexe4_signals,
+            resolve_art91_dimensions,
+        )
 
+        t_source = str(getattr(tender, "source_type", "bdc") or "bdc").strip().lower()
+        is_ao_tender = t_source == "ao"
         buyer_name = tender.buyer.official_name if getattr(tender, "buyer", None) else ""
+        yr = datetime.now(timezone.utc).year
+
+        # Resolve Art. 91 legal nature for sector-scoped BDC ceiling & buyer history
+        nature_code = None
+        nature_label = None
         if buyer_name:
-            yr = datetime.now().year
-            spend_stmt = (
-                select(func.sum(Award.amount_ttc))
-                .where(Award.status == "Attribué")
-                .where(extract("year", Award.published_at) == yr)
-                .where(Award.buyer_name_raw.ilike(f"%{buyer_name[:40]}%"))
-            )
-            spent_val = await session.scalar(spend_stmt)
-            if spent_val is not None:
-                ctx["buyer_spent_ytd_mad"] = float(spent_val)
+            try:
+                maps = load_art91_mappings()
+                annexe4_cat = maps.get("annexe4_catalog") or {}
+                prestation_raw = getattr(tender, "prestation_type", None)
+                category_raw = getattr(tender, "main_category", None)
+                dims = resolve_art91_dimensions(
+                    published_at=getattr(tender, "published_at", None) or datetime.now(timezone.utc),
+                    buyer_name_raw=buyer_name,
+                    ordonnateur_hint=None,
+                    nature_raw=prestation_raw,
+                    category_raw=category_raw,
+                    explicit_authority_map=maps.get("authority_scopes") or {},
+                    explicit_nature_map=maps.get("legal_natures") or {},
+                    mapping_version=maps.get("version") or "v1",
+                )
+                nc = (dims.get("legal_nature_code") or "").strip()
+                if nc and nc != "unresolved":
+                    nature_code = nc
+                    cat_entry = annexe4_cat.get(nc) if isinstance(annexe4_cat, dict) else None
+                    nature_label = (
+                        (cat_entry.get("label") if isinstance(cat_entry, dict) else None)
+                        or (dims.get("legal_nature") or {}).get("legal_nature_label")
+                        or nc
+                    )
+                else:
+                    # Fallback to title + bordereau line-item matching (same engine as Buyer Radar)
+                    line_items_list = list(getattr(tender, "line_items", None) or [])[:15]
+                    bundle = build_art91_text_bundle(
+                        title_text=getattr(tender, "title", None) or "",
+                        line_items=line_items_list,
+                    )
+                    matched = match_annexe4_signals(
+                        bundle["combined_text"],
+                        annexe4_cat,
+                        macro_category_hint=category_raw or None,
+                        title_text=bundle["title_text"] or None,
+                        designations_text=bundle["designations_text"] or None,
+                        specs_text=bundle["specs_text"] or None,
+                    )
+                    if matched and matched.get("code"):
+                        nature_code = str(matched["code"]).strip()
+                        nature_label = str(matched.get("label") or nature_code).strip()
+            except Exception:
+                nature_code = None
+
+        if buyer_name:
+            buyer_like = f"%{buyer_name[:40]}%"
+            is_ao_expr = func.coalesce(Award.compound_ref_key, "").like("AO:%")
+            is_bdc_expr = or_(Award.compound_ref_key.is_(None), ~is_ao_expr)
+            in_cur_yr = extract("year", Award.published_at) == yr
+
+            agg_cols = [
+                func.count(Award.id).filter(is_bdc_expr).label("bdc_all"),
+                func.count(Award.id).filter(is_bdc_expr & in_cur_yr).label("bdc_ytd"),
+                func.count(Award.id).filter(is_ao_expr).label("ao_all"),
+                func.coalesce(func.sum(Award.amount_ttc).filter(is_bdc_expr & in_cur_yr), 0).label("bdc_ytd_mad"),
+            ]
+            if nature_code:
+                same_nat = Award.legal_nature_code == nature_code
+                agg_cols.extend([
+                    func.count(Award.id).filter(is_bdc_expr & same_nat).label("bdc_nat_all"),
+                    func.count(Award.id).filter(is_ao_expr & same_nat).label("ao_nat_all"),
+                    func.coalesce(func.sum(Award.amount_ttc).filter(is_bdc_expr & in_cur_yr & same_nat), 0).label("bdc_nat_ytd_mad"),
+                ])
+            try:
+                agg_row = (
+                    await session.execute(
+                        select(*agg_cols)
+                        .where(Award.status == "Attribué")
+                        .where(Award.buyer_name_raw.ilike(buyer_like))
+                    )
+                ).first()
+            except Exception:
+                # SQLite / mocked session fallback without FILTER clause
+                agg_row = None
+                spent_val = await session.scalar(
+                    select(func.sum(Award.amount_ttc))
+                    .where(Award.status == "Attribué")
+                    .where(extract("year", Award.published_at) == yr)
+                    .where(Award.buyer_name_raw.ilike(buyer_like))
+                )
+                if spent_val is not None:
+                    ctx["buyer_spent_ytd_mad"] = float(spent_val)
+
+            if agg_row is not None:
+                bdc_all = int(getattr(agg_row, "bdc_all", 0) or 0)
+                bdc_ytd = int(getattr(agg_row, "bdc_ytd", 0) or 0)
+                ao_all = int(getattr(agg_row, "ao_all", 0) or 0)
+                bdc_ytd_mad = float(getattr(agg_row, "bdc_ytd_mad", 0.0) or 0.0)
+                ctx["buyer_total_bdc"] = bdc_all
+                ctx["buyer_ytd_bdc"] = bdc_ytd
+                ctx["buyer_total_ao"] = ao_all
+                ctx["buyer_spent_ytd_mad"] = bdc_ytd_mad
+                if nature_code:
+                    ctx["buyer_sector_bdc"] = int(getattr(agg_row, "bdc_nat_all", 0) or 0)
+                    ctx["buyer_sector_ao"] = int(getattr(agg_row, "ao_nat_all", 0) or 0)
+                    if not is_ao_tender:
+                        nat_ytd_mad = float(getattr(agg_row, "bdc_nat_ytd_mad", 0.0) or 0.0)
+                        ctx["art91_sector_spent_mad"] = round(nat_ytd_mad, 2)
+                        ctx["art91_sector_remaining_mad"] = round(max(0.0, 500000.0 - nat_ytd_mad), 2)
+                        ctx["art91_sector_pct"] = round(min(999.0, (nat_ytd_mad / 500000.0) * 100.0), 1)
+                        ctx["art91_sector_label"] = nature_label
+
+            # Top named competitors at this buyer for the matching source_type
+            try:
+                src_cond = is_ao_expr if is_ao_tender else is_bdc_expr
+                top_rows = (
+                    await session.execute(
+                        select(
+                            Award.winner_name,
+                            func.count(Award.id).label("wins"),
+                            func.coalesce(func.sum(Award.amount_ttc), 0).label("vol"),
+                        )
+                        .where(Award.status == "Attribué")
+                        .where(Award.buyer_name_raw.ilike(buyer_like))
+                        .where(src_cond)
+                        .where(Award.winner_name.isnot(None))
+                        .where(Award.winner_name.notin_(["", "-", "—", "Attribué (Voir Avis AO)"]))
+                        .group_by(Award.winner_name)
+                        .order_by(desc("wins"), desc("vol"))
+                        .limit(3)
+                    )
+                ).all()
+                total_for_share = (ctx["buyer_total_ao"] if is_ao_tender else ctx["buyer_total_bdc"]) or 0
+                if isinstance(top_rows, list) and top_rows:
+                    ctx["buyer_top_competitors"] = [
+                        {
+                            "name": str(r.winner_name).strip(),
+                            "wins": int(r.wins or 0),
+                            "volume_mad": round(float(r.vol or 0.0), 2),
+                            "share_pct": round((int(r.wins or 0) / total_for_share) * 100.0, 1) if total_for_share > 0 else None,
+                        }
+                        for r in top_rows
+                    ]
+                    if total_for_share >= 2:
+                        ctx["incumbent_share_pct"] = ctx["buyer_top_competitors"][0]["share_pct"]
+            except Exception:
+                pass
 
         sim = await AwardSimilarityEngine.find_similar_awards(session, tender, min_similarity=25.0, limit=10)
         est = sim.get("price_estimation") or {}
-        if est.get("median_mad"):
-            ctx["similar_awards_median_mad"] = float(est["median_mad"])
         matches = sim.get("similar_awards") or []
         ctx["similar_awards_count"] = len(matches)
+        if est.get("median_mad") and len(matches) >= 2:
+            ctx["similar_awards_median_mad"] = float(est["median_mad"])
 
         competitors = sim.get("top_competitors") or []
-        if competitors and len(matches) >= 2:
+        if competitors and len(matches) >= 2 and ctx["incumbent_share_pct"] is None:
             top_wins = competitors[0].get("wins", 0)
             ctx["incumbent_share_pct"] = round((top_wins / len(matches)) * 100.0, 1)
+        if not ctx["buyer_top_competitors"] and competitors:
+            ctx["buyer_top_competitors"] = [
+                {
+                    "name": str(c.get("winner_name") or c.get("name") or "").strip(),
+                    "wins": int(c.get("wins") or 0),
+                    "share_pct": round((int(c.get("wins") or 0) / max(len(matches), 1)) * 100.0, 1),
+                }
+                for c in competitors[:3]
+                if (c.get("winner_name") or c.get("name"))
+            ]
     except Exception:
         pass
 
