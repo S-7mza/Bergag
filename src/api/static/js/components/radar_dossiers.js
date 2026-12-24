@@ -2508,7 +2508,23 @@ window.BergagDossierMixin = function () {
                 steps[3].status = 'in_progress';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 88, message: 'Préparation de la Trame IA...', steps: [...steps] });
 
-                // 4. Generate complete AI prompt (auto-copies & notifies inside generateAoPrompt)
+                // 4. If automatic Bergag AI analysis is available, launch it directly (no extra click!)
+                const autoStatus = this.aiAutoStatus || await this.fetchAiAutoStatus();
+                if (!options?.manualOnly && autoStatus?.available) {
+                    this.fullAnalysisStep = 'auto_running';
+                    steps[3].label = 'Analyse automatique Bergag v3.0';
+                    steps[3].status = 'in_progress';
+                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 85, message: 'Analyse automatique Bergag v3.0...', steps: [...steps] });
+                    this.openAnalysisWizard(2);
+                    await this.runAutoAnalysis();
+                    // runAutoAnalysis redirects on success; if it fell back to manual mode, mark complete
+                    this.fullAnalysisStep = 'done';
+                    steps[3].status = 'done';
+                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
+                    return;
+                }
+
+                // Fallback: manual copy/paste prompt mode (quota hit / disabled / no key / viewer)
                 this.fullAnalysisStep = 'prompt';
                 this.accExperts = true;
                 await this.generateAoPrompt();
