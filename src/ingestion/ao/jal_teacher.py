@@ -122,6 +122,139 @@ def _parse_teacher_payload(
     return ext, rule_obj
 
 
+_BATCH_SYSTEM_PROMPT = """You are a Moroccan public procurement document analyst.
+You receive K OCR texts (Example 1..K) from official 'Résultat définitif' / 'Extrait de PV' / 'Avis d'attribution' notices belonging to the same buyer family on marchespublics.gov.ma.
+
+Return STRICT JSON:
+{
+  "results": [
+    {
+      "index": 1,
+      "outcome": "attribue" | "infructueux" | "annule" | "not_a_result" | "unknown",
+      "winner_names": ["EXACT company name(s) as written in Example 1"],
+      "amount_mad": 123456.78 or null,
+      "tax_basis": "ttc" | "ht" | "unknown",
+      "is_multi_lot": true | false
+    }
+  ]
+}
+
+Strict rules:
+- Return exactly one entry per Example (index 1..K).
+- Copy winner names and amounts EXACTLY as written in THAT Example. NEVER mix winners/amounts across examples!
+- NEVER invent or estimate. If the doc has no awarded price, set amount_mad=null.
+- If the doc only states 'HT', set tax_basis='ht'. If 'TTC', set tax_basis='ttc'. Otherwise 'unknown'.
+- If the WHOLE AO is declared infructueux/sans suite (no awarded lots), set outcome='infructueux', winner_names=[], amount_mad=null.
+- If some lots are infructueux and some are awarded, set outcome='attribue', list awarded winner(s), and sum awarded lot amounts (do NOT double-count a Total row).
+- Never copy dates, lot numbers, object descriptions, addresses, or column headers into winner_names.
+"""
+
+
+async def ask_jal_batch_extractor(
+    *,
+    buyer_family: str,
+    items: list[Dict[str, Any]],
+    model: str = "gemini-3.5-flash-lite",
+    api_key: Optional[str] = None,
+    timeout_s: float = 45.0,
+) -> Dict[str, Any]:
+    """Packs 3–5 OCR texts from the same buyer family into ONE Gemini Flash-Lite JSON call."""
+    import asyncio
+    from google import genai
+    from google.genai import types
+
+    key = api_key or os.getenv("GEMINI_API_KEY") or ""
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+    if not items:
+        return {"extractions": {}, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+
+    parts = [f"Buyer family: {buyer_family} ({len(items)} notices)"]
+    for idx, it in enumerate(items, 1):
+        txt = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff]", "", it.get("ocr_text") or "")[:4500]
+        parts.append(f"\n=== EXAMPLE {idx} (ref={it.get('reference') or it.get('tender_id')}) ===\n{txt}")
+    prompt = "\n".join(parts)
+
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": _BATCH_SYSTEM_PROMPT,
+        "response_mime_type": "application/json",
+        "temperature": 0.0,
+        "max_output_tokens": max(600, 180 * len(items)),
+    }
+    if "2.5" in model:
+        try:
+            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        except Exception:
+            pass
+
+    client = genai.Client(api_key=key)
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(**cfg_kwargs),
+        ),
+        timeout=timeout_s,
+    )
+    usage = getattr(resp, "usage_metadata", None)
+    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+    out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
+    cost_usd = _estimate_cost(model, in_t, out_t)
+
+    payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+    extractions: Dict[int, JalExtraction] = {}
+    for row in (payload.get("results") or []):
+        if not isinstance(row, dict):
+            continue
+        idx = int(row.get("index") or 0) - 1
+        if not (0 <= idx < len(items)):
+            continue
+        tid = int(items[idx]["tender_id"])
+        amt_raw = row.get("amount_mad")
+        try:
+            amt_val = float(amt_raw) if amt_raw not in (None, "", 0) else None
+        except (TypeError, ValueError):
+            amt_val = None
+        extractions[tid] = JalExtraction(
+            outcome=row.get("outcome") if row.get("outcome") in ("attribue", "infructueux", "annule", "not_a_result", "unknown") else "unknown",
+            winner_names=[str(w).strip() for w in (row.get("winner_names") or []) if str(w).strip()],
+            amount_mad=amt_val,
+            tax_basis=row.get("tax_basis") if row.get("tax_basis") in ("ttc", "ht", "unknown") else "unknown",
+            is_multi_lot=bool(row.get("is_multi_lot", False)),
+            source="llm_text",
+        )
+
+    return {
+        "extractions": extractions,
+        "input_tokens": in_t,
+        "output_tokens": out_t,
+        "cost_usd": cost_usd,
+        "model": model,
+    }
+
+
+def parse_batch_extractions_for_test(payload: Dict[str, Any], items: list[Dict[str, Any]]) -> Dict[int, JalExtraction]:
+    """Pure parser helper used for offline unit tests."""
+    out: Dict[int, JalExtraction] = {}
+    for row in (payload.get("results") or []):
+        if not isinstance(row, dict):
+            continue
+        idx = int(row.get("index") or 0) - 1
+        if not (0 <= idx < len(items)):
+            continue
+        tid = int(items[idx]["tender_id"])
+        amt_raw = row.get("amount_mad")
+        out[tid] = JalExtraction(
+            outcome=row.get("outcome") if row.get("outcome") in ("attribue", "infructueux", "annule", "not_a_result", "unknown") else "unknown",
+            winner_names=[str(w).strip() for w in (row.get("winner_names") or []) if str(w).strip()],
+            amount_mad=float(amt_raw) if amt_raw not in (None, "", 0) else None,
+            tax_basis=row.get("tax_basis") if row.get("tax_basis") in ("ttc", "ht", "unknown") else "unknown",
+            is_multi_lot=bool(row.get("is_multi_lot", False)),
+            source="llm_text",
+        )
+    return out
+
+
 async def ask_jal_teacher(
     *,
     tender_id: int,

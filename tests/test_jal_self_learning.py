@@ -158,3 +158,27 @@ def test_greedy_fallback_without_legal_suffix_is_low_confidence():
         ocr,
     )
     assert ok_struct is True
+
+
+def test_batch_extractor_parser_maps_indices_and_filters_anchors():
+    from src.ingestion.ao.jal_teacher import parse_batch_extractions_for_test
+
+    items = [
+        {"tender_id": 1001, "ocr_text": "SRM-MS RESULTAT DEFINITIF\nALPHA SARL 500 000,00 DH TTC"},
+        {"tender_id": 1002, "ocr_text": "SRM-MS RESULTAT DEFINITIF\nBETA SA 750 000,00 DH HT"},
+        {"tender_id": 1003, "ocr_text": "SRM-MS\nAppel d'offres déclaré infructueux."},
+    ]
+    payload = {
+        "results": [
+            {"index": 1, "outcome": "attribue", "winner_names": ["ALPHA SARL"], "amount_mad": 500000.0, "tax_basis": "ttc"},
+            {"index": 2, "outcome": "attribue", "winner_names": ["FAKE CORP"], "amount_mad": 750000.0, "tax_basis": "ht"},
+            {"index": 3, "outcome": "infructueux", "winner_names": [], "amount_mad": None, "tax_basis": "unknown"},
+            {"index": 99, "outcome": "attribue", "winner_names": ["OOB"], "amount_mad": 1000.0, "tax_basis": "ttc"},
+        ]
+    }
+    ext_map = parse_batch_extractions_for_test(payload, items)
+    assert set(ext_map.keys()) == {1001, 1002, 1003}
+    assert check_evidence_anchor(items[0]["ocr_text"], ext_map[1001])[0] is True
+    assert check_evidence_anchor(items[1]["ocr_text"], ext_map[1002])[0] is False  # blocks hallucinated winner!
+    assert check_evidence_anchor(items[2]["ocr_text"], ext_map[1003])[0] is True
+    assert ext_map[1002].tax_basis == "ht"
