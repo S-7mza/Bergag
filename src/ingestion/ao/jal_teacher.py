@@ -81,12 +81,21 @@ def _safe_parse_json(raw: str) -> Dict[str, Any]:
     s = (raw or "").strip()
     if s.startswith("```"):
         s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.IGNORECASE | re.DOTALL).strip()
+
+    def _loads_lenient(txt: str) -> Dict[str, Any]:
+        try:
+            return json.loads(txt, strict=False)
+        except json.JSONDecodeError:
+            # Strip trailing commas before closing brackets/braces (common LLM glitch)
+            cleaned = re.sub(r",\s*([}\]])", r"\1", txt)
+            return json.loads(cleaned, strict=False)
+
     try:
-        return json.loads(s)
+        return _loads_lenient(s)
     except Exception:
         m = re.search(r"\{.*\}", s, re.DOTALL)
         if m:
-            return json.loads(m.group(0))
+            return _loads_lenient(m.group(0))
         raise
 
 
@@ -185,33 +194,60 @@ async def ask_jal_enriched_batch(
         parts.append(f"\n=== EXAMPLE {idx} (ref={it.get('reference') or it.get('tender_id')}) ===\n{txt}")
     prompt = "\n".join(parts)
 
-    cfg_kwargs: Dict[str, Any] = {
-        "system_instruction": _ENRICHED_SYSTEM_PROMPT,
-        "response_mime_type": "application/json",
-        "temperature": 0.0,
-        "max_output_tokens": max(1200, 500 * len(items)),
-    }
-    if "2.5" in model:
-        try:
-            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-        except Exception:
-            pass
-
+    total_in = 0
+    total_out = 0
+    total_cost = 0.0
+    payload: Dict[str, Any] = {}
     client = genai.Client(api_key=key)
-    resp = await asyncio.wait_for(
-        client.aio.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(**cfg_kwargs),
-        ),
-        timeout=timeout_s,
-    )
-    usage = getattr(resp, "usage_metadata", None)
-    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
-    out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
-    cost_usd = _estimate_cost(model, in_t, out_t)
 
-    payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+    for attempt_idx, (max_tok, compact_note) in enumerate(
+        [
+            (max(2400, 900 * len(items)), ""),
+            (
+                max(4096, 1200 * len(items)),
+                "\nCRITICAL: Output MINIFIED single-line JSON (no indentation/newlines), escape all quotes inside strings, and keep each lot 'title' <= 6 words (or null).",
+            ),
+        ]
+    ):
+        cfg_kwargs: Dict[str, Any] = {
+            "system_instruction": _ENRICHED_SYSTEM_PROMPT,
+            "response_mime_type": "application/json",
+            "temperature": 0.0,
+            "max_output_tokens": max_tok,
+        }
+        if "2.5" in model:
+            try:
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            except Exception:
+                pass
+
+        resp = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=model,
+                contents=prompt + compact_note,
+                config=types.GenerateContentConfig(**cfg_kwargs),
+            ),
+            timeout=timeout_s if attempt_idx == 0 else max(timeout_s, 80.0),
+        )
+        usage = getattr(resp, "usage_metadata", None)
+        in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+        out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
+        total_in += in_t
+        total_out += out_t
+        total_cost = round(total_cost + _estimate_cost(model, in_t, out_t), 6)
+
+        try:
+            payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+            break
+        except Exception:
+            if attempt_idx == 1:
+                raise
+            logger.warning(
+                f"JAL batch JSON invalid for {buyer_family} (n={len(items)}, out_tokens={out_t}, max={max_tok}); "
+                f"retrying with minified JSON"
+            )
+
+    in_t, out_t, cost_usd = total_in, total_out, total_cost
     records: Dict[int, Dict[str, Any]] = {}
     for row in (payload.get("results") or []):
         if not isinstance(row, dict):

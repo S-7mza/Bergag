@@ -403,3 +403,10 @@ def test_date_guard_annule_outcome_and_vision_max_tokens():
     # ask_jal_enriched_vision raised to 8192 with 16384 minified retry for huge multi-lot tables
     src = Path("src/ingestion/ao/jal_teacher.py").read_text(encoding="utf-8")
     assert "8192" in src and "16384" in src
+    assert "max(2400, 900 * len(items))" in src
+
+    # _safe_parse_json tolerates trailing commas and unescaped control chars
+    from src.ingestion.ao.jal_teacher import _safe_parse_json
+    parsed = _safe_parse_json('{"results": [{"index": 1, "observations": "ligne1\nligne2",}],}')
+    assert parsed["results"][0]["index"] == 1
+    assert "ligne1" in parsed["results"][0]["observations"]

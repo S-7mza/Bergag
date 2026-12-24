@@ -283,6 +283,34 @@ async def find_newer_replacement_tender(
     return int(row[0]) if row and row[0] is not None else None
 
 
+def _shrink_large_pdf_for_vision(pdf_bytes: bytes, *, max_bytes: int = 3_900_000, max_pages: int = 4) -> Optional[bytes]:
+    """Rasterizes pages 1..max_pages of an oversized scanned PDF (>4 MB) to compact JPEG-in-PDF for Gemini vision."""
+    if not pdf_bytes or len(pdf_bytes) > 25_000_000:
+        return None
+    try:
+        import fitz  # PyMuPDF
+
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as src:
+            out_doc = fitz.open()
+            for dpi, jpg_q in ((130, 72), (100, 58)):
+                out_doc.close()
+                out_doc = fitz.open()
+                mat = fitz.Matrix(dpi / 72.0, dpi / 72.0)
+                for i in range(min(len(src), max_pages)):
+                    pix = src[i].get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
+                    img_bytes = pix.tobytes("jpeg", jpg_quality=jpg_q)
+                    pg = out_doc.new_page(width=src[i].rect.width, height=src[i].rect.height)
+                    pg.insert_image(pg.rect, stream=img_bytes)
+                compact = out_doc.tobytes(garbage=4, deflate=True)
+                if len(compact) <= max_bytes:
+                    out_doc.close()
+                    return compact
+            out_doc.close()
+    except Exception:
+        return None
+    return None
+
+
 async def _select_wave_rows(
     *,
     limit: int,
@@ -305,7 +333,7 @@ async def _select_wave_rows(
     elif include_no_pdf:
         conds.append("a.extraction_method = 'jal_no_pdf'")
     else:
-        conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported', 'jal_replaced')")
+        conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported', 'jal_replaced', 'jal_pdf_too_large', 'jal_blank_pdf', 'jal_not_a_result')")
     params: Dict[str, Any] = {"lim": limit, "pv": prompt_version}
     if min_ref is not None:
         conds.append("ad.ref_consultation >= :min_ref")
@@ -670,6 +698,10 @@ async def _persist_micro_batch(
                             out_row.cancellation_reason = cancel_reason
                         out_row.check_source = "jal_llm_verified"
                     any_award_update = True
+                elif ext.outcome in ("unknown", "not_a_result"):
+                    if (aw_row.extraction_method or "") not in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr", "jal_replaced", "jal_extrait_pv"):
+                        aw_row.extraction_method = "jal_not_a_result" if ext.outcome == "not_a_result" else "jal_blank_pdf"
+                        any_award_update = True
 
         if apply_db and pending_no_pdf_ids:
             for item_np in pending_no_pdf_ids:
@@ -802,6 +834,7 @@ async def run_wave(
         "replaced_linked": 0,
         "non_pdf_unsupported": 0,
         "non_pdf_unsupported_marked": 0,
+        "pdf_too_large": 0,
         "fetch_errors": 0,
         "skipped_existing_sha": 0,
         "batch_text_calls": 0,
@@ -839,8 +872,19 @@ async def run_wave(
 
     async def _run_vision_item(it: Dict[str, Any]) -> None:
         pdf_b = it.get("pdf_bytes")
-        if not pdf_b or len(pdf_b) > 4_000_000:
+        if not pdf_b:
             return
+        if len(pdf_b) > 4_000_000:
+            mime_t = it.get("mime_type") or "application/pdf"
+            shrunk = _shrink_large_pdf_for_vision(pdf_b) if mime_t == "application/pdf" else None
+            if shrunk:
+                print(f"[vision] shrunk oversized PDF tid={it['tender_id']} {len(pdf_b)} -> {len(shrunk)} bytes")
+                pdf_b = shrunk
+            else:
+                stats["pdf_too_large"] += 1
+                print(f"[vision] pdf_too_large tid={it['tender_id']} bytes={len(pdf_b)} (marked jal_pdf_too_large)")
+                await write_q.put(("non_pdf_unsupported", (it["award_id"], "jal_pdf_too_large")))
+                return
         async with v_sem:
             stats["vision_calls"] += 1
             try:
@@ -1147,8 +1191,8 @@ def main() -> None:
     parser.add_argument("--buyer-filter", default=None)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--model", default="gemini-3.5-flash-lite")
-    parser.add_argument("--fetch-concurrency", type=int, default=3, help="Polite portal concurrency (clamped 1..4)")
-    parser.add_argument("--fetch-sleep", type=float, default=0.3, help="Base delay between portal requests in seconds")
+    parser.add_argument("--fetch-concurrency", type=int, default=2, help="Polite portal concurrency (clamped 1..4)")
+    parser.add_argument("--fetch-sleep", type=float, default=0.5, help="Base delay between portal requests in seconds")
     parser.add_argument("--extract-concurrency", type=int, default=12, help="Parallel Gemini calls behind fetcher (1..20)")
     parser.add_argument("--flush-every", type=int, default=10, help="Commit to PostgreSQL every N completed items")
     parser.add_argument("--report-path", default="data/jal_learning/archive_wave_report.json")
