@@ -164,6 +164,7 @@ async def _select_wave_rows(
         "a.compound_ref_key LIKE 'AO:%'",
         "a.status = 'Attribué'",
         "(a.winner_name = 'Attribué (Voir Avis AO)' OR a.amount_ttc <= 0)",
+        "COALESCE(a.extraction_method, '') <> 'jal_no_pdf'",
         # Skip AOs already archived under this exact prompt_version (idempotent resume!)
         "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
     ]
@@ -290,6 +291,7 @@ async def run_wave(
         "ref_min": min(r["ref_consultation"] for r in fetched),
         "ref_max": max(r["ref_consultation"] for r in fetched),
         "no_pdf": 0,
+        "no_pdf_marked": 0,
         "fetch_errors": 0,
         "skipped_existing_sha": 0,
         "batch_text_calls": 0,
@@ -311,6 +313,7 @@ async def run_wave(
     text_by_family: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     vision_queue: List[Dict[str, Any]] = []
     archive_rows: List[Dict[str, Any]] = []
+    no_pdf_award_ids: List[str] = []
 
     for it in fetched:
         if it.get("fetch_error"):
@@ -318,6 +321,7 @@ async def run_wave(
             continue
         if not it.get("has_pdf"):
             stats["no_pdf"] += 1
+            no_pdf_award_ids.append(it["award_id"])
             continue
         if it.get("native_usable") and it.get("lots_count", 0) <= 1:
             text_by_family[it["buyer_family"]].append({**it, "ocr_text": it["native_text"]})
@@ -533,7 +537,30 @@ async def run_wave(
                         stats["awards_healed_dates"] += 1
                     any_award_update = True
 
+        if apply_db and no_pdf_award_ids:
+            for np_aid in no_pdf_award_ids:
+                aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
+                if aw_np is not None and not aw_np.extraction_method:
+                    aw_np.extraction_method = "jal_no_pdf"
+                    stats["no_pdf_marked"] += 1
+                elif aw_np is not None and aw_np.extraction_method not in ("jal_no_pdf", "jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_ocr"):
+                    aw_np.extraction_method = "jal_no_pdf"
+                    stats["no_pdf_marked"] += 1
+
         await s_db.commit()
+
+        if apply_db and any_award_update:
+            try:
+                await s_db.execute(text("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_entity_search_index"))
+                await s_db.commit()
+            except Exception as exc:
+                print(f"[warn] matview concurrent refresh fallback: {exc}")
+                await s_db.rollback()
+                try:
+                    await s_db.execute(text("REFRESH MATERIALIZED VIEW mv_entity_search_index"))
+                    await s_db.commit()
+                except Exception as exc2:
+                    print(f"[warn] matview refresh failed: {exc2}")
 
     if any_award_update:
         from src.core.redis_bus import invalidate_radar_caches
