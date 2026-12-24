@@ -26,12 +26,13 @@ import hashlib
 import io
 import json
 import re
+import time
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from sqlalchemy import select, text
 
@@ -68,15 +69,11 @@ def parse_safe_iso_date(raw: Any) -> Optional[date]:
 
 
 def fast_native_pdf_text(pdf_bytes: bytes) -> Tuple[str, bool]:
-    """Extracts native text in <20ms via PyMuPDF/pypdf WITHOUT running slow Tesseract OCR."""
+    """Extracts native text in <20ms via PyMuPDF WITHOUT slow Tesseract OCR or noisy pypdf fallbacks."""
     text_out = ""
     try:
         import fitz  # PyMuPDF
-
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-            pages = [doc[i].get_text("text") or "" for i in range(min(len(doc), 8))]
-            text_out = "\n".join(pages).strip()
-    except Exception:
+    except ImportError:
         try:
             from pypdf import PdfReader
 
@@ -85,7 +82,82 @@ def fast_native_pdf_text(pdf_bytes: bytes) -> Tuple[str, bool]:
             text_out = "\n".join(pages).strip()
         except Exception:
             text_out = ""
+        return text_out, _is_usable_native_text(text_out)
+
+    try:
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            pages = [doc[i].get_text("text") or "" for i in range(min(len(doc), 8))]
+            text_out = "\n".join(pages).strip()
+    except Exception:
+        text_out = ""
     return text_out, _is_usable_native_text(text_out)
+
+
+def _is_rate_limit_signal(status_code: Optional[int] = None, error_text: Optional[str] = None) -> bool:
+    """Detects WAF throttling / transient portal overload signals (403/429/503/timeout)."""
+    if status_code in (403, 429, 503, 502, 504):
+        return True
+    if error_text:
+        low = error_text.lower()
+        return any(tok in low for tok in ("403", "429", "503", "waf", "captcha", "timed out", "timeout"))
+    return False
+
+
+class _AdaptivePortalGate:
+    """Polite adaptive concurrency & delay controller protecting marchespublics.gov.ma from WAF throttling."""
+
+    def __init__(
+        self,
+        initial_concurrency: int = 3,
+        initial_sleep_s: float = 0.3,
+        min_concurrency: int = 1,
+        max_concurrency: int = 4,
+        max_sleep_s: float = 2.0,
+        window_size: int = 25,
+        backoff_threshold: float = 0.02,
+    ) -> None:
+        self.concurrency = max(min_concurrency, min(int(initial_concurrency), max_concurrency))
+        self.initial_concurrency = self.concurrency
+        self.sleep_s = max(0.05, float(initial_sleep_s))
+        self.min_concurrency = min_concurrency
+        self.max_sleep_s = max_sleep_s
+        self.backoff_threshold = backoff_threshold
+        self._window: Deque[bool] = deque(maxlen=max(10, window_size))
+        self._active = 0
+        self._cond = asyncio.Condition()
+        self.backoff_events = 0
+
+    async def __aenter__(self) -> "_AdaptivePortalGate":
+        async with self._cond:
+            await self._cond.wait_for(lambda: self._active < self.concurrency)
+            self._active += 1
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        async with self._cond:
+            self._active = max(0, self._active - 1)
+            self._cond.notify_all()
+
+    async def record(self, *, rate_limited: bool) -> Optional[Tuple[int, int, float]]:
+        """Records a fetch outcome and steps down concurrency/sleep if rate-limit ratio exceeds threshold."""
+        self._window.append(bool(rate_limited))
+        if not rate_limited or len(self._window) < 10:
+            return None
+        ratio = sum(1 for x in self._window if x) / len(self._window)
+        if ratio <= self.backoff_threshold:
+            return None
+        async with self._cond:
+            old_c = self.concurrency
+            new_c = max(self.min_concurrency, old_c - 1)
+            new_sleep = min(self.max_sleep_s, round(self.sleep_s * 2.0, 2))
+            if new_c == old_c and new_sleep == self.sleep_s:
+                return None
+            self.concurrency = new_c
+            self.sleep_s = new_sleep
+            self._window.clear()
+            self.backoff_events += 1
+            self._cond.notify_all()
+            return old_c, new_c, new_sleep
 
 
 def _record_to_extraction(rec: Dict[str, Any], source: str) -> JalExtraction:
@@ -208,51 +280,87 @@ async def _select_wave_rows(
     ]
 
 
+async def _fetch_one_pdf(
+    client: PortalHttpClient,
+    hc: Any,
+    r: Dict[str, Any],
+    *,
+    pdf_dir: Optional[Path],
+    gate: _AdaptivePortalGate,
+) -> Dict[str, Any]:
+    """Fetches a single AO detail HTML + optional PDF under adaptive polite gating."""
+    res = {
+        **r,
+        "has_pdf": False,
+        "pdf_url": None,
+        "pdf_sha256": None,
+        "pdf_bytes": None,
+        "pdf_local_path": None,
+        "native_text": "",
+        "native_usable": False,
+        "fetch_error": None,
+        "http_status": None,
+    }
+    rate_limited = False
+    async with gate:
+        try:
+            html = await client.get(r["portal_detail_url"])
+            links = extract_jal_pdf_links(html, base_url=client.base_url)
+            if links:
+                res["pdf_url"] = links[0]
+                rj = await hc.get(links[0], timeout=30.0)
+                res["http_status"] = int(getattr(rj, "status_code", 0) or 0)
+                if _is_rate_limit_signal(status_code=res["http_status"]):
+                    rate_limited = True
+                    res["fetch_error"] = f"HTTP {res['http_status']}"
+                elif rj.status_code == 200 and rj.content[:4] == b"%PDF":
+                    sha = hashlib.sha256(rj.content).hexdigest()
+                    res["has_pdf"] = True
+                    res["pdf_sha256"] = sha
+                    res["pdf_bytes"] = rj.content
+                    if pdf_dir is not None:
+                        p_out = pdf_dir / f"{sha}.pdf"
+                        if not p_out.exists():
+                            p_out.write_bytes(rj.content)
+                        res["pdf_local_path"] = str(p_out)
+                    ntxt, usable = fast_native_pdf_text(rj.content)
+                    res["native_text"] = ntxt
+                    res["native_usable"] = usable
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+            res["fetch_error"] = err_msg
+            rate_limited = _is_rate_limit_signal(error_text=err_msg)
+        step = await gate.record(rate_limited=rate_limited)
+        if step is not None:
+            old_c, new_c, new_sleep = step
+            print(f"[gate] backoff triggered: conc {old_c}->{new_c}, sleep={new_sleep:.2f}s (403/429/503/timeout >2%)")
+        await asyncio.sleep(gate.sleep_s)
+    return res
+
+
 async def _fetch_pdfs(
     rows: List[Dict[str, Any]],
     *,
     pdf_dir: Optional[Path],
     concurrency: int = 2,
+    sleep_s: float = 0.3,
 ) -> List[Dict[str, Any]]:
+    """Backward-compatible batch fetch helper (reuses _AdaptivePortalGate)."""
     if pdf_dir is not None:
         pdf_dir.mkdir(parents=True, exist_ok=True)
     client = PortalHttpClient()
-    sem = asyncio.Semaphore(max(1, min(concurrency, 3)))
+    gate = _AdaptivePortalGate(initial_concurrency=concurrency, initial_sleep_s=sleep_s)
     done = 0
     total = len(rows)
-
     try:
         hc = await client._get_client()
 
         async def _one(r: Dict[str, Any]) -> Dict[str, Any]:
             nonlocal done
-            res = {**r, "has_pdf": False, "pdf_url": None, "pdf_sha256": None, "pdf_bytes": None, "pdf_local_path": None, "native_text": "", "native_usable": False, "fetch_error": None}
-            async with sem:
-                try:
-                    html = await client.get(r["portal_detail_url"])
-                    links = extract_jal_pdf_links(html, base_url=client.base_url)
-                    if links:
-                        res["pdf_url"] = links[0]
-                        rj = await hc.get(links[0], timeout=30.0)
-                        if rj.status_code == 200 and rj.content[:4] == b"%PDF":
-                            sha = hashlib.sha256(rj.content).hexdigest()
-                            res["has_pdf"] = True
-                            res["pdf_sha256"] = sha
-                            res["pdf_bytes"] = rj.content
-                            if pdf_dir is not None:
-                                p_out = pdf_dir / f"{sha}.pdf"
-                                if not p_out.exists():
-                                    p_out.write_bytes(rj.content)
-                                res["pdf_local_path"] = str(p_out)
-                            ntxt, usable = fast_native_pdf_text(rj.content)
-                            res["native_text"] = ntxt
-                            res["native_usable"] = usable
-                except Exception as exc:
-                    res["fetch_error"] = f"{type(exc).__name__}: {exc}"
-                await asyncio.sleep(0.5)
+            res = await _fetch_one_pdf(client, hc, r, pdf_dir=pdf_dir, gate=gate)
             done += 1
             if done % 10 == 0 or done == total:
-                print(f"[fetch] {done}/{total} done (last ref={r['ref_consultation']}, pdf={res['has_pdf']}, native={res['native_usable']})")
+                print(f"[fetch] {done}/{total} done (last ref={r['ref_consultation']}, pdf={res['has_pdf']}, native={res['native_usable']}, conc={gate.concurrency})")
             return res
 
         return list(await asyncio.gather(*[_one(r) for r in rows]))
@@ -260,184 +368,22 @@ async def _fetch_pdfs(
         await client.close()
 
 
-async def run_wave(
+async def _persist_micro_batch(
+    pending_extractions: List[Dict[str, Any]],
+    pending_no_pdf_ids: List[str],
     *,
-    limit: int = 50,
-    min_ref: Optional[int] = None,
-    max_ref: Optional[int] = None,
-    buyer_filter: Optional[str] = None,
-    batch_size: int = 4,
-    model: str = "gemini-3.5-flash-lite",
-    save_pdfs: bool = True,
-    apply_db: bool = False,
-) -> Dict[str, Any]:
-    pv = JAL_ENRICHED_PROMPT_VERSION
-    pdf_dir = Path("data/jal_pdfs") if save_pdfs else None
+    model: str,
+    prompt_version: str,
+    apply_db: bool,
+    stats: Dict[str, Any],
+) -> bool:
+    """Commits one micro-batch of verified extractions + jal_no_pdf markers. Returns True if awards/lots changed."""
+    if not pending_extractions and not (apply_db and pending_no_pdf_ids):
+        return False
 
-    rows = await _select_wave_rows(
-        limit=limit, min_ref=min_ref, max_ref=max_ref, buyer_filter=buyer_filter, prompt_version=pv,
-    )
-    print(f"[wave] selected {len(rows)} rows (ORDER BY ref_consultation DESC, apply={apply_db}, pv={pv})")
-    if not rows:
-        return {"selected": 0, "apply_db": apply_db}
-
-    fetched = await _fetch_pdfs(rows, pdf_dir=pdf_dir, concurrency=2)
-
-    stats: Dict[str, Any] = {
-        "apply_db": apply_db,
-        "prompt_version": pv,
-        "model": model,
-        "selected": len(fetched),
-        "ref_min": min(r["ref_consultation"] for r in fetched),
-        "ref_max": max(r["ref_consultation"] for r in fetched),
-        "no_pdf": 0,
-        "no_pdf_marked": 0,
-        "fetch_errors": 0,
-        "skipped_existing_sha": 0,
-        "batch_text_calls": 0,
-        "batch_text_verified": 0,
-        "vision_calls": 0,
-        "vision_verified": 0,
-        "saved_to_ao_jal_extractions": 0,
-        "award_lots_synced": 0,
-        "awards_updated_winners": 0,
-        "awards_updated_amounts": 0,
-        "awards_healed_dates": 0,
-        "outcomes": {"attribue": 0, "infructueux": 0, "annule": 0, "other": 0},
-        "tokens_in": 0,
-        "tokens_out": 0,
-        "cost_usd": 0.0,
-    }
-
-    # Route crisp single-lot native PDFs to 4-per-call text batch; scans/corrupt/multi-lot straight to direct PDF-vision!
-    text_by_family: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    vision_queue: List[Dict[str, Any]] = []
-    archive_rows: List[Dict[str, Any]] = []
-    no_pdf_award_ids: List[str] = []
-
-    for it in fetched:
-        if it.get("fetch_error"):
-            stats["fetch_errors"] += 1
-            continue
-        if not it.get("has_pdf"):
-            stats["no_pdf"] += 1
-            no_pdf_award_ids.append(it["award_id"])
-            continue
-        if it.get("native_usable") and it.get("lots_count", 0) <= 1:
-            text_by_family[it["buyer_family"]].append({**it, "ocr_text": it["native_text"]})
-        else:
-            vision_queue.append(it)
-
-    # Check deduplication strictly per (tender_id, pdf_sha256, prompt_version).
-    # Do NOT blindly skip a different tender_id sharing the same pdf_sha256 because
-    # buyers sometimes publish combined multi-AO PV PDFs covering several tenders.
-    candidate_tids = list({it["tender_id"] for it in fetched if it.get("pdf_sha256")})
-    existing_pairs: set[Tuple[int, str]] = set()
-    if candidate_tids:
-        async with async_session_factory() as s:
-            ex_rows = (await s.execute(
-                select(AoJalExtraction.tender_id, AoJalExtraction.pdf_sha256).where(
-                    AoJalExtraction.tender_id.in_(candidate_tids),
-                    AoJalExtraction.prompt_version == pv,
-                )
-            )).all()
-            existing_pairs = {(int(tid), str(sha)) for tid, sha in ex_rows}
-
-    # --- Tier 2: 4-per-call buyer-batched Gemini on crisp native PDFs ---
-    for fam, fam_items in text_by_family.items():
-        for start in range(0, len(fam_items), max(2, min(batch_size, 5))):
-            chunk = fam_items[start : start + max(2, min(batch_size, 5))]
-            to_call = []
-            for it in chunk:
-                if (it["tender_id"], it["pdf_sha256"]) in existing_pairs:
-                    stats["skipped_existing_sha"] += 1
-                else:
-                    to_call.append(it)
-            if not to_call:
-                continue
-            stats["batch_text_calls"] += 1
-            try:
-                bres = await ask_jal_enriched_batch(buyer_family=fam, items=to_call, model=model)
-                stats["tokens_in"] += bres["input_tokens"]
-                stats["tokens_out"] += bres["output_tokens"]
-                stats["cost_usd"] = round(stats["cost_usd"] + bres["cost_usd"], 6)
-                recs = bres["records"]
-                per_in = bres["input_tokens"] // max(1, len(to_call))
-                per_out = bres["output_tokens"] // max(1, len(to_call))
-                per_cost = round(bres["cost_usd"] / max(1, len(to_call)), 6)
-            except Exception as exc:
-                print(f"[batch] error ({fam}): {exc}")
-                vision_queue.extend(to_call)
-                continue
-
-            for it in to_call:
-                rec = recs.get(it["tender_id"])
-                if not rec:
-                    vision_queue.append(it)
-                    continue
-                ext = _record_to_extraction(rec, "llm_text")
-                ok_anc, reasons = check_evidence_anchor(it["native_text"], ext)
-                if not ok_anc or ext.outcome not in ("attribue", "infructueux", "annule"):
-                    vision_queue.append({**it, "anchor_reasons": reasons})
-                    continue
-                stats["batch_text_verified"] += 1
-                stats["outcomes"][ext.outcome] += 1
-                archive_rows.append({
-                    "item": it, "rec": rec, "ext": ext,
-                    "extractor_kind": "llm_text", "ocr_text": it["native_text"],
-                    "ocr_applied": False, "anchor_verified": True,
-                    "tokens_in": per_in, "tokens_out": per_out, "cost_usd": per_cost,
-                })
-
-    # --- Tier 3: Direct PDF-vision (parallel sem=8) for scans, rotations, multi-lot & anchor misses ---
-    v_sem = asyncio.Semaphore(8)
-
-    async def _run_vis(it: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        if (it["tender_id"], it["pdf_sha256"]) in existing_pairs:
-            stats["skipped_existing_sha"] += 1
-            return None
-        pdf_b = it.get("pdf_bytes")
-        if not pdf_b or len(pdf_b) > 4_000_000:
-            return None
-        async with v_sem:
-            stats["vision_calls"] += 1
-            try:
-                vres = await ask_jal_enriched_vision(
-                    tender_id=it["tender_id"],
-                    reference=it["reference"],
-                    pdf_bytes=pdf_b,
-                    model=model,
-                    feedback_hint=(f"Anchor check missed: {it.get('anchor_reasons')}" if it.get("anchor_reasons") else None),
-                )
-                stats["tokens_in"] += vres["input_tokens"]
-                stats["tokens_out"] += vres["output_tokens"]
-                stats["cost_usd"] = round(stats["cost_usd"] + vres["cost_usd"], 6)
-                rec = vres["record"] or {}
-                ext = _record_to_extraction(rec, "llm_vision")
-                if ext.outcome in ("attribue", "infructueux", "annule"):
-                    stats["vision_verified"] += 1
-                    stats["outcomes"][ext.outcome] += 1
-                else:
-                    stats["outcomes"]["other"] += 1
-                return {
-                    "item": it, "rec": rec, "ext": ext,
-                    "extractor_kind": "llm_vision", "ocr_text": it.get("native_text") or None,
-                    "ocr_applied": False, "anchor_verified": True,
-                    "tokens_in": vres["input_tokens"], "tokens_out": vres["output_tokens"], "cost_usd": vres["cost_usd"],
-                }
-            except Exception as exc:
-                print(f"[vision] error tid={it['tender_id']}: {exc}")
-                return None
-
-    vis_results = await asyncio.gather(*[_run_vis(it) for it in vision_queue])
-    for vr in vis_results:
-        if vr is not None:
-            archive_rows.append(vr)
-
-    # --- Persist ALL verified extractions append-only into `ao_jal_extractions` ---
     any_award_update = False
     async with async_session_factory() as s_db:
-        for ar in archive_rows:
+        for ar in pending_extractions:
             it = ar["item"]
             rec = ar["rec"]
             ext: JalExtraction = ar["ext"]
@@ -455,7 +401,7 @@ async def run_wave(
                 ocr_applied=bool(ar.get("ocr_applied", False)),
                 extractor_kind=ar["extractor_kind"],
                 model_name=model,
-                prompt_version=pv,
+                prompt_version=prompt_version,
                 raw_json=rec,
                 outcome=ext.outcome,
                 winner_names=ext.winner_names or None,
@@ -516,7 +462,6 @@ async def run_wave(
                             aw_row.tax_basis = ext.tax_basis if ext.tax_basis in ("ttc", "unknown") else "unknown"
                             stats["awards_updated_amounts"] += 1
                         changed = True
-                    # Heal fake ingestion published_at with real PDF award_date!
                     if aw_dt is not None:
                         _record_meta_dates()
                         aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)
@@ -537,68 +482,359 @@ async def run_wave(
                         stats["awards_healed_dates"] += 1
                     any_award_update = True
 
-        if apply_db and no_pdf_award_ids:
-            for np_aid in no_pdf_award_ids:
+        if apply_db and pending_no_pdf_ids:
+            for np_aid in pending_no_pdf_ids:
                 aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
-                if aw_np is not None and not aw_np.extraction_method:
-                    aw_np.extraction_method = "jal_no_pdf"
-                    stats["no_pdf_marked"] += 1
-                elif aw_np is not None and aw_np.extraction_method not in ("jal_no_pdf", "jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_ocr"):
+                if aw_np is not None and (
+                    not aw_np.extraction_method
+                    or aw_np.extraction_method not in ("jal_no_pdf", "jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_ocr")
+                ):
                     aw_np.extraction_method = "jal_no_pdf"
                     stats["no_pdf_marked"] += 1
 
         await s_db.commit()
+    return any_award_update
 
-        if apply_db and any_award_update:
+
+async def run_wave(
+    *,
+    limit: int = 50,
+    min_ref: Optional[int] = None,
+    max_ref: Optional[int] = None,
+    buyer_filter: Optional[str] = None,
+    batch_size: int = 4,
+    model: str = "gemini-3.5-flash-lite",
+    save_pdfs: bool = True,
+    apply_db: bool = False,
+    fetch_concurrency: int = 3,
+    fetch_sleep: float = 0.3,
+    extract_concurrency: int = 12,
+    flush_every: int = 10,
+    report_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Streaming 3-stage pipeline: Fetcher (adaptive polite sem) -> Extractor (overlapped Gemini) -> Micro-batch Writer."""
+    t_start = time.monotonic()
+    pv = JAL_ENRICHED_PROMPT_VERSION
+    pdf_dir = Path("data/jal_pdfs") if save_pdfs else None
+    if pdf_dir is not None:
+        pdf_dir.mkdir(parents=True, exist_ok=True)
+    eff_batch = max(2, min(int(batch_size), 5))
+    eff_extract_conc = max(1, min(int(extract_concurrency), 20))
+    eff_flush = max(1, int(flush_every))
+
+    rows = await _select_wave_rows(
+        limit=limit, min_ref=min_ref, max_ref=max_ref, buyer_filter=buyer_filter, prompt_version=pv,
+    )
+    print(
+        f"[wave] selected {len(rows)} rows (ORDER BY ref_consultation DESC, apply={apply_db}, "
+        f"pv={pv}, fetch_conc={max(1, min(fetch_concurrency, 4))}, extract_conc={eff_extract_conc}, flush_every={eff_flush})"
+    )
+    if not rows:
+        return {"selected": 0, "apply_db": apply_db}
+
+    # Pre-load existing (tender_id, pdf_sha256) pairs once up front for idempotency.
+    candidate_tids = list({r["tender_id"] for r in rows})
+    existing_pairs: set[Tuple[int, str]] = set()
+    async with async_session_factory() as s:
+        ex_rows = (await s.execute(
+            select(AoJalExtraction.tender_id, AoJalExtraction.pdf_sha256).where(
+                AoJalExtraction.tender_id.in_(candidate_tids),
+                AoJalExtraction.prompt_version == pv,
+            )
+        )).all()
+        existing_pairs = {(int(tid), str(sha)) for tid, sha in ex_rows}
+
+    gate = _AdaptivePortalGate(initial_concurrency=fetch_concurrency, initial_sleep_s=fetch_sleep)
+    stats: Dict[str, Any] = {
+        "apply_db": apply_db,
+        "pipeline": "streaming_3stage_v1",
+        "prompt_version": pv,
+        "model": model,
+        "selected": len(rows),
+        "ref_min": min(r["ref_consultation"] for r in rows),
+        "ref_max": max(r["ref_consultation"] for r in rows),
+        "no_pdf": 0,
+        "no_pdf_marked": 0,
+        "fetch_errors": 0,
+        "skipped_existing_sha": 0,
+        "batch_text_calls": 0,
+        "batch_text_verified": 0,
+        "vision_calls": 0,
+        "vision_verified": 0,
+        "saved_to_ao_jal_extractions": 0,
+        "award_lots_synced": 0,
+        "awards_updated_winners": 0,
+        "awards_updated_amounts": 0,
+        "awards_healed_dates": 0,
+        "outcomes": {"attribue": 0, "infructueux": 0, "annule": 0, "other": 0},
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.0,
+        "flush_count": 0,
+        "initial_fetch_concurrency": gate.initial_concurrency,
+        "final_fetch_concurrency": gate.concurrency,
+        "backoff_events": 0,
+    }
+
+    extract_q: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue(maxsize=max(16, eff_extract_conc * 4))
+    write_q: asyncio.Queue[Optional[Tuple[str, Any]]] = asyncio.Queue()
+    samples: List[Dict[str, Any]] = []
+    any_award_update = False
+    v_sem = asyncio.Semaphore(eff_extract_conc)
+    active_extract_tasks: set[asyncio.Task[None]] = set()
+    text_buffers: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+
+    def _spawn_extract(coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        active_extract_tasks.add(task)
+        task.add_done_callback(active_extract_tasks.discard)
+
+    async def _run_vision_item(it: Dict[str, Any]) -> None:
+        pdf_b = it.get("pdf_bytes")
+        if not pdf_b or len(pdf_b) > 4_000_000:
+            return
+        async with v_sem:
+            stats["vision_calls"] += 1
             try:
-                await s_db.execute(text("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_entity_search_index"))
-                await s_db.commit()
+                vres = await ask_jal_enriched_vision(
+                    tender_id=it["tender_id"],
+                    reference=it["reference"],
+                    pdf_bytes=pdf_b,
+                    model=model,
+                    feedback_hint=(f"Anchor check missed: {it.get('anchor_reasons')}" if it.get("anchor_reasons") else None),
+                )
+                stats["tokens_in"] += vres["input_tokens"]
+                stats["tokens_out"] += vres["output_tokens"]
+                stats["cost_usd"] = round(stats["cost_usd"] + vres["cost_usd"], 6)
+                rec = vres["record"] or {}
+                ext = _record_to_extraction(rec, "llm_vision")
+                if ext.outcome in ("attribue", "infructueux", "annule"):
+                    stats["vision_verified"] += 1
+                    stats["outcomes"][ext.outcome] += 1
+                else:
+                    stats["outcomes"]["other"] += 1
+                await write_q.put(("extraction", {
+                    "item": it, "rec": rec, "ext": ext,
+                    "extractor_kind": "llm_vision", "ocr_text": it.get("native_text") or None,
+                    "ocr_applied": False, "anchor_verified": True,
+                    "tokens_in": vres["input_tokens"], "tokens_out": vres["output_tokens"], "cost_usd": vres["cost_usd"],
+                }))
+            except Exception as exc:
+                print(f"[vision] error tid={it['tender_id']}: {exc}")
+
+    async def _run_text_batch(fam: str, chunk: List[Dict[str, Any]]) -> None:
+        async with v_sem:
+            stats["batch_text_calls"] += 1
+            try:
+                bres = await ask_jal_enriched_batch(buyer_family=fam, items=chunk, model=model)
+                stats["tokens_in"] += bres["input_tokens"]
+                stats["tokens_out"] += bres["output_tokens"]
+                stats["cost_usd"] = round(stats["cost_usd"] + bres["cost_usd"], 6)
+                recs = bres["records"]
+                per_in = bres["input_tokens"] // max(1, len(chunk))
+                per_out = bres["output_tokens"] // max(1, len(chunk))
+                per_cost = round(bres["cost_usd"] / max(1, len(chunk)), 6)
+            except Exception as exc:
+                print(f"[batch] error ({fam}): {exc}")
+                for it in chunk:
+                    _spawn_extract(_run_vision_item(it))
+                return
+
+        for it in chunk:
+            rec = recs.get(it["tender_id"])
+            if not rec:
+                _spawn_extract(_run_vision_item(it))
+                continue
+            ext = _record_to_extraction(rec, "llm_text")
+            ok_anc, reasons = check_evidence_anchor(it["native_text"], ext)
+            if not ok_anc or ext.outcome not in ("attribue", "infructueux", "annule"):
+                _spawn_extract(_run_vision_item({**it, "anchor_reasons": reasons}))
+                continue
+            stats["batch_text_verified"] += 1
+            stats["outcomes"][ext.outcome] += 1
+            await write_q.put(("extraction", {
+                "item": it, "rec": rec, "ext": ext,
+                "extractor_kind": "llm_text", "ocr_text": it["native_text"],
+                "ocr_applied": False, "anchor_verified": True,
+                "tokens_in": per_in, "tokens_out": per_out, "cost_usd": per_cost,
+            }))
+
+    # --- Stage 1: Fetcher (streams immediately into extract_q / write_q) ---
+    async def _fetcher() -> None:
+        client = PortalHttpClient()
+        done = 0
+        total = len(rows)
+        try:
+            hc = await client._get_client()
+
+            async def _fetch_and_push(r: Dict[str, Any]) -> None:
+                nonlocal done
+                it = await _fetch_one_pdf(client, hc, r, pdf_dir=pdf_dir, gate=gate)
+                done += 1
+                if done % 10 == 0 or done == total:
+                    elapsed = max(0.001, time.monotonic() - t_start)
+                    rate_pm = (done / elapsed) * 60.0
+                    print(
+                        f"[fetch] {done}/{total} | {rate_pm:.1f} AO/min | conc={gate.concurrency} "
+                        f"| ref={r['ref_consultation']} | pdf={it['has_pdf']} | native={it['native_usable']}"
+                    )
+                if it.get("fetch_error"):
+                    stats["fetch_errors"] += 1
+                    return
+                if not it.get("has_pdf"):
+                    stats["no_pdf"] += 1
+                    await write_q.put(("no_pdf", it["award_id"]))
+                    return
+                if (it["tender_id"], it["pdf_sha256"]) in existing_pairs:
+                    stats["skipped_existing_sha"] += 1
+                    return
+                await extract_q.put(it)
+
+            await asyncio.gather(*[_fetch_and_push(r) for r in rows])
+        finally:
+            await client.close()
+            await extract_q.put(None)
+
+    # --- Stage 2: Extractor (overlaps Gemini 100% behind fetcher) ---
+    async def _extractor() -> None:
+        try:
+            while True:
+                it = await extract_q.get()
+                if it is None:
+                    break
+                if it.get("native_usable") and it.get("lots_count", 0) <= 1:
+                    fam = it["buyer_family"]
+                    text_buffers[fam].append({**it, "ocr_text": it["native_text"]})
+                    if len(text_buffers[fam]) >= eff_batch:
+                        chunk = text_buffers[fam][:eff_batch]
+                        del text_buffers[fam][:eff_batch]
+                        _spawn_extract(_run_text_batch(fam, chunk))
+                else:
+                    _spawn_extract(_run_vision_item(it))
+
+            # Drain remaining partial buyer buffers
+            for fam, rem in list(text_buffers.items()):
+                if not rem:
+                    continue
+                if len(rem) >= 2:
+                    for i in range(0, len(rem), eff_batch):
+                        sub = rem[i : i + eff_batch]
+                        if len(sub) >= 2:
+                            _spawn_extract(_run_text_batch(fam, sub))
+                        else:
+                            _spawn_extract(_run_vision_item(sub[0]))
+                else:
+                    _spawn_extract(_run_vision_item(rem[0]))
+            text_buffers.clear()
+
+            # Wait for all spawned extraction tasks (including any anchor-miss vision fallbacks!)
+            while active_extract_tasks:
+                await asyncio.gather(*list(active_extract_tasks))
+        finally:
+            await write_q.put(None)
+
+    # --- Stage 3: Micro-batch DB Writer (live persistence, zero lost work on crash) ---
+    async def _writer() -> None:
+        nonlocal any_award_update
+        pending_ext: List[Dict[str, Any]] = []
+        pending_np: List[str] = []
+
+        async def _flush() -> None:
+            nonlocal any_award_update
+            if not pending_ext and not pending_np:
+                return
+            changed = await _persist_micro_batch(
+                pending_ext,
+                pending_np,
+                model=model,
+                prompt_version=pv,
+                apply_db=apply_db,
+                stats=stats,
+            )
+            any_award_update = any_award_update or changed
+            stats["flush_count"] += 1
+            for ar in pending_ext:
+                if len(samples) < 15:
+                    samples.append({
+                        "tid": ar["item"]["tender_id"],
+                        "ref_c": ar["item"]["ref_consultation"],
+                        "kind": ar["extractor_kind"],
+                        "doc_type": ar["rec"].get("doc_type"),
+                        "outcome": ar["ext"].outcome,
+                        "winners": ar["ext"].winner_names[:3],
+                        "amount": ar["ext"].amount_mad,
+                        "tax": ar["ext"].tax_basis,
+                        "opening_date": ar["rec"].get("opening_date"),
+                        "award_date": ar["rec"].get("award_date"),
+                        "price_adj": ar["rec"].get("price_adjustment"),
+                        "inf_lots": ar["rec"].get("infructueux_lots"),
+                    })
+            print(
+                f"[flush #{stats['flush_count']}] saved={stats['saved_to_ao_jal_extractions']} "
+                f"| winners=+{stats['awards_updated_winners']} | amounts=+{stats['awards_updated_amounts']} "
+                f"| dates=+{stats['awards_healed_dates']} | no_pdf={stats['no_pdf_marked']} | cost=${stats['cost_usd']:.4f}"
+            )
+            pending_ext.clear()
+            pending_np.clear()
+
+        while True:
+            msg = await write_q.get()
+            if msg is None:
+                await _flush()
+                break
+            kind, payload = msg
+            if kind == "extraction":
+                pending_ext.append(payload)
+            elif kind == "no_pdf":
+                pending_np.append(payload)
+            if len(pending_ext) + len(pending_np) >= eff_flush:
+                await _flush()
+
+    await asyncio.gather(_fetcher(), _extractor(), _writer())
+
+    if apply_db and any_award_update:
+        async with async_session_factory() as s_mv:
+            try:
+                await s_mv.execute(text("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_entity_search_index"))
+                await s_mv.commit()
             except Exception as exc:
                 print(f"[warn] matview concurrent refresh fallback: {exc}")
-                await s_db.rollback()
+                await s_mv.rollback()
                 try:
-                    await s_db.execute(text("REFRESH MATERIALIZED VIEW mv_entity_search_index"))
-                    await s_db.commit()
+                    await s_mv.execute(text("REFRESH MATERIALIZED VIEW mv_entity_search_index"))
+                    await s_mv.commit()
                 except Exception as exc2:
                     print(f"[warn] matview refresh failed: {exc2}")
-
-    if any_award_update:
         from src.core.redis_bus import invalidate_radar_caches
         await invalidate_radar_caches()
 
+    elapsed_s = round(time.monotonic() - t_start, 2)
+    stats["elapsed_s"] = elapsed_s
+    stats["aos_per_min"] = round((len(rows) / max(elapsed_s, 0.001)) * 60.0, 2)
+    stats["final_fetch_concurrency"] = gate.concurrency
+    stats["backoff_events"] = gate.backoff_events
     stats["cost_per_saved_usd"] = round(stats["cost_usd"] / max(1, stats["saved_to_ao_jal_extractions"]), 6)
     stats["projected_15992_cost_usd"] = round(stats["cost_per_saved_usd"] * 15992, 2)
-    stats["samples"] = [
-        {
-            "tid": ar["item"]["tender_id"],
-            "ref_c": ar["item"]["ref_consultation"],
-            "kind": ar["extractor_kind"],
-            "doc_type": ar["rec"].get("doc_type"),
-            "outcome": ar["ext"].outcome,
-            "winners": ar["ext"].winner_names[:3],
-            "amount": ar["ext"].amount_mad,
-            "tax": ar["ext"].tax_basis,
-            "opening_date": ar["rec"].get("opening_date"),
-            "award_date": ar["rec"].get("award_date"),
-            "price_adj": ar["rec"].get("price_adjustment"),
-            "inf_lots": ar["rec"].get("infructueux_lots"),
-        }
-        for ar in archive_rows[:15]
-    ]
-    out_p = Path("data/jal_learning/archive_wave_report.json")
+    stats["samples"] = samples
+    out_p = Path(report_path) if report_path else Path("data/jal_learning/archive_wave_report.json")
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(stats, indent=2, ensure_ascii=False), encoding="utf-8")
     return stats
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Resumable AO JAL archive wave runner (Option B)")
+    parser = argparse.ArgumentParser(description="Resumable streaming 3-stage AO JAL archive wave runner")
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--min-ref", type=int, default=None)
     parser.add_argument("--max-ref", type=int, default=None)
     parser.add_argument("--buyer-filter", default=None)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--model", default="gemini-3.5-flash-lite")
+    parser.add_argument("--fetch-concurrency", type=int, default=3, help="Polite portal concurrency (clamped 1..4)")
+    parser.add_argument("--fetch-sleep", type=float, default=0.3, help="Base delay between portal requests in seconds")
+    parser.add_argument("--extract-concurrency", type=int, default=12, help="Parallel Gemini calls behind fetcher (1..20)")
+    parser.add_argument("--flush-every", type=int, default=10, help="Commit to PostgreSQL every N completed items")
+    parser.add_argument("--report-path", default="data/jal_learning/archive_wave_report.json")
     parser.add_argument("--no-save-pdfs", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -612,6 +848,11 @@ def main() -> None:
         model=args.model,
         save_pdfs=not args.no_save_pdfs,
         apply_db=args.apply,
+        fetch_concurrency=args.fetch_concurrency,
+        fetch_sleep=args.fetch_sleep,
+        extract_concurrency=args.extract_concurrency,
+        flush_every=args.flush_every,
+        report_path=args.report_path,
     ))
     print("\n=== ARCHIVE WAVE REPORT ===")
     print(json.dumps({k: v for k, v in stats.items() if k != "samples"}, indent=2, ensure_ascii=False))
