@@ -193,6 +193,7 @@ class DossierFollowupService:
                 award_title=aw_cand.title_raw,
                 award_devis_count=aw_cand.devis_received_count,
                 award_compound_ref_key=aw_cand.compound_ref_key,
+                tender_published_at_verified=bool(getattr(tender, "published_at_verified", False)),
             )
 
         # 1. Compound ref key match in awards (strict compatibility guard)

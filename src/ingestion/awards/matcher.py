@@ -93,6 +93,7 @@ def is_award_compatible_with_tender(
     award_devis_count: Optional[int] = None,
     award_compound_ref_key: Optional[str] = None,
     require_title_overlap: bool = True,
+    tender_published_at_verified: bool = True,
 ) -> bool:
     """Strict invariant preventing BDC<->AO, pre-publication, and unrelated-object award links."""
     t_src = str(tender_source_type or "bdc").strip().lower()
@@ -113,9 +114,18 @@ def is_award_compatible_with_tender(
             pass
 
     # 2. Chronological guard: award cannot be published before the tender itself (1-day clock-skew grace).
+    # Exception: bulk-ingested AO tenders often carry synthetic ingestion dates (`published_at_verified=False`),
+    # so once an AO's real `AO:` award date is healed from the official JAL PDF, allow it if Step 1 (AO<->AO)
+    # and Step 3 (title overlap) both pass.
+    skip_chrono = (
+        t_src == "ao"
+        and a_src == "ao"
+        and str(award_compound_ref_key or "").startswith("AO:")
+        and tender_published_at_verified is False
+    )
     t_dt = _coerce_utc_dt(tender_published_at)
     a_dt = _coerce_utc_dt(award_published_at)
-    if t_dt is not None and a_dt is not None:
+    if not skip_chrono and t_dt is not None and a_dt is not None:
         if a_dt < (t_dt - timedelta(days=1)):
             return False
 

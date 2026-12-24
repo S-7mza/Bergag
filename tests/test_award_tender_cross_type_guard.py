@@ -32,6 +32,44 @@ def test_taznakhte_ao_10001064921_collision_is_blocked():
     ) is False
 
 
+def test_healed_ao_award_date_before_synthetic_tender_date_is_allowed():
+    """Regression for AO #10001072920: unverified tender.published_at=2026-12-14 vs real PDF award_date=2026-12-11."""
+    assert is_award_compatible_with_tender(
+        tender_source_type="ao",
+        tender_published_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        tender_title="Fourniture de mobilier de bureau et matériel informatique",
+        award_source_type="",
+        award_published_at=datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc),
+        award_title="Fourniture de mobilier de bureau et materiel informatique",
+        award_devis_count=None,
+        award_compound_ref_key="AO:1072920",
+        tender_published_at_verified=False,
+    ) is True
+    # Still blocked when tender.published_at IS verified OR when award is BDC
+    assert is_award_compatible_with_tender(
+        tender_source_type="ao",
+        tender_published_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        tender_title="Fourniture de mobilier de bureau",
+        award_source_type="",
+        award_published_at=datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc),
+        award_title="Fourniture de mobilier de bureau",
+        award_devis_count=None,
+        award_compound_ref_key="AO:1072920",
+        tender_published_at_verified=True,
+    ) is False
+    assert is_award_compatible_with_tender(
+        tender_source_type="ao",
+        tender_published_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        tender_title="Fourniture de mobilier de bureau",
+        award_source_type="",
+        award_published_at=datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc),
+        award_title="Fourniture de mobilier de bureau",
+        award_devis_count=5,
+        award_compound_ref_key="buyer:10-2026:2026",
+        tender_published_at_verified=False,
+    ) is False
+
+
 def test_compatible_bdc_and_ao_matches_pass():
     # Legitimate BDC -> BDC
     assert is_award_compatible_with_tender(

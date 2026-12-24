@@ -2359,6 +2359,7 @@ async def _build_tender_detail(
                 award_title=aw_row.title_raw,
                 award_devis_count=aw_row.devis_received_count,
                 award_compound_ref_key=aw_row.compound_ref_key,
+                tender_published_at_verified=bool(getattr(t, "published_at_verified", False)),
             ):
                 aw_row = None
             if aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
