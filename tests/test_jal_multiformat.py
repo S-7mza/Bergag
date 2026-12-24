@@ -10,8 +10,10 @@ from src.ingestion.ao.jal_media import (
     extract_doc_text,
     extract_docx_text,
     sniff_jal_attachment,
+    unwrap_jal_rar,
     unwrap_jal_zip,
 )
+from scripts.run_jal_archive_wave import find_newer_replacement_tender, is_tgr_homepage_shell
 from src.ingestion.ao.jal_teacher import ask_jal_enriched_vision
 
 
@@ -58,6 +60,8 @@ def test_sniff_jal_attachment_formats():
     assert sniff_jal_attachment(zbuf.getvalue())["kind"] == "zip"
 
     assert sniff_jal_attachment(b"<!DOCTYPE html><html>error</html>")["kind"] == "html"
+    assert sniff_jal_attachment(b"Rar!\x1a\x07\x01\x00data")["kind"] == "rar"
+    assert sniff_jal_attachment(b"Rar!\x1a\x07\x01\x00data")["ext"] == ".rar"
 
 
 def test_extract_docx_and_doc_text_and_unwrap_zip():
@@ -123,3 +127,49 @@ async def test_vision_passes_custom_image_mime_type():
     fake_types.Part.from_bytes.assert_called_once_with(data=b"\xff\xd8\xff\xe0fakejpg", mime_type="image/jpeg")
     assert "image" in captured["prompt"]
     assert res["record"]["winner_names"] == ["SCAN CO"]
+
+
+def test_unwrap_jal_rar_handles_missing_and_present_bsdtar():
+    # Missing all binaries -> returns None cleanly
+    with patch("src.ingestion.ao.jal_media.shutil.which", return_value=None):
+        assert unwrap_jal_rar(b"Rar!\x1a\x07\x00fake") is None
+
+    # Mocked bsdtar extracting a PDF into output dir
+    def fake_run(cmd, **kwargs):
+        out_dir = cmd[cmd.index("-C") + 1]
+        from pathlib import Path
+        (Path(out_dir) / "notes.txt").write_bytes(b"n" * 200)
+        (Path(out_dir) / "RESULTAT.pdf").write_bytes(b"%PDF-1.4 " + b"r" * 400)
+        return SimpleNamespace(returncode=0)
+
+    with patch("src.ingestion.ao.jal_media.shutil.which", side_effect=lambda b: "/usr/bin/bsdtar" if b == "bsdtar" else None), \
+         patch("src.ingestion.ao.jal_media.subprocess.run", side_effect=fake_run):
+        res = unwrap_jal_rar(b"Rar!\x1a\x07\x00fake")
+
+    assert res is not None
+    raw, name = res
+    assert name == "RESULTAT.pdf"
+    assert raw.startswith(b"%PDF-1.4")
+
+
+@pytest.mark.asyncio
+async def test_tgr_homepage_shell_and_replacement_lookup():
+    fake_home = "<html>0 consultations en ligne 0 entités publiques inscrites</html>" + (" " * 50000)
+    real_page = "<html>EntrepriseDownloadAvisJAL idAvis=123</html>" + (" " * 120000)
+    assert is_tgr_homepage_shell(fake_home) is True
+    assert is_tgr_homepage_shell(real_page) is False
+    assert is_tgr_homepage_shell("") is False
+
+    res_mock = MagicMock()
+    res_mock.first.return_value = (10001075889,)
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=res_mock)
+
+    rep = await find_newer_replacement_tender(
+        session,
+        tender_id=10001074621,
+        org_acronyme="f4g",
+        reference="35/2026/DRAIRSK/BG",
+    )
+    assert rep == 10001075889
+    assert await find_newer_replacement_tender(session, tender_id=1, org_acronyme="", reference="X") is None

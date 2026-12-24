@@ -51,6 +51,8 @@ def sniff_jal_attachment(
         return {"kind": "image", "ext": ".webp", "mime_type": "image/webp", "filename": filename}
     if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
         return {"kind": "doc", "ext": ".doc", "mime_type": "application/msword", "filename": filename}
+    if head.startswith(b"Rar!\x1a\x07"):
+        return {"kind": "rar", "ext": ".rar", "mime_type": "application/vnd.rar", "filename": filename}
     if head.startswith(b"PK\x03\x04"):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -199,3 +201,67 @@ def unwrap_jal_zip(data: bytes) -> Optional[Tuple[bytes, str]]:
             return zf.read(best), best.filename
     except Exception:
         return None
+
+
+_ARCHIVE_PRIORITY = {".pdf": 1, ".docx": 2, ".doc": 3, ".jpg": 4, ".jpeg": 4, ".png": 5, ".webp": 6}
+
+
+def _pick_best_extracted_file(root: Path) -> Optional[Tuple[bytes, str]]:
+    candidates = []
+    for fp in root.rglob("*"):
+        if not fp.is_file() or "__MACOSX" in fp.parts:
+            continue
+        ext = fp.suffix.lower()
+        if ext not in _ARCHIVE_PRIORITY:
+            continue
+        try:
+            sz = fp.stat().st_size
+        except OSError:
+            continue
+        if sz <= 100 or sz > 4_000_000:
+            continue
+        candidates.append((_ARCHIVE_PRIORITY[ext], -sz, fp))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (x[0], x[1]))
+    best = candidates[0][2]
+    try:
+        return best.read_bytes(), best.name
+    except OSError:
+        return None
+
+
+def unwrap_jal_rar(data: bytes) -> Optional[Tuple[bytes, str]]:
+    """Extracts the highest-priority result document inside a `.rar` archive.
+
+    Tries `bsdtar`, `7z`, `7za`, `unrar`, `unrar-free`, and `unar` in order.
+    Returns None cleanly if no extractor binary is available or extraction fails.
+    """
+    candidates_cmds = [
+        ("bsdtar", lambda rar_p, out_d: ["bsdtar", "-xf", rar_p, "-C", out_d]),
+        ("7z", lambda rar_p, out_d: ["7z", "x", "-y", f"-o{out_d}", rar_p]),
+        ("7za", lambda rar_p, out_d: ["7za", "x", "-y", f"-o{out_d}", rar_p]),
+        ("unrar", lambda rar_p, out_d: ["unrar", "x", "-y", rar_p, out_d]),
+        ("unrar-free", lambda rar_p, out_d: ["unrar-free", "-x", rar_p, out_d]),
+        ("unar", lambda rar_p, out_d: ["unar", "-force-overwrite", "-o", out_d, rar_p]),
+    ]
+    for bin_name, cmd_fn in candidates_cmds:
+        exe = shutil.which(bin_name)
+        if not exe:
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                rar_path = Path(td) / "notice.rar"
+                out_dir = Path(td) / "out"
+                out_dir.mkdir()
+                rar_path.write_bytes(data)
+                cmd = cmd_fn(str(rar_path), str(out_dir))
+                cmd[0] = exe
+                proc = subprocess.run(cmd, capture_output=True, timeout=20)
+                if proc.returncode == 0:
+                    picked = _pick_best_extracted_file(out_dir)
+                    if picked is not None:
+                        return picked
+        except Exception:
+            continue
+    return None

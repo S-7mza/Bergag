@@ -40,6 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr-ara \
     poppler-utils \
     antiword \
+    libarchive-tools \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

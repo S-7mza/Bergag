@@ -43,6 +43,7 @@ from src.ingestion.ao.jal_media import (
     extract_doc_text,
     extract_docx_text,
     sniff_jal_attachment,
+    unwrap_jal_rar,
     unwrap_jal_zip,
 )
 from src.ingestion.ao.jal_rules import JalExtraction, check_evidence_anchor
@@ -239,6 +240,46 @@ def _record_to_extraction(rec: Dict[str, Any], source: str) -> JalExtraction:
     )
 
 
+def is_tgr_homepage_shell(html: str) -> bool:
+    """Detects TGR's ~50KB generic homepage returned (HTTP 200) for removed/superseded consultations."""
+    if not html or len(html) >= 75_000:
+        return False
+    low = html.lower()
+    return "0 consultations en ligne" in low and "0 entit" in low
+
+
+async def find_newer_replacement_tender(
+    session: Any,
+    *,
+    tender_id: int,
+    org_acronyme: str,
+    reference: str,
+) -> Optional[int]:
+    """Finds a newer AO tender_id sharing the exact same (org_acronyme, reference)."""
+    org_clean = (org_acronyme or "").strip().lower()
+    ref_clean = (reference or "").strip().lower()
+    if not org_clean or not ref_clean or ref_clean.startswith("#"):
+        return None
+    row = (
+        await session.execute(
+            text(
+                """
+                SELECT ad.tender_id
+                FROM ao_details ad
+                JOIN tenders t ON t.portal_id = ad.tender_id
+                WHERE LOWER(COALESCE(ad.org_acronyme, '')) = :org
+                  AND LOWER(TRIM(COALESCE(t.reference, ''))) = :ref
+                  AND ad.tender_id > :tid
+                ORDER BY ad.ref_consultation DESC NULLS LAST, ad.tender_id DESC
+                LIMIT 1
+                """
+            ),
+            {"org": org_clean, "ref": ref_clean, "tid": int(tender_id)},
+        )
+    ).first()
+    return int(row[0]) if row and row[0] is not None else None
+
+
 async def _select_wave_rows(
     *,
     limit: int,
@@ -247,6 +288,7 @@ async def _select_wave_rows(
     buyer_filter: Optional[str],
     prompt_version: str,
     include_no_pdf: bool = False,
+    include_non_pdf: bool = False,
 ) -> List[Dict[str, Any]]:
     conds = [
         "a.compound_ref_key LIKE 'AO:%'",
@@ -255,10 +297,12 @@ async def _select_wave_rows(
         # Skip AOs already archived under this exact prompt_version (idempotent resume!)
         "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
     ]
-    if include_no_pdf:
+    if include_non_pdf:
+        conds.append("a.extraction_method = 'jal_non_pdf_unsupported'")
+    elif include_no_pdf:
         conds.append("a.extraction_method = 'jal_no_pdf'")
     else:
-        conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported')")
+        conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported', 'jal_replaced')")
     params: Dict[str, Any] = {"lim": limit, "pv": prompt_version}
     if min_ref is not None:
         conds.append("ad.ref_consultation >= :min_ref")
@@ -290,6 +334,7 @@ async def _select_wave_rows(
             "buyer_name": r["buyer_name_raw"] or "",
             "buyer_family": buyer_family_key(r["buyer_name_raw"] or ""),
             "lots_count": int(r["lots_count"] or 0),
+            "org_acronyme": r["org_acronyme"] or "",
             "portal_detail_url": r["portal_detail_url"] or (
                 f"https://www.marchespublics.gov.ma/?page=entreprise.EntrepriseDetailsConsultation"
                 f"&refConsultation={r['ref_consultation']}&orgAcronyme={r['org_acronyme'] or ''}"
@@ -312,6 +357,7 @@ async def _fetch_one_pdf(
         **r,
         "has_pdf": False,
         "has_link": False,
+        "homepage_shell": False,
         "unsupported_format": False,
         "media_kind": None,
         "media_ext": None,
@@ -345,9 +391,9 @@ async def _fetch_one_pdf(
                     cd = str(rj.headers.get("content-disposition") or "")
                     info = sniff_jal_attachment(raw_bytes, content_type=ct, content_disposition=cd)
 
-                    # Unwrap ZIP archives containing a PDF/DOCX/DOC/image notice
-                    if info["kind"] == "zip":
-                        unwrapped = unwrap_jal_zip(raw_bytes)
+                    # Unwrap ZIP or RAR archives containing a PDF/DOCX/DOC/image notice
+                    if info["kind"] in ("zip", "rar"):
+                        unwrapped = unwrap_jal_zip(raw_bytes) if info["kind"] == "zip" else unwrap_jal_rar(raw_bytes)
                         if unwrapped is not None:
                             raw_bytes, inner_name = unwrapped
                             info = sniff_jal_attachment(raw_bytes, content_disposition=f'filename="{inner_name}"')
@@ -390,6 +436,8 @@ async def _fetch_one_pdf(
                         res["unsupported_format"] = True
                 elif rj.status_code != 200:
                     res["fetch_error"] = f"HTTP {res['http_status']}"
+            elif is_tgr_homepage_shell(html):
+                res["homepage_shell"] = True
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
             res["fetch_error"] = err_msg
@@ -583,6 +631,46 @@ async def _persist_micro_batch(
 
         if apply_db and pending_no_pdf_ids:
             for item_np in pending_no_pdf_ids:
+                if isinstance(item_np, tuple) and item_np[0] == "replaced_check":
+                    _, np_aid, np_tid, np_org, np_ref = item_np
+                    aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
+                    if aw_np is None or (aw_np.extraction_method or "") in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr"):
+                        continue
+                    rep_tid = await find_newer_replacement_tender(
+                        s_db,
+                        tender_id=int(np_tid),
+                        org_acronyme=np_org,
+                        reference=np_ref,
+                    )
+                    if rep_tid is not None:
+                        from src.models.tender import TenderOutcome
+                        out_row = (
+                            await s_db.execute(select(TenderOutcome).where(TenderOutcome.tender_id == int(np_tid)))
+                        ).scalar_one_or_none()
+                        reason = f"Consultation retirée du portail TGR et remplacée par #{rep_tid} ({np_ref})."
+                        if out_row is None:
+                            s_db.add(TenderOutcome(
+                                tender_id=int(np_tid),
+                                outcome_status="replaced",
+                                award_id=aw_np.id,
+                                cancellation_mode="in_place",
+                                superseded_by_portal_id=rep_tid,
+                                cancellation_reason=reason,
+                                check_source="jal_homepage_dedup",
+                            ))
+                        elif (out_row.check_source or "") != "manual_pdf_verified":
+                            out_row.outcome_status = "replaced"
+                            out_row.superseded_by_portal_id = rep_tid
+                            out_row.cancellation_reason = reason
+                            out_row.check_source = "jal_homepage_dedup"
+                        aw_np.extraction_method = "jal_replaced"
+                        stats["replaced_linked"] += 1
+                        any_award_update = True
+                        print(f"[replaced] tid={np_tid} -> superseded_by={rep_tid} (ref={np_ref}, org={np_org})")
+                    else:
+                        aw_np.extraction_method = "jal_no_pdf"
+                        stats["no_pdf_marked"] += 1
+                    continue
                 if isinstance(item_np, tuple):
                     np_aid, target_method = item_np
                 else:
@@ -590,7 +678,7 @@ async def _persist_micro_batch(
                 aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
                 if aw_np is not None and (
                     not aw_np.extraction_method
-                    or aw_np.extraction_method not in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr")
+                    or aw_np.extraction_method not in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr", "jal_replaced")
                 ):
                     aw_np.extraction_method = target_method
                     if target_method == "jal_no_pdf":
@@ -618,6 +706,7 @@ async def run_wave(
     flush_every: int = 10,
     report_path: Optional[str] = None,
     include_no_pdf: bool = False,
+    include_non_pdf: bool = False,
 ) -> Dict[str, Any]:
     """Streaming 3-stage pipeline: Fetcher (adaptive polite sem) -> Extractor (overlapped Gemini) -> Micro-batch Writer."""
     t_start = time.monotonic()
@@ -636,6 +725,7 @@ async def run_wave(
         buyer_filter=buyer_filter,
         prompt_version=pv,
         include_no_pdf=include_no_pdf,
+        include_non_pdf=include_non_pdf,
     )
     print(
         f"[wave] selected {len(rows)} rows (ORDER BY ref_consultation DESC, apply={apply_db}, "
@@ -667,6 +757,7 @@ async def run_wave(
         "ref_max": max(r["ref_consultation"] for r in rows),
         "no_pdf": 0,
         "no_pdf_marked": 0,
+        "replaced_linked": 0,
         "non_pdf_unsupported": 0,
         "non_pdf_unsupported_marked": 0,
         "fetch_errors": 0,
@@ -820,6 +911,13 @@ async def run_wave(
                     await write_q.put(("non_pdf_unsupported", (it["award_id"], "jal_non_pdf_unsupported")))
                     return
                 if not it.get("has_pdf"):
+                    if it.get("homepage_shell"):
+                        print(f"[no_pdf/homepage] tid={it['tender_id']} ref={it['ref_consultation']} org={it.get('org_acronyme')} ref_ao={it.get('reference')}")
+                        await write_q.put((
+                            "no_pdf",
+                            ("replaced_check", it["award_id"], it["tender_id"], it.get("org_acronyme") or "", it.get("reference") or ""),
+                        ))
+                        return
                     stats["no_pdf"] += 1
                     print(f"[no_pdf] tid={it['tender_id']} ref={it['ref_consultation']} ref_ao={it.get('reference')}")
                     await write_q.put(("no_pdf", (it["award_id"], "jal_no_pdf")))
@@ -983,7 +1081,8 @@ def main() -> None:
     parser.add_argument("--extract-concurrency", type=int, default=12, help="Parallel Gemini calls behind fetcher (1..20)")
     parser.add_argument("--flush-every", type=int, default=10, help="Commit to PostgreSQL every N completed items")
     parser.add_argument("--report-path", default="data/jal_learning/archive_wave_report.json")
-    parser.add_argument("--include-no-pdf", action="store_true", help="Re-scan previously marked jal_no_pdf rows for .doc/.docx/image/zip attachments")
+    parser.add_argument("--include-no-pdf", action="store_true", help="Re-scan previously marked jal_no_pdf rows for .doc/.docx/image/zip/rar attachments")
+    parser.add_argument("--include-non-pdf", action="store_true", help="Re-scan previously marked jal_non_pdf_unsupported rows (e.g. .rar after installing bsdtar)")
     parser.add_argument("--no-save-pdfs", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -1003,6 +1102,7 @@ def main() -> None:
         flush_every=args.flush_every,
         report_path=args.report_path,
         include_no_pdf=args.include_no_pdf,
+        include_non_pdf=args.include_non_pdf,
     ))
     print("\n=== ARCHIVE WAVE REPORT ===")
     print(json.dumps({k: v for k, v in stats.items() if k != "samples"}, indent=2, ensure_ascii=False))
