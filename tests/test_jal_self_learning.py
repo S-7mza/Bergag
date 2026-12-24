@@ -115,3 +115,19 @@ def test_self_learning_loop_promotes_rule_and_eliminates_third_llm_call(tmp_path
     assert res3 is not None
     assert res3["winner_name"] == "GAMMA GENIE SARL"
     assert res3["awarded_amount_mad"] == 2100000.0
+
+
+def test_generic_signature_without_buyer_anchor_is_rejected():
+    generic_rule = JalRule(
+        rule_id="too_generic_v1",
+        template_signature=TemplateSignature(
+            must_contain_all=["resultat definitif", "appel d'offres ouvert national sur offres de prix"]
+        ),
+        extraction_strategy="winner_pattern_only",
+        winner_pattern=r"Sté\s+(?P<winner>[A-Z\s]+)",
+    )
+    txt = "RESULTAT DEFINITIF APPEL D'OFFRES OUVERT NATIONAL SUR OFFRES DE PRIX\nSté ALPHA TECH\n500 000,00 DH TTC"
+    exp = JalExtraction(outcome="attribue", winner_names=["ALPHA TECH"], amount_mad=500000.0)
+    ver = verify_candidate_rule(generic_rule, txt, exp, [])
+    assert ver.accepted is False
+    assert ver.reason == "signature_too_generic"

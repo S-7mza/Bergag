@@ -295,6 +295,36 @@ async def run_pilot(
             anchor_reasons: List[str] = []
             if teach["mode"] == "text" and ext.outcome in ("attribue", "infructueux", "annule"):
                 anchor_ok, anchor_reasons = check_evidence_anchor(txt, ext)
+
+            # Upgrade #3: If text-mode teacher couldn't anchor (e.g. infructueux without keyword or garbled scan), retry in PDF-vision mode!
+            if not anchor_ok and allow_vision and pdf_bytes and len(pdf_bytes) <= 2_500_000:
+                try:
+                    teach_v = await ask_jal_teacher(
+                        tender_id=tid,
+                        reference=c["reference"],
+                        ocr_text=txt,
+                        pdf_bytes=pdf_bytes,
+                        model=model,
+                        allow_vision_fallback=True,
+                        force_vision=True,
+                        feedback_hint=f"Text OCR failed anchor check ({','.join(anchor_reasons)}); read directly from the PDF image.",
+                    )
+                    stats["tokens_in"] += teach_v["input_tokens"]
+                    stats["tokens_out"] += teach_v["output_tokens"]
+                    stats["cost_usd"] = round(stats["cost_usd"] + teach_v["cost_usd"], 6)
+                    stats["vision_calls"] += 1
+                    teach = teach_v
+                    ext = teach_v["extraction"]
+                    rule_prop = teach_v["rule_proposal"]
+                    anchor_ok = ext.outcome in ("attribue", "infructueux", "annule")
+                    reg.append_ledger({
+                        "phase": "train", "idx": idx, "tender_id": tid,
+                        "event": "vision_retry", "prev_reasons": anchor_reasons,
+                        "outcome": ext.outcome, "winners": ext.winner_names[:3], "amount": ext.amount_mad,
+                    })
+                except Exception as exc_v:
+                    reg.append_ledger({"phase": "train", "idx": idx, "tender_id": tid, "event": "vision_retry_error", "error": str(exc_v)[:160]})
+
             if not anchor_ok:
                 stats["evidence_anchor_failures"] += 1
                 reg.append_ledger({
@@ -314,10 +344,37 @@ async def run_pilot(
                     source=ext.source,
                 ))
 
-                # Verify & register proposed declarative rule if present
+                # Verify & register proposed declarative rule (with 1 self-test feedback retry!)
                 if rule_prop is not None:
                     stats["rules_proposed"] += 1
                     ver = verify_candidate_rule(rule_prop, txt, ext, reg.golden_cases)
+                    if not ver.accepted and ver.reason.split(":")[0] in (
+                        "missing_row_pattern", "missing_winner_pattern", "missing_amount_pattern",
+                        "self_test_no_match", "self_test_failed", "signature_too_generic",
+                    ):
+                        try:
+                            teach_r = await ask_jal_teacher(
+                                tender_id=tid,
+                                reference=c["reference"],
+                                ocr_text=txt,
+                                pdf_bytes=None,
+                                model=model,
+                                allow_vision_fallback=False,
+                                feedback_hint=(
+                                    f"Your previous rule '{rule_prop.rule_id}' was rejected ({ver.reason}). "
+                                    f"Fix the rule_proposal so it extracts winners={ext.winner_names}, amount={ext.amount_mad}, outcome={ext.outcome}, "
+                                    f"with a buyer-specific phrase in template_signature.must_contain_all."
+                                ),
+                            )
+                            stats["tokens_in"] += teach_r["input_tokens"]
+                            stats["tokens_out"] += teach_r["output_tokens"]
+                            stats["cost_usd"] = round(stats["cost_usd"] + teach_r["cost_usd"], 6)
+                            if teach_r["rule_proposal"] is not None:
+                                rule_prop = teach_r["rule_proposal"]
+                                ver = verify_candidate_rule(rule_prop, txt, ext, reg.golden_cases)
+                        except Exception:
+                            pass
+
                     if ver.accepted:
                         saved = reg.register_verified_rule(rule_prop)
                         stats["rules_accepted"] += 1

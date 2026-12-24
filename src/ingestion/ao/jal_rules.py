@@ -367,13 +367,58 @@ def _results_agree(got: Dict[str, Any], exp_outcome: str, exp_winners: List[str]
     return True, "ok"
 
 
+_GENERIC_SIG_PHRASES = {
+    "resultat definitif",
+    "resultats definitifs",
+    "appel d'offres",
+    "appel d'offres ouvert",
+    "appel d'offres ouvert national",
+    "appel d'offres ouvert national sur offres de prix",
+    "appel d'offres ouvert international",
+    "appel d'offres ouvert international sur offres de prix",
+    "avis d'attribution",
+    "extrait du pv",
+    "concurrent retenu",
+    "montant de l'offre",
+    "montant de l'offre retenue",
+    "offre retenue",
+    "objet",
+    "maitre d'ouvrage",
+    "royaume du maroc",
+    "lot unique",
+}
+
+
+def _has_specific_signature_anchor(sig: TemplateSignature) -> bool:
+    """Requires at least one non-generic buyer/ministry/template anchor across signature phrases."""
+    all_phrases = list(sig.must_contain_all) + list(sig.must_contain_any)
+    for p in all_phrases:
+        norm_p = normalize_for_match(p)
+        if not norm_p or len(norm_p) < 3:
+            continue
+        if norm_p in _GENERIC_SIG_PHRASES:
+            continue
+        # Strip pure generic prefixes
+        stripped = re.sub(
+            r"\b(?:resultat(?:s)?\s+definitif(?:s)?|appel\s+d['’]offres|ouvert|national|international|sur\s+offres\s+de\s+prix|concurrent\s+retenu|montant|offre\s+retenue|de|du|des|la|le|en|au|et)\b",
+            "",
+            norm_p,
+        ).strip()
+        if len(stripped) >= 3:
+            return True
+    return False
+
+
 def verify_candidate_rule(
     rule: JalRule,
     triggering_text: str,
     triggering_expected: JalExtraction,
     golden_cases: Sequence[GoldenCase],
 ) -> RuleVerificationResult:
-    """Validates regex safety, self-test on the triggering PDF, and zero regressions on golden corpus."""
+    """Validates specificity, regex safety, self-test on the triggering PDF, and zero regressions on golden corpus."""
+    if not _has_specific_signature_anchor(rule.template_signature):
+        return RuleVerificationResult(accepted=False, reason="signature_too_generic")
+
     for pat in (rule.row_pattern, rule.winner_pattern, rule.amount_pattern):
         if pat:
             ok, why = validate_safe_regex(pat)

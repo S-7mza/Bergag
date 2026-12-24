@@ -63,7 +63,12 @@ Strict rules:
 - If the notice declares the whole AO infructueux/sans suite (no awarded lots), set outcome='infructueux', winner_names=[], amount_mad=null.
 - If SOME lots are infructueux and SOME lots are awarded, set outcome='attribue' and list the awarded winner(s) + sum of awarded lot amounts (do NOT double-count a Total row).
 - For rule_proposal: ONLY propose simple, safe regexes (max 250 chars, NO backreferences, NO nested quantifiers like (.*)+). If you cannot propose a reliable reusable regex, set rule_proposal=null.
-- Never copy dates, lot numbers, object descriptions, or column headers into winner_names.
+- CRITICAL for template_signature: must_contain_all MUST include at least one buyer/ministry/agency-specific literal phrase (e.g. "arep", "province de safi", "haut-commissariat au plan", "branche eau", "mefpp", "cnss") — NEVER only generic phrases like "resultat definitif" + "appel d'offres ouvert national sur offres de prix".
+- CRITICAL for extraction_strategy:
+  * If extraction_strategy == "regex_table_rows", you MUST populate `row_pattern` (non-null) containing BOTH `(?P<winner>...)` and `(?P<amount>...)`.
+  * If extraction_strategy == "winner_pattern_only", you MUST populate `winner_pattern` with `(?P<winner>...)`.
+  * If extraction_strategy == "amount_pattern_only", you MUST populate `amount_pattern` with `(?P<amount>...)`.
+- Never copy dates, lot numbers, object descriptions, addresses, or column headers into winner_names.
 """
 
 
@@ -125,6 +130,8 @@ async def ask_jal_teacher(
     pdf_bytes: Optional[bytes] = None,
     model: str = "gemini-3.5-flash-lite",
     allow_vision_fallback: bool = True,
+    force_vision: bool = False,
+    feedback_hint: Optional[str] = None,
     api_key: Optional[str] = None,
     timeout_s: float = 35.0,
 ) -> Dict[str, Any]:
@@ -137,12 +144,18 @@ async def ask_jal_teacher(
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
 
-    use_vision = bool(allow_vision_fallback and pdf_bytes and len((ocr_text or "").strip()) < 150 and len(pdf_bytes) <= 2_500_000)
+    use_vision = bool(
+        pdf_bytes
+        and len(pdf_bytes) <= 2_500_000
+        and (force_vision or (allow_vision_fallback and len((ocr_text or "").strip()) < 150))
+    )
     mode = "vision" if use_vision else "text"
 
+    hint_block = f"\nPrevious rule feedback (fix this!): {feedback_hint}\n" if feedback_hint else ""
     prompt_text = (
         f"AO Reference: {reference or tender_id}\n"
         f"Mode: {mode}\n"
+        f"{hint_block}"
         f"OCR text:\n\"\"\"\n{(ocr_text or '')[:14000]}\n\"\"\""
     )
 

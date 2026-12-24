@@ -115,20 +115,28 @@ def _clean_award_winner_text(raw: str) -> str:
         return ""
     if re.fullmatch(r"[\d\s.,/:-]+", s) or re.fullmatch(r"[àa\s\d/:-]+", s, re.IGNORECASE):
         return ""
-    # Reject OCR-corrupted dates like "14fi2/2026", "1 commission", or wrapped month+year date strings without legal suffix
+    # Reject OCR-corrupted dates like "14fi2/2026", "1 commission", "1134 Kasba Tadla" (digits + non-company phrase), or wrapped month+year date strings without legal suffix
     if re.fullmatch(r"\d{1,2}[A-Za-z0-9/]{1,4}/\d{4}", s) or re.fullmatch(r"\d+\s+commission", s, re.IGNORECASE):
         return ""
     if re.fullmatch(r"(?:lot|tot|total|n°?\s*\d+|groupemen[tl])", s, re.IGNORECASE):
         return ""
-    if (
-        re.search(r"\b(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+\d{4}\b", s, re.IGNORECASE)
-        and not re.search(r"\b(?:SARL|SA|SUARL|EURL|SNC|STE|STÉ|SOCIETE|SOCIÉTÉ)\b", s, re.IGNORECASE)
-    ):
+    _has_legal = bool(re.search(r"\b(?:SARL|SA|SUARL|EURL|SNC|STE|STÉ|SOCIETE|SOCIÉTÉ)\b", s, re.IGNORECASE))
+    if not _has_legal:
+        # Reject leading 3–4 digit code/OCR-time + city/label (e.g. "1134 Kasba Tadla")
+        if re.match(r"^\d{3,4}\s+[A-Za-zÀ-ÿ]", s):
+            return ""
+        # Reject wrapped month+year date strings without legal suffix
+        if re.search(r"\b(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)\s+\d{4}\b", s, re.IGNORECASE):
+            return ""
+    # Reject lines ending with a lone dangling "SOCIETE" / "STE" (e.g. "101 N°2 KENITRA - TRANCHE 2 EN SOCIETE")
+    if re.search(r"\b(?:en\s+)?(?:soci[ée]t[ée]|st[ée]\.?)$", s, re.IGNORECASE):
         return ""
     if any(bad in s.lower() for bad in (
         "travaux de la commission", "ouverture des plis", "d'achèvement",
         "achevement des travaux", "travaux de retenu", "offre retenue",
         "montant de l'offre", "date d'ouverture", "concurrent montant",
+        "retenu montant", "maitre d'ouvrage", "maître d'ouvrage",
+        "tranche ", "n°2 ",
         "retenue en", "dh/ttc", "dh/ht", "dhs/ttc", "dhs/ht",
         "appel d'offres", "résultats définitifs", "resultats definitifs",
         "boite de ", "boîte de ", "boite chirurgie", "boîte chirurgie",
