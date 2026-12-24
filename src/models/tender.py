@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, 
+    BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer,
     Numeric, String, Text, UniqueConstraint, event, func
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -370,6 +370,56 @@ class SourceCoverageLedger(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class AoJalExtraction(Base):
+    """Append-only archive of raw AO JAL PDF OCR text & full untouched LLM JSON outputs.
+
+    Enables zero-re-fetch local self-learning, prompt-version A/B comparisons,
+    resumable wave runs, and direct AI-agent follow-up Q&A with verbatim provenance.
+    """
+    __tablename__ = "ao_jal_extractions"
+    __table_args__ = (
+        Index("idx_ao_jal_ext_tender_created", "tender_id", "created_at"),
+        Index("idx_ao_jal_ext_sha_prompt", "pdf_sha256", "prompt_version"),
+        Index("idx_ao_jal_ext_outcome_award_dt", "outcome", "award_date"),
+        Index("idx_ao_jal_ext_ref_consultation", "ref_consultation"),
+        Index("idx_ao_jal_ext_pdf_sha256", "pdf_sha256"),
+        Index("idx_ao_jal_ext_raw_json_gin", "raw_json", postgresql_using="gin"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tender_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("tenders.portal_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ref_consultation: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pdf_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    pdf_local_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    doc_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    ocr_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ocr_applied: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    extractor_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    model_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="jal_extract_v1")
+    raw_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    outcome: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    winner_names: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    amount_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    tax_basis: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    opening_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    award_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    anchor_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 6), default=Decimal("0.000000"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
         nullable=False,
     )
 

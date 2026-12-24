@@ -182,3 +182,58 @@ def test_batch_extractor_parser_maps_indices_and_filters_anchors():
     assert check_evidence_anchor(items[1]["ocr_text"], ext_map[1002])[0] is False  # blocks hallucinated winner!
     assert check_evidence_anchor(items[2]["ocr_text"], ext_map[1003])[0] is True
     assert ext_map[1002].tax_basis == "ht"
+
+
+def test_ao_jal_archive_date_bounds_and_migration_chain():
+    import ast
+    from datetime import date, timedelta, datetime, timezone
+    from pathlib import Path
+    from scripts.run_jal_archive_wave import parse_safe_iso_date, _record_to_extraction
+    from src.models import AoJalExtraction
+
+    assert parse_safe_iso_date("2025-11-18") == date(2025, 11, 18)
+    assert parse_safe_iso_date("2026-01-05T12:00:00Z") == date(2026, 1, 5)
+    assert parse_safe_iso_date("2014-12-31") is None
+    future_str = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
+    assert parse_safe_iso_date(future_str) is None
+    assert parse_safe_iso_date("2026-02-30") is None
+    assert parse_safe_iso_date("invalid") is None
+    assert parse_safe_iso_date(None) is None
+
+    ext_low = _record_to_extraction({"outcome": "attribue", "winner_names": ["ALPHA SARL"], "amount_mad": 500, "tax_basis": "ttc"}, "llm_text")
+    assert ext_low.amount_mad is None
+    ext_ht = _record_to_extraction({"outcome": "attribue", "winner_names": ["ALPHA SARL"], "amount_mad": 125000.5, "tax_basis": "ht"}, "llm_vision")
+    assert ext_ht.tax_basis == "ht"
+    assert ext_ht.amount_mad == 125000.5
+    assert ext_ht.source == "llm_vision"
+
+    # ORM table & index names match migration 040_ao_jal_extractions
+    assert AoJalExtraction.__tablename__ == "ao_jal_extractions"
+    model_indexes = {idx.name for idx in AoJalExtraction.__table__.indexes}
+    assert model_indexes == {
+        "idx_ao_jal_ext_tender_created",
+        "idx_ao_jal_ext_sha_prompt",
+        "idx_ao_jal_ext_outcome_award_dt",
+        "idx_ao_jal_ext_ref_consultation",
+        "idx_ao_jal_ext_pdf_sha256",
+        "idx_ao_jal_ext_raw_json_gin",
+    }
+
+    mig_src = Path("alembic/versions/040_ao_jal_extractions.py").read_text(encoding="utf-8")
+    tree = ast.parse(mig_src)
+    assigns = {}
+    mig_indexes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and isinstance(node.value, ast.Constant):
+            assigns[node.target.id] = node.value.value
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "create_index"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        ):
+            mig_indexes.add(node.args[0].value)
+    assert assigns.get("revision") == "040_ao_jal_extractions"
+    assert assigns.get("down_revision") == "039_radar_opp_award_facts"
+    assert mig_indexes == model_indexes

@@ -122,6 +122,177 @@ def _parse_teacher_payload(
     return ext, rule_obj
 
 
+JAL_ENRICHED_PROMPT_VERSION = "jal_extract_v1"
+
+_ENRICHED_SYSTEM_PROMPT = """You are a Moroccan public procurement document analyst extracting structured archive records from official 'Résultat définitif' / 'Extrait de PV' / 'Avis d'attribution' / 'Décision d'annulation' notices from marchespublics.gov.ma.
+
+Return STRICT JSON:
+{
+  "results": [
+    {
+      "index": 1,
+      "doc_type": "resultat_definitif" | "extrait_pv" | "annulation" | "avis_ao" | "other",
+      "outcome": "attribue" | "infructueux" | "annule" | "not_a_result" | "unknown",
+      "winner_names": ["EXACT company name(s) as written in the doc"],
+      "amount_mad": 123456.78 or null,
+      "tax_basis": "ttc" | "ht" | "unknown",
+      "is_multi_lot": true | false,
+      "opening_date": "YYYY-MM-DD" or null,
+      "award_date": "YYYY-MM-DD" or null,
+      "lots": [{"lot_no": 1, "title": "short label or null", "winner_name": "name or null", "amount_mad": 12345.00 or null, "tax_basis": "ttc|ht|unknown", "status": "attribue|infructueux|annule"}],
+      "infructueux_lots": [3, 4],
+      "price_adjustment": "e.g. +0.01% majoration or -5% rabais or null",
+      "cancellation_reason": "verbatim summary if annule/sans suite, else null",
+      "signatory": "name/title of signatory or null",
+      "observations": "concise relevant note or null"
+    }
+  ]
+}
+
+Strict rules:
+- Return exactly one entry per Example (index 1..K). NEVER mix fields across examples.
+- Copy winner names, amounts, dates, and legal reasons EXACTLY from THAT document. NEVER invent or estimate.
+- `opening_date`: date of 'ouverture des plis' (YYYY-MM-DD). `award_date`: 'date d'achèvement des travaux de la commission' or signature 'Fait à ..., le DD/MM/YYYY' (YYYY-MM-DD). Set null if missing or garbled.
+- If ONLY 'HT' is stated, set tax_basis='ht'. If 'TTC', set tax_basis='ttc'. Otherwise 'unknown'.
+- If the WHOLE AO is infructueux/sans suite (no awarded lots), set outcome='infructueux', winner_names=[], amount_mad=null.
+- If some lots are infructueux and some are awarded, set outcome='attribue', list awarded winner(s), sum awarded lot amounts (NEVER double-count a Total row), and put failed lot numbers in `infructueux_lots`.
+- Never copy dates, lot numbers, object descriptions, addresses, or column headers into winner_names.
+"""
+
+
+async def ask_jal_enriched_batch(
+    *,
+    buyer_family: str,
+    items: list[Dict[str, Any]],
+    model: str = "gemini-3.5-flash-lite",
+    api_key: Optional[str] = None,
+    timeout_s: float = 55.0,
+) -> Dict[str, Any]:
+    """Extracts full enriched JSON (incl. opening_date, award_date, lots, adjustments) for 3–5 notices in one call."""
+    import asyncio
+    from google import genai
+    from google.genai import types
+
+    key = api_key or os.getenv("GEMINI_API_KEY") or ""
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+    if not items:
+        return {"records": {}, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+
+    parts = [f"Buyer family: {buyer_family} ({len(items)} notices)"]
+    for idx, it in enumerate(items, 1):
+        txt = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff]", "", it.get("ocr_text") or "")[:5000]
+        parts.append(f"\n=== EXAMPLE {idx} (ref={it.get('reference') or it.get('tender_id')}) ===\n{txt}")
+    prompt = "\n".join(parts)
+
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": _ENRICHED_SYSTEM_PROMPT,
+        "response_mime_type": "application/json",
+        "temperature": 0.0,
+        "max_output_tokens": max(1200, 500 * len(items)),
+    }
+    if "2.5" in model:
+        try:
+            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        except Exception:
+            pass
+
+    client = genai.Client(api_key=key)
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(**cfg_kwargs),
+        ),
+        timeout=timeout_s,
+    )
+    usage = getattr(resp, "usage_metadata", None)
+    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+    out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
+    cost_usd = _estimate_cost(model, in_t, out_t)
+
+    payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+    records: Dict[int, Dict[str, Any]] = {}
+    for row in (payload.get("results") or []):
+        if not isinstance(row, dict):
+            continue
+        idx = int(row.get("index") or 0) - 1
+        if 0 <= idx < len(items):
+            records[int(items[idx]["tender_id"])] = row
+    return {
+        "records": records,
+        "input_tokens": in_t,
+        "output_tokens": out_t,
+        "cost_usd": cost_usd,
+        "model": model,
+        "prompt_version": JAL_ENRICHED_PROMPT_VERSION,
+    }
+
+
+async def ask_jal_enriched_vision(
+    *,
+    tender_id: int,
+    reference: str,
+    pdf_bytes: bytes,
+    ocr_text: str = "",
+    model: str = "gemini-3.5-flash-lite",
+    feedback_hint: Optional[str] = None,
+    api_key: Optional[str] = None,
+    timeout_s: float = 55.0,
+) -> Dict[str, Any]:
+    """Direct PDF-vision extraction returning the full enriched JSON record (for scans, rotations & anchor misses)."""
+    import asyncio
+    from google import genai
+    from google.genai import types
+
+    key = api_key or os.getenv("GEMINI_API_KEY") or ""
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+
+    hint = f"\nNote: {feedback_hint}\n" if feedback_hint else ""
+    contents = [
+        types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+        f"Extract Example 1 (ref={reference or tender_id}) directly from this official PDF.{hint}",
+    ]
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": _ENRICHED_SYSTEM_PROMPT,
+        "response_mime_type": "application/json",
+        "temperature": 0.0,
+        "max_output_tokens": 1500,
+    }
+    if "2.5" in model:
+        try:
+            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        except Exception:
+            pass
+
+    client = genai.Client(api_key=key)
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=contents,
+            config=types.GenerateContentConfig(**cfg_kwargs),
+        ),
+        timeout=timeout_s,
+    )
+    usage = getattr(resp, "usage_metadata", None)
+    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+    out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
+    cost_usd = _estimate_cost(model, in_t, out_t)
+
+    payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+    rows = payload.get("results") or []
+    rec = rows[0] if (isinstance(rows, list) and rows and isinstance(rows[0], dict)) else (payload if isinstance(payload, dict) else {})
+    return {
+        "record": rec,
+        "input_tokens": in_t,
+        "output_tokens": out_t,
+        "cost_usd": cost_usd,
+        "model": model,
+        "prompt_version": JAL_ENRICHED_PROMPT_VERSION,
+    }
+
+
 _BATCH_SYSTEM_PROMPT = """You are a Moroccan public procurement document analyst.
 You receive K OCR texts (Example 1..K) from official 'Résultat définitif' / 'Extrait de PV' / 'Avis d'attribution' notices belonging to the same buyer family on marchespublics.gov.ma.
 

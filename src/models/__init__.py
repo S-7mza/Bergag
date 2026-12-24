@@ -1,6 +1,8 @@
 from src.models.base import Base, TimestampMixin
 from src.models.raw import RawIngestionLog
-from src.models.tender import Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog, AoDetail, TenderOutcome
+from src.models.tender import (
+    Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog, AoDetail, TenderOutcome, AoJalExtraction
+)
 from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
 from src.models.radar import RadarNicheStat, RadarOppAwardFact
 from src.models.batch import IngestionBatch
@@ -52,6 +54,7 @@ __all__ = [
     "EmailDispatchLog",
     "AoDetail",
     "TenderOutcome",
+    "AoJalExtraction",
     "CompanyProfile",
     "ProfileMatch",
     "UserTenderAction",
