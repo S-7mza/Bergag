@@ -250,44 +250,77 @@ async def ask_jal_enriched_vision(
         raise RuntimeError("GEMINI_API_KEY is not set")
 
     hint = f"\nNote: {feedback_hint}\n" if feedback_hint else ""
-    contents = [
-        types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-        f"Extract Example 1 (ref={reference or tender_id}) directly from this official PDF.{hint}",
-    ]
-    cfg_kwargs: Dict[str, Any] = {
-        "system_instruction": _ENRICHED_SYSTEM_PROMPT,
-        "response_mime_type": "application/json",
-        "temperature": 0.0,
-        "max_output_tokens": 4096,
-    }
-    if "2.5" in model:
-        try:
-            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-        except Exception:
-            pass
-
+    base_prompt = f"Extract Example 1 (ref={reference or tender_id}) directly from this official PDF.{hint}"
     client = genai.Client(api_key=key)
-    resp = await asyncio.wait_for(
-        client.aio.models.generate_content(
-            model=model,
-            contents=contents,
-            config=types.GenerateContentConfig(**cfg_kwargs),
-        ),
-        timeout=timeout_s,
-    )
-    usage = getattr(resp, "usage_metadata", None)
-    in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
-    out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
-    cost_usd = _estimate_cost(model, in_t, out_t)
 
-    payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+    total_in = 0
+    total_out = 0
+    total_cost = 0.0
+    last_exc: Optional[Exception] = None
+
+    # Huge hospital/lab multi-lot PVs (40–100+ lots) exceed 4096 pretty-printed tokens.
+    # Start at 8192; if truncated/invalid JSON, retry once with 16384 + minified compact JSON hint.
+    for attempt_idx, (max_tok, compact_note) in enumerate(
+        [
+            (8192, ""),
+            (
+                16384,
+                "\nCRITICAL: Output MINIFIED single-line JSON (no indentation/newlines) and keep each lot 'title' <= 6 words (or null) so every lot fits cleanly.",
+            ),
+        ]
+    ):
+        contents = [
+            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+            base_prompt + compact_note,
+        ]
+        cfg_kwargs: Dict[str, Any] = {
+            "system_instruction": _ENRICHED_SYSTEM_PROMPT,
+            "response_mime_type": "application/json",
+            "temperature": 0.0,
+            "max_output_tokens": max_tok,
+        }
+        if "2.5" in model:
+            try:
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            except Exception:
+                pass
+
+        resp = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=model,
+                contents=contents,
+                config=types.GenerateContentConfig(**cfg_kwargs),
+            ),
+            timeout=timeout_s if attempt_idx == 0 else max(timeout_s, 90.0),
+        )
+        usage = getattr(resp, "usage_metadata", None)
+        in_t = int(getattr(usage, "prompt_token_count", 0) or 0)
+        out_t = int(getattr(usage, "candidates_token_count", 0) or 0)
+        total_in += in_t
+        total_out += out_t
+        total_cost = round(total_cost + _estimate_cost(model, in_t, out_t), 6)
+
+        try:
+            payload = _safe_parse_json(getattr(resp, "text", "") or "{}")
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt_idx == 1:
+                raise
+            logger.warning(
+                f"JAL vision JSON truncated/invalid for {tender_id} (out_tokens={out_t}, max={max_tok}); "
+                f"retrying with 16384 minified JSON"
+            )
+    else:
+        raise last_exc or RuntimeError(f"Vision extraction failed for {tender_id}")
+
     rows = payload.get("results") or []
     rec = rows[0] if (isinstance(rows, list) and rows and isinstance(rows[0], dict)) else (payload if isinstance(payload, dict) else {})
     return {
         "record": rec,
-        "input_tokens": in_t,
-        "output_tokens": out_t,
-        "cost_usd": cost_usd,
+        "input_tokens": total_in,
+        "output_tokens": total_out,
+        "cost_usd": total_cost,
         "model": model,
         "prompt_version": JAL_ENRICHED_PROMPT_VERSION,
     }

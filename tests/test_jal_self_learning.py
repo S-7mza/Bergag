@@ -400,6 +400,6 @@ def test_date_guard_annule_outcome_and_vision_max_tokens():
     assert out["winner_name"] is None
     assert out["cancellation_mode"] == "in_place"
 
-    # ask_jal_enriched_vision raised to 4096 tokens for large multi-lot tables
+    # ask_jal_enriched_vision raised to 8192 with 16384 minified retry for huge multi-lot tables
     src = Path("src/ingestion/ao/jal_teacher.py").read_text(encoding="utf-8")
-    assert '"max_output_tokens": 4096' in src
+    assert "8192" in src and "16384" in src

@@ -167,3 +167,49 @@ async def test_streaming_pipeline_flushes_before_last_fetch_finishes(tmp_path):
     # Key streaming invariant: at least one micro-batch flushed BEFORE the last fetch finished!
     assert any(flushed_before_last_fetch), f"expected streaming flush before final fetch, got {flushed_before_last_fetch}"
     assert report_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_vision_retries_with_16384_minified_on_truncated_json():
+    from types import SimpleNamespace
+    from src.ingestion.ao.jal_teacher import ask_jal_enriched_vision
+
+    calls = []
+
+    async def fake_generate_content(*, model, contents, config):
+        calls.append({"max_output_tokens": config.max_output_tokens, "prompt": contents[1]})
+        if len(calls) == 1:
+            return SimpleNamespace(
+                text='{"results": [{"index": 1, "outcome": "attribue", "lots": [{"lot_no": 1',
+                usage_metadata=SimpleNamespace(prompt_token_count=1200, candidates_token_count=8192),
+            )
+        return SimpleNamespace(
+            text='{"results":[{"index":1,"outcome":"attribue","winner_names":["LABO TEST"],"amount_mad":250000.0,"tax_basis":"ttc"}]}',
+            usage_metadata=SimpleNamespace(prompt_token_count=1250, candidates_token_count=1100),
+        )
+
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
+    fake_genai = MagicMock()
+    fake_genai.Client.return_value = fake_client
+    fake_types = MagicMock()
+    fake_types.Part.from_bytes.return_value = "pdf_part"
+    fake_types.GenerateContentConfig.side_effect = lambda **kw: SimpleNamespace(**kw)
+    fake_genai.types = fake_types
+
+    with patch.dict(sys.modules, {"google": MagicMock(genai=fake_genai), "google.genai": fake_genai, "google.genai.types": fake_types}):
+        res = await ask_jal_enriched_vision(
+            tender_id=10001072372,
+            reference="REF/CHU",
+            pdf_bytes=b"%PDF-1.4 huge",
+            api_key="test-key",
+        )
+
+    assert len(calls) == 2
+    assert calls[0]["max_output_tokens"] == 8192
+    assert calls[1]["max_output_tokens"] == 16384
+    assert "MINIFIED" in calls[1]["prompt"]
+    assert res["record"]["outcome"] == "attribue"
+    assert res["record"]["winner_names"] == ["LABO TEST"]
+    assert res["input_tokens"] == 2450
+    assert res["output_tokens"] == 9292
