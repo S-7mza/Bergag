@@ -1195,6 +1195,199 @@ class BuyerRadar:
             awaiting_tenders = []
             awaiting_tenders_count = 0
 
+        # Non-awarded resolved outcomes: annule, infructueux, replaced (kept strictly outside awarded KPIs & Art. 91 caps)
+        outcome_tenders: List[Dict[str, Any]] = []
+        outcome_counts: Dict[str, int] = {"annule": 0, "infructueux": 0, "replaced": 0}
+        try:
+            from collections.abc import Sequence as _OutSeq
+            from src.models.tender import AoJalExtraction, TenderOutcome
+
+            def _pick_status_label(st_code: str) -> str:
+                if st_code == "annule":
+                    return "Annulé"
+                if st_code == "replaced":
+                    return "Remplacé"
+                return "Infructueux"
+
+            seen_out_pids: set[int] = set()
+            raw_outcomes: List[Dict[str, Any]] = []
+
+            out_conds = [
+                Buyer.official_name.ilike(clean_buyer),
+                TenderOutcome.outcome_status.in_(["annule", "infructueux", "replaced"]),
+            ]
+            if st_clean in ("bdc", "ao"):
+                out_conds.append(Tender.source_type == st_clean)
+            if target_year is not None:
+                out_conds.append(
+                    extract("year", func.coalesce(Tender.deadline_at, Tender.published_at, TenderOutcome.last_checked_at)) == int(target_year)
+                )
+
+            out_rows = (
+                await self.session.execute(
+                    select(TenderOutcome, Tender, AoDetail.estimation_mad, AoDetail.portal_detail_url)
+                    .join(Tender, TenderOutcome.tender_id == Tender.portal_id)
+                    .join(Buyer, Tender.buyer_id == Buyer.id)
+                    .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                    .where(*out_conds)
+                    .order_by(func.coalesce(Tender.deadline_at, TenderOutcome.last_checked_at).desc())
+                    .limit(100)
+                )
+            ).all()
+
+            for row_o in out_rows:
+                if isinstance(row_o, (str, bytes)) or not isinstance(row_o, _OutSeq) or len(row_o) < 2:
+                    continue
+                to_obj, t_obj = row_o[0], row_o[1]
+                est_o = row_o[2] if len(row_o) > 2 else None
+                p_url_o = row_o[3] if len(row_o) > 3 else None
+                if not hasattr(t_obj, "portal_id") or not hasattr(to_obj, "outcome_status"):
+                    continue
+                pid_o = int(getattr(t_obj, "portal_id"))
+                if pid_o in seen_out_pids:
+                    continue
+                st_code = str(getattr(to_obj, "outcome_status") or "").lower()
+                if st_code not in ("annule", "infructueux", "replaced"):
+                    continue
+                seen_out_pids.add(pid_o)
+                src_o = (getattr(t_obj, "source_type", None) or "ao").lower()
+                dl_o = getattr(t_obj, "deadline_at", None)
+                chk_o = getattr(to_obj, "last_checked_at", None)
+                sup_o = getattr(to_obj, "superseded_by_portal_id", None)
+                raw_outcomes.append({
+                    "portal_id": pid_o,
+                    "reference": getattr(t_obj, "reference", None) or "",
+                    "title": str(getattr(t_obj, "title", None) or ""),
+                    "source_type": src_o,
+                    "outcome_status": st_code,
+                    "status_label": _pick_status_label(st_code),
+                    "date_label": dl_o.strftime("%d/%m/%Y") if dl_o else (chk_o.strftime("%d/%m/%Y") if chk_o else ""),
+                    "sort_ts": (dl_o or chk_o).timestamp() if (dl_o or chk_o) else 0.0,
+                    "estimation_mad": float(est_o) if est_o is not None else None,
+                    "reason": (str(getattr(to_obj, "cancellation_reason", None) or "").strip() or None),
+                    "cancellation_mode": (str(getattr(to_obj, "cancellation_mode", None) or "").strip() or None),
+                    "superseded_by_portal_id": int(sup_o) if sup_o is not None else None,
+                    "check_source": (str(getattr(to_obj, "check_source", None) or "").strip() or None),
+                    "detail_url": f"/ao/{pid_o}" if src_o == "ao" else f"/avis/{pid_o}",
+                    "portal_detail_url": p_url_o or (
+                        f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{pid_o}"
+                        if src_o == "bdc" else None
+                    ),
+                })
+
+            # Fallback from awards marked jal_infructueux / jal_annule / jal_replaced without a tender_outcomes row
+            aw_out_conds = [
+                Buyer.official_name.ilike(clean_buyer),
+                or_(
+                    Award.extraction_method.in_(["jal_infructueux", "jal_annule", "jal_replaced"]),
+                    Award.status.in_(["Infructueux", "Annulé"]),
+                ),
+            ]
+            if st_clean in ("bdc", "ao"):
+                aw_out_conds.append(Tender.source_type == st_clean)
+            if target_year is not None:
+                aw_out_conds.append(
+                    extract("year", func.coalesce(Tender.deadline_at, Award.published_at)) == int(target_year)
+                )
+
+            aw_out_rows = (
+                await self.session.execute(
+                    select(Award, Tender, AoDetail.estimation_mad, AoDetail.portal_detail_url)
+                    .join(Tender, Award.tender_id == Tender.portal_id)
+                    .join(Buyer, Tender.buyer_id == Buyer.id)
+                    .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                    .where(*aw_out_conds)
+                    .order_by(func.coalesce(Tender.deadline_at, Award.published_at).desc())
+                    .limit(100)
+                )
+            ).all()
+
+            for row_ao in aw_out_rows:
+                if isinstance(row_ao, (str, bytes)) or not isinstance(row_ao, _OutSeq) or len(row_ao) < 2:
+                    continue
+                aw_obj, t_obj = row_ao[0], row_ao[1]
+                est_ao = row_ao[2] if len(row_ao) > 2 else None
+                p_url_ao = row_ao[3] if len(row_ao) > 3 else None
+                if not hasattr(t_obj, "portal_id") or not hasattr(aw_obj, "extraction_method"):
+                    continue
+                pid_ao = int(getattr(t_obj, "portal_id"))
+                if pid_ao in seen_out_pids:
+                    continue
+                em = str(getattr(aw_obj, "extraction_method") or "").lower()
+                st_raw = str(getattr(aw_obj, "status") or "").lower()
+                if em == "jal_annule" or "annul" in st_raw:
+                    st_code = "annule"
+                elif em == "jal_replaced":
+                    st_code = "replaced"
+                else:
+                    st_code = "infructueux"
+                seen_out_pids.add(pid_ao)
+                src_ao = (getattr(t_obj, "source_type", None) or "ao").lower()
+                dl_ao = getattr(t_obj, "deadline_at", None) or getattr(aw_obj, "published_at", None)
+                raw_outcomes.append({
+                    "portal_id": pid_ao,
+                    "reference": getattr(t_obj, "reference", None) or "",
+                    "title": str(getattr(t_obj, "title", None) or ""),
+                    "source_type": src_ao,
+                    "outcome_status": st_code,
+                    "status_label": _pick_status_label(st_code),
+                    "date_label": dl_ao.strftime("%d/%m/%Y") if dl_ao else "",
+                    "sort_ts": dl_ao.timestamp() if dl_ao else 0.0,
+                    "estimation_mad": float(est_ao) if est_ao is not None else None,
+                    "reason": None,
+                    "cancellation_mode": None,
+                    "superseded_by_portal_id": None,
+                    "check_source": em or "award_status",
+                    "detail_url": f"/ao/{pid_ao}" if src_ao == "ao" else f"/avis/{pid_ao}",
+                    "portal_detail_url": p_url_ao or (
+                        f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{pid_ao}"
+                        if src_ao == "bdc" else None
+                    ),
+                })
+
+            # Enrich missing reasons from latest ao_jal_extractions.raw_json
+            missing_reason_pids = [x["portal_id"] for x in raw_outcomes if not x["reason"]]
+            if missing_reason_pids:
+                jal_rows = (
+                    await self.session.execute(
+                        select(AoJalExtraction.tender_id, AoJalExtraction.raw_json, AoJalExtraction.source_url)
+                        .where(AoJalExtraction.tender_id.in_(missing_reason_pids))
+                        .order_by(AoJalExtraction.created_at.desc())
+                    )
+                ).all()
+                reason_map: Dict[int, str] = {}
+                url_map: Dict[int, str] = {}
+                for jr in jal_rows:
+                    if isinstance(jr, (str, bytes)) or not isinstance(jr, _OutSeq) or len(jr) < 2:
+                        continue
+                    tid_j = int(jr[0])
+                    rj = jr[1] if isinstance(jr[1], dict) else {}
+                    if tid_j not in reason_map:
+                        cand = (
+                            str(rj.get("cancellation_reason") or "").strip()
+                            or str(rj.get("failure_reason") or "").strip()
+                            or str(rj.get("infructueux_reason") or "").strip()
+                            or str(rj.get("notes") or "").strip()
+                        )
+                        if cand:
+                            reason_map[tid_j] = cand[:500]
+                    if len(jr) > 2 and jr[2] and tid_j not in url_map:
+                        url_map[tid_j] = str(jr[2])
+                for item_o in raw_outcomes:
+                    if not item_o["reason"] and item_o["portal_id"] in reason_map:
+                        item_o["reason"] = reason_map[item_o["portal_id"]]
+                    if not item_o.get("pdf_url") and item_o["portal_id"] in url_map:
+                        item_o["pdf_url"] = url_map[item_o["portal_id"]]
+
+            raw_outcomes.sort(key=lambda x: x["sort_ts"], reverse=True)
+            for item_o in raw_outcomes:
+                item_o.pop("sort_ts", None)
+                outcome_counts[item_o["outcome_status"]] = outcome_counts.get(item_o["outcome_status"], 0) + 1
+            outcome_tenders = raw_outcomes
+        except Exception:
+            outcome_tenders = []
+            outcome_counts = {"annule": 0, "infructueux": 0, "replaced": 0}
+
         if not rows:
             return {
                 "buyer_name": buyer_name,
@@ -1214,6 +1407,7 @@ class BuyerRadar:
                 "ao_awards": [],
                 "active_tenders": active_tenders,
                 "awaiting_tenders": awaiting_tenders,
+                "outcome_tenders": outcome_tenders,
                 "top_winners": [],
                 "sector_breakdown": [],
                 "monthly_seasonality": [],
@@ -1223,6 +1417,10 @@ class BuyerRadar:
                 "reconciliation": {
                     "active_tenders_count": active_tenders_count,
                     "awaiting_tenders_count": awaiting_tenders_count,
+                    "annule_outcome_count": outcome_counts["annule"],
+                    "infructueux_outcome_count": outcome_counts["infructueux"],
+                    "replaced_outcome_count": outcome_counts["replaced"],
+                    "non_awarded_total_count": awaiting_tenders_count + sum(outcome_counts.values()),
                     "infructueux_count": other_counts.get("Infructueux", 0),
                     "annule_count": other_counts.get("Annulé", 0),
                     "zero_amount_bdc_count": 0,
@@ -2090,6 +2288,7 @@ class BuyerRadar:
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,
             "awaiting_tenders": awaiting_tenders,
+            "outcome_tenders": outcome_tenders,
             "top_winners": top_winners[:20],
             "sector_breakdown": sector_breakdown,
             "monthly_seasonality": monthly_seasonality,
@@ -2122,6 +2321,10 @@ class BuyerRadar:
             "reconciliation": {
                 "active_tenders_count": len(active_tenders) if (active_list_loaded and st_clean in ("bdc", "ao")) else active_tenders_count,
                 "awaiting_tenders_count": awaiting_tenders_count,
+                "annule_outcome_count": outcome_counts["annule"],
+                "infructueux_outcome_count": outcome_counts["infructueux"],
+                "replaced_outcome_count": outcome_counts["replaced"],
+                "non_awarded_total_count": awaiting_tenders_count + sum(outcome_counts.values()),
                 "infructueux_count": other_counts.get("Infructueux", 0),
                 "annule_count": other_counts.get("Annulé", 0),
                 "zero_amount_bdc_count": zero_amount_bdc_count,

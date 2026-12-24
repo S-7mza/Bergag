@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261223k"></script>
+<script src="/static/js/pages/radar.js?v=20261224a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -2179,10 +2179,22 @@
                                     <span x-show="(selectedBuyer.reconciliation?.active_tenders_count || 0) > 0"
                                           class="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-mono text-indigo-300 font-bold"
                                           x-text="(selectedBuyer.reconciliation?.active_tenders_count || 0) + ' consultation(s) ouverte(s)'"></span>
-                                    <a x-show="(selectedBuyer.reconciliation?.awaiting_tenders_count || 0) > 0"
-                                       href="#buyer-awaiting-tenders"
-                                       class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-mono text-amber-300 font-bold hover:bg-amber-500/25 transition-colors"
-                                       x-text="(selectedBuyer.reconciliation?.awaiting_tenders_count || 0) + ' en attente de résultat'"></a>
+                                    <button type="button" x-show="buyerOutcomeCounts().awaiting > 0"
+                                            @click="jumpToBuyerOutcomeTab('awaiting')"
+                                            class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-mono text-amber-300 font-bold hover:bg-amber-500/25 transition-colors"
+                                            x-text="buyerOutcomeCounts().awaiting + ' en attente de résultat'"></button>
+                                    <button type="button" x-show="buyerOutcomeCounts().infructueux > 0"
+                                            @click="jumpToBuyerOutcomeTab('infructueux')"
+                                            class="px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/40 text-[10px] font-mono text-orange-300 font-bold hover:bg-orange-500/25 transition-colors"
+                                            x-text="buyerOutcomeCounts().infructueux + ' infructueux'"></button>
+                                    <button type="button" x-show="buyerOutcomeCounts().annule > 0"
+                                            @click="jumpToBuyerOutcomeTab('annule')"
+                                            class="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/40 text-[10px] font-mono text-rose-300 font-bold hover:bg-rose-500/25 transition-colors"
+                                            x-text="buyerOutcomeCounts().annule + (buyerOutcomeCounts().annule > 1 ? ' annulés' : ' annulé')"></button>
+                                    <button type="button" x-show="buyerOutcomeCounts().replaced > 0"
+                                            @click="jumpToBuyerOutcomeTab('replaced')"
+                                            class="px-2 py-0.5 rounded-full bg-slate-700/40 border border-slate-600/50 text-[10px] font-mono text-slate-300 font-bold hover:bg-slate-700/60 transition-colors"
+                                            x-text="buyerOutcomeCounts().replaced + (buyerOutcomeCounts().replaced > 1 ? ' remplacés' : ' remplacé')"></button>
                                 </div>
                                 <h2 class="text-base sm:text-lg font-bold text-white tracking-tight break-words mt-1"
                                     x-text="selectedBuyer.buyer_name"></h2>
@@ -2267,11 +2279,11 @@
                          class="p-3 rounded-xl bg-amber-950/25 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
                         <span x-text="radarFilters.sourceType === 'ao' ? 'Aucun AO attribué pour cet acheteur sur la période.' : 'Aucun BDC attribué pour cet acheteur sur la période.'"></span>
                         <div class="flex flex-wrap items-center gap-1.5">
-                            <a x-show="(selectedBuyer.awaiting_tenders || []).length > 0"
-                               href="#buyer-awaiting-tenders"
-                               class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-semibold">
-                                Voir clôturés en attente (<span x-text="selectedBuyer.reconciliation?.awaiting_tenders_count || 0"></span>) &darr;
-                            </a>
+                            <button type="button" x-show="buyerOutcomeCounts().total > 0"
+                                    @click="jumpToBuyerOutcomeTab(buyerOutcomeCounts().awaiting > 0 ? 'awaiting' : (buyerOutcomeCounts().annule > 0 ? 'annule' : (buyerOutcomeCounts().infructueux > 0 ? 'infructueux' : 'all')))"
+                                    class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-semibold">
+                                Voir suivi sans attribution (<span x-text="buyerOutcomeCounts().total"></span>) &darr;
+                            </button>
                             <button type="button" @click="setContractScope('all')"
                                     class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">
                                 Voir BDC + AO (<span x-text="(selectedBuyer.total_bdc_count || 0) + (selectedBuyer.total_ao_count || 0)"></span>)
@@ -2562,41 +2574,98 @@
                         </div>
                     </div>
 
-                    <!-- Closed & Awaiting Official Result (Strictly excluded from awarded KPIs & Art. 91 caps) -->
+                    <!-- Non-Awarded Consultations & Outcomes (Strictly excluded from awarded KPIs & Art. 91 caps) -->
                     <div id="buyer-awaiting-tenders"
-                         x-show="(selectedBuyer.awaiting_tenders || []).length > 0" x-cloak
-                         class="bg-slate-900 rounded-2xl border border-amber-500/30 p-4 space-y-2.5 lg:col-span-2">
+                         x-show="buyerOutcomeCounts().total > 0" x-cloak
+                         class="bg-slate-900 rounded-2xl border border-amber-500/30 p-4 space-y-3 lg:col-span-2">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div class="flex flex-wrap items-center gap-2">
-                                <h3 class="text-sm font-bold text-white">Clôturés — Résultat en attente</h3>
+                                <h3 class="text-sm font-bold text-white">Suivi des consultations sans attribution</h3>
                                 <span class="text-[10px] text-slate-400">Hors KPIs attribués &amp; plafonds Art. 91</span>
                             </div>
                             <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px] font-bold"
-                                  x-text="(selectedBuyer.reconciliation?.awaiting_tenders_count || 0) + ' sans retour'"></span>
+                                  x-text="buyerOutcomeCounts().total + ' consultation(s)'"></span>
                         </div>
-                        <div class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                            <template x-for="aw in (selectedBuyer.awaiting_tenders || [])" :key="'baw-' + aw.portal_id">
-                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-amber-500/40 text-xs transition-colors">
-                                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold" role="tablist" aria-label="Scénarios sans attribution">
+                            <button type="button" role="tab" @click="buyerOutcomeTab = 'awaiting'"
+                                    :aria-selected="buyerOutcomeTab === 'awaiting'"
+                                    :class="buyerOutcomeTab === 'awaiting' ? 'bg-amber-500/20 border-amber-400/60 text-amber-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+                                    class="px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap">
+                                En attente (<span x-text="buyerOutcomeCounts().awaiting"></span>)
+                            </button>
+                            <button type="button" role="tab" @click="buyerOutcomeTab = 'infructueux'"
+                                    :aria-selected="buyerOutcomeTab === 'infructueux'"
+                                    :class="buyerOutcomeTab === 'infructueux' ? 'bg-orange-500/20 border-orange-400/60 text-orange-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+                                    class="px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap">
+                                Infructueux (<span x-text="buyerOutcomeCounts().infructueux"></span>)
+                            </button>
+                            <button type="button" role="tab" @click="buyerOutcomeTab = 'annule'"
+                                    :aria-selected="buyerOutcomeTab === 'annule'"
+                                    :class="buyerOutcomeTab === 'annule' ? 'bg-rose-500/20 border-rose-400/60 text-rose-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+                                    class="px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap">
+                                Annulés (<span x-text="buyerOutcomeCounts().annule"></span>)
+                            </button>
+                            <button type="button" role="tab" @click="buyerOutcomeTab = 'replaced'"
+                                    :aria-selected="buyerOutcomeTab === 'replaced'"
+                                    :class="buyerOutcomeTab === 'replaced' ? 'bg-slate-700/60 border-slate-500 text-slate-100' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+                                    class="px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap">
+                                Remplacés (<span x-text="buyerOutcomeCounts().replaced"></span>)
+                            </button>
+                            <button type="button" role="tab" @click="buyerOutcomeTab = 'all'"
+                                    :aria-selected="buyerOutcomeTab === 'all'"
+                                    :class="buyerOutcomeTab === 'all' ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+                                    class="px-2.5 py-1 rounded-lg border transition-colors whitespace-nowrap">
+                                Tous (<span x-text="buyerOutcomeCounts().total"></span>)
+                            </button>
+                        </div>
+                        <div x-show="buyerOutcomeItems().length === 0" class="text-[11px] text-slate-400 py-2">
+                            Aucune consultation dans ce scénario sur la période sélectionnée.
+                        </div>
+                        <div x-show="buyerOutcomeItems().length > 0" class="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                            <template x-for="item in buyerOutcomeItems()" :key="'bo-' + item._kind + '-' + item.portal_id">
+                                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs transition-colors"
+                                     :class="item._kind === 'annule' ? 'hover:border-rose-500/40' : (item._kind === 'infructueux' ? 'hover:border-orange-500/40' : (item._kind === 'replaced' ? 'hover:border-slate-600' : 'hover:border-amber-500/40'))">
+                                    <div class="min-w-0 flex-1 space-y-1">
                                         <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                                            <span class="px-1.5 py-0.2 rounded bg-slate-800 text-slate-200 uppercase" x-text="aw.source_type"></span>
-                                            <span class="text-slate-300" x-text="aw.reference"></span>
+                                            <span class="px-1.5 py-0.2 rounded bg-slate-800 text-slate-200 uppercase" x-text="item.source_type"></span>
+                                            <span class="text-slate-300" x-text="item.reference"></span>
                                             <span class="px-1.5 py-0.2 rounded border font-semibold"
-                                                  :class="aw.aging_bucket === 'stale' ? 'bg-orange-500/15 border-orange-500/40 text-orange-300' : (aw.aging_bucket === 'waiting' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-sky-500/15 border-sky-500/35 text-sky-300')"
-                                                  x-text="aw.aging_label + ' · ' + aw.days_since_close + 'j'"></span>
-                                            <span x-show="aw.estimation_mad" class="text-emerald-300 font-semibold"
-                                                  x-text="'Est. ' + Math.round(aw.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
-                                            <a x-show="aw.relaunched_by_portal_id"
-                                               :href="(aw.source_type === 'ao' ? '/ao/' : '/avis/') + (aw.relaunched_by_portal_id || '')"
+                                                  :class="item._kind === 'annule'
+                                                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                                      : (item._kind === 'infructueux'
+                                                          ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                                                          : (item._kind === 'replaced'
+                                                              ? 'bg-slate-700/40 border-slate-600/60 text-slate-300'
+                                                              : (item.aging_bucket === 'stale' ? 'bg-orange-500/15 border-orange-500/40 text-orange-300' : (item.aging_bucket === 'waiting' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-sky-500/15 border-sky-500/35 text-sky-300'))))"
+                                                  x-text="item.status_label"></span>
+                                            <span x-show="item._kind !== 'awaiting' && item.date_label" class="text-slate-400" x-text="item.date_label"></span>
+                                            <span x-show="item.estimation_mad" class="text-emerald-300 font-semibold"
+                                                  x-text="'Est. ' + Math.round(item.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                            <span x-show="buyerOutcomeSourceLabel(item.check_source)"
+                                                  class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700/70 text-slate-400"
+                                                  x-text="buyerOutcomeSourceLabel(item.check_source)"></span>
+                                            <a x-show="item.link_target_id"
+                                               :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + (item.link_target_id || '')"
                                                class="px-1.5 py-0.2 rounded bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 hover:text-indigo-200 underline"
-                                               x-text="'Relance possible : #' + (aw.relaunched_by_portal_id || '') + ' →'"></a>
+                                               x-text="(item.link_label || 'Lié') + ' : #' + (item.link_target_id || '') + ' →'"></a>
                                         </div>
-                                        <div class="font-semibold text-slate-100 truncate mt-0.5" :title="aw.title" x-text="aw.title"></div>
+                                        <div class="font-semibold text-slate-100 leading-snug break-words" :title="item.title" x-text="item.title"></div>
+                                        <div x-show="item.reason"
+                                             class="text-[11px] leading-snug rounded-lg px-2 py-1 border"
+                                             :class="item._kind === 'annule'
+                                                 ? 'bg-rose-950/25 border-rose-500/25 text-rose-200'
+                                                 : (item._kind === 'infructueux'
+                                                     ? 'bg-orange-950/20 border-orange-500/25 text-orange-200'
+                                                     : 'bg-slate-900/90 border-slate-700/60 text-slate-300')">
+                                            <span class="font-semibold opacity-80">Motif : </span><span x-text="item.reason"></span>
+                                        </div>
                                     </div>
-                                    <div class="flex items-center gap-2 shrink-0">
-                                        <a x-show="aw.portal_detail_url" :href="aw.portal_detail_url" target="_blank" rel="noopener"
+                                    <div class="flex items-center gap-2 shrink-0 sm:pt-0.5">
+                                        <a x-show="item.pdf_url" :href="item.pdf_url" target="_blank" rel="noopener"
+                                           class="text-[10px] font-semibold text-slate-300 hover:text-white underline whitespace-nowrap">Avis ↗</a>
+                                        <a x-show="item.portal_detail_url" :href="item.portal_detail_url" target="_blank" rel="noopener"
                                            class="text-[10px] font-semibold text-cyan-300 hover:text-cyan-200 underline whitespace-nowrap">TGR ↗</a>
-                                        <a :href="aw.detail_url"
+                                        <a :href="item.detail_url"
                                            class="text-[11px] font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap">Ouvrir &rarr;</a>
                                     </div>
                                 </div>

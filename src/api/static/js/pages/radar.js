@@ -201,6 +201,7 @@ function radarPage() {
         buyerDossierYear: new Date().getFullYear(),
         buyerDashboardYear: new Date().getFullYear(),
         buyerSubTab: 'winners',
+        buyerOutcomeTab: 'awaiting',
         buyerSectorFilter: 'all',
         buyerMonthFilter: null,
         buyerAmountBandFilter: null,
@@ -816,6 +817,70 @@ function radarPage() {
             if (!['winners', 'art91', 'contracts'].includes(sub)) return;
             this.buyerSubTab = sub;
             this.syncUrl('push');
+        },
+
+        buyerOutcomeCounts() {
+            const b = this.selectedBuyer || {};
+            const aw = Array.isArray(b.awaiting_tenders) ? b.awaiting_tenders.length : 0;
+            const outs = Array.isArray(b.outcome_tenders) ? b.outcome_tenders : [];
+            let inf = 0;
+            let ann = 0;
+            let rep = 0;
+            for (const item of outs) {
+                const st = (item?.outcome_status || '').toLowerCase();
+                if (st === 'infructueux') inf++;
+                else if (st === 'annule') ann++;
+                else if (st === 'replaced') rep++;
+            }
+            return { awaiting: aw, infructueux: inf, annule: ann, replaced: rep, total: aw + inf + ann + rep };
+        },
+
+        syncBuyerOutcomeTab() {
+            const c = this.buyerOutcomeCounts();
+            if (c.awaiting > 0) this.buyerOutcomeTab = 'awaiting';
+            else if (c.annule > 0) this.buyerOutcomeTab = 'annule';
+            else if (c.infructueux > 0) this.buyerOutcomeTab = 'infructueux';
+            else if (c.replaced > 0) this.buyerOutcomeTab = 'replaced';
+            else this.buyerOutcomeTab = 'all';
+        },
+
+        jumpToBuyerOutcomeTab(tab) {
+            this.buyerOutcomeTab = tab || 'all';
+            const el = document.getElementById('buyer-awaiting-tenders');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        },
+
+        buyerOutcomeItems(tab = null) {
+            const active = tab || this.buyerOutcomeTab || 'awaiting';
+            const b = this.selectedBuyer || {};
+            const aw = (Array.isArray(b.awaiting_tenders) ? b.awaiting_tenders : []).map((x) => ({
+                ...x,
+                _kind: 'awaiting',
+                outcome_status: 'awaiting',
+                status_label: (x.aging_label || 'En attente') + (x.days_since_close != null ? ' · ' + x.days_since_close + 'j' : ''),
+                date_label: x.deadline_at || '',
+                reason: null,
+                link_target_id: x.relaunched_by_portal_id || null,
+                link_label: x.relaunched_by_portal_id ? 'Relance possible' : '',
+            }));
+            const outs = (Array.isArray(b.outcome_tenders) ? b.outcome_tenders : []).map((x) => ({
+                ...x,
+                _kind: x.outcome_status || 'infructueux',
+                link_target_id: x.superseded_by_portal_id || null,
+                link_label: x.outcome_status === 'replaced' ? 'Remplacé par' : 'Relancé',
+            }));
+            if (active === 'awaiting') return aw;
+            if (active === 'all') return [...aw, ...outs];
+            return outs.filter((x) => x._kind === active);
+        },
+
+        buyerOutcomeSourceLabel(src) {
+            const s = (src || '').toLowerCase();
+            if (s === 'tgr_extrait_pv') return 'Extrait PV';
+            if (s === 'manual_pdf_verified') return 'PDF vérifié';
+            if (s === 'jal_homepage_dedup' || s === 'jal_replaced') return 'Dédup TGR';
+            if (s.startsWith('jal_')) return 'Avis JAL';
+            return '';
         },
 
         setSegSubTab(sub, anomalyFilter = null) {
@@ -3745,8 +3810,10 @@ function radarPage() {
                 if (res.ok) {
                     this.selectedBuyer = await res.json();
                     this.buyerChartMetric = this.selectedBuyer?.default_metric || 'mad';
+                    this.syncBuyerOutcomeTab();
                 } else {
-                    this.selectedBuyer = { buyer_name: cleanName, found: false, lignes_budgetaires: [], ao_awards: [] };
+                    this.selectedBuyer = { buyer_name: cleanName, found: false, lignes_budgetaires: [], ao_awards: [], awaiting_tenders: [], outcome_tenders: [] };
+                    this.syncBuyerOutcomeTab();
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur chargement dashboard acheteur.', 'error');
@@ -3851,8 +3918,10 @@ function radarPage() {
                 if (res.ok) {
                     this.selectedBuyer = await res.json();
                     this.buyerChartMetric = this.selectedBuyer?.default_metric || 'mad';
+                    this.syncBuyerOutcomeTab();
                 } else {
-                    this.selectedBuyer = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [] };
+                    this.selectedBuyer = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [], awaiting_tenders: [], outcome_tenders: [] };
+                    this.syncBuyerOutcomeTab();
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur ouverture dossier acheteur.', 'error');
