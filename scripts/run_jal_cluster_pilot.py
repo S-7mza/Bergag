@@ -78,8 +78,8 @@ Strict rules:
 - Use ONLY verbatim text from each Example for `winner_names` and `amount_mad`.
 - Focus `shared_rule` on INVARIANT anchors shared across ALL K examples (ignore AO numbers, dates, and titles).
 - If `extraction_strategy == "regex_table_rows"`, `row_pattern` MUST be non-null with BOTH `(?P<winner>...)` and `(?P<amount>...)`.
-- No backreferences, no nested quantifiers like (.*)+, max 280 chars per regex.
-- If the examples do NOT share a single safe pattern (e.g. mixed attribue and infructueux), set shared_rule=null.
+- No backreferences, no nested quantifiers like (.*)+ (use bounded quantifiers like {1,6} or [^\\n]{1,60} instead!), max 280 chars per regex.
+- Never include words like "infructueux" unless ALL examples are infructueux. If the examples do NOT share a single safe pattern, set shared_rule=null.
 """
 
 
@@ -200,18 +200,23 @@ async def run_cluster_pilot(
         rows = (await s.execute(text("SELECT tender_id, buyer_name_raw FROM awards WHERE tender_id = ANY(:tids)"), {"tids": tids})).mappings().all()
         buyer_map = {int(r["tender_id"]): (r["buyer_name_raw"] or "") for r in rows}
 
-    # Group by (buyer_family, is_ocr) first so templates from the same family cluster cleanly
+    # Group by (buyer_family, is_infructueux_hint, ocr_vs_native) so homogeneous templates stay together!
     clusters: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for p in files:
         c = json.loads(p.read_text(encoding="utf-8"))
-        if not c.get("has_pdf") or len((c.get("ocr_text") or "").strip()) < 80:
+        txt = (c.get("ocr_text") or "").strip()
+        if not c.get("has_pdf") or len(txt) < 80:
             continue
         fam = canonical_buyer_family(buyer_map.get(int(c["tender_id"]), ""))
-        c["buyer_family"] = fam
-        c["skeleton"] = anchor_skeleton(c.get("ocr_text") or "")
-        clusters[fam].append(c)
+        t_norm = normalize_for_match(txt)
+        is_inf = ("infructueux" in t_norm or "sans suite" in t_norm) and "lots infructueux" not in t_norm
+        sub_kind = "INF" if is_inf else "ATTR"
+        ckey = f"{fam}__{sub_kind}"
+        c["buyer_family"] = ckey
+        c["skeleton"] = anchor_skeleton(txt)
+        clusters[ckey].append(c)
 
-    # Pick largest clusters (>= min_cluster_size)
+    # Pick largest homogeneous clusters (>= min_cluster_size)
     eligible = sorted(
         [(k, v) for k, v in clusters.items() if len(v) >= min_cluster_size],
         key=lambda kv: -len(kv[1]),
@@ -230,18 +235,15 @@ async def run_cluster_pilot(
 
     for fam, docs in eligible:
         total_docs_in_clusters += len(docs)
-        # Prefer diverse skeletons among the K train examples to maximize template coverage
-        seen_skels = set()
-        train_docs: List[Dict[str, Any]] = []
-        holdout_docs: List[Dict[str, Any]] = []
-        for d in docs:
-            if len(train_docs) < max_train_per_cluster and d["skeleton"] not in seen_skels:
-                train_docs.append(d)
-                seen_skels.add(d["skeleton"])
-            else:
-                holdout_docs.append(d)
-        while len(train_docs) < min(max_train_per_cluster, len(docs) - 1) and holdout_docs:
-            train_docs.append(holdout_docs.pop(0))
+        # Pick the MOST COMMON skeleton inside this cluster so train examples share one layout!
+        from collections import Counter
+        top_skel = Counter(d["skeleton"] for d in docs).most_common(1)[0][0]
+        same_skel = [d for d in docs if d["skeleton"] == top_skel]
+        other_skel = [d for d in docs if d["skeleton"] != top_skel]
+        ordered = same_skel + other_skel
+        n_tr = min(max_train_per_cluster, max(2, len(ordered) - 1))
+        train_docs = ordered[:n_tr]
+        holdout_docs = ordered[n_tr:]
 
         # Single multi-example teacher call for the whole cluster!
         res = await _call_cluster_teacher(cluster_key=fam, train_docs=train_docs, model=model)
