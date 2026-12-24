@@ -146,17 +146,19 @@ async def _fetch_and_cache_batch(rows: List[Dict[str, Any]], cache_dir: Path, *,
                     entry["error"] = f"{type(exc).__name__}: {exc}"
                 await asyncio.sleep(0.5)
 
-            meta_p.write_text(json.dumps({
-                "tender_id": tid,
-                "reference": r["reference"],
-                "buyer_name": r["buyer_name"],
-                "buyer_family": r["buyer_family"],
-                "has_pdf": entry["has_pdf"],
-                "ocr_text": entry["ocr_text"],
-                "ocr_applied": entry["ocr_applied"],
-                "pdf_url": entry["pdf_url"],
-                "error": entry["error"],
-            }, ensure_ascii=False), encoding="utf-8")
+            # Never poison the cache with transient HTTP/503/RetryError failures
+            if not entry.get("error"):
+                meta_p.write_text(json.dumps({
+                    "tender_id": tid,
+                    "reference": r["reference"],
+                    "buyer_name": r["buyer_name"],
+                    "buyer_family": r["buyer_family"],
+                    "has_pdf": entry["has_pdf"],
+                    "ocr_text": entry["ocr_text"],
+                    "ocr_applied": entry["ocr_applied"],
+                    "pdf_url": entry["pdf_url"],
+                    "error": entry["error"],
+                }, ensure_ascii=False), encoding="utf-8")
             entry["pdf_path"] = str(pdf_p) if pdf_p.exists() else None
             done += 1
             if done % 10 == 0 or done == total:

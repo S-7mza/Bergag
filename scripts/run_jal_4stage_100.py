@@ -98,6 +98,7 @@ async def run_4stage(
     buyer_filter: Optional[str] = "SOCIETE REGIONALE MULTISERVICES",
     model: str = "gemini-3.5-flash-lite",
     apply_db: bool = False,
+    cached_only: bool = False,
     cache_dir: Path = Path("data/jal_learning/cache"),
     out_dir: Path = Path("data/jal_learning/four_stage_100"),
 ) -> Dict[str, Any]:
@@ -111,12 +112,41 @@ async def run_4stage(
             if cr.status == "promoted" and reg.find_rule(cr.rule_id) is None:
                 reg.rules.append(cr)
 
-    rows = await _select_backlog(limit=limit, buyer_filter=buyer_filter)
-    print(f"[select] {len(rows)} backlog AO rows (buyer_filter={buyer_filter!r}, apply={apply_db})")
-    if not rows:
-        return {"selected": 0}
+    if cached_only:
+        from scripts.run_jal_clustered_backfill import buyer_family_key
 
-    fetched = await _fetch_and_cache_batch(rows, cache_dir, concurrency=2)
+        c_files = sorted(cache_dir.glob("*.json"))[:limit]
+        tids = [int(p.stem) for p in c_files]
+        async with async_session_factory() as s:
+            db_rows = (await s.execute(text("SELECT id, tender_id, buyer_name_raw, reference FROM awards WHERE tender_id = ANY(:tids)"), {"tids": tids})).mappings().all()
+            db_map = {int(r["tender_id"]): dict(r) for r in db_rows}
+        fetched = []
+        for p in c_files:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if not d.get("has_pdf"):
+                continue
+            tid = int(d["tender_id"])
+            db_r = db_map.get(tid, {})
+            bname = db_r.get("buyer_name_raw") or d.get("buyer_name") or ""
+            pdf_p = cache_dir / f"{tid}.pdf"
+            fetched.append({
+                "award_id": str(db_r.get("id") or ""),
+                "tender_id": tid,
+                "reference": db_r.get("reference") or d.get("reference") or f"#{tid}",
+                "buyer_name": bname,
+                "buyer_family": buyer_family_key(bname),
+                "has_pdf": True,
+                "ocr_text": d.get("ocr_text") or "",
+                "ocr_applied": bool(d.get("ocr_applied")),
+                "pdf_path": str(pdf_p) if pdf_p.exists() else None,
+            })
+        print(f"[cached-only] loaded {len(fetched)} clean cached PDFs (0 portal requests)")
+    else:
+        rows = await _select_backlog(limit=limit, buyer_filter=buyer_filter)
+        print(f"[select] {len(rows)} backlog AO rows (buyer_filter={buyer_filter!r}, apply={apply_db})")
+        if not rows:
+            return {"selected": 0}
+        fetched = await _fetch_and_cache_batch(rows, cache_dir, concurrency=2)
 
     stats: Dict[str, Any] = {
         "apply_db": apply_db,
@@ -520,6 +550,7 @@ def main() -> None:
     parser.add_argument("--buyer-filter", default="SOCIETE REGIONALE MULTISERVICES")
     parser.add_argument("--model", default="gemini-3.5-flash-lite")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--cached-only", action="store_true", help="Run strictly on already-cached PDFs (0 portal hits)")
     args = parser.parse_args()
 
     stats = asyncio.run(run_4stage(
@@ -528,6 +559,7 @@ def main() -> None:
         buyer_filter=(args.buyer_filter or None),
         model=args.model,
         apply_db=args.apply,
+        cached_only=args.cached_only,
     ))
     print("\n=== 4-STAGE PIPELINE REPORT (100 AOs) ===")
     print(json.dumps({k: v for k, v in stats.items() if k != "samples"}, indent=2, ensure_ascii=False))
