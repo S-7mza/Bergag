@@ -645,7 +645,6 @@ async def _persist_micro_batch(
                         reference=np_ref,
                     )
                     if rep_tid is not None:
-                        from src.models.tender import TenderOutcome
                         out_row = (
                             await s_db.execute(select(TenderOutcome).where(TenderOutcome.tender_id == int(np_tid)))
                         ).scalar_one_or_none()

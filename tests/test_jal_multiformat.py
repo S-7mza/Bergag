@@ -173,3 +173,57 @@ async def test_tgr_homepage_shell_and_replacement_lookup():
     )
     assert rep == 10001075889
     assert await find_newer_replacement_tender(session, tender_id=1, org_acronyme="", reference="X") is None
+
+
+@pytest.mark.asyncio
+async def test_persist_micro_batch_annule_does_not_raise_unbound_local():
+    import uuid
+    from scripts.run_jal_archive_wave import _persist_micro_batch
+    from src.ingestion.ao.jal_rules import JalExtraction
+
+    aw_obj = SimpleNamespace(
+        id=uuid.uuid4(),
+        winner_name="Attribué (Voir Avis AO)",
+        amount_ttc=0.0,
+        extraction_method=None,
+        verification_status=None,
+        published_at=None,
+    )
+    aw_res = MagicMock()
+    aw_res.scalar_one_or_none.return_value = aw_obj
+    out_res = MagicMock()
+    out_res.scalar_one_or_none.return_value = None
+    det_res = MagicMock()
+    det_res.scalar_one_or_none.return_value = None
+
+    fake_session = AsyncMock()
+    fake_session.add = MagicMock()
+    fake_session.flush = AsyncMock()
+    fake_session.commit = AsyncMock()
+    fake_session.execute = AsyncMock(side_effect=[aw_res, det_res, out_res])
+    fake_session.__aenter__ = AsyncMock(return_value=fake_session)
+    fake_session.__aexit__ = AsyncMock(return_value=None)
+
+    stats = {"saved_to_ao_jal_extractions": 0, "award_lots_synced": 0, "awards_healed_dates": 0, "date_guard_skipped": 0, "no_pdf_marked": 0, "replaced_linked": 0, "non_pdf_unsupported_marked": 0}
+    pending = [{
+        "item": {"award_id": str(aw_obj.id), "tender_id": 10001060000, "ref_consultation": 1060000, "pdf_url": "https://example.test/a.pdf", "pdf_sha256": "abc", "pdf_local_path": None},
+        "rec": {"doc_type": "annulation", "outcome": "annule", "cancellation_reason": "Vice de procédure"},
+        "ext": JalExtraction(outcome="annule", winner_names=[], amount_mad=None, tax_basis="unknown", is_multi_lot=False, source="llm_vision"),
+        "extractor_kind": "llm_vision",
+        "ocr_text": None,
+        "ocr_applied": False,
+        "anchor_verified": True,
+        "tokens_in": 100,
+        "tokens_out": 20,
+        "cost_usd": 0.001,
+    }]
+
+    with patch("scripts.run_jal_archive_wave.async_session_factory", return_value=fake_session), \
+         patch("scripts.run_jal_archive_wave.sync_ao_award_lots", new=AsyncMock(return_value=0)):
+        changed = await _persist_micro_batch(
+            pending, [], model="gemini-3.5-flash-lite", prompt_version="jal_extract_v1", apply_db=True, stats=stats
+        )
+
+    assert changed is True
+    assert aw_obj.extraction_method == "jal_annule"
+    assert stats["saved_to_ao_jal_extractions"] == 1
