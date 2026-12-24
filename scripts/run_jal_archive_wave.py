@@ -46,6 +46,7 @@ from src.ingestion.ao.jal_media import (
     unwrap_jal_rar,
     unwrap_jal_zip,
 )
+from src.ingestion.ao.extrait_pv import extract_extrait_pv_url, parse_extrait_pv_html
 from src.ingestion.ao.jal_rules import JalExtraction, check_evidence_anchor
 from src.ingestion.ao.jal_teacher import (
     JAL_ENRICHED_PROMPT_VERSION,
@@ -371,6 +372,8 @@ async def _fetch_one_pdf(
         "pdf_local_path": None,
         "native_text": "",
         "native_usable": False,
+        "extrait_pv": None,
+        "extrait_pv_url": None,
         "fetch_error": None,
         "http_status": None,
     }
@@ -440,6 +443,25 @@ async def _fetch_one_pdf(
                     res["fetch_error"] = f"HTTP {res['http_status']}"
             elif is_tgr_homepage_shell(html):
                 res["homepage_shell"] = True
+
+            # Zero-LLM-cost fallback: if no JAL document (missing or empty HTML shell), check `?page=entreprise.ExtraitPV`
+            if not res["has_pdf"] and not res["homepage_shell"] and not res["fetch_error"]:
+                pv_url = extract_extrait_pv_url(html, base_url=client.base_url)
+                if pv_url:
+                    res["extrait_pv_url"] = pv_url
+                    try:
+                        rpv = await hc.get(pv_url, timeout=25.0)
+                        if _is_rate_limit_signal(status_code=int(getattr(rpv, "status_code", 0) or 0)):
+                            rate_limited = True
+                        elif rpv.status_code == 200 and rpv.text:
+                            pv_parsed = parse_extrait_pv_html(rpv.text)
+                            if pv_parsed is not None and pv_parsed.outcome in ("infructueux", "attribue"):
+                                res["extrait_pv"] = pv_parsed
+                                res["unsupported_format"] = False
+                                res["pdf_url"] = pv_url
+                                res["pdf_sha256"] = pv_parsed.sha256
+                    except Exception:
+                        pass
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
             res["fetch_error"] = err_msg
@@ -514,7 +536,7 @@ async def _persist_micro_batch(
                 ocr_text=ar.get("ocr_text"),
                 ocr_applied=bool(ar.get("ocr_applied", False)),
                 extractor_kind=ar["extractor_kind"],
-                model_name=model,
+                model_name=str(ar.get("model_name") or model),
                 prompt_version=prompt_version,
                 raw_json=rec,
                 outcome=ext.outcome,
@@ -602,6 +624,24 @@ async def _persist_micro_batch(
                         _record_meta_dates(include_award_date=True)
                         aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)
                         stats["awards_healed_dates"] += 1
+                    if ar.get("extractor_kind") == "extrait_pv":
+                        cancel_reason = (str(rec.get("cancellation_reason") or "").strip() or None)
+                        out_row = (await s_db.execute(select(TenderOutcome).where(TenderOutcome.tender_id == it["tender_id"]))).scalar_one_or_none()
+                        if out_row is None:
+                            s_db.add(TenderOutcome(
+                                tender_id=it["tender_id"],
+                                outcome_status="infructueux",
+                                award_id=aw_row.id,
+                                cancellation_mode="extrait_pv",
+                                cancellation_reason=cancel_reason,
+                                check_source="tgr_extrait_pv",
+                            ))
+                        elif (out_row.check_source or "") != "manual_pdf_verified":
+                            out_row.outcome_status = "infructueux"
+                            out_row.cancellation_mode = out_row.cancellation_mode or "extrait_pv"
+                            if cancel_reason:
+                                out_row.cancellation_reason = cancel_reason
+                            out_row.check_source = "tgr_extrait_pv"
                     any_award_update = True
                 elif ext.outcome == "annule":
                     aw_row.extraction_method = "jal_annule"
@@ -636,7 +676,7 @@ async def _persist_micro_batch(
                 if isinstance(item_np, tuple) and item_np[0] == "replaced_check":
                     _, np_aid, np_tid, np_org, np_ref = item_np
                     aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
-                    if aw_np is None or (aw_np.extraction_method or "") in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr"):
+                    if aw_np is None or (aw_np.extraction_method or "") in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr", "jal_extrait_pv"):
                         continue
                     rep_tid = await find_newer_replacement_tender(
                         s_db,
@@ -679,7 +719,7 @@ async def _persist_micro_batch(
                 aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
                 if aw_np is not None and (
                     not aw_np.extraction_method
-                    or aw_np.extraction_method not in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr", "jal_replaced")
+                    or aw_np.extraction_method not in ("jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr", "jal_replaced", "jal_extrait_pv")
                 ):
                     aw_np.extraction_method = target_method
                     if target_method == "jal_no_pdf":
@@ -758,6 +798,7 @@ async def run_wave(
         "ref_max": max(r["ref_consultation"] for r in rows),
         "no_pdf": 0,
         "no_pdf_marked": 0,
+        "extrait_pv_recovered": 0,
         "replaced_linked": 0,
         "non_pdf_unsupported": 0,
         "non_pdf_unsupported_marked": 0,
@@ -902,6 +943,35 @@ async def run_wave(
                     )
                 if it.get("fetch_error"):
                     stats["fetch_errors"] += 1
+                    return
+                if it.get("extrait_pv") is not None:
+                    pv_p = it["extrait_pv"]
+                    if (it["tender_id"], it["pdf_sha256"]) in existing_pairs:
+                        stats["skipped_existing_sha"] += 1
+                        return
+                    rec_pv = pv_p.to_jal_record()
+                    ext_pv = JalExtraction(
+                        outcome=str(pv_p.outcome),
+                        winner_names=list(pv_p.winner_names),
+                        amount_mad=pv_p.amount_mad,
+                        tax_basis="unknown",
+                        confidence=0.9 if not pv_p.inferred_from_empty_pv else 0.75,
+                    )
+                    stats["extrait_pv_recovered"] += 1
+                    stats["outcomes"][ext_pv.outcome if ext_pv.outcome in stats["outcomes"] else "other"] += 1
+                    await write_q.put(("extraction", {
+                        "item": it,
+                        "rec": rec_pv,
+                        "ext": ext_pv,
+                        "extractor_kind": "extrait_pv",
+                        "model_name": "deterministic_html",
+                        "ocr_text": pv_p.raw_excerpt or None,
+                        "ocr_applied": False,
+                        "anchor_verified": True,
+                        "tokens_in": 0,
+                        "tokens_out": 0,
+                        "cost_usd": 0.0,
+                    }))
                     return
                 if it.get("unsupported_format"):
                     stats["non_pdf_unsupported"] += 1
