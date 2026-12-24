@@ -81,8 +81,10 @@ def _build_attachment_files_payload(
                     target_app, action_label, action_type, icon = "Microsoft Word", "Ouvrir dans Microsoft Word", "word", "📝"
                 elif dot_ext in (".xlsx", ".xls"):
                     target_app, action_label, action_type, icon = "Microsoft Excel", "Ouvrir dans Microsoft Excel", "excel", "📊"
-                elif dot_ext in (".png", ".jpg", ".jpeg", ".svg", ".webp"):
-                    target_app, action_label, action_type, icon = "Navigateur (Image)", "Afficher l'image", "browser", "🖼️"
+                elif dot_ext in (".png", ".jpg", ".jpeg", ".svg", ".webp", ".tif", ".tiff"):
+                    target_app, action_label, action_type, icon = "Navigateur (Image)", "Afficher l'image / OCR", "browser", "🖼️"
+                elif dot_ext in (".zip", ".rar"):
+                    target_app, action_label, action_type, icon = "Archive compressée", "Lire le contenu (OCR)", "archive", "📦"
                 elif dot_ext == ".txt":
                     target_app, action_label, action_type, icon = "Navigateur (Texte)", "Lire directement", "browser", "📋"
                 else:
@@ -198,8 +200,17 @@ async def download_tender_attachment(
         # 3. Stream binary directly through PortalHttpClient with active WAF session
         client = PortalHttpClient()
         try:
-            zip_bytes = await client.download_binary(attachment_url)
+            raw_bytes = await client.download_binary(attachment_url)
+            from src.scraper.attachment_worker import wrap_as_tender_zip
+            zip_bytes = wrap_as_tender_zip(raw_bytes, fallback_stem=f"tender_{portal_id}")
+            if not zip_bytes:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Le fichier reçu depuis TGR n'est ni une archive valide (.ZIP/.RAR) ni un document exploitable (.PDF/.DOC/.DOCX/Image)."
+                )
             cache_file.write_bytes(zip_bytes)
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Error downloading attachment for tender #{portal_id} from portal: {e}")
             raise HTTPException(
@@ -315,7 +326,7 @@ def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
                 if member.startswith("__MACOSX") or member.endswith(".DS_Store") or member.endswith("/"):
                     continue
                 lower = member.lower()
-                if not lower.endswith((".pdf", ".docx", ".doc", ".txt", ".csv", ".json")):
+                if not lower.endswith((".pdf", ".docx", ".doc", ".txt", ".csv", ".json", ".zip", ".rar", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp")):
                     continue
                 files_total += 1
                 if lower.endswith(".pdf"):
@@ -598,9 +609,11 @@ async def fetch_single_tender_attachment_on_server(
                         t.attachment_url = attachment_url
                 if not attachment_url:
                     raise HTTPException(status_code=404, detail="Aucune pièce jointe disponible sur TGR pour cet avis.")
-                zip_bytes = await client.download_binary(attachment_url)
-                if not zip_bytes or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
-                    raise HTTPException(status_code=502, detail="Le fichier reçu depuis TGR n'est pas une archive ZIP valide.")
+                from src.scraper.attachment_worker import wrap_as_tender_zip
+                raw_bytes = await client.download_binary(attachment_url)
+                zip_bytes = wrap_as_tender_zip(raw_bytes, fallback_stem=f"tender_{portal_id}")
+                if not zip_bytes:
+                    raise HTTPException(status_code=502, detail="Le fichier reçu depuis TGR n'est ni une archive valide (.ZIP/.RAR) ni un document exploitable (.PDF/.DOC/.DOCX/Image).")
                 cache_file.write_bytes(zip_bytes)
                 t.attachment_available = True
                 await session.commit()
@@ -685,8 +698,11 @@ async def get_tender_attachment_files(
                         t.attachment_url = attachment_url
                         await session.commit()
                 if attachment_url:
-                    zip_bytes = await client.download_binary(attachment_url)
-                    cache_file.write_bytes(zip_bytes)
+                    from src.scraper.attachment_worker import wrap_as_tender_zip
+                    raw_bytes = await client.download_binary(attachment_url)
+                    zip_bytes = wrap_as_tender_zip(raw_bytes, fallback_stem=f"tender_{portal_id}")
+                    if zip_bytes:
+                        cache_file.write_bytes(zip_bytes)
 
             await asyncio.wait_for(_fetch_bdc_archive(), timeout=12.0)
         except Exception as e:
@@ -843,17 +859,7 @@ async def get_attachment_document_text_preview(
 
     def _extract_single():
         worker = AttachmentWorker()
-        if ext == "pdf":
-            return worker._extract_pdf(file_bytes, filename)
-        if ext == "docx":
-            return worker._extract_docx(file_bytes, filename)
-        if ext == "doc":
-            return worker._extract_doc(file_bytes, filename)
-        if ext in ("txt", "json", "csv"):
-            text = file_bytes.decode('utf-8', errors='ignore')
-            from src.scraper.attachment_worker import ExtractedFile
-            return ExtractedFile(filename=filename, extension=ext, text=text)
-        return None
+        return worker.extract_single_bytes(file_bytes, filename)
 
     ef = await asyncio.to_thread(_extract_single)
     if ef is None:

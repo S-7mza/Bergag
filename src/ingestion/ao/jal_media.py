@@ -265,3 +265,57 @@ def unwrap_jal_rar(data: bytes) -> Optional[Tuple[bytes, str]]:
         except Exception:
             continue
     return None
+
+
+def extract_rar_all_files(
+    data: bytes,
+    *,
+    max_files: int = 80,
+    max_total_bytes: int = 100_000_000,
+) -> list[Tuple[bytes, str]]:
+    """Extracts all regular files inside a `.rar` archive with zip-bomb/traversal guards."""
+    candidates_cmds = [
+        ("bsdtar", lambda rar_p, out_d: ["bsdtar", "-xf", rar_p, "-C", out_d]),
+        ("7z", lambda rar_p, out_d: ["7z", "x", "-y", f"-o{out_d}", rar_p]),
+        ("7za", lambda rar_p, out_d: ["7za", "x", "-y", f"-o{out_d}", rar_p]),
+        ("unrar", lambda rar_p, out_d: ["unrar", "x", "-y", rar_p, out_d]),
+        ("unrar-free", lambda rar_p, out_d: ["unrar-free", "-x", rar_p, out_d]),
+        ("unar", lambda rar_p, out_d: ["unar", "-force-overwrite", "-o", out_d, rar_p]),
+    ]
+    for bin_name, cmd_fn in candidates_cmds:
+        exe = shutil.which(bin_name)
+        if not exe:
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                rar_path = Path(td) / "archive.rar"
+                out_dir = Path(td) / "out"
+                out_dir.mkdir()
+                rar_path.write_bytes(data)
+                cmd = cmd_fn(str(rar_path), str(out_dir))
+                cmd[0] = exe
+                proc = subprocess.run(cmd, capture_output=True, timeout=25)
+                if proc.returncode != 0:
+                    continue
+                results: list[Tuple[bytes, str]] = []
+                total_bytes = 0
+                root_resolved = out_dir.resolve()
+                for p in sorted(out_dir.rglob("*")):
+                    if not p.is_file() or p.is_symlink():
+                        continue
+                    try:
+                        p.resolve().relative_to(root_resolved)
+                    except ValueError:
+                        continue
+                    rel = str(p.relative_to(out_dir)).replace("\\", "/")
+                    if rel.startswith("__MACOSX") or rel.endswith(".DS_Store"):
+                        continue
+                    sz = p.stat().st_size
+                    if sz <= 0 or total_bytes + sz > max_total_bytes or len(results) >= max_files:
+                        continue
+                    total_bytes += sz
+                    results.append((p.read_bytes(), rel))
+                return results
+        except Exception:
+            continue
+    return []

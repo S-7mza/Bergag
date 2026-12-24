@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import zipfile
@@ -21,12 +22,17 @@ HAS_TESSERACT = shutil.which("tesseract") is not None
 HAS_ANTIWORD = shutil.which("antiword") is not None
 HAS_PDFTOPPM = shutil.which("pdftoppm") is not None
 
+HAS_PIL = False
+Image = None
+ImageOps = None
 if HAS_TESSERACT:
     try:
         import pytesseract
         from PIL import Image, ImageOps
+        HAS_PIL = True
     except ImportError:
         HAS_TESSERACT = False
+        HAS_PIL = False
 
 try:
     from docx import Document
@@ -186,54 +192,258 @@ class ArchiveExtractionResult:
     combined_text: str
     combined_tables: List[List[List[str]]]
 
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp")
+_ARCHIVE_EXTS = (".zip", ".rar")
+_TEXT_EXTS = (".txt", ".csv", ".json")
+_DEFAULT_MAX_OCR_PAGES = int(os.getenv("MAX_OCR_PAGES", "35"))
+_MAX_ARCHIVE_DEPTH = 2
+_MAX_ARCHIVE_FILES = 80
+_MAX_ARCHIVE_BYTES = 120_000_000
+
+
+def wrap_as_tender_zip(raw_bytes: bytes, fallback_stem: str = "document") -> Optional[bytes]:
+    """Normalizes any downloaded TGR attachment (ZIP, RAR, PDF, DOC, DOCX, image) into a valid ZIP.
+
+    Returns None when bytes are empty or look like an HTML error/WAF shell instead of a document.
+    """
+    if not raw_bytes:
+        return None
+    if zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        return raw_bytes
+    try:
+        from src.ingestion.ao.jal_media import extract_rar_all_files, sniff_jal_attachment
+
+        info = sniff_jal_attachment(raw_bytes)
+        kind = info.get("kind")
+        if kind == "html":
+            return None
+        if kind == "rar":
+            members = extract_rar_all_files(raw_bytes)
+            if not members:
+                return None
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for m_bytes, m_name in members:
+                    zf.writestr(m_name, m_bytes)
+            return buf.getvalue()
+        if kind in ("pdf", "doc", "docx", "image"):
+            ext = info.get("ext") or (".pdf" if kind == "pdf" else f".{kind}")
+            fname = info.get("filename") or f"{fallback_stem}{ext}"
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr(fname, raw_bytes)
+            return buf.getvalue()
+    except Exception as exc:
+        logger.warning(f"wrap_as_tender_zip failed for '{fallback_stem}': {exc}")
+    return None
+
+
 class AttachmentWorker:
     """
-    Downloads tender .zip archives from /download/{portal_id}/{file_id}
-    and extracts text and tabular specifications across PDF, Word (.docx/.doc),
-    with dual-pass PDF reading and multilingual Arabic/French OCR fallback.
+    Downloads tender archives (.zip/.rar) or direct documents (.pdf/.docx/.doc/images)
+    from /download/{portal_id}/{file_id} and recursively extracts text and tabular
+    specifications with dual-pass PDF reading and multilingual Arabic/French OCR fallback.
     """
     def __init__(self, client: Optional[PortalHttpClient] = None):
         self.client = client
 
-    def extract_from_zip_bytes(self, zip_bytes: bytes, archive_name: str = "dossier.zip") -> ArchiveExtractionResult:
-        """Extracts and parses all supported documents inside a ZIP archive"""
+    def extract_single_bytes(self, raw_bytes: bytes, filename: str, *, allow_ocr: bool = True) -> Optional[ExtractedFile]:
+        """Extracts text/tables from a single file payload (PDF, Word, image, text, nested ZIP/RAR)."""
+        lower_name = (filename or "").lower()
+        if lower_name.endswith(".pdf"):
+            return self._extract_pdf(raw_bytes, filename, allow_ocr=allow_ocr)
+        if lower_name.endswith(".docx"):
+            return self._extract_docx(raw_bytes, filename)
+        if lower_name.endswith(".doc"):
+            return self._extract_doc(raw_bytes, filename)
+        if lower_name.endswith(_IMAGE_EXTS):
+            return self._extract_image(raw_bytes, filename, allow_ocr=allow_ocr)
+        if lower_name.endswith(_TEXT_EXTS):
+            ext = lower_name.rsplit(".", 1)[-1]
+            return ExtractedFile(
+                filename=filename,
+                extension=ext,
+                text=raw_bytes.decode("utf-8", errors="ignore").strip(),
+            )
+        if lower_name.endswith(_ARCHIVE_EXTS):
+            nested = (
+                self.extract_from_zip_bytes(raw_bytes, archive_name=filename, allow_ocr=allow_ocr)
+                if lower_name.endswith(".zip")
+                else self.extract_from_rar_bytes(raw_bytes, archive_name=filename, allow_ocr=allow_ocr)
+            )
+            return ExtractedFile(
+                filename=filename,
+                extension=lower_name.rsplit(".", 1)[-1],
+                text=nested.combined_text,
+                tables=nested.combined_tables,
+                is_scanned=any(f.is_scanned for f in nested.files),
+                ocr_applied=any(f.ocr_applied for f in nested.files),
+                pages_total=sum(f.pages_total for f in nested.files),
+                pages_read=sum(f.pages_read for f in nested.files),
+            )
+        return None
+
+    def _extract_image(self, image_bytes: bytes, filename: str, *, allow_ocr: bool = True) -> ExtractedFile:
+        """Runs orientation-corrected Arabic/French OCR on standalone or zipped image documents."""
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "img"
+        if not (allow_ocr and HAS_TESSERACT and HAS_PIL):
+            return ExtractedFile(filename=filename, extension=ext, text="", is_scanned=True, ocr_applied=False, pages_total=1, pages_read=0)
+        try:
+            pil_img = Image.open(io.BytesIO(image_bytes))
+            ocr_text, rot_deg = _correct_orientation_and_ocr(pil_img)
+            if rot_deg:
+                logger.info(f"Applied {rot_deg}° orientation correction on image '{filename}'")
+            return ExtractedFile(
+                filename=filename,
+                extension=ext,
+                text=(ocr_text or "").strip(),
+                is_scanned=True,
+                ocr_applied=bool((ocr_text or "").strip()),
+                pages_total=1,
+                pages_read=1,
+            )
+        except Exception as exc:
+            logger.warning(f"Image OCR failed on '{filename}': {exc}")
+            return ExtractedFile(filename=filename, extension=ext, text="", is_scanned=True, ocr_applied=False, pages_total=1, pages_read=0)
+
+    def extract_from_rar_bytes(
+        self,
+        rar_bytes: bytes,
+        archive_name: str = "dossier.rar",
+        *,
+        allow_ocr: bool = True,
+        _depth: int = 0,
+        _budget: Optional[Dict[str, int]] = None,
+    ) -> ArchiveExtractionResult:
+        """Extracts and parses all supported documents inside a RAR archive recursively."""
+        budget = _budget if _budget is not None else {"files": 0, "bytes": 0}
+        extracted_files: List[ExtractedFile] = []
+        all_text_chunks: List[str] = []
+        all_tables: List[List[List[str]]] = []
+        if _depth > _MAX_ARCHIVE_DEPTH:
+            return ArchiveExtractionResult(archive_name=archive_name, file_count=0, files=[], combined_text="", combined_tables=[])
+        from src.ingestion.ao.jal_media import extract_rar_all_files
+
+        for data, member_name in extract_rar_all_files(rar_bytes, max_files=_MAX_ARCHIVE_FILES, max_total_bytes=_MAX_ARCHIVE_BYTES):
+            self._process_member(
+                data=data,
+                member_name=member_name,
+                archive_prefix=archive_name,
+                allow_ocr=allow_ocr,
+                depth=_depth,
+                budget=budget,
+                extracted_files=extracted_files,
+                all_text_chunks=all_text_chunks,
+                all_tables=all_tables,
+            )
+        return ArchiveExtractionResult(
+            archive_name=archive_name,
+            file_count=len(extracted_files),
+            files=extracted_files,
+            combined_text="\n\n".join(all_text_chunks),
+            combined_tables=all_tables,
+        )
+
+    def _process_member(
+        self,
+        *,
+        data: bytes,
+        member_name: str,
+        archive_prefix: str,
+        allow_ocr: bool,
+        depth: int,
+        budget: Dict[str, int],
+        extracted_files: List[ExtractedFile],
+        all_text_chunks: List[str],
+        all_tables: List[List[List[str]]],
+    ) -> None:
+        if member_name.startswith("__MACOSX") or member_name.endswith(".DS_Store") or member_name.endswith("/"):
+            return
+        if budget["files"] >= _MAX_ARCHIVE_FILES or budget["bytes"] + len(data) > _MAX_ARCHIVE_BYTES:
+            return
+        lower_name = member_name.lower()
+        if lower_name.endswith(_ARCHIVE_EXTS) and depth >= _MAX_ARCHIVE_DEPTH:
+            logger.debug(f"Skipping nested archive beyond max depth {_MAX_ARCHIVE_DEPTH}: {member_name}")
+            return
+        if lower_name.endswith(".zip") and depth < _MAX_ARCHIVE_DEPTH:
+            nested = self.extract_from_zip_bytes(
+                data,
+                archive_name=f"{archive_prefix}::{member_name}",
+                allow_ocr=allow_ocr,
+                _depth=depth + 1,
+                _budget=budget,
+            )
+            for ef in nested.files:
+                extracted_files.append(ef)
+                if ef.text:
+                    all_text_chunks.append(f"--- File: {ef.filename} ---\n{ef.text}")
+                if ef.tables:
+                    all_tables.extend(ef.tables)
+            return
+        if lower_name.endswith(".rar") and depth < _MAX_ARCHIVE_DEPTH:
+            nested = self.extract_from_rar_bytes(
+                data,
+                archive_name=f"{archive_prefix}::{member_name}",
+                allow_ocr=allow_ocr,
+                _depth=depth + 1,
+                _budget=budget,
+            )
+            for ef in nested.files:
+                extracted_files.append(ef)
+                if ef.text:
+                    all_text_chunks.append(f"--- File: {ef.filename} ---\n{ef.text}")
+                if ef.tables:
+                    all_tables.extend(ef.tables)
+            return
+
+        display_name = member_name if depth == 0 else f"{archive_prefix}::{member_name}"
+        ef = self.extract_single_bytes(data, display_name, allow_ocr=allow_ocr)
+        if ef is None:
+            logger.debug(f"Skipping unsupported file extension: {member_name}")
+            return
+        budget["files"] += 1
+        budget["bytes"] += len(data)
+        extracted_files.append(ef)
+        if ef.text:
+            all_text_chunks.append(f"--- File: {ef.filename} ---\n{ef.text}")
+        if ef.tables:
+            all_tables.extend(ef.tables)
+
+    def extract_from_zip_bytes(
+        self,
+        zip_bytes: bytes,
+        archive_name: str = "dossier.zip",
+        *,
+        allow_ocr: bool = True,
+        _depth: int = 0,
+        _budget: Optional[Dict[str, int]] = None,
+    ) -> ArchiveExtractionResult:
+        """Extracts and parses all supported documents inside a ZIP archive (including nested ZIP/RAR/DOC/images)."""
+        budget = _budget if _budget is not None else {"files": 0, "bytes": 0}
         extracted_files: List[ExtractedFile] = []
         all_text_chunks: List[str] = []
         all_tables: List[List[List[str]]] = []
 
+        if _depth > _MAX_ARCHIVE_DEPTH:
+            return ArchiveExtractionResult(archive_name=archive_name, file_count=0, files=[], combined_text="", combined_tables=[])
+
         try:
-            with zipfile.ZipFile(io.BytesIO(zip_bytes), 'r') as zf:
+            with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
                 for member_name in zf.namelist():
-                    # Skip internal OS artifacts (__MACOSX, .DS_Store)
-                    if member_name.startswith("__MACOSX") or member_name.endswith(".DS_Store"):
+                    if member_name.startswith("__MACOSX") or member_name.endswith(".DS_Store") or member_name.endswith("/"):
                         continue
-
-                    lower_name = member_name.lower()
                     data = zf.read(member_name)
-
-                    if lower_name.endswith(".pdf"):
-                        ef = self._extract_pdf(data, member_name)
-                    elif lower_name.endswith(".docx"):
-                        ef = self._extract_docx(data, member_name)
-                    elif lower_name.endswith(".doc"):
-                        ef = self._extract_doc(data, member_name)
-                    elif lower_name.endswith((".txt", ".csv", ".json")):
-                        ext = lower_name.rsplit(".", 1)[-1]
-                        ef = ExtractedFile(
-                            filename=member_name,
-                            extension=ext,
-                            text=data.decode("utf-8", errors="ignore").strip(),
-                        )
-                    else:
-                        logger.debug(f"Skipping unsupported file extension: {member_name}")
-                        continue
-
-                    extracted_files.append(ef)
-                    if ef.text:
-                        all_text_chunks.append(f"--- File: {ef.filename} ---\n{ef.text}")
-                    if ef.tables:
-                        all_tables.extend(ef.tables)
-
+                    self._process_member(
+                        data=data,
+                        member_name=member_name,
+                        archive_prefix=archive_name,
+                        allow_ocr=allow_ocr,
+                        depth=_depth,
+                        budget=budget,
+                        extracted_files=extracted_files,
+                        all_text_chunks=all_text_chunks,
+                        all_tables=all_tables,
+                    )
         except zipfile.BadZipFile as e:
             logger.error(f"Corrupt or invalid ZIP archive '{archive_name}': {e}")
 
@@ -242,7 +452,7 @@ class AttachmentWorker:
             file_count=len(extracted_files),
             files=extracted_files,
             combined_text="\n\n".join(all_text_chunks),
-            combined_tables=all_tables
+            combined_tables=all_tables,
         )
 
     def _render_pdf_page_image(
@@ -388,9 +598,9 @@ class AttachmentWorker:
             except Exception as err:
                 logger.warning(f"pypdf open failed for '{filename}': {err}")
 
-            max_native_pages = min(num_pages, 40)
+            max_native_pages = min(num_pages, max(40, _DEFAULT_MAX_OCR_PAGES))
             ocr_pages_done = 0
-            max_ocr_pages = 15
+            max_ocr_pages = _DEFAULT_MAX_OCR_PAGES
 
             with tempfile.TemporaryDirectory() as tmpdir_str:
                 ppm_dir = Path(tmpdir_str)
@@ -483,8 +693,9 @@ class AttachmentWorker:
     def _extract_docx(self, docx_bytes: bytes, filename: str) -> ExtractedFile:
         """Extracts narrative paragraphs and structured tables from modern .docx files"""
         if not HAS_PYTHON_DOCX:
-            logger.warning("python-docx not installed; skipping .docx parsing")
-            return ExtractedFile(filename=filename, extension="docx", text="")
+            from src.ingestion.ao.jal_media import extract_docx_text
+            fallback_txt = extract_docx_text(docx_bytes)
+            return ExtractedFile(filename=filename, extension="docx", text=fallback_txt)
 
         paragraphs: List[str] = []
         tables: List[List[List[str]]] = []
@@ -508,6 +719,13 @@ class AttachmentWorker:
 
         except Exception as e:
             logger.error(f"Error reading .docx file '{filename}': {e}")
+            try:
+                from src.ingestion.ao.jal_media import extract_docx_text
+                fallback_txt = extract_docx_text(docx_bytes)
+                if fallback_txt:
+                    return ExtractedFile(filename=filename, extension="docx", text=fallback_txt)
+            except Exception:
+                pass
 
         return ExtractedFile(
             filename=filename,
@@ -517,32 +735,41 @@ class AttachmentWorker:
         )
 
     def _extract_doc(self, doc_bytes: bytes, filename: str) -> ExtractedFile:
-        """Extracts text from legacy Microsoft Word 97-2003 binary format using antiword"""
-        if not HAS_ANTIWORD:
-            logger.info("antiword binary not found in environment; skipping legacy .doc extraction")
-            return ExtractedFile(filename=filename, extension="doc", text="")
+        """Extracts text from legacy Microsoft Word 97-2003 binary format (antiword -> pure-Python OLE2 fallback)."""
+        if HAS_ANTIWORD:
+            try:
+                process = subprocess.run(
+                    ["antiword", "-m", "UTF-8.txt", "-"],
+                    input=doc_bytes,
+                    capture_output=True,
+                    check=False,
+                )
+                raw_text = process.stdout.decode("utf-8", errors="ignore").strip() if process.returncode == 0 else ""
+                if raw_text:
+                    return ExtractedFile(filename=filename, extension="doc", text=raw_text)
+            except Exception as e:
+                logger.error(f"Error running antiword on '{filename}': {e}")
 
+        # Pure-Python OLE2 / Word97-2003 fallback (works in containers without antiword)
         try:
-            # Run antiword on binary stream via stdin
-            process = subprocess.run(
-                ["antiword", "-m", "UTF-8.txt", "-"],
-                input=doc_bytes,
-                capture_output=True,
-                check=False
-            )
-            raw_text = process.stdout.decode('utf-8', errors='ignore') if process.returncode == 0 else ""
-            return ExtractedFile(filename=filename, extension="doc", text=raw_text.strip())
+            from src.ingestion.ao.jal_media import extract_doc_text
+            fallback_txt = extract_doc_text(doc_bytes)
+            if fallback_txt:
+                return ExtractedFile(filename=filename, extension="doc", text=fallback_txt)
         except Exception as e:
-            logger.error(f"Error running antiword on '{filename}': {e}")
-            return ExtractedFile(filename=filename, extension="doc", text="")
+            logger.warning(f"Pure-Python .doc fallback failed on '{filename}': {e}")
+        return ExtractedFile(filename=filename, extension="doc", text="")
 
     async def download_and_extract(self, download_url: str) -> ArchiveExtractionResult:
-        """Downloads the ZIP from portal and executes multi-format extraction"""
+        """Downloads a ZIP/RAR/PDF/DOC/DOCX/image from portal and executes multi-format extraction."""
         if not self.client:
             raise ValueError("PortalHttpClient is required to download attachments")
 
         logger.info(f"AttachmentWorker: Downloading archive from {download_url}")
-        zip_bytes = await self.client.download_binary(download_url)
-        archive_name = download_url.split('/')[-1] + ".zip"
-        return self.extract_from_zip_bytes(zip_bytes, archive_name=archive_name)
+        raw_bytes = await self.client.download_binary(download_url)
+        stem = download_url.split("/")[-1] or "dossier"
+        zip_bytes = wrap_as_tender_zip(raw_bytes, fallback_stem=stem)
+        if zip_bytes is None:
+            return ArchiveExtractionResult(archive_name=f"{stem}.zip", file_count=0, files=[], combined_text="", combined_tables=[])
+        return self.extract_from_zip_bytes(zip_bytes, archive_name=f"{stem}.zip")
 
