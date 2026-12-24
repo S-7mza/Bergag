@@ -639,12 +639,26 @@
     }
   }
 
+  function syncComposerActionSlot() {
+    if (!input) return;
+    const hasText = input.value.trim().length > 0;
+    const showSend = hasText || isStreaming;
+    const liveBtnEl = document.getElementById("bergag-agent-voice-btn");
+    if (sendBtn) {
+      sendBtn.classList.toggle("hidden", !showSend);
+      if (!isStreaming) sendBtn.disabled = !hasText;
+    }
+    if (liveBtnEl) {
+      liveBtnEl.classList.toggle("hidden", showSend);
+    }
+  }
+
   function autoGrowInput() {
     if (!input) return;
     input.style.height = "auto";
     input.style.height = `${Math.min(156, input.scrollHeight)}px`;
     const len = input.value.length;
-    if (sendBtn && !isStreaming) sendBtn.disabled = !input.value.trim();
+    syncComposerActionSlot();
     if (charCounter) {
       if (len >= 1800) {
         charCounter.textContent = `${len}/2000`;
@@ -654,6 +668,54 @@
       }
     }
   }
+
+  // Optional browser Speech-to-Text dictation into the input box (review before send)
+  (function initDictationMic() {
+    const dictateBtn = document.getElementById("bergag-agent-dictate-btn");
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!dictateBtn || !SpeechRec || !input) return;
+    dictateBtn.classList.remove("hidden");
+    let rec = null;
+    let dictating = false;
+    let baseText = "";
+
+    function setDictateState(on) {
+      dictating = on;
+      dictateBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      dictateBtn.title = on ? "Arrêter la dictée" : "Dictée vocale";
+    }
+
+    dictateBtn.addEventListener("click", () => {
+      if (dictating && rec) {
+        try { rec.stop(); } catch {}
+        return;
+      }
+      baseText = input.value ? (input.value.replace(/\s+$/, "") + " ") : "";
+      rec = new SpeechRec();
+      rec.lang = "fr-FR";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.onstart = () => setDictateState(true);
+      rec.onresult = (ev) => {
+        let transcript = "";
+        for (let i = 0; i < ev.results.length; i++) {
+          transcript += ev.results[i][0].transcript;
+        }
+        input.value = (baseText + transcript).slice(0, 2000);
+        autoGrowInput();
+      };
+      rec.onerror = () => setDictateState(false);
+      rec.onend = () => {
+        setDictateState(false);
+        input.focus();
+      };
+      try {
+        rec.start();
+      } catch {
+        setDictateState(false);
+      }
+    });
+  })();
 
   function isNearBottom() {
     return msgContainer.scrollHeight - msgContainer.scrollTop - msgContainer.clientHeight < 90;

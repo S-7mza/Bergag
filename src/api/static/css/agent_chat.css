@@ -247,16 +247,37 @@ html.light {
   border-top: 1px solid var(--chat-border);
 }
 
+/* Unified Pill Composer (Dictation + Morphing Live Voice <-> Send) */
+.ms-composer-pill {
+  background: var(--chat-elevated);
+  border: 1.5px solid color-mix(in srgb, var(--chat-accent) 32%, var(--chat-border));
+  border-radius: 26px;
+  padding: 5px 6px 5px 14px;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.06);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.ms-composer-pill:focus-within {
+  border-color: var(--chat-accent);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14), 0 4px 14px rgba(16, 185, 129, 0.10);
+}
+
 #bergag-agent-input {
   resize: none;
-  background: var(--chat-elevated);
+  background: transparent;
   color: var(--chat-text);
-  border: 1px solid var(--chat-border);
+  border: none;
+  outline: none;
+  box-shadow: none;
   scrollbar-width: thin;
   scrollbar-color: var(--chat-border) transparent;
   font-size: 16px;
   line-height: 1.45;
   max-height: 156px;
+}
+
+#bergag-agent-input::placeholder {
+  color: var(--chat-muted);
 }
 
 @media (min-width: 768px) {
@@ -267,8 +288,77 @@ html.light {
 
 #bergag-agent-input:focus {
   outline: none;
-  border-color: var(--chat-accent);
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+  box-shadow: none;
+}
+
+.ms-composer-action-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.15s ease, opacity 0.18s ease, box-shadow 0.2s ease;
+}
+
+.ms-composer-action-btn:active {
+  transform: scale(0.93);
+}
+
+.ms-dictate-btn {
+  background: transparent;
+  color: #10b981;
+}
+
+.ms-dictate-btn:hover {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+
+.ms-dictate-btn[aria-pressed="true"] {
+  background: rgba(16, 185, 129, 0.18);
+  color: #10b981;
+  animation: ms-composer-pulse 1.5s ease-in-out infinite;
+}
+
+.ms-primary-live-btn {
+  background: #0d9488;
+  color: #ffffff;
+}
+
+.ms-primary-live-btn:hover {
+  background: #0f766e;
+}
+
+.ms-primary-live-btn[aria-pressed="true"] {
+  background: #059669;
+  animation: ms-composer-pulse 1.6s ease-in-out infinite;
+}
+
+.ms-primary-send-btn {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.ms-primary-send-btn:hover:not(:disabled) {
+  background: #059669;
+}
+
+.ms-primary-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ms-composer-action-btn.hidden {
+  display: none;
+}
+
+@keyframes ms-composer-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
 }
 
 #bergag-agent-resize-handle {

@@ -1,5 +1,5 @@
 <!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261223a">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261224a">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261221b">
 
 <div id="bergag-agent-root"
@@ -326,7 +326,7 @@
           </div>
         </div>
       </div>
-      <form id="bergag-agent-form" class="flex items-end gap-2">
+      <form id="bergag-agent-form" class="ms-composer-pill flex items-end gap-1.5">
         <div class="flex-1 min-w-0 relative">
           <textarea id="bergag-agent-input"
                     rows="1"
@@ -335,26 +335,40 @@
                     placeholder="Posez votre question…"
                     aria-label="Votre question"
                     style="font-size: 16px;"
-                    class="w-full rounded-2xl px-3.5 py-2.5 block"></textarea>
+                    class="w-full px-2 py-2 block"></textarea>
           <span id="bergag-agent-char-counter"
-                class="hidden absolute right-3 bottom-1.5 text-[10px] font-mono"
+                class="hidden absolute right-2 bottom-1 text-[10px] font-mono"
                 style="color: var(--chat-muted);"></span>
         </div>
-        <button type="button" id="bergag-agent-voice-btn"
-                aria-label="Parler à Moustashar (Live Audio)"
-                aria-pressed="false"
-                title="Parler à Moustashar (Live Audio)"
-                class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 border transition-transform active:scale-95"
-                style="background: rgba(16,185,129,0.12); color: #34d399; border-color: rgba(16,185,129,0.45);">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-        </button>
-        <button type="submit" id="bergag-agent-send"
-                disabled
-                aria-label="Envoyer"
-                class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 disabled:opacity-40 transition-transform active:scale-95"
-                style="background: var(--chat-accent); color: var(--chat-accent-ink);">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-        </button>
+        <div class="flex items-center gap-1 shrink-0 pb-0.5">
+          <!-- Dictation (Speech-to-Text into input box for review before sending) -->
+          <button type="button" id="bergag-agent-dictate-btn"
+                  aria-label="Dicter votre question"
+                  aria-pressed="false"
+                  title="Dictée vocale"
+                  class="ms-composer-action-btn ms-dictate-btn hidden">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          </button>
+          <!-- Primary Morphing Slot: Live Voice (empty) <-> Send (typing) -->
+          <button type="button" id="bergag-agent-voice-btn"
+                  aria-label="Démarrer une conversation vocale en direct"
+                  aria-pressed="false"
+                  title="Mode vocal en direct (Moustashar)"
+                  class="ms-composer-action-btn ms-primary-live-btn">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 5.5 C10.5 6 11.2 7.5 11.2 8.8 L12.3 10.8 C12.5 11.1 12.2 11.5 11.8 11.5 L11.3 11.5 L11.7 12.6 L11.1 13.2 L11.5 14.1 C11.5 15.2 10.8 16.2 9.5 16.8 C8.5 17.3 7.5 17.8 6.8 18.8" />
+              <path d="M14.5 9.8 A3.2 3.2 0 0 1 14.5 14.2" />
+              <path d="M16.8 8.0 A5.8 5.8 0 0 1 16.8 16.0" />
+            </svg>
+          </button>
+          <button type="submit" id="bergag-agent-send"
+                  disabled
+                  aria-label="Envoyer la question"
+                  title="Envoyer"
+                  class="ms-composer-action-btn ms-primary-send-btn hidden">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
       </form>
       <div class="ms-composer-disclaimer mt-1.5 text-center text-[11px]" style="color: var(--chat-muted);">
         Indicatif — ne constitue pas un avis juridique.
@@ -397,5 +411,5 @@
 
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261223a" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261224a" defer></script>
 <script src="/static/js/components/agent_live_voice.js?v=20261223a" defer></script>
