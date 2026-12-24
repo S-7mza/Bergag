@@ -44,24 +44,40 @@ def _get_neg_pattern(term: str) -> re.Pattern:
     return pat
 
 
+_PHRASE_STOPWORDS = frozenset({
+    "de", "du", "des", "la", "le", "les", "un", "une", "et", "ou", "en",
+    "au", "aux", "par", "sur", "sous", "pour", "dans", "avec", "sans",
+    "chez", "vers", "a", "d", "l", "y", "n", "s", "c", "se", "ne",
+    "ni", "of", "to", "in", "on", "at", "by", "or", "an", "for",
+})
+
+
 def matches_normalized_term(
     term_norm: str,
     norm_text: str,
     tokens: Optional[set[str]] = None,
 ) -> bool:
-    """Matches a normalized single/multi-word trigger against normalized text with word-boundary fallback."""
+    """Matches a normalized single/multi-word trigger against normalized text with word-boundary fallback.
+
+    Preserves critical 2-char domain acronyms (`pc`, `it`, `ia`, `ip`, `si`, `hp`, `tv`, `3d`, etc.)
+    by filtering only true stopwords instead of blindly dropping all tokens with `len <= 2`.
+    """
     if not term_norm or not norm_text:
         return False
-    if " " in term_norm:
+    if " " in term_norm or "'" in term_norm:
         if _get_lexical_pattern(term_norm).search(norm_text):
             return True
-        trig_words = [w for w in term_norm.split() if len(w) > 2]
-        return bool(
-            trig_words
-            and all(
-                (tokens is not None and w in tokens) or _get_lexical_pattern(w).search(norm_text)
-                for w in trig_words
-            )
+        raw_words = re.findall(r"[a-zA-Z0-9_\u0600-\u06FF]+", term_norm)
+        trig_words = [
+            w for w in raw_words
+            if w and w not in _PHRASE_STOPWORDS and (len(w) >= 2 or w.isdigit())
+        ]
+        if not trig_words:
+            return False
+        # Require contiguous phrase match or ALL meaningful tokens (incl. 2-char acronyms like 'pc', 'ip', 'ia')
+        return all(
+            (tokens is not None and w in tokens) or _get_lexical_pattern(w).search(norm_text)
+            for w in trig_words
         )
     return bool(
         (tokens is not None and term_norm in tokens)
