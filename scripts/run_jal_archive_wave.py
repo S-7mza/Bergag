@@ -284,16 +284,18 @@ async def find_newer_replacement_tender(
 
 
 def _shrink_large_pdf_for_vision(pdf_bytes: bytes, *, max_bytes: int = 3_900_000, max_pages: int = 4) -> Optional[bytes]:
-    """Rasterizes pages 1..max_pages of an oversized scanned PDF (>4 MB) to compact JPEG-in-PDF for Gemini vision."""
-    if not pdf_bytes or len(pdf_bytes) > 25_000_000:
+    """Rasterizes pages 1..max_pages of an oversized scanned PDF (>4 MB) to compact JPEG-in-PDF for Gemini vision.
+
+    Uses PyMuPDF (`fitz`) when installed, otherwise falls back to `pdftoppm` + `Pillow` (both present in prod).
+    """
+    if not pdf_bytes or len(pdf_bytes) > 35_000_000:
         return None
+    # Fast path: PyMuPDF
     try:
         import fitz  # PyMuPDF
 
         with fitz.open(stream=pdf_bytes, filetype="pdf") as src:
-            out_doc = fitz.open()
-            for dpi, jpg_q in ((130, 72), (100, 58)):
-                out_doc.close()
+            for dpi, jpg_q in ((130, 72), (100, 58), (85, 48)):
                 out_doc = fitz.open()
                 mat = fitz.Matrix(dpi / 72.0, dpi / 72.0)
                 for i in range(min(len(src), max_pages)):
@@ -302,10 +304,54 @@ def _shrink_large_pdf_for_vision(pdf_bytes: bytes, *, max_bytes: int = 3_900_000
                     pg = out_doc.new_page(width=src[i].rect.width, height=src[i].rect.height)
                     pg.insert_image(pg.rect, stream=img_bytes)
                 compact = out_doc.tobytes(garbage=4, deflate=True)
+                out_doc.close()
                 if len(compact) <= max_bytes:
-                    out_doc.close()
                     return compact
-            out_doc.close()
+    except Exception:
+        pass
+
+    # Fallback path: pdftoppm + Pillow (no PyMuPDF needed!)
+    try:
+        import shutil
+        import subprocess
+        import tempfile
+        from PIL import Image
+
+        if not shutil.which("pdftoppm"):
+            return None
+        with tempfile.TemporaryDirectory() as tmpd:
+            tmp_p = Path(tmpd)
+            in_pdf = tmp_p / "in.pdf"
+            in_pdf.write_bytes(pdf_bytes)
+            for dpi, jpg_q in ((130, 72), (100, 58), (85, 48)):
+                prefix = tmp_p / f"pg_{dpi}"
+                proc = subprocess.run(
+                    ["pdftoppm", "-jpeg", "-r", str(dpi), "-f", "1", "-l", str(max_pages), "-jpegopt", f"quality={jpg_q}", str(in_pdf), str(prefix)],
+                    capture_output=True,
+                    timeout=35,
+                )
+                if proc.returncode != 0:
+                    continue
+                imgs_p = sorted(tmp_p.glob(f"pg_{dpi}-*.jpg"))
+                if not imgs_p:
+                    continue
+                pil_imgs = []
+                for ip in imgs_p:
+                    with Image.open(ip) as im:
+                        pil_imgs.append(im.convert("RGB"))
+                buf = io.BytesIO()
+                pil_imgs[0].save(
+                    buf,
+                    format="PDF",
+                    save_all=True,
+                    append_images=pil_imgs[1:],
+                    resolution=float(dpi),
+                    optimize=True,
+                    quality=jpg_q,
+                )
+                compact = buf.getvalue()
+                if len(compact) <= max_bytes:
+                    return compact
     except Exception:
         return None
     return None
@@ -320,6 +366,7 @@ async def _select_wave_rows(
     prompt_version: str,
     include_no_pdf: bool = False,
     include_non_pdf: bool = False,
+    include_pdf_too_large: bool = False,
 ) -> List[Dict[str, Any]]:
     conds = [
         "a.compound_ref_key LIKE 'AO:%'",
@@ -328,7 +375,9 @@ async def _select_wave_rows(
         # Skip AOs already archived under this exact prompt_version (idempotent resume!)
         "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
     ]
-    if include_non_pdf:
+    if include_pdf_too_large:
+        conds.append("a.extraction_method = 'jal_pdf_too_large'")
+    elif include_non_pdf:
         conds.append("a.extraction_method = 'jal_non_pdf_unsupported'")
     elif include_no_pdf:
         conds.append("a.extraction_method = 'jal_no_pdf'")
@@ -780,6 +829,7 @@ async def run_wave(
     report_path: Optional[str] = None,
     include_no_pdf: bool = False,
     include_non_pdf: bool = False,
+    include_pdf_too_large: bool = False,
 ) -> Dict[str, Any]:
     """Streaming 3-stage pipeline: Fetcher (adaptive polite sem) -> Extractor (overlapped Gemini) -> Micro-batch Writer."""
     t_start = time.monotonic()
@@ -799,6 +849,7 @@ async def run_wave(
         prompt_version=pv,
         include_no_pdf=include_no_pdf,
         include_non_pdf=include_non_pdf,
+        include_pdf_too_large=include_pdf_too_large,
     )
     print(
         f"[wave] selected {len(rows)} rows (ORDER BY ref_consultation DESC, apply={apply_db}, "
@@ -1198,6 +1249,7 @@ def main() -> None:
     parser.add_argument("--report-path", default="data/jal_learning/archive_wave_report.json")
     parser.add_argument("--include-no-pdf", action="store_true", help="Re-scan previously marked jal_no_pdf rows for .doc/.docx/image/zip/rar attachments")
     parser.add_argument("--include-non-pdf", action="store_true", help="Re-scan previously marked jal_non_pdf_unsupported rows (e.g. .rar after installing bsdtar)")
+    parser.add_argument("--include-pdf-too-large", action="store_true", help="Re-scan previously marked jal_pdf_too_large rows using pdftoppm/Pillow compression")
     parser.add_argument("--no-save-pdfs", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -1218,6 +1270,7 @@ def main() -> None:
         report_path=args.report_path,
         include_no_pdf=args.include_no_pdf,
         include_non_pdf=args.include_non_pdf,
+        include_pdf_too_large=args.include_pdf_too_large,
     ))
     print("\n=== ARCHIVE WAVE REPORT ===")
     print(json.dumps({k: v for k, v in stats.items() if k != "samples"}, indent=2, ensure_ascii=False))
