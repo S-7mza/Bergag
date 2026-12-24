@@ -876,3 +876,342 @@ async def get_attachment_document_text_preview(
         "tables": ef.tables[:15] if ef.tables else []
     }
 
+
+def _abs_tgr_url(raw_url: str) -> str:
+    u = (raw_url or "").strip()
+    if not u:
+        return ""
+    if u.startswith(("http://", "https://")):
+        return u
+    return f"https://www.marchespublics.gov.ma{u if u.startswith('/') else '/' + u}"
+
+
+def _classify_download_url(raw_url: str) -> tuple[str, str]:
+    low = (raw_url or "").lower()
+    if "annulation" in low or "/annul" in low:
+        return "annulation", "Avis d'annulation"
+    if any(k in low for k in ("rectif", "additif", "modif", "erratum")):
+        return "rectificatif", "Avis rectificatif"
+    return "avis_cps", "Avis / CPS"
+
+
+def _fmt_iso_fr(raw_val: Optional[str]) -> str:
+    if not raw_val:
+        return "—"
+    from datetime import datetime as _dt
+    s = str(raw_val).strip()
+    try:
+        d = _dt.fromisoformat(s.replace("Z", "+00:00"))
+        return d.strftime("%d/%m/%Y %H:%M")
+    except ValueError:
+        return s[:40]
+
+
+def _fmt_mad_fr(raw_val: Optional[str]) -> str:
+    if not raw_val:
+        return "—"
+    try:
+        v = float(str(raw_val).replace(" ", "").replace(",", "."))
+        return f"{v:,.0f} DH".replace(",", " ")
+    except ValueError:
+        return str(raw_val)[:32]
+
+
+def _format_change_event(
+    field_name: str,
+    old_val: Optional[str],
+    new_val: Optional[str],
+    detected_at: Any,
+) -> Dict[str, Any]:
+    from datetime import datetime as _dt
+    fn = (field_name or "").strip().lower()
+    old_s = (old_val or "").strip() or None
+    new_s = (new_val or "").strip() or None
+    is_minor_tz_shift = False
+    tone = "slate"
+    label = fn
+    old_disp = old_s or "—"
+    new_disp = new_s or "—"
+    doc_url = None
+    doc_kind = None
+
+    if fn == "deadline_at":
+        label = "Date limite modifiée"
+        old_disp = _fmt_iso_fr(old_s)
+        new_disp = _fmt_iso_fr(new_s)
+        tone = "amber"
+        try:
+            d1 = _dt.fromisoformat((old_s or "").replace("Z", "+00:00"))
+            d2 = _dt.fromisoformat((new_s or "").replace("Z", "+00:00"))
+            diff_sec = abs((d2 - d1).total_seconds())
+            if diff_sec <= 3660:
+                is_minor_tz_shift = True
+                label = "Décalage horaire mineur (≤ 1h)"
+                tone = "slate"
+            elif d2 > d1:
+                days = max(1, int(round(diff_sec / 86400.0)))
+                label = f"Date limite reportée (+{days}j)" if diff_sec >= 43200 else "Date limite reportée"
+        except ValueError:
+            pass
+    elif fn == "annulation_url":
+        label = "Avis d'annulation publié"
+        tone = "rose"
+        doc_kind = "annulation"
+        doc_url = _abs_tgr_url(new_s or "") or None
+        old_disp = "—"
+        new_disp = "Voir document"
+    elif fn == "attachment_url":
+        k_new, lbl_new = _classify_download_url(new_s or "")
+        doc_kind = k_new
+        doc_url = _abs_tgr_url(new_s or "") or None
+        if k_new == "annulation":
+            label = "Pièce d'annulation ajoutée"
+            tone = "rose"
+        elif k_new == "rectificatif":
+            label = "Avis rectificatif ajouté"
+            tone = "amber"
+        elif not old_s:
+            label = "Pièce jointe ajoutée"
+            tone = "indigo"
+        else:
+            label = "Pièce jointe mise à jour"
+            tone = "indigo"
+        old_disp = "Ancienne pièce" if old_s else "—"
+        new_disp = lbl_new if new_s else "Supprimée"
+    elif fn == "line_item_count":
+        label = "Bordereau (lignes) modifié"
+        tone = "amber"
+        old_disp = f"{old_s} ligne(s)" if old_s else "—"
+        new_disp = f"{new_s} ligne(s)" if new_s else "—"
+    elif fn == "estimation_mad":
+        label = "Estimation MO modifiée"
+        tone = "indigo"
+        old_disp = _fmt_mad_fr(old_s)
+        new_disp = _fmt_mad_fr(new_s)
+    elif fn == "caution_provisoire_mad":
+        label = "Caution provisoire modifiée"
+        tone = "amber"
+        old_disp = _fmt_mad_fr(old_s)
+        new_disp = _fmt_mad_fr(new_s)
+    elif fn == "procedure_type":
+        label = "Procédure modifiée"
+        tone = "amber"
+    elif fn == "status":
+        label = "Statut mis à jour"
+        tone = "slate"
+    elif fn == "title":
+        label = "Objet modifié"
+        tone = "amber"
+        old_disp = (old_s[:80] + "…") if old_s and len(old_s) > 80 else (old_s or "—")
+        new_disp = (new_s[:80] + "…") if new_s and len(new_s) > 80 else (new_s or "—")
+
+    det_str = detected_at.strftime("%d/%m/%Y %H:%M") if hasattr(detected_at, "strftime") else ""
+    return {
+        "field_name": fn,
+        "label": label,
+        "old_display": old_disp,
+        "new_display": new_disp,
+        "tone": tone,
+        "is_minor_tz_shift": is_minor_tz_shift,
+        "doc_url": doc_url,
+        "doc_kind": doc_kind,
+        "detected_at": det_str,
+    }
+
+
+def _build_related_toks(raw_s: str, extra_stop: Optional[set[str]] = None) -> set[str]:
+    import re as _re
+    import unicodedata as _ud
+    _stop = {
+        "de", "du", "des", "la", "le", "les", "un", "une", "et", "ou", "en",
+        "au", "aux", "pour", "dans", "avec", "sur", "par", "l", "d", "a",
+        "acquisition", "achat", "fourniture", "travaux", "prestation", "profit",
+        "commune", "province", "region", "rurale", "urbaine", "equivalent",
+    }
+    plain_s = "".join(
+        c for c in _ud.normalize("NFKD", (raw_s or "").lower())
+        if not _ud.combining(c)
+    )
+    stop_all = _stop | extra_stop if extra_stop else _stop
+    return {tok for tok in _re.findall(r"[a-z0-9]{3,}", plain_s) if tok not in stop_all}
+
+
+def assemble_tender_history_payload(
+    *,
+    portal_id: int,
+    source_type: str,
+    current_attachment_url: Optional[str],
+    change_rows: list[Any],
+    outcome_row: Any = None,
+    related_tenders: Optional[list[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Pure assembly helper for GET /api/tenders/{portal_id}/history (easy to unit-test offline)."""
+    from collections.abc import Sequence as _Seq
+
+    documents: list[Dict[str, Any]] = []
+    seen_doc_urls: set[str] = set()
+
+    def _add_doc(raw_url: Optional[str], custom_label: Optional[str] = None, detected_at: str = "") -> None:
+        abs_u = _abs_tgr_url(raw_url or "")
+        if not abs_u or abs_u in seen_doc_urls:
+            return
+        seen_doc_urls.add(abs_u)
+        kind, base_lbl = _classify_download_url(abs_u)
+        documents.append({
+            "url": abs_u,
+            "kind": kind,
+            "label": custom_label or base_lbl,
+            "detected_at": detected_at,
+        })
+
+    changes: list[Dict[str, Any]] = []
+    for row in change_rows:
+        if isinstance(row, (str, bytes)) or (not hasattr(row, "field_name") and not isinstance(row, _Seq)):
+            continue
+        fn = getattr(row, "field_name", None)
+        old_v = getattr(row, "old_value", None)
+        new_v = getattr(row, "new_value", None)
+        det_at = getattr(row, "detected_at", None)
+        ev = _format_change_event(str(fn or ""), old_v, new_v, det_at)
+        changes.append(ev)
+        if fn in ("attachment_url", "annulation_url"):
+            if new_v:
+                _add_doc(new_v, detected_at=ev["detected_at"])
+            if old_v:
+                k_old, lbl_old = _classify_download_url(old_v)
+                _add_doc(old_v, custom_label=f"{lbl_old} (initial)" if k_new_differs(old_v, new_v) else lbl_old)
+
+    # Always include current attachment_url if not already recorded via change log
+    if current_attachment_url:
+        _add_doc(current_attachment_url)
+
+    # Order docs: annulation first for immediate attention, then rectificatif, then original CPS/Avis
+    _kind_rank = {"annulation": 0, "rectificatif": 1, "avis_cps": 2}
+    documents.sort(key=lambda d: _kind_rank.get(d["kind"], 9))
+
+    has_annulation_doc = any(d["kind"] == "annulation" for d in documents)
+
+    outcome_payload = None
+    if outcome_row is not None and hasattr(outcome_row, "outcome_status"):
+        st_code = str(getattr(outcome_row, "outcome_status") or "").lower()
+        if st_code in ("annule", "infructueux", "replaced"):
+            lbl_map = {"annule": "Annulé", "infructueux": "Infructueux", "replaced": "Remplacé"}
+            sup_id = getattr(outcome_row, "superseded_by_portal_id", None)
+            chk_at = getattr(outcome_row, "last_checked_at", None)
+            outcome_payload = {
+                "outcome_status": st_code,
+                "status_label": lbl_map[st_code],
+                "reason": (str(getattr(outcome_row, "cancellation_reason", None) or "").strip() or None),
+                "superseded_by_portal_id": int(sup_id) if sup_id is not None else None,
+                "check_source": (str(getattr(outcome_row, "check_source", None) or "").strip() or None),
+                "checked_at": chk_at.strftime("%d/%m/%Y") if hasattr(chk_at, "strftime") else "",
+            }
+
+    rel_list = list(related_tenders or [])
+    major_changes = [c for c in changes if not c["is_minor_tz_shift"]]
+    minor_tz_count = len(changes) - len(major_changes)
+    has_updates = bool(major_changes or minor_tz_count > 0 or outcome_payload or rel_list or len(documents) > 1 or has_annulation_doc)
+
+    return {
+        "portal_id": portal_id,
+        "source_type": source_type,
+        "has_updates": has_updates,
+        "has_annulation_doc": has_annulation_doc,
+        "minor_tz_count": minor_tz_count,
+        "changes": changes,
+        "documents": documents,
+        "outcome": outcome_payload,
+        "related_tenders": rel_list,
+    }
+
+
+def k_new_differs(old_v: Optional[str], new_v: Optional[str]) -> bool:
+    return bool(old_v and new_v and old_v.strip() != new_v.strip())
+
+
+@router.get("/tenders/{portal_id}/history")
+async def get_tender_history(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Returns change timeline, all historical/annulation documents, outcome, and likely relaunches for a BDC or AO."""
+    from sqlalchemy import desc as _desc
+    from src.models.tender import Buyer, TenderChangeLog, TenderOutcome
+
+    t = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(status_code=404, detail="Consultation introuvable.")
+
+    change_rows = (
+        await session.execute(
+            select(TenderChangeLog)
+            .where(TenderChangeLog.portal_id == portal_id)
+            .order_by(_desc(TenderChangeLog.detected_at))
+            .limit(50)
+        )
+    ).scalars().all()
+
+    outcome_row = (
+        await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
+    ).scalar_one_or_none()
+
+    # Likely relaunches / related notices from the same buyer & source_type
+    related_tenders: list[Dict[str, Any]] = []
+    try:
+        buyer_name = (
+            await session.execute(select(Buyer.official_name).where(Buyer.id == t.buyer_id))
+        ).scalar_one_or_none() if t.buyer_id else None
+        buyer_toks = _build_related_toks(buyer_name or "")
+        cur_toks = _build_related_toks(t.title or "", buyer_toks)
+        if len(cur_toks) >= 2 and t.buyer_id is not None:
+            peers = (
+                await session.execute(
+                    select(Tender.portal_id, Tender.reference, Tender.title, Tender.status, Tender.published_at, Tender.deadline_at)
+                    .where(
+                        Tender.buyer_id == t.buyer_id,
+                        Tender.source_type == t.source_type,
+                        Tender.portal_id != portal_id,
+                    )
+                    .order_by(_desc(Tender.published_at))
+                    .limit(120)
+                )
+            ).all()
+            cur_ts = (t.published_at or t.deadline_at).timestamp() if (t.published_at or t.deadline_at) else 0.0
+            for p in peers:
+                p_toks = _build_related_toks(p.title or "", buyer_toks)
+                if len(p_toks) < 2:
+                    continue
+                union_sz = len(cur_toks | p_toks)
+                score = (len(cur_toks & p_toks) / union_sz) if union_sz else 0.0
+                if score < 0.60:
+                    continue
+                p_dt = p.published_at or p.deadline_at
+                p_ts = p_dt.timestamp() if p_dt else 0.0
+                is_newer = p_ts > cur_ts if (p_ts and cur_ts) else (int(p.portal_id) > int(portal_id))
+                src_l = (t.source_type or "bdc").lower()
+                related_tenders.append({
+                    "portal_id": int(p.portal_id),
+                    "reference": p.reference or "",
+                    "title": p.title or "",
+                    "status": p.status or "",
+                    "date_label": p_dt.strftime("%d/%m/%Y") if p_dt else "",
+                    "similarity_pct": int(round(score * 100)),
+                    "relation_label": "Relance probable (postérieur)" if is_newer else "Consultation antérieure liée",
+                    "is_newer": is_newer,
+                    "detail_url": f"/ao/{p.portal_id}" if src_l == "ao" else f"/avis/{p.portal_id}",
+                })
+            related_tenders.sort(key=lambda x: (-x["similarity_pct"], -x["portal_id"]))
+            related_tenders = related_tenders[:5]
+    except Exception:
+        related_tenders = []
+
+    return assemble_tender_history_payload(
+        portal_id=portal_id,
+        source_type=(t.source_type or "bdc").lower(),
+        current_attachment_url=t.attachment_url,
+        change_rows=list(change_rows),
+        outcome_row=outcome_row,
+        related_tenders=related_tenders,
+    )
+

@@ -143,17 +143,34 @@ class BdcIngestionService:
             elif tender.status == "closed" and deadline_dt > now_utc and new_status not in ("awarded", "cancelled", "annule", "annulé"):
                 new_status = "active"
 
+            # Preserve original CPS/Avis attachment_url if a new scrape returns an annulation notice alongside or over it
+            incoming_att = detail_data.get("attachment_url")
+            incoming_ann = detail_data.get("annulation_url")
+            existing_att = tender.attachment_url
+            keep_existing_primary = bool(
+                existing_att
+                and "/annulation/" not in existing_att.lower()
+                and incoming_att
+                and "/annulation/" in incoming_att.lower()
+            )
+            effective_att = existing_att if keep_existing_primary else (incoming_att or existing_att)
+            change_map = {
+                "deadline_at": (tender.deadline_at.isoformat() if tender.deadline_at else None, deadline_dt.isoformat()),
+                "status": (tender.status, new_status),
+                "title": (tender.title, detail_data.get("title", "")),
+                "attachment_url": (tender.attachment_url, effective_att),
+                "line_item_count": (tender.line_item_count, len(raw_line_items)),
+            }
+            if incoming_ann:
+                change_map["annulation_url"] = (None, incoming_ann)
+            elif incoming_att and "/annulation/" in incoming_att.lower() and keep_existing_primary:
+                change_map["annulation_url"] = (None, incoming_att)
+
             await IngestionCoordinator.record_tender_changes(
                 self.session,
                 portal_id=portal_id,
                 batch_id=batch_id,
-                changes={
-                    "deadline_at": (tender.deadline_at.isoformat() if tender.deadline_at else None, deadline_dt.isoformat()),
-                    "status": (tender.status, new_status),
-                    "title": (tender.title, detail_data.get("title", "")),
-                    "attachment_url": (tender.attachment_url, detail_data.get("attachment_url")),
-                    "line_item_count": (tender.line_item_count, len(raw_line_items)),
-                },
+                changes=change_map,
             )
             if raw_deadline:
                 tender.deadline_at = deadline_dt
@@ -165,8 +182,8 @@ class BdcIngestionService:
             tender.main_category = main_category
             tender.prestation_type = detail_data.get("prestation_type")
             tender.execution_location = detail_data.get("execution_location")
-            tender.attachment_available = detail_data.get("attachment_available", False)
-            tender.attachment_url = detail_data.get("attachment_url")
+            tender.attachment_available = bool(detail_data.get("attachment_available", False) or effective_att)
+            tender.attachment_url = effective_att
             tender.compound_natural_key = compound_key
             tender.line_item_count = len(raw_line_items)
             tender.last_seen_on_portal_at = now_utc

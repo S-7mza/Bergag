@@ -201,10 +201,35 @@ def parse_detail_page(html: str, portal_id: int | None = None) -> dict[str, Any]
     prest_el = soup.select_one('#screwdriver + div span:last-child')
     prestation_type = clean_text(prest_el.get_text()) if prest_el else ""
 
-    # Attachment
-    attachment_link = soup.select_one('a[href*="/download/"]')
-    attachment_url = attachment_link.get('href') if attachment_link else None
-    attachment_filename = clean_text(attachment_link.get_text()) if attachment_link else None
+    # Attachments: collect ALL /download/ links so annulation/rectificatif notices never overwrite the primary CPS/Avis
+    attachment_links = []
+    seen_dl_urls = set()
+    primary_url = None
+    primary_filename = None
+    annulation_url = None
+    for a_el in soup.select('a[href*="/download/"]'):
+        href = (a_el.get("href") or "").strip()
+        if not href or href in seen_dl_urls:
+            continue
+        seen_dl_urls.add(href)
+        lbl = clean_text(a_el.get_text())
+        low_comb = f"{href} {lbl}".lower()
+        if "annulation" in low_comb or "annul" in low_comb:
+            kind = "annulation"
+            if annulation_url is None:
+                annulation_url = href
+        elif any(k in low_comb for k in ("rectif", "additif", "modif", "erratum")):
+            kind = "rectificatif"
+        else:
+            kind = "avis_cps"
+            if primary_url is None:
+                primary_url = href
+                primary_filename = lbl
+        attachment_links.append({"url": href, "label": lbl, "kind": kind})
+
+    # Fallback: if page only carries an annulation/rectificatif link, expose it via attachment_url
+    attachment_url = primary_url or (attachment_links[0]["url"] if attachment_links else None)
+    attachment_filename = primary_filename or (attachment_links[0]["label"] if attachment_links else None)
 
     # Line Items (Accordion items)
     line_items = []
@@ -257,9 +282,11 @@ def parse_detail_page(html: str, portal_id: int | None = None) -> dict[str, Any]
         "execution_location": clean_text(location),
         "main_category": main_category,
         "prestation_type": prestation_type,
-        "attachment_available": bool(attachment_url),
+        "attachment_available": bool(attachment_url or annulation_url),
         "attachment_url": attachment_url,
         "attachment_filename": attachment_filename,
+        "annulation_url": annulation_url,
+        "attachment_links": attachment_links,
         "line_items": line_items
     }
 

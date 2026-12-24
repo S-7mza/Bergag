@@ -8,6 +8,7 @@ function aoDetailPage(portalId) {
         tender: null,
         pricing: null,
         similarAwards: null,
+        tenderHistory: null,
         attachmentFiles: null,
         attachmentUploading: false,
         docPreviewOpen: false,
@@ -89,6 +90,10 @@ function aoDetailPage(portalId) {
 
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`)
                     .then(async (r) => { if (r.ok) this.similarAwards = await r.json(); })
+                    .catch(() => {});
+
+                window.BergagAPI.get(`/api/tenders/${this.portalId}/history`)
+                    .then(async (r) => { if (r.ok) this.tenderHistory = await r.json(); })
                     .catch(() => {});
 
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`)
