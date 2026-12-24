@@ -239,6 +239,7 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
 
     entries: List[Dict[str, Any]] = []
     winners: List[str] = []
+    winner_sources: List[str] = []
 
     def _process_amount_match(m_start: int, m_end: int, raw_num: str, row_tax: str) -> None:
         m_glued_year = re.match(r"^(202\d)\s+(\d[\d\s.]{2,}[.,]\d{2})$", raw_num)
@@ -258,6 +259,7 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
         lot_no = int(m_lot.group(1) or m_lot.group(2)) if m_lot else None
 
         cand_raw = ""
+        cand_src = ""
         # 1) Prefer column-aligned multi-line winner when table uses space-aligned OCR columns
         if winner_col_start is not None:
             col_slices: List[str] = []
@@ -280,6 +282,8 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
                     col_slices.append(seg)
             if col_slices:
                 cand_raw = _clean_award_winner_text(" ".join(col_slices))
+                if cand_raw:
+                    cand_src = "column_slice"
 
         # 2) Fallback: explicit "Société <NAME>" directly preceding amount on the same line (e.g. "25/11/2026 Société CK2L 913 548,48")
         if not cand_raw:
@@ -290,6 +294,7 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
                 if cleaned_soc and _WINNER_TEXT_RE.search(cleaned_soc):
                     if not (objet_norm and len(cleaned_soc) >= 8 and cleaned_soc.lower() in objet_norm):
                         cand_raw = cleaned_soc
+                        cand_src = "inline_societe"
 
         # 3) Fallback: look immediately before the amount on the same line/row/column (French or Arabic)
         if not cand_raw:
@@ -302,6 +307,7 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
                 if objet_norm and len(cleaned_p) >= 8 and cleaned_p.lower() in objet_norm:
                     continue
                 cand_raw = cleaned_p
+                cand_src = "fallback"
                 break
 
         # 4) Fallback for wrapped Tesseract cells directly below a bare amount line (e.g. 10001075590: "1 693 609,34\nMYZ (avec une\nGARDIENNAGE majoration de\n0,01%)")
@@ -322,9 +328,12 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
                 cand_below = _clean_award_winner_text(" ".join(below_tokens))
                 if cand_below and not (objet_norm and len(cand_below) >= 8 and cand_below.lower() in objet_norm):
                     cand_raw = cand_below
+                    cand_src = "below_amount"
 
         if not is_total_row and cand_raw and cand_raw.lower() not in {w.lower() for w in winners}:
             winners.append(cand_raw)
+            if cand_src:
+                winner_sources.append(cand_src)
 
         entries.append({
             "lot_no": lot_no,
@@ -366,6 +375,7 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
             w = _clean_award_winner_text(m_win.group(1))
             if w:
                 winners.append(w)
+                winner_sources.append("explicit_label")
 
     # Filter out redundant Total rows when individual lot/item rows exist
     non_total_entries = [e for e in entries if not e["is_total_row"]]
@@ -404,6 +414,10 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
         out["winner_name"] = " / ".join(winners)[:255]
         out["winner_names"] = winners
         out["is_multi_winner"] = len(winners) > 1
+        out["winner_source"] = (
+            "fallback" if ("fallback" in winner_sources or "below_amount" in winner_sources)
+            else (winner_sources[0] if winner_sources else "fallback")
+        )
     if selected_entries:
         total_amt = round(sum(e["amount"] for e in selected_entries), 2)
         if total_amt > 0:
@@ -1509,6 +1523,8 @@ class AoIngestionSpider:
         ref_consultation: int,
         org_acronyme: str = "",
         base_card: Optional[Dict[str, Any]] = None,
+        *,
+        return_raw_ocr: bool = False,
     ) -> Dict[str, Any]:
         """Fetches AO detail HTML and, if winner/amount are in JAL PDFs, downloads and OCR-parses them."""
         res = dict(base_card or {})
@@ -1548,6 +1564,8 @@ class AoIngestionSpider:
         jal_text_hashes: List[str] = []
         collected_lots: List[Dict[str, Any]] = []
         collected_winners: List[str] = []
+        raw_ocr_chunks: List[str] = []
+        first_pdf_bytes: Optional[bytes] = None
         try:
             from src.scraper.attachment_worker import AttachmentWorker
 
@@ -1560,13 +1578,19 @@ class AoIngestionSpider:
                     if rj.status_code == 200 and rj.content[:4] == b"%PDF":
                         had_pdf = True
                         jal_pdf_count += 1
+                        if return_raw_ocr and first_pdf_bytes is None:
+                            first_pdf_bytes = rj.content
                         ef = await asyncio.to_thread(worker._extract_pdf, rj.content, f"ao_rd_{ref_consultation}_{jal_pdf_count}.pdf")
                         pdf_text = ef.text or ""
+                        if return_raw_ocr and pdf_text:
+                            raw_ocr_chunks.append(pdf_text)
                         jal_ocr_applied = jal_ocr_applied or bool(getattr(ef, "ocr_applied", False))
                         jal_text_chars += len(pdf_text)
                         if rj.content:
                             jal_text_hashes.append(hashlib.sha256(rj.content).hexdigest()[:16])
                         parsed_pdf = extract_ao_award_result_from_text(pdf_text)
+                        if parsed_pdf.get("winner_source") and not res.get("winner_source"):
+                            res["winner_source"] = parsed_pdf["winner_source"]
                         if parsed_pdf.get("doc_type") and not res.get("doc_type"):
                             res["doc_type"] = parsed_pdf["doc_type"]
                         if parsed_pdf.get("lots"):
@@ -1613,5 +1637,9 @@ class AoIngestionSpider:
             res["jal_status"] = "pdf_unparsed"
         else:
             res["jal_status"] = "no_jal_link"
+
+        if return_raw_ocr:
+            res["_raw_ocr_text"] = "\n\n".join(raw_ocr_chunks)
+            res["_raw_pdf_bytes"] = first_pdf_bytes
 
         return res

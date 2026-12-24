@@ -131,3 +131,30 @@ def test_generic_signature_without_buyer_anchor_is_rejected():
     ver = verify_candidate_rule(generic_rule, txt, exp, [])
     assert ver.accepted is False
     assert ver.reason == "signature_too_generic"
+
+
+def test_greedy_fallback_without_legal_suffix_is_low_confidence():
+    from src.ingestion.ao.jal_rules import score_extraction_confidence
+
+    ocr = "Résultat définitif de l'appel d'offres n°01/2026\nTexte de test suffisant pour le contrôle de longueur OCR."
+    # Greedy fallback without legal suffix -> MUST be flagged low confidence (routed to learned rule / LLM)
+    ok_fb, r_fb = score_extraction_confidence(
+        {"winner_name": "QUARTIER HASSAN", "winner_source": "fallback", "awarded_amount_mad": 500000.0},
+        ocr,
+    )
+    assert ok_fb is False
+    assert "unverified_fallback_winner" in r_fb
+
+    # Greedy fallback WITH explicit legal suffix -> trusted
+    ok_legal, _ = score_extraction_confidence(
+        {"winner_name": "ALPHA TECH SARL", "winner_source": "fallback", "awarded_amount_mad": 500000.0},
+        ocr,
+    )
+    assert ok_legal is True
+
+    # Structural inline_societe match -> trusted
+    ok_struct, _ = score_extraction_confidence(
+        {"winner_name": "CK2L", "winner_source": "inline_societe", "awarded_amount_mad": 913548.48},
+        ocr,
+    )
+    assert ok_struct is True

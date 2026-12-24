@@ -181,6 +181,13 @@ def check_evidence_anchor(ocr_text: str, extraction: JalExtraction) -> Tuple[boo
     return (len(reasons) == 0), reasons
 
 
+_STRONG_COMPANY_RE = re.compile(
+    r"\b(?:SARL|SA|SUARL|EURL|SNC|SAS|STE|STÉ|SOCIETE|SOCIÉTÉ|GROUPEMENT|CABINET|BUREAU|LABORATOIRE|ETS|ETABLISSEMENT)\b"
+    r"|(?:شركة|مجموعة|مكتب|مؤسسة)",
+    re.IGNORECASE,
+)
+
+
 def score_extraction_confidence(parsed: Dict[str, Any], ocr_text: str) -> Tuple[bool, List[str]]:
     """Deterministic confidence/sanity gate deciding whether OCR+rules alone is trustworthy."""
     reasons: List[str] = []
@@ -192,6 +199,8 @@ def score_extraction_confidence(parsed: Dict[str, Any], ocr_text: str) -> Tuple[
 
     winner_raw = (parsed.get("winner_name") or "").strip()
     amt = parsed.get("awarded_amount_mad") or parsed.get("awarded_amount_ht_mad")
+    w_source = (parsed.get("winner_source") or "").strip().lower()
+    from_learned_rule = bool(parsed.get("matched_rule_id"))
 
     if not winner_raw:
         reasons.append("missing_winner")
@@ -207,6 +216,10 @@ def score_extraction_confidence(parsed: Dict[str, Any], ocr_text: str) -> Tuple[
                 bad_parts.append(p)
         if bad_parts:
             reasons.append(f"noisy_or_truncated_winner:{bad_parts[0][:30]}")
+        elif not from_learned_rule and w_source == "fallback":
+            # Greedy line-before-amount fallback requires an explicit company marker to avoid header/address false positives
+            if not all(_STRONG_COMPANY_RE.search(p) for p in parts):
+                reasons.append("unverified_fallback_winner")
 
     if amt is None or float(amt or 0) <= 0:
         reasons.append("missing_amount")

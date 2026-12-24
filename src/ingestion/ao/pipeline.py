@@ -2166,11 +2166,19 @@ class AoIngestionPipeline:
         keyword: Optional[str] = None,
         triggered_by: str = "Admin",
         retry_checked: bool = False,
+        use_llm_teacher: bool = False,
+        dry_run: bool = False,
+        llm_model: str = "gemini-3.5-flash-lite",
     ) -> Dict[str, Any]:
         """
         Enriches archived AO award rows ('Attribué (Voir Avis AO)' or amount_ttc <= 0)
         by downloading their official Résultat Définitif PDFs (EntrepriseDownloadAvisJAL)
         and extracting real winner names & awarded amounts.
+
+        When `use_llm_teacher=True`, enables the Tier 1/2/3 self-learning loop:
+          - Tier 1 (0 tokens): jal_v3 + promoted/candidate declarative rules
+          - Tier 2 (LLM): gemini-3.5-flash-lite text-first + PDF-vision fallback on anchor miss
+          - Tier 3 (flywheel): verify & register buyer-anchored declarative rules (auto-promote @ hits>=2)
         """
         import asyncio
         from decimal import Decimal
@@ -2243,6 +2251,23 @@ class AoIngestionPipeline:
             sem = asyncio.Semaphore(2)
             done_cnt = 0
 
+            # Optional Tier 1/2/3 self-learning registry & telemetry (strictly opt-in via use_llm_teacher=True)
+            llm_reg = None
+            llm_stats: Dict[str, Any] = {
+                "enabled": bool(use_llm_teacher),
+                "dry_run": bool(dry_run),
+                "tier1_jal_v3_passes": 0,
+                "tier1_rule_passes": 0,
+                "tier2_llm_calls": 0,
+                "tier2_vision_calls": 0,
+                "tier3_rules_accepted": 0,
+                "tier3_rules_rejected": 0,
+                "cost_usd": 0.0,
+            }
+            if use_llm_teacher:
+                from src.ingestion.ao.jal_rules import JalRuleRegistry
+                llm_reg = JalRuleRegistry()
+
             async def _fetch_one(aw_id: Any, tid: int, ref_c: int, org_a: str, url: str, ref_label: str) -> Dict[str, Any]:
                 nonlocal done_cnt
                 if self.abort_requested:
@@ -2254,7 +2279,143 @@ class AoIngestionPipeline:
                         portal_detail_url=url,
                         ref_consultation=ref_c,
                         org_acronyme=org_a,
+                        return_raw_ocr=use_llm_teacher,
                     )
+                    ext_source = "jal_ocr"
+                    if use_llm_teacher and llm_reg is not None and int(enriched.get("jal_pdf_count") or 0) > 0:
+                        from src.ingestion.ao.jal_rules import (
+                            GoldenCase,
+                            check_evidence_anchor,
+                            extract_deterministic,
+                            sha256_text,
+                            verify_candidate_rule,
+                        )
+                        from src.ingestion.ao.jal_teacher import ask_jal_teacher
+
+                        raw_ocr = enriched.get("_raw_ocr_text") or ""
+                        raw_pdf = enriched.get("_raw_pdf_bytes")
+                        det_res, det_ok, _ = extract_deterministic(raw_ocr, llm_reg.rules, include_candidates=True)
+                        if det_ok:
+                            src_k = det_res.get("extraction_source") or "jal_v3"
+                            if src_k == "learned_rule":
+                                llm_stats["tier1_rule_passes"] += 1
+                                ext_source = "jal_rule"
+                                if det_res.get("matched_rule_id"):
+                                    llm_reg.record_hit(det_res["matched_rule_id"], promote_at=2)
+                            else:
+                                llm_stats["tier1_jal_v3_passes"] += 1
+                                ext_source = "jal_ocr"
+                            if det_res.get("winner_name"):
+                                enriched["winner_name"] = det_res["winner_name"]
+                            if det_res.get("awarded_amount_mad"):
+                                enriched["awarded_amount_mad"] = det_res["awarded_amount_mad"]
+                                enriched["tax_basis"] = det_res.get("tax_basis") or enriched.get("tax_basis") or "unknown"
+                            if det_res.get("awarded_amount_ht_mad") and not det_res.get("awarded_amount_mad"):
+                                enriched["awarded_amount_ht_mad"] = det_res["awarded_amount_ht_mad"]
+                                enriched["tax_basis"] = "ht"
+                            if det_res.get("infructueux_detected") and not det_res.get("winner_name"):
+                                enriched["infructueux_detected"] = True
+                                enriched["jal_status"] = "infructueux"
+                        else:
+                            # Tier 2: LLM Teacher (text-first, auto PDF-vision retry on anchor miss)
+                            llm_stats["tier2_llm_calls"] += 1
+                            try:
+                                teach = await ask_jal_teacher(
+                                    tender_id=tid,
+                                    reference=ref_label,
+                                    ocr_text=raw_ocr,
+                                    pdf_bytes=raw_pdf,
+                                    model=llm_model,
+                                    allow_vision_fallback=True,
+                                )
+                                llm_stats["cost_usd"] = round(llm_stats["cost_usd"] + teach["cost_usd"], 6)
+                                if teach["mode"] == "vision":
+                                    llm_stats["tier2_vision_calls"] += 1
+                                ext_obj = teach["extraction"]
+                                rule_prop = teach["rule_proposal"]
+
+                                anchor_ok = True
+                                anchor_reasons: List[str] = []
+                                if teach["mode"] == "text" and ext_obj.outcome in ("attribue", "infructueux", "annule"):
+                                    anchor_ok, anchor_reasons = check_evidence_anchor(raw_ocr, ext_obj)
+
+                                if not anchor_ok and raw_pdf and len(raw_pdf) <= 2_500_000:
+                                    teach_v = await ask_jal_teacher(
+                                        tender_id=tid,
+                                        reference=ref_label,
+                                        ocr_text=raw_ocr,
+                                        pdf_bytes=raw_pdf,
+                                        model=llm_model,
+                                        allow_vision_fallback=True,
+                                        force_vision=True,
+                                        feedback_hint=f"Text OCR failed anchor check ({','.join(anchor_reasons)}); read directly from PDF image.",
+                                    )
+                                    llm_stats["cost_usd"] = round(llm_stats["cost_usd"] + teach_v["cost_usd"], 6)
+                                    llm_stats["tier2_vision_calls"] += 1
+                                    teach = teach_v
+                                    ext_obj = teach_v["extraction"]
+                                    rule_prop = teach_v["rule_proposal"]
+                                    anchor_ok = ext_obj.outcome in ("attribue", "infructueux", "annule")
+
+                                if anchor_ok and ext_obj.outcome == "attribue":
+                                    ext_source = "jal_llm_vision" if teach["mode"] == "vision" else "jal_llm_text"
+                                    if ext_obj.winner_names:
+                                        enriched["winner_name"] = " / ".join(ext_obj.winner_names)[:255]
+                                        enriched["winner_names"] = ext_obj.winner_names
+                                    if ext_obj.amount_mad and ext_obj.amount_mad > 0:
+                                        if ext_obj.tax_basis == "ht":
+                                            enriched["awarded_amount_ht_mad"] = ext_obj.amount_mad
+                                            enriched["tax_basis"] = "ht"
+                                        else:
+                                            enriched["awarded_amount_mad"] = ext_obj.amount_mad
+                                            enriched["tax_basis"] = ext_obj.tax_basis
+                                    if enriched.get("winner_name") or enriched.get("awarded_amount_mad") or enriched.get("awarded_amount_ht_mad"):
+                                        enriched["jal_status"] = "extracted"
+                                elif anchor_ok and ext_obj.outcome == "infructueux":
+                                    ext_source = "jal_llm_vision" if teach["mode"] == "vision" else "jal_llm_text"
+                                    enriched["winner_name"] = None
+                                    enriched["infructueux_detected"] = True
+                                    enriched["jal_status"] = "infructueux"
+
+                                # Tier 3: Verify & register buyer-anchored declarative rule (with 1 self-test retry)
+                                if anchor_ok and raw_ocr and ext_obj.outcome in ("attribue", "infructueux", "annule"):
+                                    llm_reg.append_golden(GoldenCase(
+                                        tender_id=tid,
+                                        reference=ref_label,
+                                        ocr_text_sha256=sha256_text(raw_ocr),
+                                        ocr_text=raw_ocr,
+                                        outcome=ext_obj.outcome,
+                                        winner_names=ext_obj.winner_names,
+                                        amount_mad=ext_obj.amount_mad,
+                                        tax_basis=ext_obj.tax_basis,
+                                        source=ext_obj.source,
+                                    ))
+                                    if rule_prop is not None:
+                                        ver = verify_candidate_rule(rule_prop, raw_ocr, ext_obj, llm_reg.golden_cases)
+                                        if not ver.accepted and ver.reason.split(":")[0] in (
+                                            "missing_row_pattern", "missing_winner_pattern", "missing_amount_pattern",
+                                            "self_test_no_match", "self_test_failed", "signature_too_generic",
+                                        ):
+                                            try:
+                                                teach_r = await ask_jal_teacher(
+                                                    tender_id=tid, reference=ref_label, ocr_text=raw_ocr,
+                                                    model=llm_model, allow_vision_fallback=False,
+                                                    feedback_hint=f"Rule '{rule_prop.rule_id}' rejected ({ver.reason}). Fix with a buyer-specific signature anchor.",
+                                                )
+                                                llm_stats["cost_usd"] = round(llm_stats["cost_usd"] + teach_r["cost_usd"], 6)
+                                                if teach_r["rule_proposal"] is not None:
+                                                    rule_prop = teach_r["rule_proposal"]
+                                                    ver = verify_candidate_rule(rule_prop, raw_ocr, ext_obj, llm_reg.golden_cases)
+                                            except Exception:
+                                                pass
+                                        if ver.accepted:
+                                            llm_reg.register_verified_rule(rule_prop)
+                                            llm_stats["tier3_rules_accepted"] += 1
+                                        else:
+                                            llm_stats["tier3_rules_rejected"] += 1
+                            except Exception as llm_err:
+                                logger.warning(f"AO JAL LLM teacher failed for #{tid}: {llm_err}")
+
                     done_cnt += 1
                     if self.current_run:
                         self.current_run.update({
@@ -2282,6 +2443,7 @@ class AoIngestionPipeline:
                         "jal_text_chars": int(enriched.get("jal_text_chars") or 0),
                         "jal_pdf_hashes": enriched.get("jal_pdf_hashes") or [],
                         "parser_version": enriched.get("parser_version") or JAL_PARSER_VERSION,
+                        "extraction_source": ext_source,
                     }
 
             tasks = []
@@ -2369,7 +2531,7 @@ class AoIngestionPipeline:
 
                     j_stat = item.get("jal_status")
                     if extracted_from_source:
-                        aw_row.extraction_method = "jal_ocr"
+                        aw_row.extraction_method = item.get("extraction_source") or "jal_ocr"
                         aw_row.verification_status = "verified_source"
                         any_db_update = True
                     elif j_stat == "infructueux":
@@ -2416,7 +2578,11 @@ class AoIngestionPipeline:
                             "amount_ttc": float(aw_row.amount_ttc or 0),
                             "tax_basis": aw_row.tax_basis,
                         })
-                await s_upd.commit()
+                if dry_run:
+                    await s_upd.rollback()
+                    any_db_update = False
+                else:
+                    await s_upd.commit()
         finally:
             await client.close()
             self.is_running = False
@@ -2454,6 +2620,7 @@ class AoIngestionPipeline:
             "updated_amounts": updated_amounts,
             "errors": errors,
             "samples": sample_updates,
+            "self_learning": llm_stats,
         }
 
     @staticmethod
