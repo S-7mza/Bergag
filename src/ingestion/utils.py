@@ -1,10 +1,57 @@
+import html
 import re
 import unicodedata
 
+# NOTE: "au" is intentionally NOT in _LEGAL_TOKENS unconditionally; it is stripped
+# ONLY when paired with a Moroccan legal-form marker (e.g. "SARL AU", "SARL D'AU").
 _LEGAL_TOKENS = {
     "ste", "societe", "ets", "etablissement", "etablissements",
-    "sarl", "sarlau", "au", "sa", "sas", "snc", "gie", "suarl",
+    "sarl", "sarlau", "sa", "sas", "snc", "gie", "suarl",
 }
+
+# Longest-first normalized Moroccan cities (ASCII, lowercased) used ONLY when preceded
+# by an explicit separator/preposition (`,`, `-`, `(`, `de`, `d'`, `à`, `a`, `sis(e) à`).
+# Bare trailing cities (e.g. "CLINIQUE LE GRAND TANGER", "DP RABAT") are NEVER stripped.
+_MOROCCAN_CITIES = (
+    "el kelaa des sraghna", "kelaat sraghna", "ksar el kebir", "fquih ben salah",
+    "souk el arbaa", "el jadida", "beni mellal", "bni mallal", "ait melloul",
+    "al hoceima", "al hociema", "sidi kacem", "sidi slimane", "sidi bennour",
+    "dar bouazza", "ben guerir", "ben slimane", "oued zem", "tan tan", "m diq",
+    "casablanca", "rabat", "tanger", "marrakech", "agadir", "meknes", "oujda",
+    "kenitra", "tetouan", "fes", "sale", "temara", "settat", "safi", "mohammedia",
+    "laayoune", "dakhla", "nador", "errachidia", "ouarzazate", "zagora", "taza",
+    "khemisset", "khouribga", "berrechid", "larache", "guelmim", "taroudant",
+    "essaouira", "tiznit", "berkane", "skhirat", "inezgane", "taourirt", "dcheira",
+    "guercif", "benguerir", "midelt", "azrou", "ifrane", "sefrou", "chichaoua",
+    "azilal", "khenifra", "chefchaouen", "smara", "boujdour", "tantan",
+    "benslimane", "bouznika", "martil", "fnideq", "mdiq", "assilah", "ouezzane",
+    "youssoufia", "tinghir", "boulemane", "taounate", "driouch", "jerada",
+    "figuig", "tata",
+)
+_CITIES_ALT = "|".join(re.escape(c).replace(r"\ ", r"\s+") for c in _MOROCCAN_CITIES)
+
+# Explicit address/location clause (e.g. "sise à 101 rue ..., Kenitra")
+_ADDRESS_CLAUSE_RE = re.compile(
+    r"\s+\b(?:sis(?:e|es)?|domicili[eé]e?s?)\s+(?:a|au)\b.*$",
+    re.IGNORECASE,
+)
+# Explicit trailing city after comma, dash, parens, or preposition ("de Fès", "à MEKNES", ", CASABLANCA", "-Meknès")
+_TRAILING_CITY_RE = re.compile(
+    rf"(?:\s*,\s*|\s*-\s*|\s*\(\s*|\s+(?:de|du|a)\s+|\s+d['’\s]\s*)(?:{_CITIES_ALT})\s*\)?\s*\.?$",
+    re.IGNORECASE,
+)
+# Leading article ONLY when immediately introducing a legal/company prefix ("La Société X" -> "Société X")
+_LEADING_ARTICLE_PREFIX_RE = re.compile(
+    r"^(?:la|le|l)\s+(?=(?:ste|societe|ets|etablissements?|entreprise|cooperative)\b)",
+    re.IGNORECASE,
+)
+# Legal form qualifiers containing "au" or "associe unique"
+_LEGAL_AU_RE = re.compile(
+    r"\b(sarl|suarl|sas|snc)\s+(?:d\s+)?(?:au|a\s+associe\s+unique|associe\s+unique)\b",
+    re.IGNORECASE,
+)
+_TRAILING_ASSOCIE_UNIQUE_RE = re.compile(r"\ba\s+associe\s+unique\b", re.IGNORECASE)
+_TRAILING_DASH_AU_RE = re.compile(r"\s*-\s*au\s*\.?$", re.IGNORECASE)
 
 _NON_COMPANY_WINNER_PHRASES = (
     "economiquement la plus avantageuse",
@@ -54,18 +101,64 @@ def is_non_company_winner(name: str | None) -> bool:
 
 
 def normalize_company_key(name: str) -> str:
-    """Normalizes Moroccan company names into a canonical deduplication key."""
+    """Normalizes Moroccan company names into a canonical deduplication key.
+
+    Safely strips:
+    - HTML entities (`&amp;` -> `&`) and diacritics/accents
+    - Dotted legal acronyms (`S.A.R.L.` -> `sarl`, `S.A.R.L AU` -> `sarl au`)
+    - Leading `la`/`le`/`l'` ONLY before a legal prefix (`La Société X`)
+    - `au` / `d'au` / `à associé unique` ONLY when paired with a legal form (`SARL AU`)
+    - Explicit address clauses (`sis(e) à ...`) and explicit trailing city qualifiers
+      (`, CASABLANCA`, `-Meknès`, `de Fès`, `à FES`, `(RABAT)`) while NEVER stripping
+      bare trailing cities (so `CLINIQUE LE GRAND TANGER` and `DP RABAT` stay intact).
+    """
     if not name:
         return ""
+    unescaped = html.unescape(str(name)).replace("’", "'").replace("`", "'")
     plain = "".join(
-        c for c in unicodedata.normalize("NFKD", name.lower().strip())
+        c for c in unicodedata.normalize("NFKD", unescaped.lower().strip())
         if not unicodedata.combining(c)
     )
-    # Collapse dotted acronyms ("s.a.r.l." -> "sarl") but keep "tera.ma" style names intact
+    # Collapse dotted acronyms ("s.a.r.l." -> "sarl", "a.u." -> "au") while keeping "tera.ma" intact
     plain = re.sub(r"\b(?:[a-z]\.){2,}[a-z]?\b\.?", lambda m: m.group(0).replace(".", ""), plain)
-    plain = re.sub(r"[^a-z0-9]+", " ", plain)
-    tokens = [t for t in plain.split() if t and t not in _LEGAL_TOKENS]
-    return " ".join(tokens) if tokens else plain.strip()
+    plain = re.sub(r"\ba\.u\b\.?", "au", plain)
+    plain = re.sub(r"\bsarl\s*au\b", "sarl au", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+
+    # Strip explicit trailing address clause / trailing city qualifier before punctuation wipe
+    # (only accept the strip if at least 1 real name token remains)
+    def _strip_if_nonempty(text_in: str, pattern: re.Pattern) -> str:
+        cand = pattern.sub("", text_in).strip()
+        if not cand:
+            return text_in
+        cand_clean = re.sub(r"[^a-z0-9]+", " ", cand).strip()
+        rem = [t for t in cand_clean.split() if t and t not in _LEGAL_TOKENS]
+        return cand if rem else text_in
+
+    # Remove leading "la"/"le" only before "societe"/"ste"/etc.
+    base = re.sub(r"[^a-z0-9,()'’\- ]+", " ", plain)
+    base = re.sub(r"\s+", " ", base).strip()
+    base = _strip_if_nonempty(base, _ADDRESS_CLAUSE_RE)
+    # Strip trailing city (run at most twice for edge cases like "X, SARL, Fès" or "X - Fès")
+    for _ in range(2):
+        updated = _strip_if_nonempty(base, _TRAILING_CITY_RE)
+        if updated == base:
+            break
+        base = updated
+
+    # Strip trailing "-AU" (e.g. "FOREST ATLAS-AU") before wiping dashes
+    base = _strip_if_nonempty(base, _TRAILING_DASH_AU_RE)
+    # Now flatten remaining punctuation to spaces
+    base = re.sub(r"[^a-z0-9]+", " ", base).strip()
+    base = _LEADING_ARTICLE_PREFIX_RE.sub("", base).strip()
+    # Handle "sarl au", "sarl d'au", "sarl a associe unique" BEFORE dropping standalone tokens
+    base = _LEGAL_AU_RE.sub(r"\1", base)
+    base = _TRAILING_ASSOCIE_UNIQUE_RE.sub(" ", base)
+    tokens = [t for t in base.split() if t and t not in _LEGAL_TOKENS]
+    if tokens:
+        return " ".join(tokens)
+    fallback = re.sub(r"[^a-z0-9]+", " ", plain).strip()
+    return fallback
 
 
 def company_group_key(name: str) -> str:
