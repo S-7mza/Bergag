@@ -479,9 +479,30 @@ window.BergagDossierMixin = function () {
             const tvaPct = Math.max(0, Number(this.tvaRate ?? this.pricing?.tva_rate ?? 20));
             const awardedHt = awardedTtc && awardedTtc > 0 ? (awardedTtc / (1 + tvaPct / 100)) : null;
 
-            const simCostHt = Math.max(0, Number(this.baseCostHt || 0) + Number(this.logisticsCostMad || 0));
-            const simFloorTtc = Number(this.calculatedFloorTtc || 0);
-            const simQuoteTtc = Number(this.calculatedQuoteTtc || 0);
+            // Align simulation scope strictly to awarded lots when multi-lot outcome is available
+            const awardLots = Array.isArray(out?.award_lots) ? out.award_lots : [];
+            const excludedLotNums = new Set(
+                awardLots
+                    .filter((l) => l && l.lot_no != null && ['infructueux', 'annule'].includes(String(l.lot_status || '').toLowerCase()))
+                    .map((l) => Number(l.lot_no))
+            );
+            let simBaseHtForScope = Number(this.baseCostHt || 0);
+            if (excludedLotNums.size > 0 && Array.isArray(this.pricingLines) && this.pricingLines.length > 0) {
+                simBaseHtForScope = this.pricingLines.reduce((acc, ln) => {
+                    const ord = Number(ln?.item_order ?? ln?.key);
+                    if (Number.isFinite(ord) && excludedLotNums.has(ord)) return acc;
+                    const q = Math.max(0, Number(ln?.quantity ?? 1));
+                    const u = Math.max(0, Number(ln?.unit_cost_ht ?? 0));
+                    return acc + (q * u);
+                }, 0);
+            }
+            const simCostHt = Math.max(0, simBaseHtForScope + Number(this.logisticsCostMad || 0));
+            const simFloorTtc = excludedLotNums.size > 0
+                ? (simCostHt * (1 + tvaPct / 100))
+                : Number(this.calculatedFloorTtc || 0);
+            const simQuoteTtc = excludedLotNums.size > 0
+                ? (simFloorTtc * (1 + Math.max(0, Number(this.targetMarginPct || 0)) / 100))
+                : Number(this.calculatedQuoteTtc || 0);
 
             const aiBase = this.pricing?.ai_baseline?.available ? this.pricing.ai_baseline : null;
             const autoBase = this.pricing?.auto_baseline || null;
@@ -503,25 +524,50 @@ window.BergagDossierMixin = function () {
             const myBidTtc = myBidRaw && Number(myBidRaw) > 0 ? Number(myBidRaw) : null;
             const aoEstMad = t?.ao_detail?.estimation_mad ? Number(t.ao_detail.estimation_mad) : null;
 
+            // Confidence & sanity gate: never show "+11449.9% Marge confortable" on placeholder / unquantified AO estimates!
+            const estSrc = String(this.pricing?.estimation_source || '');
+            const isUserOverride = estSrc === 'user_override' || Boolean(this.pricing?.is_sourced && estSrc === 'user_override');
+            const hasUnquantifiedLots = Boolean(this.pricing?.has_unquantified_ao_lots) || (
+                t?.source_type === 'ao'
+                && !aoEstMad
+                && !isUserOverride
+                && Array.isArray(this.pricingLines)
+                && this.pricingLines.length > 0
+                && this.pricingLines.every((ln) => ['lot', 'lots'].includes(String(ln?.unit || '').trim().toLowerCase()) && Number(ln?.quantity ?? 1) <= 1)
+            );
+            const rawImpliedPct = (awardedHt !== null && simCostHt > 0)
+                ? (((awardedHt - simCostHt) / simCostHt) * 100)
+                : null;
+            const isAbsurdRatio = rawImpliedPct !== null && !isUserOverride && (rawImpliedPct > 300 || rawImpliedPct < -90);
+            const isEstimateReliable = Boolean(
+                this.pricing?.is_priceable !== false
+                && !hasUnquantifiedLots
+                && simCostHt > 0
+                && !isAbsurdRatio
+            );
+            const unreliableReason = !isEstimateReliable
+                ? (this.pricing?.unreliable_reason || 'Chiffrage non fiable — DCE / coûts réels requis')
+                : null;
+
             let winnerImpliedMarginPct = null;
             let winnerImpliedMarginDh = null;
-            if (awardedHt !== null && simCostHt > 0) {
+            if (isEstimateReliable && awardedHt !== null && simCostHt > 0) {
                 winnerImpliedMarginDh = Math.round(awardedHt - simCostHt);
                 winnerImpliedMarginPct = Math.round((((awardedHt - simCostHt) / simCostHt) * 100) * 10) / 10;
             }
 
             let winnerRefMarginPct = null;
-            if (awardedHt !== null && refCostHt > 0) {
+            if (isEstimateReliable && awardedHt !== null && refCostHt > 0) {
                 winnerRefMarginPct = Math.round((((awardedHt - refCostHt) / refCostHt) * 100) * 10) / 10;
             }
 
-            const gapVsRefTtc = (awardedTtc && refRecTtc > 0) ? Math.round(awardedTtc - refRecTtc) : null;
-            const gapVsRefPct = (awardedTtc && refRecTtc > 0)
+            const gapVsRefTtc = (isEstimateReliable && awardedTtc && refRecTtc > 0) ? Math.round(awardedTtc - refRecTtc) : null;
+            const gapVsRefPct = (isEstimateReliable && awardedTtc && refRecTtc > 0)
                 ? Math.round((((awardedTtc - refRecTtc) / refRecTtc) * 100) * 10) / 10
                 : null;
 
-            const gapVsSimTtc = (awardedTtc && simQuoteTtc > 0) ? Math.round(awardedTtc - simQuoteTtc) : null;
-            const gapVsSimPct = (awardedTtc && simQuoteTtc > 0)
+            const gapVsSimTtc = (isEstimateReliable && awardedTtc && simQuoteTtc > 0) ? Math.round(awardedTtc - simQuoteTtc) : null;
+            const gapVsSimPct = (isEstimateReliable && awardedTtc && simQuoteTtc > 0)
                 ? Math.round((((awardedTtc - simQuoteTtc) / simQuoteTtc) * 100) * 10) / 10
                 : null;
 
@@ -535,7 +581,12 @@ window.BergagDossierMixin = function () {
                 : null;
 
             let verdictBadge = null;
-            if (winnerImpliedMarginPct !== null) {
+            if (awardedTtc && !isEstimateReliable) {
+                verdictBadge = {
+                    tone: 'neutral',
+                    text: 'Chiffrage non fiable — DCE / coûts réels requis',
+                };
+            } else if (winnerImpliedMarginPct !== null) {
                 if (winnerImpliedMarginPct < 0) {
                     verdictBadge = {
                         tone: 'danger',
@@ -561,6 +612,9 @@ window.BergagDossierMixin = function () {
 
             return {
                 hasAwardedPrice: Boolean(awardedTtc && awardedTtc > 0),
+                isEstimateReliable,
+                unreliableReason,
+                excludedInfructueuxLots: excludedLotNums.size,
                 awardedTtc,
                 awardedHt: awardedHt !== null ? Math.round(awardedHt) : null,
                 tvaPct,

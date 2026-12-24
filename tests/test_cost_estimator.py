@@ -111,3 +111,43 @@ def test_user_override_exact_math_and_art91_cap_warning():
     assert over["recommended_bid_ttc"] == 576000.0
     assert over["is_within_statutory_cap"] is False
     assert any("500 000 DH" in w for w in over["warnings"])
+
+
+def test_unquantified_ao_lot_placeholders_never_use_5k_fallback():
+    """Regression for AO #10001072920: 6 '1 Lot' headers without DCE/estimation must NOT invent 31,500 DH HT."""
+    lots = [
+        SimpleNamespace(item_order=i, designation=d, technical_specs="", unit="Lot", quantity=1.0)
+        for i, d in enumerate([
+            "Mobilier de Bureau",
+            "Matériel informatique",
+            "Matériel de cuisine",
+            "Matériel de coiffure",
+            "Matériel de literie et de couchage",
+            "Matériel audiovisuel",
+        ], 1)
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=10001072920,
+        source_type="ao",
+        title="Fourniture d'équipements en 6 lots",
+        line_items=lots,
+        ao_estimation_mad=None,
+    )
+    assert res["base_cost_ht"] == 0.0
+    assert res["logistics_cost_mad"] == 0.0
+    assert res["recommended_bid_ttc"] == 0.0
+    assert res["is_priceable"] is False
+    assert res["has_unquantified_ao_lots"] is True
+    assert res["unreliable_reason"] is not None
+
+    # With an official AO estimation or manual override, pricing works cleanly again
+    res_est = CostEstimator.estimate_tender(
+        portal_id=10001072920,
+        source_type="ao",
+        title="Fourniture d'équipements en 6 lots",
+        line_items=lots,
+        ao_estimation_mad=4_000_000.0,
+    )
+    assert res_est["is_priceable"] is True
+    assert res_est["has_unquantified_ao_lots"] is False
+    assert res_est["base_cost_ht"] > 0

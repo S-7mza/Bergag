@@ -269,6 +269,7 @@ class CostEstimator:
         conf_ranks = {"high": 3, "medium": 2, "low": 1}
         min_conf_rank = 3 if (has_ao_est or saved_line_map) else 3
         any_user_override = len(saved_line_map) > 0
+        unquantified_ao_lots_count = 0
 
         if not items:
             # Synthesize single virtual item from tender title
@@ -333,6 +334,18 @@ class CostEstimator:
                     quantity=qty,
                     tender_title=title or "",
                 )
+                # Never apply the 5,000 DH BDC unit fallback to un-quantified AO lot headers!
+                is_lot_placeholder = (
+                    str(source_type or "").lower() == "ao"
+                    and unit_lbl.strip().lower() in ("lot", "lots")
+                    and qty <= 1.0
+                    and conf == "low"
+                )
+                if is_lot_placeholder and not has_ao_est and key not in saved_line_map:
+                    u_min, u_base, u_max = 0.0, 0.0, 0.0
+                    cat = "Lot AO non chiffré (DCE requis)"
+                    rat = "Quantités unitaires absentes — charger le DCE ou saisir un coût"
+                    unquantified_ao_lots_count += 1
                 raw_heuristics.append((key, item, qty, u_min, u_base, u_max, cat, conf, rat))
                 heuristic_sum_ht += u_base * qty
 
@@ -389,14 +402,16 @@ class CostEstimator:
                     "breakdown": saved_breakdowns.get(key) or [],
                 })
 
+        has_unquantified_ao_lots = unquantified_ao_lots_count > 0 and not has_ao_est and not any_user_override
         if custom_logistics is not None:
             logistics_cost = custom_logistics
-        elif has_ao_est and not any_user_override:
+        elif (has_ao_est or has_unquantified_ao_lots) and not any_user_override:
             logistics_cost = 0.0
         else:
             logistics_cost = float(default_logistics_mad)
 
         subtotal_ht = total_base_ht + logistics_cost
+        is_priceable = not (has_unquantified_ao_lots and total_base_ht <= 0.0)
         tva_factor = 1.0 + (tva_rate / 100.0)
         basis_override = str((saved_override or {}).get("margin_basis") or margin_basis or "markup").strip().lower()
         is_price_basis = basis_override in ("price", "selling_price", "marge")
@@ -424,7 +439,14 @@ class CostEstimator:
 
         statutory_cap = None if source_type == "ao" else 500000.0
         warnings: List[str] = []
-        if not is_sourced:
+        unreliable_reason: Optional[str] = None
+        if has_unquantified_ao_lots and total_base_ht <= 0.0:
+            unreliable_reason = (
+                "Données insuffisantes pour chiffrer : lots AO sans quantités unitaires (DCE/BPU requis) "
+                "ni estimation officielle."
+            )
+            warnings.append(unreliable_reason)
+        elif not is_sourced:
             warnings.append("Coût estimé par heuristique catalogue — vérifiez auprès d'un fournisseur avant soumission.")
         if statutory_cap and recommended_bid_ttc > statutory_cap:
             warnings.append(f"Offre TTC ({recommended_bid_ttc:,.0f} DH) supérieure au plafond BDC Art. 91 (500 000 DH).")
@@ -452,6 +474,9 @@ class CostEstimator:
             "estimation_source": estimation_source,
             "confidence": overall_confidence,
             "is_sourced": is_sourced,
+            "is_priceable": is_priceable,
+            "has_unquantified_ao_lots": has_unquantified_ao_lots,
+            "unreliable_reason": unreliable_reason,
             "line_estimates": line_estimates,
             "warnings": warnings,
         }

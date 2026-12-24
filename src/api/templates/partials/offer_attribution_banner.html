@@ -15,7 +15,8 @@
                       'bg-rose-500/15 border-rose-500/40 text-rose-300': postMortemAnalysis?.verdictBadge?.tone === 'danger',
                       'bg-amber-500/15 border-amber-500/40 text-amber-200': postMortemAnalysis?.verdictBadge?.tone === 'warning',
                       'bg-sky-500/15 border-sky-500/40 text-sky-200': postMortemAnalysis?.verdictBadge?.tone === 'info',
-                      'bg-emerald-500/15 border-emerald-500/40 text-emerald-200': postMortemAnalysis?.verdictBadge?.tone === 'ok'
+                      'bg-emerald-500/15 border-emerald-500/40 text-emerald-200': postMortemAnalysis?.verdictBadge?.tone === 'ok',
+                      'bg-slate-800/80 border-slate-600 text-slate-200': postMortemAnalysis?.verdictBadge?.tone === 'neutral'
                   }"
                   x-text="postMortemAnalysis?.verdictBadge?.text"></span>
         </div>
@@ -38,7 +39,7 @@
                   x-text="'· Écart votre offre : ' + (postMortemAnalysis?.myBidGapTtc > 0 ? '+' : '') + Math.round(postMortemAnalysis?.myBidGapTtc || 0).toLocaleString('fr-FR') + ' DH (' + (postMortemAnalysis?.myBidGapPct > 0 ? '+' : '') + (postMortemAnalysis?.myBidGapPct ?? 0) + '%)'"></span>
         </div>
         <div class="no-print flex flex-wrap items-center gap-2 shrink-0">
-            <button type="button" x-show="postMortemAnalysis?.hasAwardedPrice"
+            <button type="button" x-show="postMortemAnalysis?.hasAwardedPrice && postMortemAnalysis?.isEstimateReliable"
                     @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
                     class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors">
                 🎯 Simuler marge gagnante
@@ -117,7 +118,7 @@
     <!-- Post-Mortem Price & Implied Margin Breakdown (Always visible when awarded price is known) -->
     <div x-show="postMortemAnalysis?.hasAwardedPrice" x-cloak
          class="pt-2.5 border-t border-emerald-500/20 space-y-2">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]" x-show="postMortemAnalysis?.isEstimateReliable">
             <div class="rounded-lg bg-slate-950/75 border border-slate-800/90 p-2">
                 <span class="block text-[9px] uppercase text-slate-400">Plancher Coût (0%)</span>
                 <span class="font-bold text-slate-100 block" x-text="formatMadAmount(postMortemAnalysis?.simFloorTtc)"></span>
@@ -158,6 +159,15 @@
                 <span class="text-[9px] text-slate-400 block"
                       x-text="postMortemAnalysis?.winnerImpliedMarginDh !== null ? ((postMortemAnalysis?.winnerImpliedMarginDh > 0 ? '+' : '') + formatMadAmount(postMortemAnalysis?.winnerImpliedMarginDh) + ' HT') : ''"></span>
             </div>
+        </div>
+
+        <div x-show="!postMortemAnalysis?.isEstimateReliable" x-cloak
+             class="px-3 py-2 rounded-lg bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <span x-text="postMortemAnalysis?.unreliableReason || 'Chiffrage non fiable — DCE / coûts réels requis avant toute comparaison de marge.'"></span>
+            <button type="button" @click="accPricing = true; $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
+                    class="no-print text-[10px] font-semibold text-cyan-300 hover:text-cyan-200 underline shrink-0">
+                Saisir les coûts réels →
+            </button>
         </div>
 
         <div x-show="postMortemAnalysis?.gapVsAoEstPct !== null" class="text-[10px] font-mono text-slate-300 flex flex-wrap items-center gap-2">

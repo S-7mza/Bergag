@@ -360,11 +360,14 @@
              class="pt-2.5 border-t border-slate-800/70 flex items-center justify-between gap-2">
             <div class="text-[11px] text-slate-400 min-w-0">
                 <span class="font-bold text-slate-200">Télécharger le devis</span>
+                <span x-show="calculatedQuoteTtc <= 0 && pricing?.is_priceable === false" x-cloak class="ml-1.5 text-amber-300 font-medium">· saisir des coûts réels / DCE requis</span>
                 <span x-show="isPricingDirty" x-cloak class="ml-1.5 text-amber-300 font-medium">· enregistre automatiquement avant export</span>
             </div>
             <div class="relative shrink-0">
-                <button type="button" @click="devisMenuOpen = !devisMenuOpen" :disabled="!!devisDownloading || pricingSaving"
-                        class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 transition-colors">
+                <button type="button" @click="devisMenuOpen = !devisMenuOpen"
+                        :disabled="!!devisDownloading || pricingSaving || (calculatedQuoteTtc <= 0 && pricing?.is_priceable === false)"
+                        :title="(calculatedQuoteTtc <= 0 && pricing?.is_priceable === false) ? 'Données insuffisantes : saisir des coûts réels ou charger le DCE' : ''"
+                        class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
                     <span x-text="devisDownloading ? '⏳ Génération...' : '📄 Télécharger le devis'"></span>
                     <span class="w-1.5 h-1.5 rounded-full bg-amber-400" x-show="isPricingDirty && !devisDownloading" x-cloak></span>
                     <span class="text-[10px] opacity-80">▾</span>
