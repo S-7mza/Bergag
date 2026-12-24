@@ -977,13 +977,20 @@ async def _try_precomputed_profile_feed(
         if matched_active_count == 0 or (total_active_in_db > 0 and matched_active_count < total_active_in_db):
             return None
 
+        is_open_only = (status_filter == "open" or exclude_closed)
+        if status_filter == "closed":
+            status_cond = Tender.status.in_(["active", "closed", "awarded"])
+        elif status_filter == "cancelled":
+            status_cond = Tender.status.in_(["annule", "cancelled", "withdrawn", "infructueux"])
+        else:
+            status_cond = Tender.status == "active"
+
         base_filters = [
             ProfileMatch.profile_id == prof_row,
-            Tender.status == "active",
+            status_cond,
             Tender.source_type == source_type,
         ]
 
-        is_open_only = (status_filter == "open" or exclude_closed)
         if is_open_only:
             base_filters.extend([
                 Tender.deadline_at > now,
@@ -1453,8 +1460,14 @@ async def get_tender_feed(
                     select(Tender)
                     .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
                 )
-                if status_filter != "cancelled":
-                    stmt = stmt.where(Tender.status == "active")
+                is_open_only_q = (status_filter == "open" or exclude_closed)
+                if status_filter == "closed":
+                    stmt = stmt.where(Tender.status.in_(["active", "closed", "awarded"]))
+                elif status_filter != "cancelled":
+                    if has_search and not is_open_only_q:
+                        stmt = stmt.where(Tender.status.in_(["active", "closed", "awarded"]))
+                    else:
+                        stmt = stmt.where(Tender.status == "active")
                 if source_type != "all":
                     stmt = stmt.where(Tender.source_type == source_type)
                 if buyer_id:
