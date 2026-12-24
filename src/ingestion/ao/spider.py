@@ -767,10 +767,12 @@ class AoIngestionSpider:
             obj_span = _summary_val("objet")
             if obj_span:
                 data["title"] = obj_span
-        if "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low or "mieux" in mode_span.lower():
+        if "moins-disant" in low or "moins disant" in low:
+            data["attribution_mode"] = "Moins-disant"
+        elif "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low or "mieux" in mode_span.lower():
             data["attribution_mode"] = "Mieux-disant"
         else:
-            data["attribution_mode"] = "Moins-disant"
+            data["attribution_mode"] = "Mieux-disante (Art. 43–44)"
 
         # Structured AO summary metadata directly from Atexo EntrepriseDetailConsultation
         lieu_exec = _summary_val("lieuxExecutions") or _summary_val("lieuxExecutionSuite")

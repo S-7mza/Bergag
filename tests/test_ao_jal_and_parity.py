@@ -322,3 +322,29 @@ async def test_backfill_ao_awards_does_not_stamp_verified_on_suffix_cleanup_and_
     assert det_row.ao_type_meta["jal_check"]["status"] == "no_jal_link"
     assert det_row.ao_type_meta["jal_check"]["parser_version"] == JAL_PARSER_VERSION
     mock_inv.assert_awaited_once()
+
+
+def test_batch_a_non_company_regex_and_migration_042_chain():
+    import ast
+    import re
+    from pathlib import Path
+    from src.engine.competitor_radar import _NON_COMPANY_WINNER_PG_REGEX
+
+    # Translate PostgreSQL word boundaries (\m, \M) to Python \b for unit check
+    py_pat = _NON_COMPANY_WINNER_PG_REGEX.replace(r"\m", r"\b").replace(r"\M", r"\b")
+    rx = re.compile(py_pat, re.IGNORECASE)
+    for bad in ("Infructueux", "Infructueux (Voir Avis AO)", "NEANT", "néant (AO jugé infructueux)", "Annulé (Voir Avis AO)", "Sans suite"):
+        assert rx.search(bad) is not None, f"Should block pseudo-winner: {bad}"
+    for good in ("STE AMALIA DES ETOILES D'OR", "HS INFRA", "VIAS SA", "FENEANTO SARL"):
+        assert rx.search(good) is None, f"Must NOT block real company: {good}"
+
+    assert len("Mieux-disante (Art. 43–44)") <= 32
+
+    mig_src = Path("alembic/versions/042_entity_search_non_company.py").read_text(encoding="utf-8")
+    tree = ast.parse(mig_src)
+    assigns = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and isinstance(node.value, ast.Constant):
+            assigns[node.target.id] = node.value.value
+    assert assigns.get("revision") == "042_entity_search_non_company"
+    assert assigns.get("down_revision") == "041_ao_award_lots"

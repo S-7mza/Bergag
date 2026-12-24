@@ -255,7 +255,7 @@ class AoDetail(Base):
     procedure_type: Mapped[str] = mapped_column(String(32), default="AOO", nullable=False, index=True)
     procedure_label: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     mode_passation_raw: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    attribution_mode: Mapped[str] = mapped_column(String(32), default="Moins-disant", nullable=False)
+    attribution_mode: Mapped[str] = mapped_column(String(32), default="Mieux-disante (Art. 43–44)", nullable=False)
     contract_form: Mapped[str] = mapped_column(String(32), default="non_determine", nullable=False, index=True)
     is_alloti: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True, index=True)
     lots_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

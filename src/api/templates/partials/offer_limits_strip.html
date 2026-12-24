@@ -43,9 +43,10 @@
                          : (tender.outcome?.status === 'annule' ? '🚫 Annulé' : (tender.outcome?.status === 'infructueux' ? '⚠️ Infructueux' : '🔒 Clôturé')))
                      : (tender.ao_detail?.visite_obligatoire
                          ? ('⚠️ Visite obligatoire' + (tender.ao_detail?.visite_date ? ' (' + tender.ao_detail.visite_date + ')' : ''))
-                         : (isUrgent48h(tender.deadline_at) ? ('🔥 Tendu : ' + formatCountdown(tender.deadline_at)) : ('✓ Délai : ' + formatCountdown(tender.deadline_at))))"></div>
+                         : (isSyntheticDeadline(tender) ? 'Date limite non publiée (archive)' : (isUrgent48h(tender.deadline_at) ? ('🔥 Tendu : ' + formatCountdown(tender.deadline_at)) : ('✓ Délai : ' + formatCountdown(tender.deadline_at)))))"></div>
             <div class="text-[10px] opacity-80 truncate"
-                 x-text="'Fenêtre : ' + formatPublicationWindow(tender)"></div>
+                 x-show="!isSyntheticDeadline(tender) || isClosedTender"
+                 x-text="isSyntheticDeadline(tender) ? 'Date limite archive non publiée' : ('Fenêtre : ' + formatPublicationWindow(tender))"></div>
         </div>
 
         <!-- 2. Plafond Art. 91 (BDC segment matching) ou Caution / Estimation (AO) -->
@@ -68,7 +69,7 @@
                          : '✓ Plafond annuel 500k DH')"></div>
             <div class="text-[10px] opacity-80 truncate"
                  x-text="tender.source_type === 'ao'
-                     ? ((tender.ao_detail?.estimation_mad ? ('Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : (tender.ao_detail?.attribution_mode || 'Moins-disant')) + ' →')
+                     ? ((tender.ao_detail?.estimation_mad ? ('Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : (tender.ao_detail?.attribution_mode || 'Mieux-disante (Art. 43–44)')) + ' →')
                      : (buyerArt91Hint?.found ? (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capLabel + ' →') : 'Voir détail Art. 91 →')"></div>
         </div>
 

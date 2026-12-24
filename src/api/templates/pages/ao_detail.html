@@ -4,7 +4,7 @@
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261224a"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261224b"></script>
 <script src="/static/js/pages/ao_detail.js?v=20261223a"></script>
 {% endblock %}
 
@@ -66,7 +66,7 @@
                                     💡 Offre spontanée
                                 </span>
                                 <span class="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 font-mono font-bold text-[10px] text-indigo-300"
-                                      x-text="tender.ao_detail?.attribution_mode || 'Moins-disant'"></span>
+                                      x-text="tender.ao_detail?.attribution_mode || 'Mieux-disante (Art. 43–44)'"></span>
                                 <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200 truncate max-w-[170px] sm:max-w-none"
                                       x-text="'N° ' + (tender.reference || 'N/A')"></span>
                             </div>
@@ -101,10 +101,10 @@
                             <span class="font-semibold text-slate-200" x-text="formatShortDate(tender.published_at)"></span>
                         </span>
                         <span class="px-2.5 py-1 rounded-lg doc-inset flex items-center gap-1.5"
-                              :class="isUrgent48h(tender.deadline_at) ? 'border-amber-500/40 bg-amber-950/20 text-amber-200' : 'text-slate-200'">
+                              :class="!isSyntheticDeadline(tender) && isUrgent48h(tender.deadline_at) ? 'border-amber-500/40 bg-amber-950/20 text-amber-200' : 'text-slate-200'">
                             <span class="text-slate-500">Limite :</span>
-                            <span class="font-bold" x-text="formatShortDate(tender.deadline_at)"></span>
-                            <span x-show="isUrgent48h(tender.deadline_at)" x-cloak class="font-bold text-amber-300"
+                            <span class="font-bold" x-text="isSyntheticDeadline(tender) ? 'Non publiée (archive)' : formatShortDate(tender.deadline_at)"></span>
+                            <span x-show="!isSyntheticDeadline(tender) && isUrgent48h(tender.deadline_at)" x-cloak class="font-bold text-amber-300"
                                   x-text="'· ⚠️ ' + formatUrgencyLabel(tender.deadline_at)"></span>
                         </span>
                         <span x-show="tender.ao_detail?.estimation_mad" x-cloak
@@ -152,7 +152,7 @@
                     <div class="space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
                             <div class="doc-section-title text-indigo-300">
-                                <span>02 · Contenu à Livrer — Lots (<span x-text="tender.ao_detail?.lots?.length || 1"></span>) &amp; DCE</span>
+                                <span>02 · Contenu à Livrer — Lots (<span x-text="(tender.ao_detail?.lots?.length || tender.ao_detail?.lots_count) || 'à vérifier'"></span>) &amp; DCE</span>
                             </div>
                             <span x-show="tender.ao_detail?.dce_size_label" class="text-[10px] font-mono text-cyan-300" x-text="tender.ao_detail?.dce_size_label"></span>
                         </div>
@@ -297,7 +297,11 @@
                                     </div>
                                 </div>
                                 <div x-show="tender.ao_detail?.references_requises?.length" class="doc-registry-cell p-3 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Qualifications &amp; Références Requises</span>
+                                    <div class="flex flex-wrap items-center justify-between gap-1">
+                                        <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Qualifications &amp; Références Requises</span>
+                                        <span class="text-[9px] font-mono text-slate-400"
+                                              x-text="tender.ao_detail?.dce_status === 'parsed' ? 'Source : DCE analysé' : 'Source : fiche PMMP (DCE non analysé)'"></span>
+                                    </div>
                                     <div class="flex flex-wrap gap-1">
                                         <template x-for="(req, ridx) in (tender.ao_detail?.references_requises || [])" :key="ridx">
                                             <span class="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px]" x-text="req"></span>

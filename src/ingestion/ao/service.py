@@ -205,7 +205,7 @@ class AoIngestionService:
                 procedure_type=ao_data.get("procedure_type") or "AOO",
                 procedure_label=ao_data.get("procedure_label"),
                 mode_passation_raw=ao_data.get("mode_passation_raw"),
-                attribution_mode=ao_data.get("attribution_mode") or "Moins-disant",
+                attribution_mode=ao_data.get("attribution_mode") or "Mieux-disante (Art. 43–44)",
                 contract_form=ao_data.get("contract_form") or "non_determine",
                 is_alloti=ao_data.get("is_alloti"),
                 lots_count=int(ao_data.get("lots_count") or 0),

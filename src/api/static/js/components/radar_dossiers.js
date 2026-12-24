@@ -1005,8 +1005,20 @@ window.BergagDossierMixin = function () {
             return raw ? `Clôture dans ${raw}` : 'Clôture imminente';
         },
 
+        isSyntheticDeadline(tender) {
+            if (!tender || !tender.deadline_at) return false;
+            const dlMs = this._parseDeadlineMs(tender.deadline_at);
+            if (isNaN(dlMs)) return false;
+            // Bulk-imported AO results carry placeholder deadlines in 2027-06..2029-12 or >180 days from publication.
+            if (dlMs >= Date.UTC(2027, 5, 1)) return true;
+            const pubMs = this._parseDeadlineMs(tender.published_at);
+            if (!isNaN(pubMs) && (dlMs - pubMs) > (180 * 86400000)) return true;
+            return false;
+        },
+
         formatPublicationWindow(tender) {
             if (!tender) return '—';
+            if (this.isSyntheticDeadline(tender)) return 'Date limite non publiée (archive)';
             const bizHrs = tender.dedicated_risk?.business_hours;
             if (typeof bizHrs === 'number' && !isNaN(bizHrs) && bizHrs > 0) {
                 return `${Math.round(bizHrs)}h ouvrées`;
