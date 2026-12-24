@@ -218,7 +218,14 @@ async def test_fetch_market_context_resolves_bdc_nature_and_buyer_aggregates():
 
     with patch(
         "src.engine.award_similarity.AwardSimilarityEngine.find_similar_awards",
-        new=AsyncMock(return_value={"similar_awards": [], "price_estimation": {}, "top_competitors": []}),
+        new=AsyncMock(return_value={
+            "similar_awards": [],
+            "price_estimation": {},
+            "top_competitors": [
+                {"winner_name": "Montant de", "wins": 0},
+                {"winner_name": "L’offre financière économiquement la plus avantageuse", "wins": 0},
+            ],
+        }),
     ):
         ctx = await fetch_market_context_for_tender(session, tender)
 
@@ -232,3 +239,41 @@ async def test_fetch_market_context_resolves_bdc_nature_and_buyer_aggregates():
     assert ctx["art91_sector_label"] is not None
     assert ctx["buyer_top_competitors"][0]["name"] == "INFO TAZA SARL"
     assert ctx["incumbent_share_pct"] == round((5 / 55) * 100.0, 1)
+
+
+@pytest.mark.asyncio
+async def test_fetch_market_context_filters_junk_fallback_competitors():
+    tender = SimpleNamespace(
+        portal_id=10001075880,
+        source_type="ao",
+        published_at=datetime(2026, 12, 20, tzinfo=timezone.utc),
+        buyer=SimpleNamespace(official_name="SOCIETE PORTNET SA"),
+        prestation_type=None,
+        main_category="Services",
+        title="Audit sécurité SI",
+        line_items=[],
+    )
+    agg_row = SimpleNamespace(bdc_all=0, bdc_ytd=0, ao_all=38, bdc_ytd_mad=0.0)
+    agg_res = MagicMock()
+    agg_res.first.return_value = agg_row
+    top_res = MagicMock()
+    top_res.all.return_value = []
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=[agg_res, top_res])
+
+    with patch(
+        "src.engine.award_similarity.AwardSimilarityEngine.find_similar_awards",
+        new=AsyncMock(return_value={
+            "similar_awards": [],
+            "price_estimation": {},
+            "top_competitors": [
+                {"winner_name": "DEVINK", "wins": 0},
+                {"winner_name": "Montant de", "wins": 2},
+                {"winner_name": "L’offre financière économiquement la plus avantageuse", "wins": 1},
+                {"winner_name": "CYBER MAROC", "wins": 2},
+            ],
+        }),
+    ):
+        ctx = await fetch_market_context_for_tender(session, tender)
+
+    assert [c["name"] for c in ctx["buyer_top_competitors"]] == ["CYBER MAROC"]

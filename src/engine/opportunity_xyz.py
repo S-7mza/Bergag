@@ -509,15 +509,33 @@ async def fetch_market_context_for_tender(session: Any, tender: Any) -> Dict[str
             top_wins = competitors[0].get("wins", 0)
             ctx["incumbent_share_pct"] = round((top_wins / len(matches)) * 100.0, 1)
         if not ctx["buyer_top_competitors"] and competitors:
-            ctx["buyer_top_competitors"] = [
-                {
-                    "name": str(c.get("winner_name") or c.get("name") or "").strip(),
-                    "wins": int(c.get("wins") or 0),
-                    "share_pct": round((int(c.get("wins") or 0) / max(len(matches), 1)) * 100.0, 1),
-                }
-                for c in competitors[:3]
-                if (c.get("winner_name") or c.get("name"))
-            ]
+            _junk_substrings = (
+                "montant",
+                "offre financ",
+                "avantageuse",
+                "moins-disant",
+                "mieux-disant",
+                "voir avis",
+                "non attrib",
+                "infructueu",
+                "annul",
+            )
+            cleaned_comps = []
+            for c in competitors:
+                c_name = str(c.get("winner_name") or c.get("name") or "").strip()
+                c_wins = int(c.get("wins") or 0)
+                if not c_name or c_wins <= 0 or len(c_name) > 45:
+                    continue
+                if any(j in c_name.lower() for j in _junk_substrings):
+                    continue
+                cleaned_comps.append({
+                    "name": c_name,
+                    "wins": c_wins,
+                    "share_pct": round((c_wins / max(len(matches), 1)) * 100.0, 1),
+                })
+                if len(cleaned_comps) >= 3:
+                    break
+            ctx["buyer_top_competitors"] = cleaned_comps
     except Exception:
         pass
 

@@ -879,7 +879,7 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
         if top_comps and top_comps[0].get("name"):
             tc_name = str(top_comps[0]["name"])[:24]
             tc_sh = f" ({top_comps[0]['share_pct']:.0f}%)" if top_comps[0].get("share_pct") is not None else ""
-            g3_sub = f"Top : {tc_name}{tc_sh}"
+            g3_sub = f"Top acheteur : {tc_name}{tc_sh}"
         else:
             g3_sub = f"{int(b_all)} {unit_lbl} au total" if b_all is not None else "Historique observé"
         g3_bg, g3_fg = ("#FFFBEB", "#92400E") if (int(b_sec) >= 5 or (inc_share is not None and float(inc_share) >= 50)) else ("#F0FDF4", "#166534")
@@ -889,7 +889,7 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
         if top_comps and top_comps[0].get("name"):
             tc_name = str(top_comps[0]["name"])[:24]
             tc_sh = f" ({top_comps[0]['share_pct']:.0f}%)" if top_comps[0].get("share_pct") is not None else ""
-            g3_sub = f"Top : {tc_name}{tc_sh}"
+            g3_sub = f"Top acheteur : {tc_name}{tc_sh}"
         else:
             g3_sub = "Historique acheteur" if int(b_all) > 0 else "Aucun historique connu"
         g3_bg, g3_fg = ("#FFFBEB", "#92400E") if (inc_share is not None and float(inc_share) >= 50) else ("#F0FDF4", "#166534")
