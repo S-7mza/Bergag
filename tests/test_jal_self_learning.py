@@ -365,3 +365,41 @@ def test_ao_award_lots_builder_and_migration_041_chain():
             assigns[node.target.id] = node.value.value
     assert assigns.get("revision") == "041_ao_award_lots"
     assert assigns.get("down_revision") == "040_ao_jal_extractions"
+
+
+def test_date_guard_annule_outcome_and_vision_max_tokens():
+    from datetime import date, datetime, timezone
+    from pathlib import Path
+    from types import SimpleNamespace
+    from scripts.run_jal_archive_wave import is_plausible_award_date
+    from src.engine.dossier_followup import _serialize_outcome
+
+    # Inverted dates caught (regressions from Wave 1A 200-AO diagnostic)
+    assert is_plausible_award_date(date(2016, 12, 15), date(2026, 7, 31)) is False
+    assert is_plausible_award_date(date(2026, 2, 17), date(2026, 12, 15)) is False
+    assert is_plausible_award_date(date(2025, 12, 21), date(2026, 12, 21)) is False
+    assert is_plausible_award_date(date(2026, 12, 21), date(2026, 12, 24)) is False
+    # Same-day & 1-day tolerance & missing opening_date pass
+    assert is_plausible_award_date(date(2026, 12, 22), date(2026, 12, 22)) is True
+    assert is_plausible_award_date(date(2026, 12, 21), date(2026, 12, 22)) is True
+    assert is_plausible_award_date(date(2026, 12, 23), date(2026, 12, 11)) is True
+    assert is_plausible_award_date(date(2026, 12, 22), None) is True
+    assert is_plausible_award_date(None, date(2026, 12, 22)) is False
+
+    # jal_annule serializer surfaces status='annule' without leaking placeholder winner
+    aw_ann = SimpleNamespace(
+        status="Attribué",
+        extraction_method="jal_annule",
+        winner_name="Annulé (Voir Avis AO)",
+        amount_ttc=0.0,
+        devis_received_count=None,
+        published_at=datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
+    )
+    out = _serialize_outcome(None, tender=None, award=aw_ann)
+    assert out["status"] == "annule"
+    assert out["winner_name"] is None
+    assert out["cancellation_mode"] == "in_place"
+
+    # ask_jal_enriched_vision raised to 4096 tokens for large multi-lot tables
+    src = Path("src/ingestion/ao/jal_teacher.py").read_text(encoding="utf-8")
+    assert '"max_output_tokens": 4096' in src

@@ -46,7 +46,7 @@ from src.ingestion.ao.jal_teacher import (
     ask_jal_enriched_vision,
 )
 from src.ingestion.ao.spider import extract_jal_pdf_links
-from src.models.tender import AoDetail, AoJalExtraction, Award
+from src.models.tender import AoDetail, AoJalExtraction, Award, TenderOutcome
 from src.scraper.attachment_worker import _is_usable_native_text
 from src.scraper.client import PortalHttpClient
 
@@ -66,6 +66,15 @@ def parse_safe_iso_date(raw: Any) -> Optional[date]:
     if d < date(2015, 1, 1) or (d - today).days > 1:
         return None
     return d
+
+
+def is_plausible_award_date(award_dt: Optional[date], opening_dt: Optional[date]) -> bool:
+    """Chronological guard: award_date cannot precede opening_date by more than 1 day."""
+    if award_dt is None:
+        return False
+    if opening_dt is not None and (opening_dt - award_dt).days > 1:
+        return False
+    return True
 
 
 def fast_native_pdf_text(pdf_bytes: bytes) -> Tuple[str, bool]:
@@ -437,16 +446,24 @@ async def _persist_micro_batch(
                 det_row = (await s_db.execute(select(AoDetail).where(AoDetail.tender_id == it["tender_id"]))).scalar_one_or_none()
                 changed = False
 
-                def _record_meta_dates() -> None:
-                    if det_row is None or aw_dt is None:
+                def _record_meta_dates(*, include_award_date: bool = True) -> None:
+                    if det_row is None:
                         return
                     meta = dict(det_row.ao_type_meta or {}) if isinstance(det_row.ao_type_meta, dict) else {}
-                    if "orig_published_at" not in meta and aw_row.published_at is not None:
+                    if include_award_date and "orig_published_at" not in meta and aw_row.published_at is not None:
                         meta["orig_published_at"] = aw_row.published_at.isoformat()
                     if op_dt is not None:
                         meta["opening_date"] = op_dt.isoformat()
-                    meta["award_date"] = aw_dt.isoformat()
+                    if include_award_date and aw_dt is not None:
+                        meta["award_date"] = aw_dt.isoformat()
+                    elif aw_dt is not None:
+                        meta["date_guard_skipped"] = True
                     det_row.ao_type_meta = meta
+
+                plausible_aw_dt = is_plausible_award_date(aw_dt, op_dt)
+                if aw_dt is not None and not plausible_aw_dt:
+                    stats["date_guard_skipped"] += 1
+                    _record_meta_dates(include_award_date=False)
 
                 if ext.outcome == "attribue":
                     if ext.winner_names and (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
@@ -462,8 +479,8 @@ async def _persist_micro_batch(
                             aw_row.tax_basis = ext.tax_basis if ext.tax_basis in ("ttc", "unknown") else "unknown"
                             stats["awards_updated_amounts"] += 1
                         changed = True
-                    if aw_dt is not None:
-                        _record_meta_dates()
+                    if plausible_aw_dt and aw_dt is not None:
+                        _record_meta_dates(include_award_date=True)
                         aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)
                         stats["awards_healed_dates"] += 1
                         changed = True
@@ -476,10 +493,37 @@ async def _persist_micro_batch(
                     aw_row.verification_status = "verified_source"
                     if (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
                         aw_row.winner_name = "Infructueux (Voir Avis AO)"
-                    if aw_dt is not None:
-                        _record_meta_dates()
+                    if plausible_aw_dt and aw_dt is not None:
+                        _record_meta_dates(include_award_date=True)
                         aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)
                         stats["awards_healed_dates"] += 1
+                    any_award_update = True
+                elif ext.outcome == "annule":
+                    aw_row.extraction_method = "jal_annule"
+                    aw_row.verification_status = "verified_source"
+                    if (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
+                        aw_row.winner_name = "Annulé (Voir Avis AO)"
+                    if plausible_aw_dt and aw_dt is not None:
+                        _record_meta_dates(include_award_date=True)
+                        aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)
+                        stats["awards_healed_dates"] += 1
+                    cancel_reason = (str(rec.get("cancellation_reason") or "").strip() or None)
+                    out_row = (await s_db.execute(select(TenderOutcome).where(TenderOutcome.tender_id == it["tender_id"]))).scalar_one_or_none()
+                    if out_row is None:
+                        s_db.add(TenderOutcome(
+                            tender_id=it["tender_id"],
+                            outcome_status="annule",
+                            award_id=aw_row.id,
+                            cancellation_mode="in_place",
+                            cancellation_reason=cancel_reason,
+                            check_source="jal_llm_verified",
+                        ))
+                    elif (out_row.check_source or "") != "manual_pdf_verified":
+                        out_row.outcome_status = "annule"
+                        out_row.cancellation_mode = out_row.cancellation_mode or "in_place"
+                        if cancel_reason:
+                            out_row.cancellation_reason = cancel_reason
+                        out_row.check_source = "jal_llm_verified"
                     any_award_update = True
 
         if apply_db and pending_no_pdf_ids:
@@ -487,7 +531,7 @@ async def _persist_micro_batch(
                 aw_np = (await s_db.execute(select(Award).where(Award.id == uuid.UUID(np_aid)))).scalar_one_or_none()
                 if aw_np is not None and (
                     not aw_np.extraction_method
-                    or aw_np.extraction_method not in ("jal_no_pdf", "jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_ocr")
+                    or aw_np.extraction_method not in ("jal_no_pdf", "jal_llm_text", "jal_llm_vision", "jal_infructueux", "jal_annule", "jal_ocr")
                 ):
                     aw_np.extraction_method = "jal_no_pdf"
                     stats["no_pdf_marked"] += 1
@@ -566,6 +610,7 @@ async def run_wave(
         "awards_updated_winners": 0,
         "awards_updated_amounts": 0,
         "awards_healed_dates": 0,
+        "date_guard_skipped": 0,
         "outcomes": {"attribue": 0, "infructueux": 0, "annule": 0, "other": 0},
         "tokens_in": 0,
         "tokens_out": 0,

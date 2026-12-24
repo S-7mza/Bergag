@@ -55,7 +55,12 @@ def _serialize_outcome(
         check_source = outcome.check_source or "db"
 
     if award is not None and status in ("open", "awaiting_result", "attribue", "infructueux"):
-        if (getattr(award, "extraction_method", None) or "").strip().lower() == "jal_infructueux" or award.status == "Infructueux":
+        ext_m = (getattr(award, "extraction_method", None) or "").strip().lower()
+        if ext_m == "jal_annule" or award.status == "Annulé":
+            status = "annule"
+            cancellation_mode = cancellation_mode or "in_place"
+            awarded_at = awarded_at or (award.published_at.strftime("%d/%m/%Y") if award.published_at else None)
+        elif ext_m == "jal_infructueux" or award.status == "Infructueux":
             status = "infructueux"
             awarded_at = awarded_at or (award.published_at.strftime("%d/%m/%Y") if award.published_at else None)
         elif award.status == "Attribué":

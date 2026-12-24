@@ -258,7 +258,7 @@ async def ask_jal_enriched_vision(
         "system_instruction": _ENRICHED_SYSTEM_PROMPT,
         "response_mime_type": "application/json",
         "temperature": 0.0,
-        "max_output_tokens": 1500,
+        "max_output_tokens": 4096,
     }
     if "2.5" in model:
         try:
