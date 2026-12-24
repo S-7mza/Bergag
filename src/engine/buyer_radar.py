@@ -1062,6 +1062,136 @@ class BuyerRadar:
                 active_tenders = []
                 active_list_loaded = False
 
+        # 3rd bucket: Closed & awaiting result (NOT mixed into awarded KPIs, spend, or Art. 91 caps)
+        awaiting_tenders: List[Dict[str, Any]] = []
+        awaiting_tenders_count = 0
+        try:
+            import re as _re
+            import unicodedata as _ud
+            from sqlalchemy import exists as sa_exists
+            from src.models.tender import TenderOutcome
+            now_dt = datetime.now(timezone.utc)
+
+            def _norm_toks(raw_s: str) -> set[str]:
+                plain_s = "".join(
+                    c for c in _ud.normalize("NFKD", (raw_s or "").lower())
+                    if not _ud.combining(c)
+                )
+                return {
+                    tok for tok in _re.findall(r"[a-z0-9]{3,}", plain_s)
+                    if tok not in _stop_toks
+                }
+            aw_conds = [
+                Buyer.official_name.ilike(clean_buyer),
+                Tender.status.in_(["closed", "active"]),
+                Tender.deadline_at.isnot(None),
+                Tender.deadline_at <= now_dt,
+                ~sa_exists().where(Award.tender_id == Tender.portal_id),
+                ~sa_exists().where(
+                    and_(
+                        TenderOutcome.tender_id == Tender.portal_id,
+                        TenderOutcome.outcome_status.in_(["attribue", "annule", "infructueux", "replaced"]),
+                    )
+                ),
+            ]
+            if st_clean in ("bdc", "ao"):
+                aw_conds.append(Tender.source_type == st_clean)
+            if target_year is not None:
+                aw_conds.append(extract("year", Tender.deadline_at) == int(target_year))
+
+            aw_cnt_val = (
+                await self.session.execute(
+                    select(func.count(Tender.portal_id))
+                    .join(Buyer, Tender.buyer_id == Buyer.id)
+                    .where(*aw_conds)
+                )
+            ).scalar()
+            awaiting_tenders_count = int(aw_cnt_val) if isinstance(aw_cnt_val, (int, float)) else 0
+
+            if awaiting_tenders_count > 0:
+                aw_rows = (
+                    await self.session.execute(
+                        select(Tender, AoDetail.estimation_mad, AoDetail.portal_detail_url)
+                        .join(Buyer, Tender.buyer_id == Buyer.id)
+                        .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                        .where(*aw_conds)
+                        .order_by(Tender.deadline_at.desc())
+                        .limit(25)
+                    )
+                ).all()
+                _stop_toks = {
+                    "de", "du", "des", "la", "le", "les", "un", "une", "et", "ou", "en",
+                    "au", "aux", "pour", "dans", "avec", "sur", "par", "l", "d", "a",
+                    "acquisition", "achat", "fourniture", "travaux", "prestation", "profit",
+                    "commune", "province", "region", "rurale", "urbaine", "equivalent",
+                }
+                parsed_aw: List[Dict[str, Any]] = []
+                for row_aw in aw_rows:
+                    if not isinstance(row_aw, (tuple, list)) or len(row_aw) < 1:
+                        continue
+                    t_aw = row_aw[0]
+                    est_aw = row_aw[1] if len(row_aw) > 1 else None
+                    p_url_aw = row_aw[2] if len(row_aw) > 2 else None
+                    if not hasattr(t_aw, "portal_id"):
+                        continue
+                    pid_aw = int(getattr(t_aw, "portal_id"))
+                    src_aw = (getattr(t_aw, "source_type", None) or "bdc").lower()
+                    dl_aw = getattr(t_aw, "deadline_at", None)
+                    pub_aw = getattr(t_aw, "published_at", None)
+                    if dl_aw is not None and dl_aw.tzinfo is None:
+                        dl_aw = dl_aw.replace(tzinfo=timezone.utc)
+                    days_closed = max(0, (now_dt - dl_aw).days) if dl_aw is not None else 0
+                    if days_closed <= 15:
+                        bucket, lbl = "evaluation", "En évaluation"
+                    elif days_closed <= 45:
+                        bucket, lbl = "waiting", "En attente résultat"
+                    else:
+                        bucket, lbl = "stale", "Sans retour > 45j"
+                    title_aw = str(getattr(t_aw, "title", None) or "")
+                    toks_aw = _norm_toks(title_aw)
+                    parsed_aw.append({
+                        "portal_id": pid_aw,
+                        "reference": getattr(t_aw, "reference", None) or "",
+                        "title": title_aw,
+                        "source_type": src_aw,
+                        "published_at": pub_aw.strftime("%d/%m/%Y") if pub_aw else "",
+                        "deadline_at": dl_aw.strftime("%d/%m/%Y %H:%M") if dl_aw else "",
+                        "days_since_close": days_closed,
+                        "aging_bucket": bucket,
+                        "aging_label": lbl,
+                        "estimation_mad": float(est_aw) if est_aw is not None else None,
+                        "detail_url": f"/ao/{pid_aw}" if src_aw == "ao" else f"/avis/{pid_aw}",
+                        "portal_detail_url": p_url_aw or (
+                            f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{pid_aw}"
+                            if src_aw == "bdc" else None
+                        ),
+                        "relaunched_by_portal_id": None,
+                        "_dl_ts": dl_aw.timestamp() if dl_aw else 0.0,
+                        "_toks": toks_aw,
+                    })
+
+                # Detect likely relaunches within the same buyer (e.g. 01/2026 -> 02/2026 tractopelle)
+                for older in parsed_aw:
+                    if len(older["_toks"]) < 2:
+                        continue
+                    for newer in parsed_aw:
+                        if newer["portal_id"] == older["portal_id"] or newer["source_type"] != older["source_type"]:
+                            continue
+                        if newer["_dl_ts"] <= older["_dl_ts"]:
+                            continue
+                        union_sz = len(older["_toks"] | newer["_toks"])
+                        if union_sz and (len(older["_toks"] & newer["_toks"]) / union_sz) >= 0.65:
+                            older["relaunched_by_portal_id"] = newer["portal_id"]
+                            break
+
+                for item_aw in parsed_aw:
+                    item_aw.pop("_dl_ts", None)
+                    item_aw.pop("_toks", None)
+                awaiting_tenders = parsed_aw
+        except Exception:
+            awaiting_tenders = []
+            awaiting_tenders_count = 0
+
         if not rows:
             return {
                 "buyer_name": buyer_name,
@@ -1080,6 +1210,7 @@ class BuyerRadar:
                 "art91_hors_champ_items": [],
                 "ao_awards": [],
                 "active_tenders": active_tenders,
+                "awaiting_tenders": awaiting_tenders,
                 "top_winners": [],
                 "sector_breakdown": [],
                 "monthly_seasonality": [],
@@ -1088,6 +1219,7 @@ class BuyerRadar:
                 "summary_kpis": {},
                 "reconciliation": {
                     "active_tenders_count": active_tenders_count,
+                    "awaiting_tenders_count": awaiting_tenders_count,
                     "infructueux_count": other_counts.get("Infructueux", 0),
                     "annule_count": other_counts.get("Annulé", 0),
                     "zero_amount_bdc_count": 0,
@@ -1954,6 +2086,7 @@ class BuyerRadar:
             "art91_summary": art91_summary if st_clean != "ao" else None,
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,
+            "awaiting_tenders": awaiting_tenders,
             "top_winners": top_winners[:20],
             "sector_breakdown": sector_breakdown,
             "monthly_seasonality": monthly_seasonality,
@@ -1985,6 +2118,7 @@ class BuyerRadar:
             },
             "reconciliation": {
                 "active_tenders_count": len(active_tenders) if (active_list_loaded and st_clean in ("bdc", "ao")) else active_tenders_count,
+                "awaiting_tenders_count": awaiting_tenders_count,
                 "infructueux_count": other_counts.get("Infructueux", 0),
                 "annule_count": other_counts.get("Annulé", 0),
                 "zero_amount_bdc_count": zero_amount_bdc_count,

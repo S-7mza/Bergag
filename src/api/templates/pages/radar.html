@@ -2179,6 +2179,10 @@
                                     <span x-show="(selectedBuyer.reconciliation?.active_tenders_count || 0) > 0"
                                           class="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-mono text-indigo-300 font-bold"
                                           x-text="(selectedBuyer.reconciliation?.active_tenders_count || 0) + ' consultation(s) ouverte(s)'"></span>
+                                    <a x-show="(selectedBuyer.reconciliation?.awaiting_tenders_count || 0) > 0"
+                                       href="#buyer-awaiting-tenders"
+                                       class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-mono text-amber-300 font-bold hover:bg-amber-500/25 transition-colors"
+                                       x-text="(selectedBuyer.reconciliation?.awaiting_tenders_count || 0) + ' en attente de résultat'"></a>
                                 </div>
                                 <h2 class="text-base sm:text-lg font-bold text-white tracking-tight break-words mt-1"
                                     x-text="selectedBuyer.buyer_name"></h2>
@@ -2549,6 +2553,48 @@
                                     </div>
                                     <span class="text-[11px] font-semibold text-indigo-300 shrink-0">Ouvrir &rarr;</span>
                                 </a>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Closed & Awaiting Official Result (Strictly excluded from awarded KPIs & Art. 91 caps) -->
+                    <div id="buyer-awaiting-tenders"
+                         x-show="(selectedBuyer.awaiting_tenders || []).length > 0" x-cloak
+                         class="bg-slate-900 rounded-2xl border border-amber-500/30 p-4 space-y-2.5 lg:col-span-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h3 class="text-sm font-bold text-white">Clôturés — Résultat en attente</h3>
+                                <span class="text-[10px] text-slate-400">Hors KPIs attribués &amp; plafonds Art. 91</span>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px] font-bold"
+                                  x-text="(selectedBuyer.reconciliation?.awaiting_tenders_count || 0) + ' sans retour'"></span>
+                        </div>
+                        <div class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                            <template x-for="aw in (selectedBuyer.awaiting_tenders || [])" :key="'baw-' + aw.portal_id">
+                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-amber-500/40 text-xs transition-colors">
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                                            <span class="px-1.5 py-0.2 rounded bg-slate-800 text-slate-200 uppercase" x-text="aw.source_type"></span>
+                                            <span class="text-slate-300" x-text="aw.reference"></span>
+                                            <span class="px-1.5 py-0.2 rounded border font-semibold"
+                                                  :class="aw.aging_bucket === 'stale' ? 'bg-orange-500/15 border-orange-500/40 text-orange-300' : (aw.aging_bucket === 'waiting' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-sky-500/15 border-sky-500/35 text-sky-300')"
+                                                  x-text="aw.aging_label + ' · ' + aw.days_since_close + 'j'"></span>
+                                            <span x-show="aw.estimation_mad" class="text-emerald-300 font-semibold"
+                                                  x-text="'Est. ' + Math.round(aw.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                            <a x-show="aw.relaunched_by_portal_id"
+                                               :href="(aw.source_type === 'ao' ? '/ao/' : '/avis/') + (aw.relaunched_by_portal_id || '')"
+                                               class="px-1.5 py-0.2 rounded bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 hover:text-indigo-200 underline"
+                                               x-text="'Relance possible : #' + (aw.relaunched_by_portal_id || '') + ' →'"></a>
+                                        </div>
+                                        <div class="font-semibold text-slate-100 truncate mt-0.5" :title="aw.title" x-text="aw.title"></div>
+                                    </div>
+                                    <div class="flex items-center gap-2 shrink-0">
+                                        <a x-show="aw.portal_detail_url" :href="aw.portal_detail_url" target="_blank" rel="noopener"
+                                           class="text-[10px] font-semibold text-cyan-300 hover:text-cyan-200 underline whitespace-nowrap">TGR ↗</a>
+                                        <a :href="aw.detail_url"
+                                           class="text-[11px] font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap">Ouvrir &rarr;</a>
+                                    </div>
+                                </div>
                             </template>
                         </div>
                     </div>
