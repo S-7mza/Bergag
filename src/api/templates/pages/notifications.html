@@ -52,6 +52,9 @@
             <button type="button" @click="tab = 'matches'; loadItems()"
                     :class="tab === 'matches' ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/30' : 'text-slate-400 hover:text-white'"
                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">🎯 Nouvelles Offres</button>
+            <button type="button" @click="tab = 'documents'; loadItems()"
+                    :class="tab === 'documents' ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">📄 Documents</button>
             <button type="button" @click="tab = 'all'; loadItems()"
                     :class="tab === 'all' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">Historique</button>

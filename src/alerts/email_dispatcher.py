@@ -14,6 +14,22 @@ from src.engine.scoring_cascade import CascadeEvaluationResult
 
 logger = logging.getLogger(__name__)
 
+import re as _email_re_mod
+import time as _time_mod
+
+_RFC5321_EMAIL_RE = _email_re_mod.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+
+
+def is_valid_email(addr: Optional[str]) -> bool:
+    """Strict RFC 5321 basic syntax validation preventing wasted SMTP 553 retries."""
+    return bool(addr and _RFC5321_EMAIL_RE.match(str(addr).strip()))
+
+
+def _is_permanent_smtp_error(exc: Exception) -> bool:
+    msg = str(exc or "")
+    return any(code in msg for code in ("550", "551", "552", "553", "554", "5.1.1", "5.1.3"))
+
+
 def render_decision_card_html(
     tender_data: Dict[str, Any], 
     result: CascadeEvaluationResult, 
@@ -433,6 +449,10 @@ class EmailDispatcher:
         from_name: str = "Mostachar Alertes Marchés",
     ) -> tuple[bool, str, Optional[str]]:
         target_recipient = (recipient_override or self.recipient or "").strip()
+        if not is_valid_email(target_recipient):
+            err_msg = f"Adresse e-mail invalide (RFC 5321) : {target_recipient or '<vide>'}"
+            logger.warning(f"[EMAIL SKIP] {err_msg} (subject='{subject}')")
+            return False, "skipped_invalid_email", err_msg
         if not self.user or not self.password:
             logger.info(f"[MOCK EMAIL] Gmail SMTP not configured. Would send to {target_recipient}:\nSubject: {subject}")
             return True, "mocked", None
@@ -440,7 +460,8 @@ class EmailDispatcher:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
         sender_label = (from_name or "Mostachar").strip()
-        msg["From"] = f"{sender_label} <{self.user}>"
+        sender_addr = (getattr(settings, "smtp_from_email", None) or self.user).strip()
+        msg["From"] = f"{sender_label} <{sender_addr}>"
         msg["To"] = target_recipient
         app_base = (settings.app_url or "https://mostachar.ma").rstrip("/")
         msg["List-Unsubscribe"] = f"<{app_base}/notifications>"
@@ -449,18 +470,64 @@ class EmailDispatcher:
         if html_body:
             msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+        last_err: Optional[str] = None
+        for attempt in range(1, 4):
+            try:
+                with smtplib.SMTP(self.host, self.port, timeout=15) as server:
+                    server.ehlo()
+                    server.starttls()
+                    server.ehlo()
+                    server.login(self.user, self.password)
+                    server.send_message(msg)
+                    logger.info(f"Email '{subject}' successfully sent to {target_recipient} via {self.host}:{self.port} ({sender_addr})")
+                    return True, "sent", None
+            except Exception as e:
+                last_err = str(e)
+                if _is_permanent_smtp_error(e):
+                    logger.error(f"Permanent SMTP error sending to {target_recipient}: {e}")
+                    return False, "failed_permanent", last_err
+                logger.warning(f"Transient SMTP error (attempt {attempt}/3) sending to {target_recipient}: {e}")
+                if attempt < 3:
+                    _time_mod.sleep(1.5 * attempt)
+        logger.error(f"Failed to send email via SMTP after retries ({self.host}:{self.port}): {last_err}")
+        return False, "failed", last_err
+
+    async def send_document_email(
+        self,
+        *,
+        to_email: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+        email_type: str = "doc_weekly_digest",
+        tenant_id: Optional[str] = None,
+        items_count: int = 0,
+    ) -> tuple[bool, str, Optional[str]]:
+        """Asynchronously sends a Documents Hub compliance email and records it in email_history_store."""
+        ok, status_str, err = await asyncio.to_thread(
+            self._send_sync_with_status,
+            subject,
+            text_body,
+            html_body,
+            recipient_override=to_email,
+            from_name="Mostachar Coffre Documents",
+        )
         try:
-            with smtplib.SMTP(self.host, self.port, timeout=15) as server:
-                server.ehlo()
-                server.starttls()
-                server.ehlo()
-                server.login(self.user, self.password)
-                server.send_message(msg)
-                logger.info(f"Email '{subject}' successfully sent to {target_recipient} via {self.host}:{self.port} ({self.user})")
-                return True, "sent", None
-        except Exception as e:
-            logger.error(f"Failed to send email via SMTP ({self.host}:{self.port}): {e}")
-            return False, "failed", str(e)
+            email_history_store.record(
+                email_type=email_type,
+                recipient=to_email,
+                subject=subject,
+                status=status_str,
+                error_message=err,
+                offers_count=items_count,
+                portal_ids=[],
+                html_content=html_body,
+                text_content=text_body,
+                tenant_id=tenant_id,
+            )
+        except Exception as log_exc:
+            logger.debug(f"email_history_store.record failed for doc email: {log_exc}")
+        return ok, status_str, err
 
     def _send_sync(
         self,

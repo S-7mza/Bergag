@@ -2147,16 +2147,33 @@ async def task_build_radar_opportunities_snapshot(
             pass
 
 
-async def task_evaluate_document_readiness(ctx, tenant_id: str | None = None):
-    """Scheduled daily check across tenants for expiring/missing documents and 90/60/30/7-day reminders."""
+async def task_evaluate_document_readiness(
+    ctx,
+    tenant_id: str | None = None,
+    force_weekly: bool = False,
+    send_emails: bool = True,
+):
+    """Scheduled daily check across tenants for J-60/J-30/J-15/J-7/J-1/EXPIRED reminders & weekly digest.
+
+    Uses a per-tenant savepoint (`begin_nested`) so a failure on one tenant never triggers
+    `PendingRollbackError` or blocks other tenants.
+    """
     import uuid
-    from datetime import date
     from sqlalchemy import select
     from src.database.session import async_session_factory
-    from src.engine.compliance.readiness_service import compute_company_readiness
+    from src.engine.compliance.notification_service import evaluate_tenant_document_notifications
     from src.models.tenant import Tenant
 
-    summary = {"tenants_checked": 0, "critical_items": 0, "urgent_items": 0, "reminders_created": 0}
+    summary = {
+        "tenants_checked": 0,
+        "tenants_failed": 0,
+        "critical_items": 0,
+        "urgent_items": 0,
+        "reminders_created": 0,
+        "expiry_emails_sent": 0,
+        "weekly_digests_sent": 0,
+        "skipped_invalid_emails": [],
+    }
     async with async_session_factory() as session:
         stmt = select(Tenant).where(Tenant.is_active.is_(True))
         if tenant_id:
@@ -2165,38 +2182,23 @@ async def task_evaluate_document_readiness(ctx, tenant_id: str | None = None):
 
         for t in tenants:
             try:
-                res = await compute_company_readiness(session, t.id, today=date.today())
-                crit = len((res.get("queues") or {}).get("critical") or [])
-                urg = len((res.get("queues") or {}).get("urgent") or [])
+                async with session.begin_nested():
+                    res = await evaluate_tenant_document_notifications(
+                        session,
+                        t,
+                        send_emails=bool(send_emails and settings.alert_enable_email),
+                        force_weekly=force_weekly,
+                    )
                 summary["tenants_checked"] += 1
-                summary["critical_items"] += crit
-                summary["urgent_items"] += urg
-                if crit + urg > 0:
-                    try:
-                        from src.models.notification import Notification
-                        dedupe_key = f"doc_readiness:{t.id}:{date.today().isoformat()}"
-                        exists = (
-                            await session.execute(
-                                select(Notification).where(Notification.dedupe_key == dedupe_key).limit(1)
-                            )
-                        ).scalar_one_or_none()
-                        if exists is None:
-                            session.add(
-                                Notification(
-                                    tenant_id=t.id,
-                                    user_email=t.billing_email or "admin@bergag.local",
-                                    dedupe_key=dedupe_key,
-                                    category="compliance",
-                                    priority="P0" if crit > 0 else "P1",
-                                    title=f"Coffre Documents : {crit} critique(s), {urg} urgent(s)",
-                                    body="Consultez /documents pour renouveler ou vérifier vos pièces avant vos prochains AO/BDC.",
-                                    action_url="/documents",
-                                )
-                            )
-                            summary["reminders_created"] += 1
-                    except Exception as n_exc:
-                        logger.debug(f"Document readiness notification skipped for tenant {t.id}: {n_exc}")
+                summary["critical_items"] += int(res.get("critical_items") or 0)
+                summary["urgent_items"] += int(res.get("urgent_items") or 0)
+                summary["reminders_created"] += int(res.get("reminders_created") or 0)
+                summary["expiry_emails_sent"] += int(res.get("expiry_emails_sent") or 0)
+                if res.get("weekly_digest_sent"):
+                    summary["weekly_digests_sent"] += 1
+                summary["skipped_invalid_emails"].extend(res.get("emails_skipped_invalid") or [])
             except Exception as exc:
+                summary["tenants_failed"] += 1
                 logger.warning(f"task_evaluate_document_readiness failed for tenant {t.id}: {exc}")
         await session.commit()
     return summary

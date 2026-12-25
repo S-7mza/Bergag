@@ -473,6 +473,8 @@ async def list_notifications(
         filters.append(Notification.category == "dossier_outcome")
     elif tab == "matches":
         filters.append(Notification.category.in_(["new_match", "radar"]))
+    elif tab == "documents":
+        filters.append(Notification.category == "compliance")
 
     if source_type in ("bdc", "ao"):
         filters.append(Notification.source_type == source_type)

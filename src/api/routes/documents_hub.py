@@ -1555,6 +1555,60 @@ async def download_request_draft_docx(
     )
 
 
+# ==================== Document Notifications Heartbeat & Test Digest ====================
+
+@router.get("/notifications/status")
+async def document_notifications_status(
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Returns heartbeat watermarks and resolved/skipped recipients for Documents Hub alerts."""
+    from src.engine.compliance.notification_service import resolve_document_recipients
+    from src.models.tenant import Tenant
+
+    tenant = (
+        await session.execute(select(Tenant).where(Tenant.id == current_user.tenant_id))
+    ).scalar_one_or_none()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Espace introuvable.")
+    t_settings = tenant.settings or {}
+    recipients = await resolve_document_recipients(session, tenant)
+    return {
+        "success": True,
+        "doc_last_eval_date": t_settings.get("doc_last_eval_date"),
+        "doc_last_eval_at": t_settings.get("doc_last_eval_at"),
+        "doc_weekly_digest_week": t_settings.get("doc_weekly_digest_week"),
+        "recipients": recipients,
+    }
+
+
+@router.post("/notifications/test-digest")
+async def send_test_document_digest(
+    to_email: Optional[str] = Query(default=None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Sends a live test weekly document situation email without advancing the weekly watermark."""
+    from src.engine.compliance.notification_service import evaluate_tenant_document_notifications
+    from src.models.tenant import Tenant
+
+    tenant = (
+        await session.execute(select(Tenant).where(Tenant.id == current_user.tenant_id))
+    ).scalar_one_or_none()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Espace introuvable.")
+    override = [to_email.strip()] if (to_email and to_email.strip()) else None
+    stats = await evaluate_tenant_document_notifications(
+        session,
+        tenant,
+        send_emails=True,
+        force_weekly=True,
+        email_override=override,
+    )
+    await session.commit()
+    return {"success": True, **stats}
+
+
 # ==================== Audit Log ====================
 
 @router.get("/audit")
