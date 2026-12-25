@@ -112,6 +112,7 @@
             <div class="space-y-1.5">
                 <template x-for="rel in (tenderHistory?.related_tenders || [])" :key="'hrel-' + rel.portal_id">
                     <a :href="rel.detail_url"
+                       :title="rel.title"
                        class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 text-[11px] transition-colors">
                         <div class="min-w-0 flex-1">
                             <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
@@ -119,10 +120,38 @@
                                       :class="rel.is_newer ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300' : 'bg-slate-800 border-slate-700 text-slate-300'"
                                       x-text="rel.relation_label"></span>
                                 <span class="text-slate-300" x-text="rel.reference"></span>
+                                <span x-show="rel.outcome_label"
+                                      class="px-1.5 py-0.2 rounded border font-semibold"
+                                      :class="{
+                                          'bg-emerald-500/15 border-emerald-500/40 text-emerald-300': rel.outcome_tone === 'emerald',
+                                          'bg-orange-500/15 border-orange-500/40 text-orange-300': rel.outcome_tone === 'orange',
+                                          'bg-rose-500/15 border-rose-500/40 text-rose-300': rel.outcome_tone === 'rose',
+                                          'bg-amber-500/15 border-amber-500/40 text-amber-300': rel.outcome_tone === 'amber',
+                                          'bg-sky-500/15 border-sky-500/35 text-sky-300': rel.outcome_tone === 'sky',
+                                          'bg-slate-700/40 border-slate-600 text-slate-300': !rel.outcome_tone || rel.outcome_tone === 'slate'
+                                      }"
+                                      x-text="rel.outcome_label"></span>
                                 <span x-show="rel.date_label" class="text-slate-500" x-text="rel.date_label"></span>
                                 <span class="text-slate-500" x-text="rel.similarity_pct + '% sim.'"></span>
                             </div>
-                            <div class="text-slate-200 font-medium truncate mt-0.5" x-text="rel.title"></div>
+                            <div class="truncate mt-0.5">
+                                <template x-if="rel.outcome_summary">
+                                    <span>
+                                        <strong class="font-semibold"
+                                                :class="{
+                                                    'text-emerald-300': rel.outcome_tone === 'emerald',
+                                                    'text-orange-200': rel.outcome_tone === 'orange',
+                                                    'text-rose-200': rel.outcome_tone === 'rose',
+                                                    'text-slate-200': rel.outcome_tone !== 'emerald' && rel.outcome_tone !== 'orange' && rel.outcome_tone !== 'rose'
+                                                }"
+                                                x-text="rel.outcome_summary"></strong>
+                                        <span class="text-slate-500" x-text="' — ' + rel.title"></span>
+                                    </span>
+                                </template>
+                                <template x-if="!rel.outcome_summary">
+                                    <span class="text-slate-200 font-medium" x-text="rel.title"></span>
+                                </template>
+                            </div>
                         </div>
                         <span class="text-indigo-300 font-semibold shrink-0">Ouvrir &rarr;</span>
                     </a>

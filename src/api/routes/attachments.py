@@ -1125,6 +1125,181 @@ def assemble_tender_history_payload(
     }
 
 
+def _fmt_outcome_amount(amount: Optional[float], tax_basis: Optional[str]) -> Optional[str]:
+    if amount is None:
+        return None
+    try:
+        val = float(amount)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0:
+        return None
+    basis = (tax_basis or "").strip().lower()
+    suffix = " DH HT" if basis == "ht" else (" DH TTC" if basis == "ttc" else " DH")
+    return f"{round(val):,}".replace(",", " ") + suffix
+
+
+def enrich_related_tenders_with_outcomes(
+    related_tenders: list[Dict[str, Any]],
+    *,
+    awards_by_tid: Dict[int, Any],
+    outcomes_by_tid: Dict[int, Any],
+    jal_by_tid: Dict[int, Any],
+    lots_by_tid: Dict[int, list[Any]],
+) -> list[Dict[str, Any]]:
+    """Enriches related_tenders with verified outcome pills, compact summaries, and real PDF dates."""
+    from src.ingestion.utils import is_non_company_winner
+
+    def _safe_str_date(dt_val: Any) -> str:
+        return dt_val.strftime("%d/%m/%Y") if hasattr(dt_val, "strftime") else ""
+
+    def _short_reason(raw: Optional[str]) -> Optional[str]:
+        s = (raw or "").strip()
+        if not s:
+            return None
+        return (s[:95] + "…") if len(s) > 95 else s
+
+    out_list: list[Dict[str, Any]] = []
+    for item in related_tenders:
+        tid = int(item["portal_id"])
+        t_st = (item.get("status") or "").strip().lower()
+        aw = awards_by_tid.get(tid)
+        to = outcomes_by_tid.get(tid)
+        jal = jal_by_tid.get(tid)
+        lots = lots_by_tid.get(tid) or []
+
+        o_status = None
+        o_reason = None
+        sup_id = None
+        real_date = None
+
+        if to is not None:
+            to_st = (getattr(to, "outcome_status", None) or "").strip().lower()
+            if to_st in ("attribue", "infructueux", "annule", "replaced"):
+                o_status = to_st
+            o_reason = getattr(to, "cancellation_reason", None)
+            sup_id = getattr(to, "superseded_by_portal_id", None)
+            real_date = getattr(to, "awarded_at", None) or real_date
+
+        if aw is not None:
+            ext_m = (getattr(aw, "extraction_method", None) or "").strip().lower()
+            aw_st = (getattr(aw, "status", None) or "").strip().lower()
+            if o_status is None:
+                if ext_m == "jal_replaced":
+                    o_status = "replaced"
+                elif ext_m == "jal_annule" or "annul" in aw_st:
+                    o_status = "annule"
+                elif ext_m == "jal_infructueux" or "infruct" in aw_st:
+                    o_status = "infructueux"
+                elif "attrib" in aw_st:
+                    o_status = "attribue"
+            if real_date is None and ext_m in ("jal_llm_vision", "jal_llm_text", "jal_infructueux", "jal_annule", "jal_extrait_pv", "jal_ocr"):
+                real_date = getattr(aw, "published_at", None)
+            elif real_date is None and o_status == "attribue":
+                real_date = getattr(aw, "published_at", None)
+
+        if jal is not None:
+            if o_status is None:
+                j_out = (getattr(jal, "outcome", None) or "").strip().lower()
+                if j_out in ("attribue", "infructueux", "annule"):
+                    o_status = j_out
+            if real_date is None:
+                real_date = getattr(jal, "award_date", None) or getattr(jal, "opening_date", None)
+            if not o_reason:
+                rj = getattr(jal, "raw_json", None) or {}
+                if isinstance(rj, dict):
+                    o_reason = (
+                        rj.get("cancellation_reason")
+                        or rj.get("failure_reason")
+                        or rj.get("infructueux_reason")
+                    )
+
+        if o_status is None:
+            if t_st in ("awarded", "attribue"):
+                o_status = "attribue"
+            elif t_st in ("annule", "annulé", "cancelled"):
+                o_status = "annule"
+            elif t_st == "infructueux":
+                o_status = "infructueux"
+            elif t_st == "closed":
+                o_status = "awaiting"
+            else:
+                o_status = "open"
+
+        label_tone_map = {
+            "attribue": ("Attribué", "emerald"),
+            "infructueux": ("Infructueux", "orange"),
+            "annule": ("Annulé", "rose"),
+            "replaced": ("Remplacé", "slate"),
+            "awaiting": ("En attente", "amber"),
+            "open": ("En cours", "sky"),
+        }
+        o_label, o_tone = label_tone_map[o_status]
+        summary: Optional[str] = None
+
+        if o_status == "attribue":
+            attrib_lots = [l for l in lots if (getattr(l, "lot_status", None) or "").lower() == "attribue"]
+            if len(attrib_lots) > 1:
+                lot_sum = sum(float(getattr(l, "amount_mad") or 0.0) for l in attrib_lots)
+                bases = {(getattr(l, "tax_basis", None) or "").lower() for l in attrib_lots if getattr(l, "amount_mad", None)}
+                eff_basis = next(iter(bases)) if len(bases) == 1 else "unknown"
+                amt_txt = _fmt_outcome_amount(lot_sum, eff_basis) if lot_sum > 0 else None
+                summary = f"{len(attrib_lots)} lots · {amt_txt}" if amt_txt else f"{len(attrib_lots)} lots attribués"
+            else:
+                raw_winner = (
+                    (getattr(to, "winner_name", None) if to is not None else None)
+                    or (getattr(aw, "winner_name", None) if aw is not None else None)
+                    or (getattr(attrib_lots[0], "winner_name", None) if attrib_lots else None)
+                )
+                named_winner = raw_winner.strip() if (raw_winner and not is_non_company_winner(raw_winner)) else None
+
+                # Respect tax_basis: never display 0 DH TTC for HT-only awards
+                tax_basis = (getattr(jal, "tax_basis", None) if jal is not None else None) or ""
+                aw_ttc = float(getattr(aw, "amount_ttc")) if (aw is not None and getattr(aw, "amount_ttc", None) is not None and float(getattr(aw, "amount_ttc")) > 0) else None
+                to_ttc = float(getattr(to, "awarded_amount_ttc")) if (to is not None and getattr(to, "awarded_amount_ttc", None) is not None and float(getattr(to, "awarded_amount_ttc")) > 0) else None
+                jal_amt = float(getattr(jal, "amount_mad")) if (jal is not None and getattr(jal, "amount_mad", None) is not None and float(getattr(jal, "amount_mad")) > 0) else None
+                lot_amt = float(getattr(attrib_lots[0], "amount_mad")) if (attrib_lots and getattr(attrib_lots[0], "amount_mad", None) is not None and float(getattr(attrib_lots[0], "amount_mad")) > 0) else None
+
+                eff_amt: Optional[float] = None
+                eff_basis = tax_basis.lower()
+                if to_ttc is not None:
+                    eff_amt, eff_basis = to_ttc, eff_basis or "ttc"
+                elif aw_ttc is not None:
+                    eff_amt, eff_basis = aw_ttc, eff_basis or "ttc"
+                elif jal_amt is not None:
+                    eff_amt, eff_basis = jal_amt, eff_basis or "unknown"
+                elif lot_amt is not None:
+                    eff_amt = lot_amt
+                    eff_basis = (getattr(attrib_lots[0], "tax_basis", None) or eff_basis or "unknown").lower()
+
+                amt_txt = _fmt_outcome_amount(eff_amt, eff_basis)
+                if amt_txt and named_winner:
+                    summary = f"{amt_txt} · {named_winner}"
+                elif amt_txt:
+                    summary = f"{amt_txt} · titulaire non extrait"
+                elif named_winner:
+                    summary = f"Attribué à {named_winner} (montant non publié)"
+                else:
+                    summary = "Montant & titulaire non extraits"
+        elif o_status == "replaced":
+            summary = f"Remplacé par #{int(sup_id)}" if sup_id else (_short_reason(o_reason) or "Consultation remplacée")
+        elif o_status in ("infructueux", "annule"):
+            summary = _short_reason(o_reason)
+
+        enriched = {
+            **item,
+            "outcome_status": o_status,
+            "outcome_label": o_label,
+            "outcome_tone": o_tone,
+            "outcome_summary": summary,
+        }
+        rd_str = _safe_str_date(real_date)
+        if rd_str:
+            enriched["date_label"] = rd_str
+        out_list.append(enriched)
+    return out_list
+
+
 def k_new_differs(old_v: Optional[str], new_v: Optional[str]) -> bool:
     return bool(old_v and new_v and old_v.strip() != new_v.strip())
 
@@ -1203,6 +1378,52 @@ async def get_tender_history(
                 })
             related_tenders.sort(key=lambda x: (-x["similarity_pct"], -x["portal_id"]))
             related_tenders = related_tenders[:5]
+            if related_tenders:
+                from src.models.tender import AoAwardLot, AoJalExtraction, Award
+                rel_pids = [x["portal_id"] for x in related_tenders]
+                aw_rows = (
+                    await session.execute(
+                        select(Award)
+                        .where(Award.tender_id.in_(rel_pids))
+                        .order_by(_desc(Award.published_at))
+                    )
+                ).scalars().all()
+                awards_by_tid: Dict[int, Any] = {}
+                for aw_r in aw_rows:
+                    awards_by_tid.setdefault(int(aw_r.tender_id), aw_r)
+
+                to_rows = (
+                    await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id.in_(rel_pids)))
+                ).scalars().all()
+                outcomes_by_tid = {int(r.tender_id): r for r in to_rows}
+
+                jal_rows = (
+                    await session.execute(
+                        select(AoJalExtraction)
+                        .where(AoJalExtraction.tender_id.in_(rel_pids))
+                        .order_by(_desc(AoJalExtraction.created_at))
+                    )
+                ).scalars().all()
+                jal_by_tid: Dict[int, Any] = {}
+                for jr in jal_rows:
+                    jal_by_tid.setdefault(int(jr.tender_id), jr)
+
+                lot_rows = (
+                    await session.execute(
+                        select(AoAwardLot).where(AoAwardLot.tender_id.in_(rel_pids))
+                    )
+                ).scalars().all()
+                lots_by_tid: Dict[int, list[Any]] = {}
+                for lr in lot_rows:
+                    lots_by_tid.setdefault(int(lr.tender_id), []).append(lr)
+
+                related_tenders = enrich_related_tenders_with_outcomes(
+                    related_tenders,
+                    awards_by_tid=awards_by_tid,
+                    outcomes_by_tid=outcomes_by_tid,
+                    jal_by_tid=jal_by_tid,
+                    lots_by_tid=lots_by_tid,
+                )
     except Exception:
         related_tenders = []
 
