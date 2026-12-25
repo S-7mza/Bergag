@@ -141,16 +141,35 @@ class OfferDocumentsArgs(_StrictArgs):
 class QuoteLineUpdate(_StrictArgs):
     line_no: int = Field(..., ge=1, description="1-based article/line number (e.g. 1, 2).")
     unit_cost_ht: float = Field(..., ge=0.0, description="New unit purchase cost HT in MAD.")
+    source_type: Optional[str] = Field(
+        default=None,
+        description="Optional evidence source type: supplier_quote, purchase_invoice, contracted_price, or manual_estimate.",
+    )
+    source_reference: Optional[str] = Field(
+        default=None,
+        max_length=160,
+        description="Optional supplier quote/invoice reference (e.g. DEV-DISWAY-2026-114).",
+    )
+    observed_at: Optional[str] = Field(default=None, max_length=40)
+    valid_until: Optional[str] = Field(default=None, max_length=40)
 
 
 class UpdateQuotePricingArgs(_StrictArgs):
     portal_id: int
     lines: Optional[List[QuoteLineUpdate]] = Field(
         default=None,
-        description="List of articles to update with new unit cost HT in MAD.",
+        description="List of articles to update with new unit cost HT in MAD (and optional supplier quote reference).",
     )
     logistics_cost_mad: Optional[float] = Field(default=None, ge=0.0)
+    cost_components_ht: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Optional structured indirect costs HT: transport_ht, customs_ht, installation_ht, labour_ht, subcontracting_ht, warranty_ht, guarantee_fees_ht, financing_ht, overheads_ht, contingency_ht.",
+    )
     target_margin_pct: Optional[float] = Field(default=None, ge=0.0, le=80.0)
+    margin_basis: Optional[str] = Field(
+        default=None,
+        description="Optional margin basis: 'markup' (sur coût HT) or 'margin' (marge brute sur prix de vente HT).",
+    )
     tva_rate: Optional[float] = Field(default=None, ge=0.0, le=30.0)
     save: bool = Field(default=True, description="Persist the updated quote immediately.")
 
@@ -298,13 +317,151 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         }
 
     award_summary = None
+    award_lots_summary: List[Dict[str, Any]] = []
+    jal_archive_summary: Optional[Dict[str, Any]] = None
+    canonical_link_info: Dict[str, Any] = {
+        "record_role": getattr(tender, "record_role", None) or "consultation",
+        "canonical_tender_id": getattr(tender, "canonical_tender_id", None),
+        "is_result_notice": (getattr(tender, "record_role", None) or "") == "result_notice",
+        "related_notice_ids": [],
+    }
+
+    try:
+        from src.models.tender import AoAwardLot, AoJalExtraction
+        # Resolve canonical linkage (#3) without double-counting paired AO & result notice
+        lookup_ids: List[int] = [int(args.portal_id)]
+        canon_id = getattr(tender, "canonical_tender_id", None)
+        if canon_id is not None and int(canon_id) != int(args.portal_id):
+            lookup_ids.append(int(canon_id))
+        linked_rows = (
+            await ctx.session.execute(
+                select(Tender.portal_id, Tender.reference, Tender.record_role)
+                .where(Tender.canonical_tender_id == int(canon_id or args.portal_id))
+                .limit(6)
+            )
+        ).all()
+        for l_pid, l_ref, l_role in linked_rows:
+            if int(l_pid) != int(args.portal_id):
+                canonical_link_info["related_notice_ids"].append({
+                    "portal_id": int(l_pid),
+                    "reference": l_ref,
+                    "record_role": l_role or "result_notice",
+                    "url": f"/{'ao' if (tender.source_type or '').lower() == 'ao' else 'avis'}/{int(l_pid)}",
+                })
+                if int(l_pid) not in lookup_ids:
+                    lookup_ids.append(int(l_pid))
+
+        # Load per-lot attributions & groupement members (#1 + #3)
+        lot_rows = (
+            await ctx.session.execute(
+                select(AoAwardLot)
+                .where(AoAwardLot.tender_id.in_(lookup_ids))
+                .order_by(AoAwardLot.lot_no.asc().nullslast(), AoAwardLot.created_at.desc())
+                .limit(50)
+            )
+        ).scalars().all()
+        for lr in lot_rows:
+            award_lots_summary.append({
+                "lot_no": lr.lot_no,
+                "lot_title": (lr.lot_title or "")[:120] or None,
+                "lot_status": lr.lot_status,
+                "winner_name": lr.winner_name,
+                "is_groupement": bool(lr.is_groupement),
+                "groupement_members": list(lr.groupement_members or []) if lr.groupement_members else [],
+                "amount_mad": float(lr.amount_mad) if lr.amount_mad is not None else None,
+                "tax_basis": lr.tax_basis,
+                "award_date": lr.award_date.isoformat() if lr.award_date else None,
+                "source_url": lr.source_url,
+            })
+
+        # Load latest JAL PDF extraction provenance & verbatim snippet (#1)
+        jal_row = (
+            await ctx.session.execute(
+                select(AoJalExtraction)
+                .where(AoJalExtraction.tender_id.in_(lookup_ids))
+                .order_by(AoJalExtraction.anchor_verified.desc(), AoJalExtraction.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if jal_row is not None:
+            jal_archive_summary = {
+                "extractor_kind": jal_row.extractor_kind,
+                "prompt_version": jal_row.prompt_version,
+                "outcome": jal_row.outcome,
+                "winner_names": list(jal_row.winner_names or []),
+                "amount_mad": float(jal_row.amount_mad) if jal_row.amount_mad is not None else None,
+                "tax_basis": jal_row.tax_basis,
+                "award_date": jal_row.award_date.isoformat() if jal_row.award_date else None,
+                "opening_date": jal_row.opening_date.isoformat() if jal_row.opening_date else None,
+                "anchor_verified": bool(jal_row.anchor_verified),
+                "ocr_excerpt": (jal_row.ocr_text or "").strip()[:500] or None,
+                "source_url": jal_row.source_url,
+            }
+            jal_ref = f"jal:{jal_row.tender_id}"
+            ctx.retrieved_source_refs.add(jal_ref)
+            ctx.collected_citations.append({
+                "source_type": "evidence",
+                "source_ref": jal_ref,
+                "page_or_article": f"Avis résultat JAL ({'vérifié' if jal_row.anchor_verified else 'non vérifié'})",
+                "excerpt_preview": (jal_row.ocr_text or "")[:160],
+                "verification_status": "VERIFIED" if jal_row.anchor_verified else "UNVERIFIED",
+                "verified": bool(jal_row.anchor_verified),
+            })
+
+        # If award wasn't directly on this tender_id, check canonical/linked tender
+        if aw is None and len(lookup_ids) > 1:
+            aw = (
+                await ctx.session.execute(
+                    select(Award).where(Award.tender_id.in_(lookup_ids)).limit(1)
+                )
+            ).scalar_one_or_none()
+    except Exception:
+        pass
+
+    # Split slash-joined multi-winner strings into distinct member companies (#3)
+    def _split_consortium_names(raw_winner: Optional[str]) -> List[str]:
+        if not raw_winner:
+            return []
+        parts = [p.strip() for p in re.split(r"\s+/\s+", raw_winner) if p.strip()]
+        if len(parts) < 2:
+            return []
+        try:
+            from src.engine.competitor_radar import is_non_company_winner
+            return [p for p in parts if not is_non_company_winner(p)]
+        except Exception:
+            return parts
+
     if aw is not None:
+        w_members = _split_consortium_names(aw.winner_name)
+        verification_label = (
+            "verified_jal"
+            if (jal_archive_summary and jal_archive_summary.get("anchor_verified"))
+            else ("ao_result_card_unverified" if (tender.source_type or "").lower() == "ao" and getattr(aw, "extraction_method", None) == "ao_result_card" else "portal_award")
+        )
         award_summary = {
             "status": aw.status,
             "winner_name": aw.winner_name,
+            "is_multi_winner": len(w_members) >= 2 or len(award_lots_summary) > 1,
+            "member_winners": w_members,
             "amount_ttc_mad": float(aw.amount_ttc) if getattr(aw, "amount_ttc", None) is not None else None,
             "devis_received_count": getattr(aw, "devis_received_count", None),
             "published_at": aw.published_at.isoformat() if getattr(aw, "published_at", None) else None,
+            "verification_source": verification_label,
+            "lots_count": len(award_lots_summary),
+            "lots": award_lots_summary[:25],
+        }
+    elif award_lots_summary:
+        award_summary = {
+            "status": "Attribué (lots)",
+            "winner_name": None,
+            "is_multi_winner": len(award_lots_summary) > 1,
+            "member_winners": [],
+            "amount_ttc_mad": None,
+            "devis_received_count": None,
+            "published_at": None,
+            "verification_source": "ao_award_lots",
+            "lots_count": len(award_lots_summary),
+            "lots": award_lots_summary[:25],
         }
 
     return {
@@ -338,7 +495,9 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
             else None
         ),
         "ao_detail": ao_summary,
+        "canonical_link": canonical_link_info,
         "award": award_summary,
+        "jal_extraction": jal_archive_summary,
         "line_items_count": len(items),
         "line_items_preview": [
             {"n": idx, "designation": (it.designation or "")[:100], "qty": float(it.quantity or 0), "unit": it.unit}
@@ -1439,6 +1598,7 @@ async def _create_pricing_proposal(ctx: ToolContext, args: UpdateQuotePricingArg
     pid = int(ctx.portal_id) if ctx.portal_id else int(args.portal_id)
 
     line_costs_map: Dict[str, float] = {}
+    line_evidence_map: Dict[str, Dict[str, Any]] = {}
     diff_lines: Dict[str, Dict[str, Any]] = {}
     summary_parts: List[str] = []
     for item in (args.lines or []):
@@ -1446,11 +1606,37 @@ async def _create_pricing_proposal(ctx: ToolContext, args: UpdateQuotePricingArg
         val = round(float(item.unit_cost_ht), 2)
         line_costs_map[str(lno)] = val
         diff_lines[str(lno)] = {"before": None, "after": val}
-        summary_parts.append(f"Ligne {lno:02d} → {val:,.0f} DH HT")
+        ref_txt = (item.source_reference or "").strip()
+        if ref_txt or item.source_type:
+            line_evidence_map[str(lno)] = {
+                "source_type": (item.source_type or ("supplier_quote" if ref_txt else "manual_estimate")).strip()[:40],
+                "source_reference": ref_txt[:160] or None,
+                "observed_at": (item.observed_at or "").strip()[:40] or None,
+                "valid_until": (item.valid_until or "").strip()[:40] or None,
+            }
+            summary_parts.append(f"Ligne {lno:02d} → {val:,.0f} DH HT" + (f" (réf. {ref_txt})" if ref_txt else ""))
+        else:
+            summary_parts.append(f"Ligne {lno:02d} → {val:,.0f} DH HT")
+
+    from src.engine.cost_estimator import COST_COMPONENT_KEYS
+    from src.engine.pricing_math import normalize_margin_basis
+
+    clean_components: Dict[str, float] = {}
+    if isinstance(args.cost_components_ht, dict):
+        for ck in COST_COMPONENT_KEYS:
+            if args.cost_components_ht.get(ck) is not None:
+                cv = round(max(0.0, float(args.cost_components_ht[ck])), 2)
+                clean_components[ck] = cv
+    norm_basis: Optional[str] = normalize_margin_basis(args.margin_basis) if args.margin_basis else None
 
     diff: Dict[str, Any] = {}
     if diff_lines:
         diff["lines"] = diff_lines
+    if line_evidence_map:
+        diff["line_evidence"] = line_evidence_map
+    if clean_components:
+        diff["cost_components_ht"] = clean_components
+        summary_parts.append(f"Indirects ({len(clean_components)} postes) → {sum(clean_components.values()):,.0f} DH HT")
     if args.logistics_cost_mad is not None:
         lv = round(float(args.logistics_cost_mad), 2)
         diff["logistics_cost_mad"] = {"before": None, "after": lv}
@@ -1458,7 +1644,10 @@ async def _create_pricing_proposal(ctx: ToolContext, args: UpdateQuotePricingArg
     if args.target_margin_pct is not None:
         mv = round(float(args.target_margin_pct), 2)
         diff["target_margin_pct"] = {"before": None, "after": mv}
-        summary_parts.append(f"Marge → {mv:.1f}%")
+        basis_lbl = "marge/prix" if norm_basis == "margin" else ("majoration/coût" if norm_basis == "markup" else "marge")
+        summary_parts.append(f"{basis_lbl} → {mv:.1f}%")
+    if norm_basis is not None:
+        diff["margin_basis"] = {"before": None, "after": norm_basis}
     if args.tva_rate is not None:
         tv = round(float(args.tva_rate), 2)
         diff["tva_rate"] = {"before": None, "after": tv}
@@ -1491,8 +1680,11 @@ async def _create_pricing_proposal(ctx: ToolContext, args: UpdateQuotePricingArg
     payload: Dict[str, Any] = {
         "portal_id": pid,
         "line_costs_ht": line_costs_map,
+        "line_evidence": line_evidence_map or None,
         "logistics_cost_mad": round(float(args.logistics_cost_mad), 2) if args.logistics_cost_mad is not None else None,
+        "cost_components_ht": clean_components or None,
         "target_margin_pct": round(float(args.target_margin_pct), 2) if args.target_margin_pct is not None else None,
+        "margin_basis": norm_basis,
         "tva_rate": round(float(args.tva_rate), 2) if args.tva_rate is not None else None,
     }
 

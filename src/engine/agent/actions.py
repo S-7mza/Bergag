@@ -210,10 +210,26 @@ async def _apply_update_pricing_handler(
         if v is not None:
             line_costs[str(k)] = round(float(v), 2)
     ov["line_costs_ht"] = line_costs
-    if payload.get("logistics_cost_mad") is not None:
+    if isinstance(payload.get("line_evidence"), dict) and payload["line_evidence"]:
+        ev_map = {str(k): dict(v) for k, v in (ov.get("line_evidence") or {}).items() if isinstance(v, dict)}
+        for k, v in payload["line_evidence"].items():
+            if isinstance(v, dict):
+                ev_map[str(k)] = dict(v)
+        ov["line_evidence"] = ev_map
+    if isinstance(payload.get("cost_components_ht"), dict) and payload["cost_components_ht"]:
+        comp_map = {str(k): float(v) for k, v in (ov.get("cost_components_ht") or {}).items() if v is not None}
+        for k, v in payload["cost_components_ht"].items():
+            if v is not None:
+                comp_map[str(k)] = round(max(0.0, float(v)), 2)
+        ov["cost_components_ht"] = comp_map
+        ov["logistics_cost_mad"] = round(sum(comp_map.values()), 2)
+    elif payload.get("logistics_cost_mad") is not None:
         ov["logistics_cost_mad"] = round(float(payload["logistics_cost_mad"]), 2)
     if payload.get("target_margin_pct") is not None:
         ov["target_margin_pct"] = round(float(payload["target_margin_pct"]), 2)
+    if payload.get("margin_basis"):
+        from src.engine.pricing_math import normalize_margin_basis
+        ov["margin_basis"] = normalize_margin_basis(payload["margin_basis"])
     if payload.get("tva_rate") is not None:
         ov["tva_rate"] = round(float(payload["tva_rate"]), 2)
     ov["source"] = "agent_confirmed"
