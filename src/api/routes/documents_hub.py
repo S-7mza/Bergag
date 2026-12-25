@@ -322,7 +322,10 @@ async def get_readiness_dashboard(
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    await seed_compliance_rules(session)
+    if current_user.is_platform_admin:
+        existing_rule = (await session.execute(select(ComplianceRule.id).limit(1))).scalar_one_or_none()
+        if existing_rule is None:
+            await seed_compliance_rules(session)
     entity = await ensure_primary_company_entity(session, current_user.tenant_id)
     await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
     data = await compute_company_readiness(session, current_user.tenant_id)
@@ -335,10 +338,14 @@ async def get_taxonomy_catalog(
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    await seed_compliance_rules(session)
     rules = (
         await session.execute(select(ComplianceRule).where(ComplianceRule.is_active.is_(True)))
     ).scalars().all()
+    if not rules and current_user.is_platform_admin:
+        await seed_compliance_rules(session)
+        rules = (
+            await session.execute(select(ComplianceRule).where(ComplianceRule.is_active.is_(True)))
+        ).scalars().all()
     await session.commit()
     return {
         "success": True,
