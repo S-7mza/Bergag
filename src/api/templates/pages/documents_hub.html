@@ -35,16 +35,18 @@
         <button type="button" @click="toast.message = ''" class="text-xs opacity-70 hover:opacity-100">Fermer</button>
     </div>
 
-    <!-- Navigation Tabs -->
-    <div class="flex items-center gap-1.5 border-b border-white/[0.08] overflow-x-auto pb-2">
+    <!-- Navigation Tabs (semantic links with SPA pushState) -->
+    <nav aria-label="Sous-pages du coffre documentaire" class="flex items-center gap-1.5 border-b border-white/[0.08] overflow-x-auto pb-2">
         <template x-for="t in visibleTabs()" :key="t.id">
-            <button type="button" @click="activeTab = t.id; if (t.id === 'audit') loadAudit()"
-                    class="px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors hub-tab"
-                    :class="activeTab === t.id ? 'hub-tab--active' : ''">
+            <a :href="tabHref(t.id)"
+               @click="onTabLinkClick($event, t.id)"
+               :aria-current="activeTab === t.id ? 'page' : null"
+               class="px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors hub-tab"
+               :class="activeTab === t.id ? 'hub-tab--active' : ''">
                 <span x-text="t.label"></span>
-            </button>
+            </a>
         </template>
-    </div>
+    </nav>
 
     <!-- ==================== TAB 1: READINESS DASHBOARD ==================== -->
     <div x-show="activeTab === 'readiness'" class="space-y-6">
@@ -60,7 +62,7 @@
                         class="text-xs text-slate-400 hover:text-white">Masquer</button>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                <button type="button" @click="activeTab = 'entities'; if (entitiesData.entities?.[0]) openEditEntity(entitiesData.entities[0])"
+                <button type="button" @click="navigateTab('entities'); if (entitiesData.entities?.[0]) openEditEntity(entitiesData.entities[0])"
                         class="text-left rounded-xl bg-slate-900/80 border border-slate-700 hover:border-emerald-500/50 p-3.5 space-y-1">
                     <div class="font-bold text-emerald-300">1. Forme juridique &amp; secteurs</div>
                     <div class="text-slate-400">SARL, auto-entrepreneur, coopérative, groupement + vos secteurs pour créer les bons dossiers.</div>
@@ -70,7 +72,7 @@
                     <div class="font-bold text-emerald-300">2. Déposer vos pièces existantes</div>
                     <div class="text-slate-400">CNSS, DGI, Modèle 9, BTP, ONSSA, assurances, références — OCR IA automatique.</div>
                 </button>
-                <button type="button" @click="activeTab = 'requests'"
+                <button type="button" @click="navigateTab('requests')"
                         class="text-left rounded-xl bg-slate-900/80 border border-slate-700 hover:border-emerald-500/50 p-3.5 space-y-1">
                     <div class="font-bold text-emerald-300">3. Préparer les pièces manquantes</div>
                     <div class="text-slate-400">Générez vos brouillons de déclaration ou lettres de demande officielle en un clic.</div>
@@ -153,17 +155,17 @@
                         <div class="flex items-center gap-2">
                             <div x-show="q.key === 'critical' && (readiness.queues?.critical || []).length > 0"
                                  class="inline-flex items-center rounded-lg bg-slate-950/80 border border-slate-800 p-0.5 text-[11px]">
-                                <button type="button" @click="criticalProcFilter = 'all'"
+                                <button type="button" @click="setCriticalProcFilter('all')"
                                         class="px-2 py-0.5 rounded-md font-medium transition-colors"
                                         :class="criticalProcFilter === 'all' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'">
                                     Tous (<span x-text="criticalCountForProc('all')"></span>)
                                 </button>
-                                <button type="button" @click="criticalProcFilter = 'ao'"
+                                <button type="button" @click="setCriticalProcFilter('ao')"
                                         class="px-2 py-0.5 rounded-md font-medium transition-colors"
                                         :class="criticalProcFilter === 'ao' ? 'bg-indigo-500/25 text-indigo-200' : 'text-slate-400 hover:text-slate-200'">
                                     AO (<span x-text="criticalCountForProc('ao')"></span>)
                                 </button>
-                                <button type="button" @click="criticalProcFilter = 'bdc'"
+                                <button type="button" @click="setCriticalProcFilter('bdc')"
                                         class="px-2 py-0.5 rounded-md font-medium transition-colors"
                                         :class="criticalProcFilter === 'bdc' ? 'bg-cyan-500/25 text-cyan-200' : 'text-slate-400 hover:text-slate-200'">
                                     BDC (<span x-text="criticalCountForProc('bdc')"></span>)
@@ -286,7 +288,7 @@
                 <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Dossiers</span>
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openFolderModal(null)" class="text-xs text-emerald-400 hover:text-emerald-300 font-semibold">+ Nouveau</button>
             </div>
-            <button type="button" @click="selectedFolderId = null; loadDocuments()"
+            <button type="button" @click="selectFolder(null)"
                     class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition-colors hub-folder-item"
                     :class="!selectedFolderId ? 'hub-folder-item--active' : ''">
                 <span>Tous les documents</span>
@@ -295,7 +297,7 @@
             <div class="space-y-0.5 overflow-y-auto hub-folder-list">
                 <template x-for="f in folders" :key="f.id">
                     <div class="flex items-center gap-1">
-                        <button type="button" @click="selectedFolderId = f.id; loadDocuments()"
+                        <button type="button" @click="selectFolder(f.id)"
                                 class="flex-1 text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between min-w-0 transition-colors hub-folder-item"
                                 :class="[selectedFolderId === f.id ? 'hub-folder-item--active' : '', f.parent_id ? 'hub-folder-item--child' : 'font-medium']">
                             <span class="truncate" x-text="f.display_name"></span>
@@ -317,10 +319,10 @@
 
         <section class="space-y-3 min-w-0">
             <div class="flex flex-col sm:flex-row gap-2">
-                <input type="text" x-model="searchQuery" @input.debounce.300ms="loadDocuments()"
+                <input type="text" x-model="searchQuery" @input.debounce.300ms="syncUrl({ replace: true }); loadDocuments()"
                        placeholder="Rechercher un document, émetteur, n° certificat..."
                        class="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:border-emerald-500/50 focus:outline-none">
-                <select x-model="filterSector" @change="loadDocuments()"
+                <select x-model="filterSector" @change="syncUrl({ replace: true }); loadDocuments()"
                         class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-200">
                     <option value="">Tous secteurs</option>
                     <template x-for="s in catalog.sectors" :key="s.code">
@@ -383,17 +385,17 @@
                 <p class="text-xs text-slate-400">Guides officiels, liens portails et modèles internes adaptés à chaque pièce — jamais de faux certificats.</p>
             </div>
             <div class="inline-flex items-center rounded-lg bg-slate-950/80 border border-slate-800 p-0.5 text-xs">
-                <button type="button" @click="requestViewFilter = 'active'"
+                <button type="button" @click="setRequestViewFilter('active')"
                         class="px-2.5 py-1 rounded-md font-medium transition-colors"
                         :class="requestViewFilter === 'active' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'">
                     Actives (<span x-text="requestCountByFilter('active')"></span>)
                 </button>
-                <button type="button" @click="requestViewFilter = 'closed'"
+                <button type="button" @click="setRequestViewFilter('closed')"
                         class="px-2.5 py-1 rounded-md font-medium transition-colors"
                         :class="requestViewFilter === 'closed' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'">
                     Historique (<span x-text="requestCountByFilter('closed')"></span>)
                 </button>
-                <button type="button" @click="requestViewFilter = 'all'"
+                <button type="button" @click="setRequestViewFilter('all')"
                         class="px-2.5 py-1 rounded-md font-medium transition-colors"
                         :class="requestViewFilter === 'all' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'">
                     Toutes (<span x-text="requestCountByFilter('all')"></span>)
@@ -788,5 +790,5 @@
         </div>
     </template>
 </div>
-<script src="/static/js/documents_hub.js?v=20261225g"></script>
+<script src="/static/js/documents_hub.js?v=20261225i"></script>
 {% endblock %}

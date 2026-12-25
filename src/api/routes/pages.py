@@ -228,6 +228,9 @@ async def pricing_page(
     return templates.TemplateResponse(request, "pages/pricing.html", _page_ctx(ssr_user, active_nav="pricing"))
 
 
+_VALID_DOCUMENTS_TABS = {"readiness", "vault", "requests", "entities", "audit"}
+
+
 @router.get("/documents", response_class=HTMLResponse)
 @router.get("/documents/{tab}", response_class=HTMLResponse)
 async def documents_hub_page(
@@ -236,10 +239,14 @@ async def documents_hub_page(
     ssr_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """Company Documents Hub & Procurement Readiness Engine page."""
+    normalized_tab = (tab or "readiness").strip().lower()
+    if normalized_tab not in _VALID_DOCUMENTS_TABS or (request.url.path == "/documents/readiness"):
+        qs = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(url=f"/documents{qs}", status_code=302)
     return templates.TemplateResponse(
         request,
         "pages/documents_hub.html",
-        _page_ctx(ssr_user, active_nav="documents", initial_tab=tab),
+        _page_ctx(ssr_user, active_nav="documents", initial_tab=normalized_tab),
     )
 
 

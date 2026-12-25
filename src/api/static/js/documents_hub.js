@@ -60,14 +60,200 @@ window.documentsHubApp = function (initialTab = "readiness") {
       return base;
     },
 
+    _validTabs: ["readiness", "vault", "requests", "entities", "audit"],
+    _popstateBound: false,
+    _baseTitle: "Coffre Documentaire & Conformité — Bergag",
+
+    tabHref(tab) {
+      const t = this._validTabs.includes(tab) ? tab : "readiness";
+      return t === "readiness" ? "/documents" : `/documents/${t}`;
+    },
+
+    _folderUrlToken(folderId) {
+      if (!folderId) return "";
+      const f = (this.folders || []).find((x) => x.id === folderId);
+      return (f && f.taxonomy_code) ? f.taxonomy_code : folderId;
+    },
+
+    _buildUrl(tab = this.activeTab) {
+      const base = this.tabHref(tab);
+      const params = new URLSearchParams();
+      if (tab === "readiness" && this.criticalProcFilter && this.criticalProcFilter !== "all") {
+        params.set("proc", this.criticalProcFilter);
+      } else if (tab === "requests" && this.requestViewFilter && this.requestViewFilter !== "active") {
+        params.set("status", this.requestViewFilter);
+      } else if (tab === "vault") {
+        const folderToken = this._folderUrlToken(this.selectedFolderId);
+        if (folderToken) params.set("folder", folderToken);
+        if (this.filterSector) params.set("sector", this.filterSector);
+        if ((this.searchQuery || "").trim()) params.set("q", this.searchQuery.trim());
+      }
+      const qs = params.toString();
+      return qs ? `${base}?${qs}` : base;
+    },
+
+    _updateDocumentTitle() {
+      const tabObj = this.visibleTabs().find((t) => t.id === this.activeTab);
+      if (typeof document !== "undefined") {
+        document.title = tabObj && this.activeTab !== "readiness"
+          ? `${tabObj.label} · ${this._baseTitle}`
+          : this._baseTitle;
+      }
+    },
+
+    syncUrl({ replace = false } = {}) {
+      if (typeof window === "undefined" || !window.history) return;
+      const target = this._buildUrl(this.activeTab);
+      const current = `${window.location.pathname}${window.location.search || ""}`;
+      if (current === target) {
+        this._updateDocumentTitle();
+        return;
+      }
+      if (replace) window.history.replaceState({ tab: this.activeTab }, "", target);
+      else window.history.pushState({ tab: this.activeTab }, "", target);
+      this._updateDocumentTitle();
+    },
+
+    _parseTabFromLocation() {
+      const path = (window.location.pathname || "").replace(/\/+$/, "");
+      const m = path.match(/^\/documents\/([^/]+)$/);
+      if (m && this._validTabs.includes(m[1].toLowerCase())) {
+        return m[1].toLowerCase();
+      }
+      const params = new URLSearchParams(window.location.search || "");
+      const tabParam = (params.get("tab") || "").toLowerCase();
+      if (this._validTabs.includes(tabParam)) return tabParam;
+      return "readiness";
+    },
+
+    _applyQueryFiltersFromParams(params) {
+      if (!params) return;
+      const proc = (params.get("proc") || "").toLowerCase();
+      this.criticalProcFilter = ["ao", "bdc"].includes(proc) ? proc : "all";
+      const status = (params.get("status") || "").toLowerCase();
+      this.requestViewFilter = ["closed", "all"].includes(status) ? status : "active";
+      this.filterSector = (params.get("sector") || "").trim();
+      this.searchQuery = (params.get("q") || "").trim();
+    },
+
+    async navigateTab(tab, { replace = false, push = true } = {}) {
+      let target = this._validTabs.includes(tab) ? tab : "readiness";
+      const role = this.$store?.app?.currentUser?.role;
+      if (target === "audit" && role !== "admin") {
+        target = "readiness";
+        replace = true;
+      }
+      const changed = this.activeTab !== target;
+      this.activeTab = target;
+      if (target === "audit" && role === "admin") {
+        await this.loadAudit();
+      }
+      if (push || replace) {
+        this.syncUrl({ replace: replace || !changed });
+      }
+    },
+
+    onTabLinkClick(event, tab) {
+      // Allow browser-native open-in-new-tab / modified clicks on <a href>
+      if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) {
+        return;
+      }
+      if (event) event.preventDefault();
+      this.navigateTab(tab);
+    },
+
+    async selectFolder(folderId) {
+      this.selectedFolderId = folderId || null;
+      this.syncUrl({ replace: false });
+      await this.loadDocuments();
+    },
+
+    setCriticalProcFilter(proc) {
+      this.criticalProcFilter = ["ao", "bdc"].includes(proc) ? proc : "all";
+      this.syncUrl({ replace: true });
+    },
+
+    setRequestViewFilter(mode) {
+      this.requestViewFilter = ["closed", "all"].includes(mode) ? mode : "active";
+      this.syncUrl({ replace: true });
+    },
+
+    async _handlePopState() {
+      const nextTab = this._parseTabFromLocation();
+      const params = new URLSearchParams(window.location.search || "");
+      this._applyQueryFiltersFromParams(params);
+      const folderCode = (params.get("folder") || "").trim();
+      if (nextTab === "vault") {
+        const match = folderCode
+          ? (this.folders || []).find(
+              (f) => f.id === folderCode || f.taxonomy_code === folderCode || (f.display_name || "").toLowerCase() === folderCode.toLowerCase()
+            )
+          : null;
+        this.selectedFolderId = match ? match.id : null;
+        await this.loadDocuments();
+      }
+      await this.navigateTab(nextTab, { push: false, replace: false });
+      this._updateDocumentTitle();
+    },
+
     async init() {
       // CRITICAL: hydrate shared auth store so navbar, admin menu, bell & profile render on /documents
       window.__bergagPullRefreshHandler = () => this.refreshAll();
+      if (typeof document !== "undefined" && document.title) {
+        this._baseTitle = document.title;
+      }
       const ok = await Alpine.store("app").initAuth({ requireAuth: true });
       if (!ok) return;
+      const params = new URLSearchParams(window.location.search || "");
+      this.activeTab = this._parseTabFromLocation();
+      if (this.activeTab === "audit" && Alpine.store("app").currentUser?.role !== "admin") {
+        this.activeTab = "readiness";
+      }
+      this._applyQueryFiltersFromParams(params);
       await this.refreshAll();
+      await this.applyDeepLinkParams(params);
       if (this.activeTab === "audit" && Alpine.store("app").currentUser?.role === "admin") {
         await this.loadAudit();
+      }
+      // Canonicalize URL (e.g. ?tab=vault -> /documents/vault, /documents/readiness -> /documents)
+      if (!params.get("doc") && !params.get("action")) {
+        this.syncUrl({ replace: true });
+      } else {
+        this._updateDocumentTitle();
+      }
+      if (!this._popstateBound && typeof window !== "undefined") {
+        this._popstateBound = true;
+        window.addEventListener("popstate", () => { this._handlePopState(); });
+      }
+    },
+
+    async applyDeepLinkParams(params) {
+      if (!params) return;
+      const folderCode = (params.get("folder") || "").trim();
+      const docType = (params.get("doc") || "").trim();
+      const action = (params.get("action") || "").trim();
+      if (folderCode && this.folders.length) {
+        const matchFolder = this.folders.find(
+          (f) => f.id === folderCode || f.taxonomy_code === folderCode || (f.display_name || "").toLowerCase() === folderCode.toLowerCase()
+        );
+        if (matchFolder) {
+          this.selectedFolderId = matchFolder.id;
+          this.activeTab = "vault";
+          await this.loadDocuments();
+        }
+      }
+      if (action === "upload" || action === "renew") {
+        const existing = docType ? this.documents.find((d) => d.document_type_code === docType) : null;
+        if (action === "renew" && existing) {
+          this.openReplaceVersion(existing);
+        } else {
+          this.openUploadModal(docType || "", existing ? existing.id : "");
+        }
+      } else if (action === "guide" && docType) {
+        this.activeTab = "requests";
+      } else if (docType && this.documents.length) {
+        const found = this.documents.find((d) => d.document_type_code === docType);
+        if (found) await this.openDocDetail(found);
       }
     },
 
@@ -197,7 +383,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
     openDocById(docId) {
       const found = this.documents.find((d) => d.id === docId);
       if (found) this.openDocDetail(found);
-      else this.activeTab = "vault";
+      else this.navigateTab("vault");
     },
     async saveDocChanges(confirmVerify = false) {
       if (!this.selectedDoc) return;
@@ -258,6 +444,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
         this.folderModal.open = false;
         if (this.selectedFolderId === folder.id) {
           this.selectedFolderId = null;
+          this.syncUrl({ replace: true });
           await this.loadDocuments();
         }
         await this.loadFolders();
@@ -316,8 +503,8 @@ window.documentsHubApp = function (initialTab = "readiness") {
         const res = await this._fetchJson("/api/documents/requests", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_type_code: docTypeCode, document_id: documentId }),
         });
-        this.activeTab = "requests";
         this.requestViewFilter = "active";
+        await this.navigateTab("requests");
         await this.refreshAll();
         const r = res?.request;
         if (res?.reused) {
