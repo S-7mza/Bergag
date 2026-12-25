@@ -442,7 +442,7 @@
                 <!-- Brand -->
                 <div class="flex items-center gap-2.5 min-w-0">
                     <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight shrink-0 shadow-sm shadow-emerald-500/20">
-                        B
+                        M
                     </div>
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
@@ -806,8 +806,8 @@
         </div>
 
         <!-- Sub-Nav Modules Bar (Desktop) -->
-        <div class="hidden md:block bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
-            <div class="max-w-7xl mx-auto flex flex-nowrap items-center justify-between py-1.5 gap-2">
+        <div class="hidden md:block bg-[#0e1117] border-b border-white/[0.06]">
+            <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 flex flex-nowrap items-center justify-between py-1.5 gap-2">
                 <nav class="flex flex-nowrap items-center gap-0.5 text-[11px] font-medium overflow-x-auto no-scrollbar min-w-0">
                     <button @click="activeModule = 'feed'"
                             :class="activeModule === 'feed' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
@@ -985,6 +985,58 @@
         </div>
 
         </div> <!-- End #smart-top-nav -->
+
+        <!-- Unified Desktop Toolbar (single h-14 height, shared max-w-7xl container: BDC/AO left · Filtres right) -->
+        <div x-show="activeModule === 'feed'" x-cloak
+             class="hidden md:flex bg-slate-900/95 backdrop-blur-xl border-b border-slate-800/90 h-14 items-center">
+            <div class="max-w-7xl mx-auto w-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+                <div class="inline-grid grid-cols-2 gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-700/80 bergag-hero-switcher shrink-0" role="group" aria-label="Type de marché">
+                    <button type="button" @click="sourceType = 'bdc'; fetchFeed()"
+                            title="Bons de commande (Décret 2-22-431 Art. 91) · ≤ 500 000 DH TTC/an"
+                            :class="sourceType === 'bdc' ? 'bg-gradient-to-br from-emerald-500/30 via-emerald-500/15 to-teal-500/20 border-emerald-400/70 shadow-sm shadow-emerald-500/15 text-white' : 'bg-white/[0.03] border-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.06]'"
+                            class="h-9 px-3 rounded-lg border transition-all inline-flex items-center justify-between gap-2.5 tap-scale whitespace-nowrap">
+                        <span class="inline-flex items-center gap-1.5 min-w-0">
+                            <svg class="w-3.5 h-3.5 shrink-0" :class="sourceType === 'bdc' ? 'text-emerald-300' : 'text-slate-400'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                            <span class="text-xs font-extrabold tracking-tight">BDC</span>
+                            <span class="hidden lg:inline text-[10px] font-medium opacity-75">· &le; 500k</span>
+                        </span>
+                        <span x-show="(marketPulse?.active_bdc ?? activeAudit?.db_total_active ?? 0) > 0" x-cloak
+                              class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums border leading-none"
+                              :class="sourceType === 'bdc' ? 'bg-emerald-400/20 text-emerald-100 border-emerald-300/40' : 'bg-slate-800 text-slate-300 border-slate-700'"
+                              x-text="(marketPulse?.active_bdc ?? activeAudit?.db_total_active ?? 0).toLocaleString('fr-FR')"></span>
+                    </button>
+
+                    <button type="button" @click="sourceType = 'ao'; fetchFeed()"
+                            title="Appels d'offres ouverts · AOO / AOR"
+                            :class="sourceType === 'ao' ? 'bg-gradient-to-br from-cyan-500/30 via-indigo-500/20 to-blue-500/20 border-cyan-400/70 shadow-sm shadow-cyan-500/15 text-white' : 'bg-white/[0.03] border-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.06]'"
+                            class="h-9 px-3 rounded-lg border transition-all inline-flex items-center justify-between gap-2.5 tap-scale whitespace-nowrap">
+                        <span class="inline-flex items-center gap-1.5 min-w-0">
+                            <svg class="w-3.5 h-3.5 shrink-0" :class="sourceType === 'ao' ? 'text-cyan-300' : 'text-slate-400'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
+                            <span class="text-xs font-extrabold tracking-tight">Appels d'Offres</span>
+                            <span class="hidden lg:inline text-[10px] font-medium opacity-75">· AOO / AOR</span>
+                        </span>
+                        <span x-show="(marketPulse?.active_ao ?? 0) > 0" x-cloak
+                              class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums border leading-none"
+                              :class="sourceType === 'ao' ? 'bg-cyan-400/20 text-cyan-100 border-cyan-300/40' : 'bg-slate-800 text-slate-300 border-slate-700'"
+                              x-text="(marketPulse?.active_ao ?? 0).toLocaleString('fr-FR')"></span>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button"
+                            @click="showAdvancedFilters = !showAdvancedFilters; if (showAdvancedFilters) { $nextTick(() => document.getElementById('feed-filters-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }"
+                            aria-label="Ouvrir les filtres"
+                            class="min-w-[44px] h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                            :class="(showAdvancedFilters || activeFilterChips.length > 0) ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-200 hover:bg-slate-800'">
+                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+                        <span>Filtres</span>
+                        <span x-show="activeFilterChips.length > 0" x-cloak
+                              class="px-1.5 py-0.5 rounded-full bg-indigo-500 text-white text-[10px] font-bold leading-none tabular-nums"
+                              x-text="activeFilterChips.length"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
 
 
 
@@ -1214,8 +1266,8 @@
                     </div>
                 </div>
 
-                <!-- Hero Segmented Switcher: BDC vs AO (Linear/Stripe Dual-Card Control) -->
-                <div class="flex flex-wrap items-center justify-between gap-3 !mt-0">
+                <!-- Mobile Hero Segmented Switcher: BDC vs AO (Desktop uses the unified h-14 toolbar above) -->
+                <div class="md:hidden flex flex-wrap items-center justify-between gap-3 !mt-0">
                     <div class="w-full md:w-auto md:min-w-[460px] grid grid-cols-2 gap-1.5 bg-slate-900/95 backdrop-blur-md p-1.5 rounded-2xl border border-slate-700/80 bergag-hero-switcher">
                         <button type="button" @click="sourceType = 'bdc'; fetchFeed()"
                                 title="Bons de commande (Décret 2-22-431 Art. 91) · ≤ 500 000 DH TTC/an"
@@ -2016,8 +2068,8 @@
                             </select>
                         </div>
 
-                        <!-- Collapsible Faceted Filters Button -->
-                        <button type="button" @click="showAdvancedFilters = !showAdvancedFilters"
+                        <!-- Collapsible Faceted Filters Button (anchor for desktop unified toolbar Filtres button) -->
+                        <button id="feed-filters-anchor" type="button" @click="showAdvancedFilters = !showAdvancedFilters"
                                 :class="showAdvancedFilters || activeFilterChips.length > 0 ? 'bg-white/[0.09] text-white border-white/20' : 'bg-[#0a0c10] text-slate-300 border-white/[0.08] hover:bg-white/[0.04]'"
                                 class="px-3 py-2 rounded-lg border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0">
                             <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>

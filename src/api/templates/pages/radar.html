@@ -11,55 +11,70 @@
 <div x-data="radarPage()" class="flex-1 flex flex-col">
     {% include "partials/_navbar.html" %}
 
-    <!-- Desktop Sticky Compact Bar (Mobile uses unified Home-style Header + Attached Sector Bar + Hero BDC/AO Switcher) -->
-    <div class="hidden md:flex sticky top-0 md:static z-30 radar-sticky-bar relative bg-slate-900/95 backdrop-blur-xl border-b border-slate-800/90 px-3 sm:px-6 lg:px-8 h-14 max-h-[56px] items-center">
+    <!-- Desktop Unified Toolbar (single h-14 height, shared max-w-7xl container: compact Offers-style BDC/AO switch | Views · Filtres right) -->
+    <div class="hidden md:flex sticky top-0 md:static z-30 radar-sticky-bar relative bg-slate-900/95 backdrop-blur-xl border-b border-slate-800/90 h-14 items-center">
         <div x-show="oppProgress.active" x-cloak
              class="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] bg-slate-800/70 overflow-hidden">
             <div class="h-full transition-all duration-300"
                  :class="oppProgress.pct >= 100 ? 'bg-emerald-400' : 'bg-indigo-400'"
                  :style="`width: ${Math.max(8, Math.min(100, oppProgress.pct || 0))}%`"></div>
         </div>
-        <div class="max-w-7xl mx-auto w-full flex items-center justify-between gap-3">
-            <!-- Inline BDC | AO Segmented Switch (Strict Separation) -->
-            <div class="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs font-semibold shrink-0" role="group" aria-label="Type de marché">
-                <button type="button" @click="setContractScope('bdc')"
-                        :class="oppFilters.type === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-slate-400 border border-transparent'"
-                        class="min-h-[36px] px-3 rounded-lg transition-colors">BDC</button>
-                <button type="button" @click="setContractScope('ao')"
-                        :class="oppFilters.type === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 border border-transparent'"
-                        class="min-h-[36px] px-3 rounded-lg transition-colors">AO</button>
+        <div class="max-w-7xl mx-auto w-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+            <!-- Left Group: Compact Offers-style BDC | AO Switch + Separator + Primary Views -->
+            <div class="flex items-center gap-3 min-w-0">
+                <!-- Compact Offers-style BDC | AO Segmented Card Switch (matches Offers visual DNA, smaller height) -->
+                <div class="inline-grid grid-cols-2 gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-700/80 bergag-hero-switcher shrink-0" role="group" aria-label="Type de marché">
+                    <button type="button" @click="setContractScope('bdc')"
+                            title="Bons de commande (Décret 2-22-431 Art. 91) · ≤ 500 000 DH TTC/an"
+                            :class="oppFilters.type === 'bdc' ? 'bg-gradient-to-br from-emerald-500/30 via-emerald-500/15 to-teal-500/20 border-emerald-400/70 shadow-sm shadow-emerald-500/15 text-white' : 'bg-white/[0.03] border-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.06]'"
+                            class="h-9 px-2.5 rounded-lg border transition-all inline-flex items-center justify-center gap-1.5 tap-scale whitespace-nowrap">
+                        <svg class="w-3.5 h-3.5 shrink-0" :class="oppFilters.type === 'bdc' ? 'text-emerald-300' : 'text-slate-400'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg>
+                        <span class="text-xs font-extrabold tracking-tight">BDC</span>
+                    </button>
+                    <button type="button" @click="setContractScope('ao')"
+                            title="Appels d'offres ouverts et attribués"
+                            :class="oppFilters.type === 'ao' ? 'bg-gradient-to-br from-cyan-500/30 via-indigo-500/20 to-blue-500/20 border-cyan-400/70 shadow-sm shadow-cyan-500/15 text-white' : 'bg-white/[0.03] border-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.06]'"
+                            class="h-9 px-2.5 rounded-lg border transition-all inline-flex items-center justify-center gap-1.5 tap-scale whitespace-nowrap">
+                        <svg class="w-3.5 h-3.5 shrink-0" :class="oppFilters.type === 'ao' ? 'text-cyan-300' : 'text-slate-400'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>
+                        <span class="text-xs font-extrabold tracking-tight">AO</span>
+                    </button>
+                </div>
+
+                <!-- Visual Separator between Market Scope (BDC/AO) and Radar Views -->
+                <span class="w-px h-6 bg-slate-700/80 shrink-0" aria-hidden="true"></span>
+
+                <!-- Desktop Primary 3 CTA View Buttons -->
+                <div class="grid grid-cols-3 gap-1.5 bg-slate-950/90 p-1 rounded-2xl border border-slate-800 w-[400px] lg:w-[420px] shrink-0" role="tablist" aria-label="Vues Observatoire">
+                    <button type="button" role="tab" @click="setMobileTab('market')"
+                            :aria-selected="mobileTab === 'market' ? 'true' : 'false'"
+                            :class="mobileTab === 'market' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400 shadow-md shadow-emerald-500/20' : 'bergag-chip border-slate-800 text-slate-200 font-semibold hover:border-slate-600'"
+                            class="h-9 px-2.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1.5 transition-all tap-scale">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                        <span>Où jouer ?</span>
+                    </button>
+                    <button type="button" role="tab" @click="setMobileTab('buyers')"
+                            :aria-selected="mobileTab === 'buyers' ? 'true' : 'false'"
+                            :class="mobileTab === 'buyers' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400 shadow-md shadow-emerald-500/20' : 'bergag-chip border-slate-800 text-slate-200 font-semibold hover:border-slate-600'"
+                            class="h-9 px-2.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1.5 transition-all tap-scale">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
+                        <span>Acheteurs</span>
+                    </button>
+                    <button type="button" role="tab" @click="setMobileTab('competitors')"
+                            :aria-selected="mobileTab === 'competitors' ? 'true' : 'false'"
+                            :class="mobileTab === 'competitors' ? 'bg-indigo-600 text-white font-bold border-indigo-400 shadow-md shadow-indigo-500/25' : 'bergag-chip border-slate-800 text-slate-200 font-semibold hover:border-slate-600'"
+                            class="h-9 px-2.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1.5 transition-all tap-scale">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                        <span>Concurrents</span>
+                    </button>
+                </div>
             </div>
 
-            <!-- Desktop Primary 3 CTA View Buttons -->
-            <div class="grid grid-cols-3 gap-1.5 bg-slate-950/90 p-1 rounded-2xl border border-slate-800 w-[420px] shrink-0" role="tablist" aria-label="Vues Observatoire">
-                <button type="button" role="tab" @click="setMobileTab('market')"
-                        :aria-selected="mobileTab === 'market' ? 'true' : 'false'"
-                        :class="mobileTab === 'market' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400 shadow-md shadow-emerald-500/20' : 'bergag-chip border-slate-800 text-slate-200 font-semibold hover:border-slate-600'"
-                        class="min-h-[36px] px-2.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1.5 transition-all tap-scale">
-                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
-                    <span>Où jouer ?</span>
-                </button>
-                <button type="button" role="tab" @click="setMobileTab('buyers')"
-                        :aria-selected="mobileTab === 'buyers' ? 'true' : 'false'"
-                        :class="mobileTab === 'buyers' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400 shadow-md shadow-emerald-500/20' : 'bergag-chip border-slate-800 text-slate-200 font-semibold hover:border-slate-600'"
-                        class="min-h-[36px] px-2.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1.5 transition-all tap-scale">
-                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
-                    <span>Acheteurs</span>
-                </button>
-                <button type="button" role="tab" @click="setMobileTab('competitors')"
-                        :aria-selected="mobileTab === 'competitors' ? 'true' : 'false'"
-                        :class="mobileTab === 'competitors' ? 'bg-indigo-600 text-white font-bold border-indigo-400 shadow-md shadow-indigo-500/25' : 'bergag-chip border-slate-800 text-slate-200 font-semibold hover:border-slate-600'"
-                        class="min-h-[36px] px-2.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1.5 transition-all tap-scale">
-                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                    <span>Concurrents</span>
-                </button>
-            </div>
-
+            <!-- Right Group: Filtres always last on the right -->
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button"
                         @click="oppFilterSheetOpen = true"
                         aria-label="Ouvrir les filtres et la recherche"
-                        class="min-w-[44px] min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                        class="min-w-[44px] h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                         :class="(oppFilterSheetOpen || activeFiltersCount() > 0) ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-200 hover:bg-slate-800'">
                     <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
                     <span>Filtres</span>
