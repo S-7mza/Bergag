@@ -171,6 +171,7 @@ class AwardSimilarityEngine:
         now: Optional[datetime] = None,
         tender_nature: Optional[str] = None,
         title_tokens: Optional[List[str]] = None,
+        idf_weights: Optional[Dict[str, float]] = None,
     ) -> Tuple[float, bool, List[str]]:
         """
         Compute similarity percentage (0..100), same-buyer flag, and matched terms.
@@ -213,13 +214,20 @@ class AwardSimilarityEngine:
             if len(matched[0]) < 5 and matched[0] not in _HIGH_SIGNAL_SHORT_TOKENS:
                 return 0.0, False, []
 
-        # Specificity weight: longer technical words and short acronyms carry more signal
+        # Specificity weight: combines pool/corpus IDF rarity (when provided) with length/acronym priors
         def _tok_weight(tok: str) -> float:
             if tok in _HIGH_SIGNAL_SHORT_TOKENS:
-                return 1.35
-            if tok in _GENERIC_SINGLE_MATCH_WORDS or _stem_fr(tok) in _GENERIC_SINGLE_MATCH_WORDS:
-                return 0.65
-            return 1.35 if len(tok) >= 7 else 1.0
+                base = 1.4
+            elif tok in _GENERIC_SINGLE_MATCH_WORDS or _stem_fr(tok) in _GENERIC_SINGLE_MATCH_WORDS:
+                base = 0.6
+            else:
+                base = 1.35 if len(tok) >= 7 else 1.0
+            if idf_weights:
+                st = _stem_fr(tok)
+                idf = idf_weights.get(st) or idf_weights.get(tok)
+                if idf is not None:
+                    return base * idf
+            return base
 
         tender_stems = {_stem_fr(t) for t in tender_subject_tokens}
         matched_w = sum(_tok_weight(t) for t in matched)
@@ -314,8 +322,9 @@ class AwardSimilarityEngine:
         min_similarity: float = 28.0,
         limit: int = 12,
         tender_source_type: str = "bdc",
+        cosine_sim_by_award_id: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
-        """Pure in-memory similarity scoring, price hygiene (IQR trim + dispersion metrics) & competitor aggregation."""
+        """Pure in-memory hybrid scoring (lexical + optional IDF + optional pgvector cosine), price hygiene & competitors."""
         title_tokens = extract_meaningful_tokens(tender_title)
         item_tokens = extract_meaningful_tokens(" ".join(line_item_titles[:6]))
         # Enrich title tokens with up to 4 non-generic line-item terms not already in the title
@@ -331,6 +340,22 @@ class AwardSimilarityEngine:
         now = datetime.now(timezone.utc)
         is_ao_tender = (tender_source_type or "bdc").lower() == "ao"
         effective_min_sim = max(min_similarity, 30.0) if is_ao_tender else min_similarity
+        cos_map = cosine_sim_by_award_id or {}
+
+        # Pool-level smooth IDF rarity weights (zero-LLM): rare technical tokens (e.g. 'drone',
+        # 'orthophotoplan') outweigh frequent pool noise ('prise', 'vues', 'plans').
+        idf_weights: Optional[Dict[str, float]] = None
+        if len(candidates) >= 8:
+            df_counts: Dict[str, int] = {}
+            for aw in candidates:
+                aw_stems = {_stem_fr(t) for t in extract_meaningful_tokens(aw.title_raw or "")}
+                for st in aw_stems:
+                    df_counts[st] = df_counts.get(st, 0) + 1
+            n_docs = len(candidates)
+            idf_weights = {
+                st: min(2.4, max(0.55, math.log((n_docs + 1.0) / (df + 1.0)) + 0.65))
+                for st, df in df_counts.items()
+            }
 
         scored: List[Dict[str, Any]] = []
         for award in candidates:
@@ -346,7 +371,7 @@ class AwardSimilarityEngine:
             if not is_ao_tender and is_ao_award and amount <= 0 and winner_raw.lower() in _PLACEHOLDER_WINNER_NAMES:
                 continue
 
-            sim_pct, same_buyer, matched_terms = cls.score_award_similarity(
+            lex_sim, same_buyer, matched_terms = cls.score_award_similarity(
                 tender_tokens=tender_tokens,
                 tender_bigrams=tender_bigrams,
                 tender_buyer_norm=tender_buyer_norm,
@@ -356,11 +381,46 @@ class AwardSimilarityEngine:
                 now=now,
                 tender_nature=tender_nature,
                 title_tokens=title_tokens,
+                idf_weights=idf_weights,
             )
+
+            cos_sim = cos_map.get(str(award.id))
+            match_source = "lexical"
+            sim_pct = lex_sim
+            if cos_sim is not None and cos_sim > 0:
+                # Guard against cross-nature semantic hallucinations (e.g. Travaux vs IT)
+                award_nature = classify_award_nature(award.title_raw or "")
+                nature_conflict = bool(
+                    tender_nature
+                    and tender_nature != "Autre / Divers"
+                    and award_nature != "Autre / Divers"
+                    and award_nature != tender_nature
+                )
+                sem_pct = round(min(98.0, max(0.0, (float(cos_sim) - 0.50) / 0.42) * 100.0), 1)
+                if lex_sim > 0:
+                    if not nature_conflict:
+                        # Hybrid fusion: strong semantic similarity lifts lexical paraphrases; weak cosine dampens false word hits
+                        if float(cos_sim) < 0.55 and lex_sim < 55.0:
+                            sim_pct = round(lex_sim * 0.72, 1)
+                        else:
+                            sim_pct = round(min(100.0, max(lex_sim, 0.58 * sem_pct + 0.42 * lex_sim)), 1)
+                    match_source = "hybrid"
+                elif float(cos_sim) >= 0.70 and not nature_conflict:
+                    # Pure vector paraphrase match (zero shared words, high semantic cosine)
+                    sim_pct = round(min(92.0, sem_pct), 1)
+                    match_source = "vector"
+                    # Compute same-buyer flag cleanly for vector-only hits
+                    award_buyer_norm = normalize_text(award.buyer_name_raw or "")
+                    if tender_buyer_norm and award_buyer_norm and (
+                        tender_buyer_norm == award_buyer_norm
+                        or (len(tender_buyer_norm) >= 8 and (tender_buyer_norm in award_buyer_norm or award_buyer_norm in tender_buyer_norm))
+                    ):
+                        same_buyer = True
+
             if sim_pct < effective_min_sim:
                 continue
 
-            scored.append({
+            entry_dict: Dict[str, Any] = {
                 "award_id": str(award.id),
                 "tender_id": getattr(award, "tender_id", None),
                 "is_ao_award": is_ao_award,
@@ -376,7 +436,11 @@ class AwardSimilarityEngine:
                 "similarity_pct": sim_pct,
                 "same_buyer": same_buyer,
                 "matched_terms": matched_terms,
-            })
+                "match_source": match_source,
+            }
+            if cos_sim is not None:
+                entry_dict["cosine_sim"] = round(float(cos_sim), 4)
+            scored.append(entry_dict)
 
         scored.sort(
             key=lambda x: (x["similarity_pct"], 1 if x["amount_ttc"] > 0 else 0, x["published_iso"] or ""),
@@ -437,7 +501,11 @@ class AwardSimilarityEngine:
                 confidence = "Faible"
 
             if len(priced) < 2:
-                reliability_label = "Insuffisant (1 seul comparable chiffré)"
+                top_cos = float(priced[0].get("cosine_sim") or 0.0)
+                if top_sim < 58.0 and top_cos < 0.74:
+                    reliability_label = "Comparable faible (1 seul, non fiable)"
+                else:
+                    reliability_label = "Insuffisant (1 seul comparable chiffré)"
             elif is_high_dispersion and len(priced) < 4:
                 reliability_label = f"Dispersion élevée (×{spread_ratio:g}) — indicatif seulement"
             elif len(priced) >= 4 and spread_ratio <= 2.2:
@@ -604,19 +672,150 @@ class AwardSimilarityEngine:
             }
 
         from datetime import timedelta
+        from sqlalchemy import text as _sa_text
+        from src.engine.embeddings import (
+            fetch_stored_tender_embedding,
+            format_pgvector_literal,
+            normalize_l2,
+            vector_search_awards,
+        )
+
+        try:
+            await session.execute(_sa_text("SET LOCAL statement_timeout = '4000'"))
+        except Exception:
+            pass
+
         recent_cutoff = datetime.now(timezone.utc) - timedelta(days=540)
+        wide_cutoff = datetime.now(timezone.utc) - timedelta(days=1095)
         tender_source_type = getattr(tender, "source_type", "bdc") or "bdc"
+
+        # Hybrid zero-LLM candidate fusion:
+        #   Source A: precomputed `awards.embedding` HNSW (direct semantic similarity)
+        #   Source B: precomputed `tenders.embedding` HNSW (95.6% coverage) -> JOIN awards
+        #   Source C: `pg_trgm` GIN similarity across ALL 376k awards (3-year window)
+        #   Source D: keyword ILIKE fallback (catches technical acronyms like ERP/SIG/GED/drone)
+        cosine_by_id: Dict[str, float] = {}
+        candidate_by_id: Dict[str, Award] = {}
+        retrieval_modes: List[str] = []
+
+        query_vec = await fetch_stored_tender_embedding(session, int(tender.portal_id))
+        if query_vec is not None:
+            # Source A: HNSW on awards.embedding
+            vec_awards = await vector_search_awards(
+                session,
+                query_vec,
+                source_type=tender_source_type,
+                min_cosine=0.56,
+                limit=80,
+            )
+            for aid, csim in vec_awards:
+                cosine_by_id[aid] = max(cosine_by_id.get(aid, 0.0), float(csim))
+            if vec_awards:
+                retrieval_modes.append("awards_hnsw")
+
+            # Source B: HNSW on tenders.embedding (95.6% populated!) -> linked awards
+            try:
+                qvec_lit = format_pgvector_literal(normalize_l2(query_vec))
+                async with session.begin_nested():
+                    src_filter = (
+                        "AND (a.compound_ref_key ILIKE 'AO:%' OR a.amount_ttc >= 150000)"
+                        if tender_source_type == "ao"
+                        else "AND (a.amount_ttc > 0 OR (a.compound_ref_key ILIKE 'AO:%' AND a.winner_name NOT ILIKE '%Voir Avis AO%'))"
+                    )
+                    rows_t = (
+                        await session.execute(
+                            _sa_text(
+                                f"""
+                                SELECT a.id::text AS award_id,
+                                       (1.0 - (t.embedding <=> CAST(:qvec AS vector))) AS cosine_sim
+                                FROM tenders t
+                                JOIN awards a ON a.tender_id = t.portal_id
+                                WHERE t.embedding IS NOT NULL
+                                  AND t.portal_id <> :excl_pid
+                                  AND a.status = 'Attribué'
+                                  {src_filter}
+                                ORDER BY t.embedding <=> CAST(:qvec AS vector) ASC
+                                LIMIT 80
+                                """
+                            ),
+                            {"qvec": qvec_lit, "excl_pid": int(tender.portal_id)},
+                        )
+                    ).all()
+                added_b = 0
+                for aid, csim in rows_t:
+                    if aid and csim is not None and float(csim) >= 0.56:
+                        cosine_by_id[str(aid)] = max(cosine_by_id.get(str(aid), 0.0), round(float(csim), 4))
+                        added_b += 1
+                if added_b:
+                    retrieval_modes.append("tenders_hnsw")
+            except Exception:
+                pass
+
+        # Fetch Award ORM rows discovered via vector search (Sources A + B)
+        if cosine_by_id:
+            try:
+                import uuid as _uuid
+                vec_uuids = [_uuid.UUID(aid) for aid in cosine_by_id.keys()]
+                async with session.begin_nested():
+                    vec_rows = (
+                        await session.execute(select(Award).where(Award.id.in_(vec_uuids)))
+                    ).scalars().all()
+                for aw in vec_rows:
+                    candidate_by_id[str(aw.id)] = aw
+            except Exception:
+                pass
+
+        # Source C: `pg_trgm` GIN similarity across ALL 376k awards (3-year window, ranked by similarity!)
+        clean_title_q = re.sub(r"\s+", " ", (tender.title or "").strip())[:240]
+        if len(clean_title_q) >= 10:
+            try:
+                async with session.begin_nested():
+                    src_filter_c = (
+                        "AND (compound_ref_key ILIKE 'AO:%' OR amount_ttc >= 150000)"
+                        if tender_source_type == "ao"
+                        else "AND (amount_ttc > 0 OR (compound_ref_key ILIKE 'AO:%' AND winner_name NOT ILIKE '%Voir Avis AO%'))"
+                    )
+                    trgm_rows = (
+                        await session.execute(
+                            _sa_text(
+                                f"""
+                                SELECT id::text
+                                FROM awards
+                                WHERE status = 'Attribué'
+                                  AND published_at >= :wide_cutoff
+                                  AND title_raw % :q_title
+                                  {src_filter_c}
+                                ORDER BY similarity(title_raw, :q_title) DESC
+                                LIMIT 120
+                                """
+                            ),
+                            {"q_title": clean_title_q, "wide_cutoff": wide_cutoff},
+                        )
+                    ).scalars().all()
+                if trgm_rows:
+                    import uuid as _uuid
+                    trgm_uuids = [_uuid.UUID(str(aid)) for aid in trgm_rows if str(aid) not in candidate_by_id]
+                    if trgm_uuids:
+                        fetched_trgm = (
+                            await session.execute(select(Award).where(Award.id.in_(trgm_uuids)))
+                        ).scalars().all()
+                        for aw in fetched_trgm:
+                            candidate_by_id[str(aw.id)] = aw
+                    retrieval_modes.append("pg_trgm")
+            except Exception:
+                pass
+
+        # Source D: existing keyword ILIKE pool (keeps acronym recall + 3-year fallback if sparse)
         filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
         stmt = (
             select(Award)
             .where(Award.status == "Attribué")
-            .where(Award.published_at >= recent_cutoff)
+            .where(Award.published_at >= (wide_cutoff if len(candidate_by_id) < 25 else recent_cutoff))
             .where(or_(*filters))
         )
         if tender_source_type == "ao":
             stmt = stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
         else:
-            # On BDC benchmarks, exclude unpriced 0-DH placeholder AOs so they don't clog the SQL window
             stmt = stmt.where(
                 or_(
                     Award.amount_ttc > 0,
@@ -629,16 +828,15 @@ class AwardSimilarityEngine:
         stmt = stmt.order_by(desc(Award.published_at)).limit(candidate_pool_limit)
 
         try:
-            from sqlalchemy import text as _sa_text
-            await session.execute(_sa_text("SET LOCAL statement_timeout = '4000'"))
+            async with session.begin_nested():
+                res = await session.execute(stmt)
+                for aw in res.scalars().all():
+                    candidate_by_id.setdefault(str(aw.id), aw)
+            retrieval_modes.append("ilike")
         except Exception:
             pass
 
-        try:
-            res = await session.execute(stmt)
-            candidates = list(res.scalars().all())
-        except Exception:
-            candidates = []
+        candidates = list(candidate_by_id.values())
 
         analysis = cls.analyze_candidates(
             tender_title=tender.title or "",
@@ -648,14 +846,58 @@ class AwardSimilarityEngine:
             min_similarity=min_similarity,
             limit=limit,
             tender_source_type=tender_source_type,
+            cosine_sim_by_award_id=cosine_by_id or None,
         )
+        analysis["retrieval_modes"] = retrieval_modes
 
         # For AOs with sparse (< 3) priced AO award records, include comparable formal AOs
-        # carrying official administrative estimation_mad for broader budget benchmarking.
+        # carrying official administrative estimation_mad (vector HNSW + ILIKE) for broader budget benchmarking.
         if tender_source_type == "ao" and analysis["price_estimation"]["sample_size"] < 3:
             try:
                 from sqlalchemy.orm import selectinload as _selectinload
                 from src.models.tender import AoDetail
+
+                est_cos_by_pid: Dict[int, float] = {}
+                est_rows_map: Dict[int, Tuple[Tender, AoDetail]] = {}
+
+                if query_vec is not None:
+                    try:
+                        qvec_lit = format_pgvector_literal(normalize_l2(query_vec))
+                        async with session.begin_nested():
+                            vec_est_pids = (
+                                await session.execute(
+                                    _sa_text(
+                                        """
+                                        SELECT t.portal_id,
+                                               (1.0 - (t.embedding <=> CAST(:qvec AS vector))) AS cosine_sim
+                                        FROM tenders t
+                                        JOIN ao_details ad ON ad.tender_id = t.portal_id
+                                        WHERE t.embedding IS NOT NULL
+                                          AND t.portal_id <> :excl_pid
+                                          AND ad.estimation_mad > 0
+                                        ORDER BY t.embedding <=> CAST(:qvec AS vector) ASC
+                                        LIMIT 60
+                                        """
+                                    ),
+                                    {"qvec": qvec_lit, "excl_pid": int(tender.portal_id)},
+                                )
+                            ).all()
+                        for pid, csim in vec_est_pids:
+                            if pid is not None and csim is not None and float(csim) >= 0.58:
+                                est_cos_by_pid[int(pid)] = round(float(csim), 4)
+                        if est_cos_by_pid:
+                            vec_est_rows = (
+                                await session.execute(
+                                    select(Tender, AoDetail)
+                                    .join(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                                    .options(_selectinload(Tender.buyer))
+                                    .where(Tender.portal_id.in_(list(est_cos_by_pid.keys())))
+                                )
+                            ).all()
+                            for rt, rao in vec_est_rows:
+                                est_rows_map[int(rt.portal_id)] = (rt, rao)
+                    except Exception:
+                        pass
 
                 est_filters = [Tender.title.ilike(f"%{kw}%") for kw in search_keywords]
                 est_stmt = (
@@ -668,18 +910,21 @@ class AwardSimilarityEngine:
                     .order_by(desc(Tender.published_at))
                     .limit(120)
                 )
-                est_rows = (await session.execute(est_stmt)).all()
+                async with session.begin_nested():
+                    for rt, rao in (await session.execute(est_stmt)).all():
+                        est_rows_map.setdefault(int(rt.portal_id), (rt, rao))
+
                 tender_bigrams = extract_bigrams(extract_meaningful_tokens(tender.title or ""))
                 buyer_norm = normalize_text(buyer_name)
                 tender_nature = classify_award_nature(tender.title or "")
                 now_utc = datetime.now(timezone.utc)
                 est_scored: List[Dict[str, Any]] = []
-                for ref_t, ref_ao in est_rows:
+                for ref_t, ref_ao in est_rows_map.values():
                     est_val = float(ref_ao.estimation_mad or 0.0)
                     if est_val <= 0:
                         continue
-                    sim_pct, same_b, m_terms = cls.score_award_similarity(
-                        tender_tokens=tokens,
+                    lex_pct, same_b, m_terms = cls.score_award_similarity(
+                        tender_tokens=pool_tokens,
                         tender_bigrams=tender_bigrams,
                         tender_buyer_norm=buyer_norm,
                         award_title=ref_t.title or "",
@@ -687,7 +932,21 @@ class AwardSimilarityEngine:
                         published_at=ref_t.published_at,
                         now=now_utc,
                         tender_nature=tender_nature,
+                        title_tokens=title_tokens,
                     )
+                    csim = est_cos_by_pid.get(int(ref_t.portal_id))
+                    sim_pct = lex_pct
+                    if csim is not None:
+                        sem_pct = round(min(98.0, max(0.0, (csim - 0.50) / 0.42) * 100.0), 1)
+                        award_nature = classify_award_nature(ref_t.title or "")
+                        nature_conflict = bool(
+                            tender_nature and tender_nature != "Autre / Divers"
+                            and award_nature != "Autre / Divers" and award_nature != tender_nature
+                        )
+                        if lex_pct > 0 and not nature_conflict:
+                            sim_pct = round(min(100.0, max(lex_pct, 0.58 * sem_pct + 0.42 * lex_pct)), 1)
+                        elif lex_pct == 0 and csim >= 0.70 and not nature_conflict:
+                            sim_pct = round(min(92.0, sem_pct), 1)
                     if sim_pct >= max(min_similarity, 30.0):
                         est_scored.append({
                             "portal_id": ref_t.portal_id,
@@ -698,6 +957,7 @@ class AwardSimilarityEngine:
                             "similarity_pct": sim_pct,
                             "same_buyer": same_b,
                             "matched_terms": m_terms,
+                            "cosine_sim": csim,
                             "published_at": ref_t.published_at.strftime("%d/%m/%Y") if ref_t.published_at else "—",
                         })
                 est_scored.sort(key=lambda x: x["similarity_pct"], reverse=True)

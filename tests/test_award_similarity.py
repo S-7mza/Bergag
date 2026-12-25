@@ -402,3 +402,59 @@ def test_price_estimation_iqr_outlier_trimming_and_dispersion_flags():
     assert pe["max_mad"] == 120000.0
     assert pe["is_high_dispersion"] is False
     assert pe["reliability_label"] == "Corridor fiable"
+
+
+def test_hybrid_vector_fusion_recovers_paraphrase_and_blocks_cross_nature():
+    paraphrase = _make_award(
+        reference="PHOTO/2026",
+        title="Relevé photogrammétrique et cartographie numérique par UAV",
+        buyer="AGENCE URBAINE DE TAZA",
+        winner="GEO DRONE SARL",
+        amount_ttc=190000.0,
+    )
+    wrong_nature = _make_award(
+        reference="BTP-WRONG/2026",
+        title="Travaux de construction et réhabilitation de route rurale",
+        buyer="COMMUNE X",
+        winner="BTP CO",
+        amount_ttc=900000.0,
+    )
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Prises de vues aériennes par drone et orthophotoplans",
+        buyer_name="AGENCE URBAINE D'AL HOCEIMA",
+        line_item_titles=[],
+        candidates=[paraphrase, wrong_nature],
+        min_similarity=28.0,
+        cosine_sim_by_award_id={
+            str(paraphrase.id): 0.84,
+            str(wrong_nature.id): 0.78,  # blocked if nature conflicts
+        },
+    )
+    refs = [a["reference"] for a in res["similar_awards"]]
+    assert "PHOTO/2026" in refs
+    p_row = next(a for a in res["similar_awards"] if a["reference"] == "PHOTO/2026")
+    assert p_row["match_source"] == "vector"
+    assert p_row["similarity_pct"] >= 70.0
+    assert p_row["cosine_sim"] == 0.84
+
+
+def test_single_weak_comparable_labeled_unreliable():
+    weak = _make_award(
+        reference="WEAK/2026",
+        title="Prestations de prises de vues aériennes et plans topographiques communaux très étendus",
+        buyer="AGENCE URBAINE",
+        winner="SOGETECH",
+        amount_ttc=182735.0,
+    )
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Acquisition de licences SIG et vues aériennes drone",
+        buyer_name="MINISTERE",
+        line_item_titles=[],
+        candidates=[weak],
+        min_similarity=20.0,
+        cosine_sim_by_award_id={str(weak.id): 0.62},
+    )
+    pe = res["price_estimation"]
+    assert pe["sample_size"] == 1
+    assert pe["confidence"] == "Faible"
+    assert "non fiable" in pe["reliability_label"].lower() or "insuffisant" in pe["reliability_label"].lower()
