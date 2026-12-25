@@ -431,6 +431,7 @@ async def create_folder(
         after_json={"display_name": f.display_name},
     )
     await session.commit()
+    await session.refresh(f)
     return {"success": True, "folder": _serialize_folder(f, 0)}
 
 
@@ -472,6 +473,7 @@ async def update_folder(
         after_json={"display_name": f.display_name, "archived": bool(f.archived_at)},
     )
     await session.commit()
+    await session.refresh(f)
     return {"success": True, "folder": _serialize_folder(f)}
 
 
@@ -718,11 +720,13 @@ async def upload_document(
         links = (
             await session.execute(select(DocFolderLink).where(DocFolderLink.document_id == doc.id))
         ).scalars().all()
+        doc_payload = _serialize_document(doc, [str(l.folder_id) for l in links], ver)
+        dup_detected = dup is not None
         await session.commit()
         return {
             "success": True,
-            "duplicate_detected": dup is not None,
-            "document": _serialize_document(doc, [str(l.folder_id) for l in links], ver),
+            "duplicate_detected": dup_detected,
+            "document": doc_payload,
             "ai_extraction": ai_meta,
         }
 
@@ -850,12 +854,16 @@ async def upload_document(
         target_id=str(doc.id),
         after_json={"document_type_code": resolved_type, "sha256": stored["sha256"], "is_tender_specific": bool(is_tender_specific)},
     )
+    await session.flush()
+    doc_payload = _serialize_document(doc, linked_ids, ver)
+    dup_detected = dup is not None
+    dup_doc_id = str(dup.document_id) if dup else None
     await session.commit()
     return {
         "success": True,
-        "duplicate_detected": dup is not None,
-        "duplicate_document_id": str(dup.document_id) if dup else None,
-        "document": _serialize_document(doc, linked_ids, ver),
+        "duplicate_detected": dup_detected,
+        "duplicate_document_id": dup_doc_id,
+        "document": doc_payload,
         "ai_extraction": ai_meta,
     }
 
@@ -937,8 +945,10 @@ async def update_document_metadata(
     ver = (
         await session.execute(select(CompanyDocumentVersion).where(CompanyDocumentVersion.id == doc.current_version_id))
     ).scalar_one_or_none() if doc.current_version_id else None
+    folder_ids_out = [str(l.folder_id) for l in links]
+    doc_payload = _serialize_document(doc, folder_ids_out, ver)
     await session.commit()
-    return {"success": True, "document": _serialize_document(doc, [str(l.folder_id) for l in links], ver)}
+    return {"success": True, "document": doc_payload}
 
 
 @router.delete("/items/{document_id}")
@@ -1121,6 +1131,7 @@ async def create_entity(
     await session.flush()
     await ensure_tenant_folders(session, current_user.tenant_id, sectors)
     await session.commit()
+    await session.refresh(ent)
     return {"success": True, "entity": _serialize_entity(ent)}
 
 
@@ -1206,6 +1217,7 @@ async def update_entity(
             after_json={**after_vals, "changed_fields": changed, "flagged_docs": flagged_docs},
         )
     await session.commit()
+    await session.refresh(ent)
     return {"success": True, "entity": _serialize_entity(ent), "changed_fields": changed, "flagged_documents": flagged_docs}
 
 
@@ -1229,8 +1241,10 @@ async def create_scoped_object(
     else:
         raise HTTPException(status_code=400, detail="Type d'objet invalide (sites|personnel|assets|products).")
     session.add(obj)
+    await session.flush()
+    out_id = str(obj.id)
     await session.commit()
-    return {"success": True, "id": str(obj.id), "scope_kind": scope_kind}
+    return {"success": True, "id": out_id, "scope_kind": scope_kind}
 
 
 # ==================== Tender Compliance Matrix (AO & BDC) ====================
@@ -1406,6 +1420,7 @@ async def create_request_endpoint(
         notes=payload.notes,
     )
     await session.commit()
+    await session.refresh(req)
     return {"success": True, "request": _serialize_request(req)}
 
 
@@ -1439,6 +1454,7 @@ async def update_request_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     await session.commit()
+    await session.refresh(req)
     return {"success": True, "request": _serialize_request(req)}
 
 

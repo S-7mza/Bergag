@@ -721,41 +721,43 @@
     </div>
 
     <!-- Entity Sector Config / New Member Modal -->
-    <div x-show="editEntity" x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="editEntity = null">
-        <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
-            <h3 class="text-base font-bold text-white" x-text="editEntity?.id ? 'Configurer l\'entité & les secteurs' : 'Ajouter un membre / sous-traitant'"></h3>
-            <div class="space-y-3 text-xs">
-                <input type="text" x-model="editEntity.legal_name" placeholder="Raison sociale" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
-                <div class="grid grid-cols-2 gap-2">
-                    <select x-model="editEntity.entity_role" x-show="!editEntity?.is_primary" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
-                        <option value="consortium_member">Membre groupement</option>
-                        <option value="subcontractor">Sous-traitant</option>
-                        <option value="subsidiary">Filiale</option>
-                    </select>
-                    <select x-model="editEntity.bidder_type" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
-                        <option value="standard">Société standard</option>
-                        <option value="auto_entrepreneur">Auto-entrepreneur</option>
-                        <option value="cooperative">Coopérative</option>
-                        <option value="public_establishment">Établissement public</option>
-                        <option value="foreign">Étranger</option>
-                        <option value="consortium">Groupement</option>
-                    </select>
+    <template x-if="editEntity">
+        <div x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="editEntity = null">
+            <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
+                <h3 class="text-base font-bold text-white" x-text="editEntity?.id ? 'Configurer l\'entité & les secteurs' : 'Ajouter un membre / sous-traitant'"></h3>
+                <div class="space-y-3 text-xs">
+                    <input type="text" x-model="editEntity.legal_name" placeholder="Raison sociale" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                    <div class="grid grid-cols-2 gap-2">
+                        <select x-model="editEntity.entity_role" x-show="!editEntity?.is_primary" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                            <option value="consortium_member">Membre groupement</option>
+                            <option value="subcontractor">Sous-traitant</option>
+                            <option value="subsidiary">Filiale</option>
+                        </select>
+                        <select x-model="editEntity.bidder_type" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                            <option value="standard">Société standard</option>
+                            <option value="auto_entrepreneur">Auto-entrepreneur</option>
+                            <option value="cooperative">Coopérative</option>
+                            <option value="public_establishment">Établissement public</option>
+                            <option value="foreign">Étranger</option>
+                            <option value="consortium">Groupement</option>
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <template x-for="s in catalog.sectors.filter(x => x.code !== 'general')" :key="s.code">
+                            <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+                                <input type="checkbox" :value="s.code" x-model="editEntity.sectors">
+                                <span class="text-slate-200" x-text="s.label"></span>
+                            </label>
+                        </template>
+                    </div>
                 </div>
-                <div class="grid grid-cols-2 gap-1.5">
-                    <template x-for="s in catalog.sectors.filter(x => x.code !== 'general')" :key="s.code">
-                        <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
-                            <input type="checkbox" :value="s.code" x-model="editEntity.sectors">
-                            <span class="text-slate-200" x-text="s.label"></span>
-                        </label>
-                    </template>
+                <div class="flex justify-end gap-2">
+                    <button type="button" @click="editEntity = null" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs">Annuler</button>
+                    <button type="button" @click="saveEntity()" class="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs">Enregistrer</button>
                 </div>
-            </div>
-            <div class="flex justify-end gap-2">
-                <button type="button" @click="editEntity = null" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs">Annuler</button>
-                <button type="button" @click="saveEntity()" class="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs">Enregistrer</button>
             </div>
         </div>
-    </div>
+    </template>
 </div>
 <script src="/static/js/documents_hub.js?v=20261225f"></script>
 {% endblock %}
