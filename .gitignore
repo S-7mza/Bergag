@@ -41,6 +41,8 @@ htmlcov/
 data/
 !src/engine/agent/data/
 !src/engine/agent/data/**
+!src/engine/compliance/data/
+!src/engine/compliance/data/**
 logs/
 downloads/
 src/api/static/css/tailwind.min.css
