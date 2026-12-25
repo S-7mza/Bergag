@@ -98,14 +98,20 @@ def is_non_company_winner(name: str | None) -> bool:
     if re.fullmatch(r"[\d\s.,/:-]+", plain):
         return True
     # Detect OCR table-fragment garbage (e.g. "NT ١١ 10 AMENT II 14", "EDICAMENT II 43",
-    # "HEURE / VI 07 ZENITH PHARMA 12.800,00 / ...") without falsely rejecting real companies
-    # that merely carry a leading scraped date/time prefix like "10h00 04/12/2026 HYDROLEADER".
+    # "HEURE / VI 07 ZENITH PHARMA 12.800,00 / ...", "Page 1 sur 2", " - > ", "DIRHAMS TTC")
+    # without falsely rejecting real companies that carry a leading scraped date/time prefix.
     stripped_dt = re.sub(
-        r"^(?:le\s+)?(?:\d{1,2}h\d{2}\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}\s+",
+        r"^(?:le\s+)?(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}(?:\s+(?:à|a)\s+\d{1,2}\s*h(?:\s*\d{2})?)?\s+",
         "",
         raw,
         flags=re.IGNORECASE,
     ).strip()
+    if re.search(r"\bpage\s+\d+\s*(?:sur|/)\s*\d+\b", stripped_dt, re.IGNORECASE):
+        return True
+    if re.search(r"\bdirhams?\s*(?:ttc|ht)?\b", stripped_dt, re.IGNORECASE):
+        return True
+    if " - > " in stripped_dt or " -> " in stripped_dt or stripped_dt.startswith("> "):
+        return True
     tokens = re.findall(r"[A-Za-zÀ-ÿ\u0600-\u06FF0-9\u0660-\u0669]+", stripped_dt)
     if len(tokens) >= 4:
         num_or_roman = sum(

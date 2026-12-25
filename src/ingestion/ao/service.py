@@ -306,7 +306,7 @@ class AoIngestionService:
         raw_winner = (ao_data.get("winner_name") or "").strip()
         # Strip leading scraped session timestamps (e.g. "10h00 04/12/2026 CID", "Le 24/12/2026 ASTATRAM")
         raw_winner = re.sub(
-            r"^(?:le\s+)?(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}\s+",
+            r"^(?:le\s+)?(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}(?:\s+(?:à|a)\s+\d{1,2}\s*h(?:\s*\d{2})?)?\s+",
             "",
             raw_winner,
             flags=re.IGNORECASE,

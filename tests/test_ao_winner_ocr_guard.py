@@ -17,6 +17,10 @@ def test_is_non_company_winner_catches_ocr_dumps_not_date_prefixed_firms():
     assert is_non_company_winner(
         "HEURE / VI 07 ZENITH PHARMA 12.800,00 / nts VI 10 / re de Médicaments VI 16 SOTHEMA"
     )
+    assert is_non_company_winner(
+        "ZENITH PHARMA / Page 1 sur 2 / COOPERPHARMA / SOPHAFAS COOPERPHARMA - > POLYMEDIC - LAPROPHAN"
+    )
+    assert is_non_company_winner("DIRHAMS TTC")
     for real in [
         "Le 24/12/2026 ASTATRAM",
         "10h00 04/12/2026 HYDROLEADER",
