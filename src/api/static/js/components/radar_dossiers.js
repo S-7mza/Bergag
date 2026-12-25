@@ -71,10 +71,29 @@ window.BergagDossierMixin = function () {
         printMode: 'full',
         printTimestamp: '',
 
+        _isLinePriced(ln) {
+            if (!ln || ln.quantity_invalid || ln.price_status === 'INVALID_INPUT') return false;
+            const raw = ln.unit_cost_ht;
+            if (raw === null || raw === undefined || raw === '') return false;
+            const n = Number(raw);
+            return Number.isFinite(n) && n >= 0;
+        },
+
+        lineSubtotalText(ln) {
+            if (!ln) return '—';
+            if (ln.quantity_invalid || ln.price_status === 'INVALID_INPUT') return 'Qté invalide';
+            if (!this._isLinePriced(ln)) return 'À saisir';
+            const qty = Number(ln.quantity);
+            if (!Number.isFinite(qty) || qty <= 0) return 'Qté invalide';
+            return '= ' + this.formatMadAmount(qty * Number(ln.unit_cost_ht));
+        },
+
         _serializePricingState() {
             const lines = {};
             for (const ln of (this.pricingLines || [])) {
-                lines[String(ln.key)] = Math.round((Number(ln.unit_cost_ht) || 0) * 100) / 100;
+                lines[String(ln.key)] = this._isLinePriced(ln)
+                    ? Math.round(Number(ln.unit_cost_ht) * 100) / 100
+                    : null;
             }
             return JSON.stringify({
                 lines,
@@ -267,6 +286,9 @@ window.BergagDossierMixin = function () {
 
         // Interactive Per-Line Pricing Simulator State (shared across BDC & AO detail pages)
         pricingLines: [],
+        pricedLinesCount: 0,
+        unresolvedLinesCount: 0,
+        invalidLinesCount: 0,
         baseCostHt: 0,
         logisticsCostMad: 1500,
         tvaRate: 20,
@@ -307,19 +329,43 @@ window.BergagDossierMixin = function () {
 
         recalculatePricing() {
             let lineSum = 0;
+            let pricedCount = 0;
+            let unresolvedCount = 0;
+            let invalidCount = 0;
             if (Array.isArray(this.pricingLines) && this.pricingLines.length > 0) {
                 for (const ln of this.pricingLines) {
-                    const qty = Math.max(0, Number(ln.quantity || 1));
-                    const uc = Math.max(0, Number(ln.unit_cost_ht || 0));
-                    lineSum += qty * uc;
+                    if (ln.quantity_invalid || ln.price_status === 'INVALID_INPUT') {
+                        invalidCount += 1;
+                        continue;
+                    }
+                    if (!this._isLinePriced(ln)) {
+                        unresolvedCount += 1;
+                        continue;
+                    }
+                    const qty = Number(ln.quantity);
+                    if (!Number.isFinite(qty) || qty <= 0) {
+                        invalidCount += 1;
+                        continue;
+                    }
+                    pricedCount += 1;
+                    lineSum += qty * Number(ln.unit_cost_ht);
                 }
             } else {
-                lineSum = Number(this.pricing?.base_cost_ht || 25000);
+                const base = Number(this.pricing?.base_cost_ht || 0);
+                if (base > 0) {
+                    lineSum = base;
+                    pricedCount = 1;
+                } else {
+                    unresolvedCount = 1;
+                }
             }
+            this.pricedLinesCount = pricedCount;
+            this.unresolvedLinesCount = unresolvedCount;
+            this.invalidLinesCount = invalidCount;
             this.baseCostHt = Math.round(lineSum * 100) / 100;
             if (this.pricing) this.pricing.base_cost_ht = this.baseCostHt;
 
-            const log = Math.max(0, Number(this.logisticsCostMad || 0));
+            const log = pricedCount > 0 ? Math.max(0, Number(this.logisticsCostMad || 0)) : 0;
             const margin = Math.max(-90, Number(this.targetMarginPct ?? 25)) / 100;
             const tva = Math.max(0, Number(this.tvaRate ?? 20)) / 100;
             const subtotalHt = this.baseCostHt + log;
@@ -334,7 +380,9 @@ window.BergagDossierMixin = function () {
             try {
                 const lineCosts = {};
                 for (const ln of (this.pricingLines || [])) {
-                    lineCosts[String(ln.key)] = Math.max(0, Number(ln.unit_cost_ht || 0));
+                    if (this._isLinePriced(ln)) {
+                        lineCosts[String(ln.key)] = Math.max(0, Number(ln.unit_cost_ht));
+                    }
                 }
                 const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/pricing`, {
                     line_costs_ht: lineCosts,

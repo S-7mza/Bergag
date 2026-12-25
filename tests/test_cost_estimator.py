@@ -187,3 +187,140 @@ def test_decree_2_22_431_price_zones_and_single_word_similarity_cap():
     assert matched == ["informatique"]
     assert score <= 35.0
     assert same_buyer is False
+
+
+def test_p0_drone_436267_boilerplate_portail_and_ha_unit_never_45k_x_345():
+    """Regression for BDC #436267: 'Portail Marocain des Marchés Publics' in specs + HA must NOT trigger 45k x 345."""
+    items = [
+        SimpleNamespace(
+            item_order=1,
+            designation=(
+                "Réalisation d'une prise de vues aériennes par drone, établissement des ortho-images "
+                "et des plans de restitution pour des localités relevant du ressort territorial de "
+                "l'agence urbaine de Beni Mellal"
+            ),
+            technical_specs=(
+                "Voir cahier des charges NB 1 : En complément du dépôt de leurs offres sur le "
+                "Portail Marocain des Marchés Publics, les concurrents sont invités à transmettre "
+                "leurs attestations ONIGT."
+            ),
+            unit="HA",
+            quantity=345.0,
+        )
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=436267,
+        source_type="bdc",
+        title="Prise de vues aériennes par drone Beni Mellal",
+        line_items=items,
+    )
+    ln = res["line_estimates"][0]
+    assert ln["unit_cost_ht"] is None
+    assert ln["line_total_ht"] is None
+    assert ln["price_status"] == "NEEDS_SOURCE"
+    assert ln["pricing_basis"] == "PER_AREA"
+    assert ln["match_trace"]["rule"] == "3b_area"
+    assert res["base_cost_ht"] == 0.0
+    assert res["logistics_cost_mad"] == 0.0
+    assert res["recommended_bid_ttc"] == 0.0
+    assert res["is_priceable"] is False
+    assert res["unresolved_lines_count"] == 1
+    assert res["priced_lines_count"] == 0
+
+
+def test_p0_unclassified_print_catering_and_forfait_qty_guard():
+    """Copies, catering meals mentioning 'formateurs', and forfait rules with qty > 1 return NEEDS_SOURCE."""
+    items = [
+        SimpleNamespace(item_order=1, designation="Tirage et photocopie d'examens", technical_specs="", unit="COPIE", quantity=340000),
+        SimpleNamespace(item_order=2, designation="Repas de midi pour participants et formateurs", technical_specs="", unit="REPAS", quantity=2100),
+        SimpleNamespace(item_order=3, designation="Développement module portail web", technical_specs="", unit="U", quantity=3),
+        SimpleNamespace(item_order=4, designation="Fourniture consommables divers non catalogués", technical_specs="", unit="U", quantity=50),
+        SimpleNamespace(item_order=5, designation="Ordinateur portable professionnel", technical_specs="", unit="U", quantity=0),
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=999002,
+        source_type="bdc",
+        title="Divers achats et formation",
+        line_items=items,
+    )
+    by_order = {ln["item_order"]: ln for ln in res["line_estimates"]}
+    assert by_order[1]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[1]["unit_cost_ht"] is None
+    assert by_order[2]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[2]["pricing_basis"] == "PER_PERSON"
+    assert by_order[3]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[3]["match_trace"]["rule"] == "9b_dev_guarded_qty"
+    assert by_order[4]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[4]["unit_cost_ht"] is None
+    assert by_order[5]["price_status"] == "INVALID_INPUT"
+    assert by_order[5]["quantity"] is None
+    assert by_order[5]["quantity_invalid"] is True
+    assert res["is_priceable"] is False
+    assert res["unresolved_lines_count"] == 4
+    assert res["invalid_lines_count"] == 1
+    assert res["is_complete_estimate"] is False
+
+
+def test_p0_partial_subtotal_and_sanity_warning():
+    """Known line is summed separately from unknown lines; >500k BDC emits PRICING_SANITY_WARNING."""
+    items = [
+        SimpleNamespace(item_order=1, designation="Ordinateur portable pro", technical_specs="", unit="U", quantity=2),
+        SimpleNamespace(item_order=2, designation="Prestation spécifique non cataloguée", technical_specs="", unit="U", quantity=10),
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=999003,
+        source_type="bdc",
+        title="Achat mixte",
+        line_items=items,
+    )
+    assert res["is_priceable"] is True
+    assert res["is_complete_estimate"] is False
+    assert res["priced_lines_count"] == 1
+    assert res["unresolved_lines_count"] == 1
+    # Only the 2 laptops (2 * 9,500 = 19,000) are included in base_cost_ht
+    assert res["base_cost_ht"] == 19000.0
+    assert any("Sous-total partiel" in w for w in res["warnings"])
+
+    over = CostEstimator.estimate_tender(
+        portal_id=999004,
+        source_type="bdc",
+        title="Gros lot",
+        line_items=[SimpleNamespace(item_order=1, designation="PC", technical_specs="", unit="U", quantity=1)],
+        saved_override={"line_costs_ht": {"1": 450000.0}, "logistics_cost_mad": 0.0, "target_margin_pct": 20.0},
+    )
+    assert over["pricing_warning_type"] == "PRICING_SANITY_WARNING"
+    assert any("cumul annuel Art. 91" in w for w in over["warnings"])
+
+
+def test_p0_single_unit_dev_still_estimates_and_strips_boilerplate():
+    """A genuine qty=1 web portal dev still estimates 45k HT, while boilerplate 'Portail' in specs does not."""
+    genuine = CostEstimator.estimate_tender(
+        portal_id=999005,
+        source_type="bdc",
+        title="Refonte portail web institutionnel",
+        line_items=[SimpleNamespace(item_order=1, designation="Développement d'un portail web", technical_specs="", unit="Forfait", quantity=1)],
+    )
+    ln = genuine["line_estimates"][0]
+    assert ln["price_status"] == "ESTIMATED"
+    assert ln["pricing_basis"] == "FIXED_PRICE"
+    assert ln["unit_cost_ht"] == 45000.0
+    assert ln["match_trace"]["field"] == "designation"
+    assert ln["match_trace"]["rule"] == "9b_dev"
+
+    boilerplate_only = CostEstimator.estimate_tender(
+        portal_id=999006,
+        source_type="bdc",
+        title="Achat de chaises de bureau",
+        line_items=[
+            SimpleNamespace(
+                item_order=1,
+                designation="Chaise visiteur ergonomique",
+                technical_specs="Dépôt des offres sur le Portail Marocain des Marchés Publics (www.marchespublics.gov.ma).",
+                unit="U",
+                quantity=1,
+            )
+        ],
+    )
+    assert boilerplate_only["line_estimates"][0]["price_status"] == "NEEDS_SOURCE"
+    assert boilerplate_only["line_estimates"][0]["unit_cost_ht"] is None
+

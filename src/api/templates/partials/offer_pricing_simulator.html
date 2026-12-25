@@ -19,7 +19,7 @@
         </span>
         <div class="flex items-center gap-2 ml-auto">
             <span class="text-[11px] font-mono text-emerald-400 font-bold"
-                  x-text="formatMadAmount(calculatedQuoteTtc) + ' TTC'"></span>
+                  x-text="pricedLinesCount > 0 ? (formatMadAmount(calculatedQuoteTtc) + ' TTC') : 'À sourcer'"></span>
             <span class="hidden sm:inline px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300"
                   x-text="targetMarginPct + '%'"></span>
             <span class="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-bold inline-flex items-center gap-1 shrink-0">
@@ -122,6 +122,7 @@
                                 </div>
                                     <div class="bergag-editable-field flex items-stretch rounded-lg overflow-hidden">
                                     <input type="number" min="0" step="any" inputmode="decimal"
+                                           placeholder="À saisir"
                                            x-model.number="ln.unit_cost_ht"
                                            @input="recalculatePricing()"
                                            class="flex-1 min-w-0 min-h-[42px] px-2.5 py-1.5 bg-transparent text-right font-mono text-base font-bold text-white outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none">
@@ -145,8 +146,9 @@
                             </div>
                             <div class="col-span-5 text-right space-y-1 pb-1.5">
                                 <span class="text-[10px] text-slate-400 font-semibold block">Sous-total HT</span>
-                                <span class="text-sm font-mono font-black text-slate-100 tabular-nums block"
-                                      x-text="'= ' + formatMadAmount(Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))"></span>
+                                <span class="text-sm font-mono font-black tabular-nums block"
+                                      :class="(ln.unit_cost_ht === null || ln.unit_cost_ht === undefined || ln.unit_cost_ht === '' || ln.quantity_invalid) ? 'text-amber-300' : 'text-slate-100'"
+                                      x-text="lineSubtotalText(ln)"></span>
                             </div>
                         </div>
 
@@ -209,11 +211,13 @@
                                         </button>
                                     </div>
                                 </td>
-                                <td class="px-2.5 py-2 text-center font-mono text-slate-300 whitespace-nowrap"
-                                    x-text="ln.quantity + ' ' + (ln.unit || 'U')"></td>
+                                <td class="px-2.5 py-2 text-center font-mono whitespace-nowrap"
+                                    :class="ln.quantity_invalid ? 'text-rose-300 font-bold' : 'text-slate-300'"
+                                    x-text="ln.quantity_invalid ? ('— ' + (ln.unit || 'U')) : (ln.quantity + ' ' + (ln.unit || 'U'))"></td>
                                 <td class="px-2.5 py-2 text-right">
                                     <div class="bergag-editable-field inline-flex items-stretch rounded-lg overflow-hidden w-32">
                                         <input type="number" min="0" step="any" inputmode="decimal"
+                                               placeholder="À saisir"
                                                x-model.number="ln.unit_cost_ht"
                                                @input="recalculatePricing()"
                                                class="w-full min-w-0 px-2 py-1 bg-transparent text-right font-mono text-xs font-bold text-white outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none">
@@ -230,8 +234,9 @@
                                               x-text="'Auto: ' + Math.round(lineAutoCostHt(ln)).toLocaleString('fr-FR')"></span>
                                     </div>
                                 </td>
-                                <td class="px-2.5 py-2 text-right font-mono font-bold text-slate-200 tabular-nums whitespace-nowrap"
-                                    x-text="'= ' + formatMadAmount(Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))"></td>
+                                <td class="px-2.5 py-2 text-right font-mono font-bold tabular-nums whitespace-nowrap"
+                                    :class="(ln.unit_cost_ht === null || ln.unit_cost_ht === undefined || ln.unit_cost_ht === '' || ln.quantity_invalid) ? 'text-amber-300' : 'text-slate-200'"
+                                    x-text="lineSubtotalText(ln)"></td>
                             </tr>
                             <tr x-show="showCostDetail && lineBreakdown(ln).length > 0" x-cloak class="bg-slate-900/75">
                                 <td colspan="5" class="px-3 py-2.5">
@@ -352,9 +357,16 @@
             </div>
         </div>
 
+        <div x-show="unresolvedLinesCount > 0 || invalidLinesCount > 0" x-cloak
+             class="px-3 py-2 rounded-lg bg-amber-950/25 border border-amber-500/35 text-amber-200 text-[11px] font-medium">
+            <span x-text="pricedLinesCount > 0
+                ? 'Sous-total partiel : ' + unresolvedLinesCount + ' poste(s) à sourcer' + (invalidLinesCount > 0 ? (' et ' + invalidLinesCount + ' quantité(s) invalide(s)') : '') + ' non inclus dans le total.'
+                : 'Chiffrage à sourcer : saisissez des coûts unitaires fournisseurs pour ' + (unresolvedLinesCount + invalidLinesCount) + ' poste(s) (aucun prix fictif appliqué).'"></span>
+        </div>
+
         <div x-show="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000" x-cloak
              class="px-3 py-2 rounded-lg bg-rose-950/30 border border-rose-500/40 text-rose-300 text-[11px] font-semibold">
-            ⚠️ Attention : votre devis dépasse le plafond légal Art. 91 de 500 000 DH TTC pour un Bon de Commande.
+            ⚠️ Alerte de vraisemblance : simulation TTC supérieure à 500 000 DH — vérifier les prix unitaires ainsi que le cumul annuel Art. 91 (même nature, même ordonnateur) et l'éligibilité Annexe 4.
         </div>
 
         <!-- Decree 2-22-431 (Art. 43-44) AO Rejection-Zone Bar (when MO estimation is known) -->

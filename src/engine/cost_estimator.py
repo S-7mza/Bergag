@@ -1,10 +1,22 @@
 """
 Line-by-line Moroccan public procurement CostEstimator engine.
 
-Replaces the naive single-keyword 3,500 MAD multiplier with category-, spec-,
-and unit-aware Moroccan market cost ranges (Hardware, GPU/AI Workstations,
-Networking/CCTV, Software/Licenses, Metric Cabling, and Engineering Services).
-Supports AO official estimation anchoring and saved operator per-line overrides.
+Replaces naive fallback multiplication with category-, spec-, unit-, and
+pricing-basis-aware Moroccan market cost ranges.
+P0 guarantees:
+- Unknown lines return ``None`` with ``price_status="NEEDS_SOURCE"`` (never a
+  fabricated 5,000 DH or misleading 0.00 DH unit cost).
+- Missing or non-positive quantities return ``price_status="INVALID_INPUT"``
+  (never silently coerced to 1.0).
+- Classification runs designation-first, strips PMMP submission boilerplate
+  from ``technical_specs``, uses word-boundary matching, and records an
+  auditable ``match_trace``.
+- Lump-sum forfait rules (dev/consulting/maintenance) are never blindly
+  multiplied across non-forfait units (e.g. ``HA``, ``REPAS``, ``COPIE``) or
+  ``quantity > 1``.
+- Standalone simulated BDC totals > 500,000 DH TTC raise a commercial
+  ``PRICING_SANITY_WARNING`` reminding operators to verify cumulative Art. 91
+  constraints (budget year × authorising officer × same nature + Annex 4).
 """
 
 from __future__ import annotations
@@ -19,30 +31,385 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", raw.lower()).strip()
 
 
+_BOILERPLATE_PATTERNS = [
+    re.compile(r"portail marocain des marches publics", re.IGNORECASE),
+    re.compile(r"portail des marches publics", re.IGNORECASE),
+    re.compile(r"(?:https?://)?(?:www\.)?marchespublics\.gov\.ma\S*", re.IGNORECASE),
+    re.compile(r"depot electronique des offres", re.IGNORECASE),
+    re.compile(r"en complement du depot de leurs offres[^.;\n]*", re.IGNORECASE),
+    re.compile(r"tout devis non accompagne des pieces justificatives[^.\n]*", re.IGNORECASE),
+]
+
+
+def _strip_specs_boilerplate(specs: str) -> str:
+    cleaned = _norm(specs)
+    for pat in _BOILERPLATE_PATTERNS:
+        cleaned = pat.sub(" ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _match_any(keywords: Tuple[str, ...], text: str) -> Optional[str]:
+    if not text:
+        return None
+    for kw in keywords:
+        kw_n = _norm(kw)
+        if not kw_n:
+            continue
+        pat = r"(?<![a-z0-9])" + re.escape(kw_n) + r"(?![a-z0-9])"
+        if re.search(pat, text):
+            return kw
+    return None
+
+
 _METRIC_UNITS = {
     "m", "ml", "metre", "metres", "m2", "m3", "km", "cm", "mm",
     "kg", "g", "t", "tonne", "l", "litre", "litres",
 }
+_AREA_UNITS = {"ha", "hectare", "hectares", "km2", "are", "ares"}
+_LENGTH_UNITS = {"m", "ml", "metre", "metres", "km", "cm", "mm"}
+_WEIGHT_UNITS = {"kg", "g", "t", "tonne", "tonnes"}
+_VOLUME_UNITS = {"l", "litre", "litres", "m3"}
 _PACK_UNITS = {"boite", "paquet", "ramette", "rouleau", "sac", "tube", "cartouche", "bidon", "flacon"}
+_HOUR_UNITS = {"h", "heure", "heures"}
 _DAY_UNITS = {"j", "jr", "j/h", "jh", "jour", "jours", "jour-homme", "homme/jour", "h/j"}
 _MONTH_UNITS = {"mois", "mensualite", "m/h"}
 _YEAR_UNITS = {"an", "ans", "annee", "annees"}
+_PRINT_UNITS = {
+    "copie", "copies", "page", "pages", "feuille", "feuilles",
+    "exemplaire", "exemplaires", "livret", "livrets", "impression", "tirage",
+}
+_PERSON_UNITS = {
+    "repas", "nuit", "nuitee", "nuitees", "personne", "personnes",
+    "participant", "participants", "stagiaire", "stagiaires", "agent", "agents",
+}
+_PHARMA_UNITS = {
+    "amp", "ampoule", "ampoules", "comprime", "comprimes", "gelule", "gelules",
+    "dose", "doses", "seringue", "seringues", "poche", "poches",
+}
+_FORFAIT_UNITS = {"forfait", "ens", "ensemble", "global", "f"}
+_LOT_UNITS = {"lot", "lots"}
 
 
 def _classify_unit(unit_raw: Optional[str]) -> str:
     u = _norm(unit_raw or "")
     u_clean = re.sub(r"[().]", "", u).strip()
+    if u_clean in _AREA_UNITS:
+        return "area"
     if u_clean in _METRIC_UNITS or u_clean.startswith(("m/", "ml/")):
         return "metric"
     if u_clean in _PACK_UNITS:
         return "pack"
+    if u_clean in _HOUR_UNITS:
+        return "hour"
     if u_clean in _DAY_UNITS:
         return "day"
     if u_clean in _MONTH_UNITS:
         return "month"
     if u_clean in _YEAR_UNITS:
         return "year"
+    if u_clean in _PRINT_UNITS:
+        return "print_unit"
+    if u_clean in _PERSON_UNITS:
+        return "person_meal"
+    if u_clean in _PHARMA_UNITS or u_clean.startswith(("amp ", "ampoule ")):
+        return "pharma_unit"
+    if u_clean in _FORFAIT_UNITS:
+        return "forfait"
+    if u_clean in _LOT_UNITS:
+        return "lot"
     return "unit"
+
+
+def _unit_kind_to_pricing_basis(unit_kind: str, unit_raw: Optional[str] = None) -> str:
+    u_clean = re.sub(r"[().]", "", _norm(unit_raw or "")).strip()
+    if unit_kind == "area" or u_clean == "m2":
+        return "PER_AREA"
+    if unit_kind == "metric":
+        if u_clean in _LENGTH_UNITS or u_clean.startswith(("m/", "ml/")):
+            return "PER_LENGTH"
+        if u_clean in _WEIGHT_UNITS:
+            return "PER_WEIGHT"
+        if u_clean in _VOLUME_UNITS:
+            return "PER_VOLUME"
+        return "PER_UNIT"
+    if unit_kind == "hour":
+        return "PER_HOUR"
+    if unit_kind == "day":
+        return "PER_DAY"
+    if unit_kind == "month":
+        return "PER_MONTH"
+    if unit_kind == "year":
+        return "PER_YEAR"
+    if unit_kind == "person_meal":
+        return "PER_PERSON"
+    if unit_kind == "lot":
+        return "PER_LOT"
+    if unit_kind == "forfait":
+        return "FIXED_PRICE"
+    if unit_kind in ("pack", "print_unit", "pharma_unit", "unit"):
+        return "PER_UNIT"
+    return "UNKNOWN"
+
+
+def _needs_source_result(
+    *,
+    category: str,
+    rationale: str,
+    pricing_basis: str = "UNKNOWN",
+    match_trace: Optional[Dict[str, Optional[str]]] = None,
+) -> Dict[str, Any]:
+    return {
+        "unit_min_ht": None,
+        "unit_base_ht": None,
+        "unit_max_ht": None,
+        "category": category,
+        "confidence": "low",
+        "rationale": rationale,
+        "pricing_basis": pricing_basis,
+        "price_status": "NEEDS_SOURCE",
+        "match_trace": match_trace or {"field": "none", "rule": "unclassified", "keyword": None},
+    }
+
+
+def _estimated_result(
+    u_min: float,
+    u_base: float,
+    u_max: float,
+    category: str,
+    confidence: str,
+    rationale: str,
+    *,
+    pricing_basis: str,
+    match_trace: Dict[str, Optional[str]],
+) -> Dict[str, Any]:
+    return {
+        "unit_min_ht": u_min,
+        "unit_base_ht": u_base,
+        "unit_max_ht": u_max,
+        "category": category,
+        "confidence": confidence,
+        "rationale": rationale,
+        "pricing_basis": pricing_basis,
+        "price_status": "ESTIMATED",
+        "match_trace": match_trace,
+    }
+
+
+def _find_in_fields(
+    keywords: Tuple[str, ...],
+    desig_norm: str,
+    specs_clean: str,
+    title_norm: str,
+    *,
+    allow_title: bool = True,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Designation-first keyword search, then cleaned specs, then optional title fallback."""
+    hit = _match_any(keywords, desig_norm)
+    if hit:
+        return hit, "designation"
+    hit = _match_any(keywords, specs_clean)
+    if hit:
+        return hit, "specs"
+    if allow_title and not desig_norm:
+        hit = _match_any(keywords, title_norm)
+        if hit:
+            return hit, "tender_title"
+    return None, None
+
+
+def _estimate_line_with_trace(
+    designation: str,
+    specs: str,
+    unit_raw: str,
+    quantity: float,
+    tender_title: str = "",
+) -> Dict[str, Any]:
+    """
+    Spec-, unit-, and pricing-basis-aware cost estimation with auditable match trace.
+    Returns ``unit_*_ht = None`` and ``price_status = "NEEDS_SOURCE"`` whenever no
+    defensible catalog prior applies.
+    """
+    desig_norm = _norm(designation)
+    specs_clean = _strip_specs_boilerplate(specs)
+    title_norm = _norm(tender_title)
+    unit_kind = _classify_unit(unit_raw)
+    basis = _unit_kind_to_pricing_basis(unit_kind, unit_raw)
+    # Use title context only when designation is blank (prevents tender title bleed)
+    allow_title_for_products = not desig_norm or len(desig_norm) < 12
+
+    # 1. Metric / linear items (never apply per-equipment cost to meters!)
+    if unit_kind == "metric":
+        hit, field = _find_in_fields(("fibre optique", "foc", "monomode", "multimode"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit:
+            return _estimated_result(25.0, 45.0, 85.0, "Câblage Fibre Optique", "medium", "Base ml fibre optique + tirage/raccordement", pricing_basis=basis, match_trace={"field": field, "rule": "1_metric_fibre", "keyword": hit})
+        hit, field = _find_in_fields(("cable", "rj45", "cat6", "cat7", "ethernet", "goulotte", "chemin de cable", "fourreau", "tube"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit:
+            return _estimated_result(18.0, 35.0, 75.0, "Câblage & Pose (ml)", "medium", "Base métrique câble/goulotte + pose", pricing_basis=basis, match_trace={"field": field, "rule": "1_metric_cable", "keyword": hit})
+        hit, field = _find_in_fields(("peinture", "enduit", "carrelage", "etancheite", "revetement", "piste", "enrobe"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit:
+            return _estimated_result(90.0, 180.0, 380.0, "Travaux / Surface", "low", "Base unitaire travaux au m²/ml (à métrer)", pricing_basis=basis, match_trace={"field": field, "rule": "1_metric_travaux", "keyword": hit})
+        return _estimated_result(25.0, 60.0, 150.0, "Fourniture métrique", "low", "Unité métrique/poids — vérifier bordereau", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "1_metric_default", "keyword": unit_raw})
+
+    # 2. Consumables / office packs
+    if unit_kind == "pack":
+        hit, field = _find_in_fields(("toner", "cartouche", "encre", "ruban"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit:
+            return _estimated_result(350.0, 650.0, 1400.0, "Consommables Impression", "medium", "Cartouche / toner OEM estimé", pricing_basis=basis, match_trace={"field": field, "rule": "2_pack_toner", "keyword": hit})
+        hit, field = _find_in_fields(("cable", "connecteur", "rj45"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit:
+            return _estimated_result(750.0, 1400.0, 2600.0, "Rouleau / Boîte Câblage", "medium", "Bobine / boîte câblage réseau", pricing_basis=basis, match_trace={"field": field, "rule": "2_pack_cable", "keyword": hit})
+        return _estimated_result(45.0, 110.0, 280.0, "Fournitures / Boîtes", "low", "Conditionnement consommable (boîte/ramette)", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "2_pack_default", "keyword": unit_raw})
+
+    # 3. Time-based services (J/H, mois, an)
+    if unit_kind == "day":
+        return _estimated_result(1200.0, 1550.0, 2200.0, "Ingénierie (J/H)", "medium", "TJM ingénierie / intégration Maroc", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "3_day", "keyword": unit_raw})
+    if unit_kind == "month":
+        hit, field = _find_in_fields(("gardiennage", "securite", "nettoyage", "jardinage", "agent"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit:
+            return _estimated_result(3500.0, 5500.0, 12000.0, "Prestation Mensuelle", "medium", "Forfait mensuel équipe / site", pricing_basis=basis, match_trace={"field": field, "rule": "3_month_site", "keyword": hit})
+        return _estimated_result(4000.0, 7500.0, 16000.0, "Maintenance / Infogérance (Mois)", "medium", "Redevance mensuelle support/SLA", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "3_month_default", "keyword": unit_raw})
+    if unit_kind == "year":
+        return _estimated_result(18000.0, 36000.0, 80000.0, "Contrat Annuel / Licence", "low", "Abonnement / maintenance annuelle", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "3_year", "keyword": unit_raw})
+
+    # 3b. Non-IT units without verified catalog priors (explicitly NEEDS_SOURCE — never IT forfait!)
+    if unit_kind in ("area", "print_unit", "person_meal", "pharma_unit", "hour"):
+        labels = {
+            "area": ("Surface / Topographie (À sourcer)", "Unité surfacique (HA/km²) — saisir tarif unitaire ou devis prestataire"),
+            "print_unit": ("Impression / Reprographie (À sourcer)", "Unité copie/page/livret — saisir tarif imprimeur"),
+            "person_meal": ("Restauration / Hébergement / Personne (À sourcer)", "Unité repas/nuitée/personne — saisir tarif fournisseur"),
+            "pharma_unit": ("Produit pharmaceutique / médical (À sourcer)", "Unité médicale/ampoule — saisir tarif laboratoire/grossiste"),
+            "hour": ("Prestation horaire (À sourcer)", "Unité horaire — saisir taux horaire HT"),
+        }
+        cat, rat = labels[unit_kind]
+        return _needs_source_result(
+            category=cat,
+            rationale=rat,
+            pricing_basis=basis,
+            match_trace={"field": "unit_only", "rule": f"3b_{unit_kind}", "keyword": unit_raw},
+        )
+
+    # 4. High-Performance GPU / AI Workstation (e.g. ENSA #425550)
+    gpu_hit, gpu_field = _find_in_fields(("station de calcul", "workstation", "station graphique", "station ia"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if not gpu_hit:
+        gpu_tok, g_field = _find_in_fields(("cuda", "tensor", "tops", "gddr7", "gddr6x", "rtx", "quadro", "h100", "a100"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        ctx_tok, _ = _find_in_fields(("carte graphique", "processeur", "ram", "ddr5", "ordinateur", "station"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if gpu_tok and ctx_tok:
+            gpu_hit, gpu_field = gpu_tok, g_field
+    if gpu_hit:
+        hi_hit, _ = _find_in_fields(("16 go gddr7", "16go gddr7", "gddr6x", "1 300 tops", "1300 tops", "8 900", "8900", "rtx 5090", "rtx 5080", "rtx 4090", "650 w"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hi_hit:
+            return _estimated_result(
+                48000.0, 65000.0, 95000.0,
+                "Station Calcul GPU / IA Haute Perf.", "medium",
+                "GPU ≥16 Go GDDR7 / ≥1300 TOPS + CPU 20T + 32 Go DDR5 + Écran + Win11 Pro (tarif distrib. Maroc)",
+                pricing_basis=basis, match_trace={"field": gpu_field, "rule": "4_gpu_hi", "keyword": gpu_hit},
+            )
+        return _estimated_result(
+            28000.0, 40000.0, 58000.0,
+            "Station Calcul / Portable GPU", "medium",
+            "Workstation / Laptop GPU CUDA (≥12 Go VRAM) + périphériques",
+            pricing_basis=basis, match_trace={"field": gpu_field, "rule": "4_gpu_std", "keyword": gpu_hit},
+        )
+
+    # 5. Enterprise Servers / Storage Bays
+    hit, field = _find_in_fields(("serveur", "server", "xeon", "epyc", "baie de stockage", "san", "nas"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        srv_present, _ = _find_in_fields(("serveur", "server"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hit == "nas" and not srv_present:
+            return _estimated_result(5500.0, 11000.0, 22000.0, "Stockage NAS", "medium", "Boîtier NAS + disques entreprise", pricing_basis=basis, match_trace={"field": field, "rule": "5_nas", "keyword": hit})
+        return _estimated_result(24000.0, 42000.0, 85000.0, "Serveur / Baie Entreprise", "medium", "Serveur rack/tour + RAM ECC + disques SAS/NVMe", pricing_basis=basis, match_trace={"field": field, "rule": "5_server", "keyword": hit})
+
+    # 6. Network & Cybersecurity Appliances
+    hit, field = _find_in_fields(("pare-feu", "firewall", "fortigate", "fortinet", "sophos", "palo alto", "utm"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(12000.0, 24000.0, 48000.0, "Sécurité / Pare-feu", "medium", "Appliance Firewall + licences sécurité", pricing_basis=basis, match_trace={"field": field, "rule": "6_firewall", "keyword": hit})
+    hit, field = _find_in_fields(("switch", "commutateur", "coeur de reseau", "routeur", "cisco", "aruba"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        poe_hit, _ = _find_in_fields(("poe", "48 port", "48p", "sfp+", "10g", "layer 3", "l3"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if poe_hit:
+            return _estimated_result(6500.0, 12500.0, 24000.0, "Switch PoE / L3 Managé", "medium", "Switch entreprise managé / PoE", pricing_basis=basis, match_trace={"field": field, "rule": "6_switch_poe", "keyword": hit})
+        return _estimated_result(2800.0, 5800.0, 12000.0, "Équipement Réseau", "medium", "Switch / Routeur professionnel", pricing_basis=basis, match_trace={"field": field, "rule": "6_network", "keyword": hit})
+    hit, field = _find_in_fields(("borne wifi", "point d'acces", "access point", "controle d'acces", "pointeuse", "biometrie"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(1800.0, 3400.0, 6500.0, "Wi-Fi / Contrôle d'Accès", "medium", "Borne Pro ou terminal contrôle d'accès", pricing_basis=basis, match_trace={"field": field, "rule": "6_wifi_access", "keyword": hit})
+
+    # 7. CCTV / Video Surveillance
+    hit, field = _find_in_fields(("nvr", "enregistreur video", "dvr", "vms"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(5500.0, 10500.0, 20000.0, "Enregistreur NVR / VMS", "medium", "NVR multi-canaux + disques surveillance", pricing_basis=basis, match_trace={"field": field, "rule": "7_nvr", "keyword": hit})
+    hit, field = _find_in_fields(("camera", "videosurveillance", "telesurveillance", "ptz", "dome", "bullet"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        ptz_hit, _ = _find_in_fields(("ptz",), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if ptz_hit:
+            return _estimated_result(4500.0, 8500.0, 16000.0, "Caméra PTZ", "medium", "Caméra motorisée PTZ professionnelle", pricing_basis=basis, match_trace={"field": field, "rule": "7_cam_ptz", "keyword": hit})
+        return _estimated_result(1200.0, 2400.0, 4600.0, "Caméra IP", "medium", "Caméra IP surveillance + support/accessoires", pricing_basis=basis, match_trace={"field": field, "rule": "7_cam_ip", "keyword": hit})
+
+    # 8. Office IT, Screens, Copiers, Projectors, UPS
+    hit, field = _find_in_fields(("tableau interactif", "ecran interactif", "tbi", "affichage dynamique"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(14000.0, 22000.0, 36000.0, "Écran Interactif / TBI", "medium", "Dalle interactive grand format + support", pricing_basis=basis, match_trace={"field": field, "rule": "8_tbi", "keyword": hit})
+    hit, field = _find_in_fields(("photocopieur", "copieur", "traceur", "plotter", "multifonction a3"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(14000.0, 24000.0, 45000.0, "Copieur / Traceur Pro", "medium", "Équipement impression A3/traceur", pricing_basis=basis, match_trace={"field": field, "rule": "8_copier", "keyword": hit})
+    hit, field = _find_in_fields(("imprimante", "scanner", "videoprojecteur", "projecteur"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(2200.0, 4400.0, 9000.0, "Impression / Projection", "medium", "Imprimante laser / scanner / projecteur", pricing_basis=basis, match_trace={"field": field, "rule": "8_printer", "keyword": hit})
+    hit, field = _find_in_fields(("onduleur", "ups"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        hi_ups, _ = _find_in_fields(("5 kva", "6 kva", "10 kva", "15 kva", "20 kva", "5kva", "10kva"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        if hi_ups:
+            return _estimated_result(12000.0, 22000.0, 45000.0, "Onduleur Haute Capacité", "medium", "Onduleur On-Line ≥ 5 kVA", pricing_basis=basis, match_trace={"field": field, "rule": "8_ups_hi", "keyword": hit})
+        return _estimated_result(1400.0, 3000.0, 6500.0, "Onduleur", "medium", "Onduleur Line-Interactive / Online standard", pricing_basis=basis, match_trace={"field": field, "rule": "8_ups_std", "keyword": hit})
+    hit, field = _find_in_fields(("ordinateur", "pc", "laptop", "portable", "unite centrale", "poste de travail"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(6500.0, 9500.0, 14500.0, "PC / Portable Pro", "medium", "Poste informatique bureautique pro + OS", pricing_basis=basis, match_trace={"field": field, "rule": "8_pc", "keyword": hit})
+    hit, field = _find_in_fields(("tablette", "ipad", "smartphone", "pda"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(1800.0, 3400.0, 6500.0, "Tablette / Mobile Pro", "medium", "Terminal mobile / tablette professionnelle", pricing_basis=basis, match_trace={"field": field, "rule": "8_tablet", "keyword": hit})
+    hit, field = _find_in_fields(("ecran", "moniteur", "televiseur", "tv"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(1500.0, 2600.0, 4800.0, "Écran / Moniteur", "medium", "Moniteur professionnel", pricing_basis=basis, match_trace={"field": field, "rule": "8_screen", "keyword": hit})
+    hit, field = _find_in_fields(("clavier", "souris", "casque", "webcam", "disque dur", "ssd", "cle usb"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        return _estimated_result(220.0, 480.0, 1200.0, "Accessoire IT", "medium", "Périphérique / stockage unitaire", pricing_basis=basis, match_trace={"field": field, "rule": "8_accessory", "keyword": hit})
+
+    # 9a. Software Licenses / SaaS
+    hit, field = _find_in_fields(("licence", "abonnement", "saas", "antivirus", "office 365", "microsoft 365", "autocad", "adobe"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    if hit:
+        if quantity > 5:
+            return _estimated_result(450.0, 950.0, 2400.0, "Licence par Poste", "medium", "Souscription unitaire par utilisateur/poste", pricing_basis=basis, match_trace={"field": field, "rule": "9a_lic_unit", "keyword": hit})
+        return _estimated_result(8000.0, 18000.0, 45000.0, "Suite Logicielle / Licence", "low", "Pack licences / serveur logiciel", pricing_basis=basis, match_trace={"field": field, "rule": "9a_lic_pack", "keyword": hit})
+
+    # 9b/9c/9d. Lump-sum forfait services — NEVER multiply across quantity > 1!
+    forfait_rules = (
+        ("9b_dev", ("developpement", "plateforme", "application", "site web", "refonte", "portail", "intelligence artificielle", "chatbot", "agent ia", "erp", "crm", "logiciel", "systeme d'information"), 22000.0, 45000.0, 95000.0, "Développement / Intégration IA-IT", "Estimation forfait étude + dev + recette (~30 J/H)"),
+        ("9c_consulting", ("formation", "assistance", "audit", "etude", "conseil", "accompagnement"), 10000.0, 22000.0, 48000.0, "Prestation Conseil / Formation", "Forfait prestation intellectuelle / accompagnement"),
+        ("9d_maintenance", ("maintenance", "entretien", "reparation", "nettoyage", "gardiennage", "jardinage"), 12000.0, 28000.0, 65000.0, "Maintenance / Service", "Forfait prestation service / entretien"),
+    )
+    for rcode, kws, umin, ubase, umax, cat, rat in forfait_rules:
+        # Never allow tender_title alone to stamp a forfait rule onto a line item
+        hit, field = _find_in_fields(kws, desig_norm, specs_clean, title_norm, allow_title=False)
+        if hit:
+            if quantity > 1.0:
+                return _needs_source_result(
+                    category=f"{cat} (Qté > 1 — À sourcer)",
+                    rationale=f"Forfait détecté mais quantité = {quantity:g} — saisir un tarif unitaire réel pour éviter de multiplier un forfait",
+                    pricing_basis=basis,
+                    match_trace={"field": field, "rule": f"{rcode}_guarded_qty", "keyword": hit},
+                )
+            return _estimated_result(
+                umin, ubase, umax, cat, "low", rat,
+                pricing_basis="FIXED_PRICE",
+                match_trace={"field": field, "rule": rcode, "keyword": hit},
+            )
+
+    # 10. Honest unclassified fallback (NEVER invent 5,000 DH or pretend 0.00 DH is a real price!)
+    return _needs_source_result(
+        category="Poste non classifié (À sourcer)",
+        rationale="Aucun tarif catalogue fiable — saisir un prix fournisseur (non inclus dans le sous-total)",
+        pricing_basis="UNKNOWN" if unit_kind == "unit" else basis,
+        match_trace={"field": "none", "rule": "10_needs_source", "keyword": None},
+    )
 
 
 def _estimate_line_unit_cost(
@@ -51,140 +418,26 @@ def _estimate_line_unit_cost(
     unit_raw: str,
     quantity: float,
     tender_title: str = "",
-) -> Tuple[float, float, float, str, str, str]:
+) -> Tuple[Optional[float], Optional[float], Optional[float], str, str, str]:
     """
+    Backward-compatible tuple wrapper around ``_estimate_line_with_trace``.
     Returns (unit_min_ht, unit_base_ht, unit_max_ht, category_label, confidence, rationale).
     """
-    text = _norm(f"{designation} {specs}")
-    title_norm = _norm(tender_title)
-    combined = f"{text} {title_norm}".strip()
-    unit_kind = _classify_unit(unit_raw)
-
-    # 1. Metric / linear items (never apply per-equipment cost to meters!)
-    if unit_kind == "metric":
-        if any(k in combined for k in ("fibre optique", "foc", "monomode", "multimode")):
-            return 25.0, 45.0, 85.0, "Câblage Fibre Optique", "medium", "Base ml fibre optique + tirage/raccordement"
-        if any(k in combined for k in ("cable", "rj45", "cat6", "cat7", "ethernet", "goulotte", "chemin de cable", "fourreau", "tube")):
-            return 18.0, 35.0, 75.0, "Câblage & Pose (ml)", "medium", "Base métrique câble/goulotte + pose"
-        if any(k in combined for k in ("peinture", "enduit", "carrelage", "etancheite", "revetement", "piste", "enrobe")):
-            return 90.0, 180.0, 380.0, "Travaux / Surface", "low", "Base unitaire travaux au m²/ml (à métrer)"
-        return 25.0, 60.0, 150.0, "Fourniture métrique", "low", "Unité métrique/poids — vérifier bordereau"
-
-    # 2. Consumables / office packs
-    if unit_kind == "pack":
-        if any(k in combined for k in ("toner", "cartouche", "encre", "ruban")):
-            return 350.0, 650.0, 1400.0, "Consommables Impression", "medium", "Cartouche / toner OEM estimé"
-        if any(k in combined for k in ("cable", "connecteur", "rj45")):
-            return 750.0, 1400.0, 2600.0, "Rouleau / Boîte Câblage", "medium", "Bobine / boîte câblage réseau"
-        return 45.0, 110.0, 280.0, "Fournitures / Boîtes", "low", "Conditionnement consommable (boîte/ramette)"
-
-    # 3. Time-based services (J/H, mois, an)
-    if unit_kind == "day":
-        return 1200.0, 1550.0, 2200.0, "Ingénierie (J/H)", "medium", "TJM ingénierie / intégration Maroc"
-    if unit_kind == "month":
-        if any(k in combined for k in ("gardiennage", "securite", "nettoyage", "jardinage", "agent")):
-            return 3500.0, 5500.0, 12000.0, "Prestation Mensuelle", "medium", "Forfait mensuel équipe / site"
-        return 4000.0, 7500.0, 16000.0, "Maintenance / Infogérance (Mois)", "medium", "Redevance mensuelle support/SLA"
-    if unit_kind == "year":
-        return 18000.0, 36000.0, 80000.0, "Contrat Annuel / Licence", "low", "Abonnement / maintenance annuelle"
-
-    # 4. High-Performance GPU / AI Workstation (e.g. ENSA #425550)
-    is_gpu_workstation = (
-        any(k in combined for k in ("station de calcul", "workstation", "station graphique", "station ia"))
-        or (
-            any(k in combined for k in ("cuda", "tensor", "tops", "gddr7", "gddr6x", "rtx", "quadro", "h100", "a100"))
-            and any(k in combined for k in ("carte graphique", "processeur", "ram", "ddr5", "ordinateur", "station"))
-        )
+    res = _estimate_line_with_trace(designation, specs, unit_raw, quantity, tender_title)
+    return (
+        res["unit_min_ht"],
+        res["unit_base_ht"],
+        res["unit_max_ht"],
+        res["category"],
+        res["confidence"],
+        res["rationale"],
     )
-    if is_gpu_workstation:
-        is_high_desktop = any(
-            k in combined for k in ("16 go gddr7", "16go gddr7", "gddr6x", "1 300 tops", "1300 tops", "8 900", "8900", "rtx 5090", "rtx 5080", "rtx 4090", "650 w")
-        )
-        if is_high_desktop:
-            return (
-                48000.0,
-                65000.0,
-                95000.0,
-                "Station Calcul GPU / IA Haute Perf.",
-                "medium",
-                "GPU ≥16 Go GDDR7 / ≥1300 TOPS + CPU 20T + 32 Go DDR5 + Écran + Win11 Pro (tarif distrib. Maroc)",
-            )
-        return (
-            28000.0,
-            40000.0,
-            58000.0,
-            "Station Calcul / Portable GPU",
-            "medium",
-            "Workstation / Laptop GPU CUDA (≥12 Go VRAM) + périphériques",
-        )
-
-    # 5. Enterprise Servers / Storage Bays
-    if any(k in combined for k in ("serveur", "server", "xeon", "epyc", "baie de stockage", "san ", "nas ")):
-        if "nas" in combined and "serveur" not in combined:
-            return 5500.0, 11000.0, 22000.0, "Stockage NAS", "medium", "Boîtier NAS + disques entreprise"
-        return 24000.0, 42000.0, 85000.0, "Serveur / Baie Entreprise", "medium", "Serveur rack/tour + RAM ECC + disques SAS/NVMe"
-
-    # 6. Network & Cybersecurity Appliances
-    if any(k in combined for k in ("pare-feu", "firewall", "fortigate", "fortinet", "sophos", "palo alto", "utm")):
-        return 12000.0, 24000.0, 48000.0, "Sécurité / Pare-feu", "medium", "Appliance Firewall + licences sécurité"
-    if any(k in combined for k in ("switch", "commutateur", "coeur de reseau", "routeur", "cisco", "aruba")):
-        if any(k in combined for k in ("poe", "48 port", "48p", "sfp+", "10g", "layer 3", "l3")):
-            return 6500.0, 12500.0, 24000.0, "Switch PoE / L3 Managé", "medium", "Switch entreprise managé / PoE"
-        return 2800.0, 5800.0, 12000.0, "Équipement Réseau", "medium", "Switch / Routeur professionnel"
-    if any(k in combined for k in ("borne wifi", "point d'acces", "access point", "controle d'acces", "pointeuse", "biometrie")):
-        return 1800.0, 3400.0, 6500.0, "Wi-Fi / Contrôle d'Accès", "medium", "Borne Pro ou terminal contrôle d'accès"
-
-    # 7. CCTV / Video Surveillance
-    if any(k in combined for k in ("nvr", "enregistreur video", "dvr", "vms")):
-        return 5500.0, 10500.0, 20000.0, "Enregistreur NVR / VMS", "medium", "NVR multi-canaux + disques surveillance"
-    if any(k in combined for k in ("camera", "videosurveillance", "telesurveillance", "ptz", "dome", "bullet")):
-        if "ptz" in combined:
-            return 4500.0, 8500.0, 16000.0, "Caméra PTZ", "medium", "Caméra motorisée PTZ professionnelle"
-        return 1200.0, 2400.0, 4600.0, "Caméra IP", "medium", "Caméra IP surveillance + support/accessoires"
-
-    # 8. Office IT, Screens, Copiers, Projectors, UPS
-    if any(k in combined for k in ("tableau interactif", "ecran interactif", "tbi ", "affichage dynamique")):
-        return 14000.0, 22000.0, 36000.0, "Écran Interactif / TBI", "medium", "Dalle interactive grand format + support"
-    if any(k in combined for k in ("photocopieur", "copieur", "traceur", "plotter", "multifonction a3")):
-        return 14000.0, 24000.0, 45000.0, "Copieur / Traceur Pro", "medium", "Équipement impression A3/traceur"
-    if any(k in combined for k in ("imprimante", "scanner", "videoprojecteur", "projecteur")):
-        return 2200.0, 4400.0, 9000.0, "Impression / Projection", "medium", "Imprimante laser / scanner / projecteur"
-    if any(k in combined for k in ("onduleur", "ups")):
-        if any(k in combined for k in ("5 kva", "6 kva", "10 kva", "15 kva", "20 kva", "5kva", "10kva")):
-            return 12000.0, 22000.0, 45000.0, "Onduleur Haute Capacité", "medium", "Onduleur On-Line ≥ 5 kVA"
-        return 1400.0, 3000.0, 6500.0, "Onduleur", "medium", "Onduleur Line-Interactive / Online standard"
-    if any(k in combined for k in ("ordinateur", "pc ", "laptop", "portable", "unite centrale", "poste de travail")):
-        return 6500.0, 9500.0, 14500.0, "PC / Portable Pro", "medium", "Poste informatique bureautique pro + OS"
-    if any(k in combined for k in ("tablette", "ipad", "smartphone", "pda")):
-        return 1800.0, 3400.0, 6500.0, "Tablette / Mobile Pro", "medium", "Terminal mobile / tablette professionnelle"
-    if any(k in combined for k in ("ecran", "moniteur", "televiseur", "tv ")):
-        return 1500.0, 2600.0, 4800.0, "Écran / Moniteur", "medium", "Moniteur professionnel"
-    if any(k in combined for k in ("clavier", "souris", "casque", "webcam", "disque dur", "ssd", "cle usb")):
-        return 220.0, 480.0, 1200.0, "Accessoire IT", "medium", "Périphérique / stockage unitaire"
-
-    # 9. Software Licenses / SaaS vs Custom Engineering / AI Services
-    if any(k in combined for k in ("licence", "abonnement", "saas", "antivirus", "office 365", "microsoft 365", "autocad", "adobe")):
-        if quantity > 5:
-            return 450.0, 950.0, 2400.0, "Licence par Poste", "medium", "Souscription unitaire par utilisateur/poste"
-        return 8000.0, 18000.0, 45000.0, "Suite Logicielle / Licence", "low", "Pack licences / serveur logiciel"
-
-    if any(k in combined for k in ("developpement", "plateforme", "application", "site web", "refonte", "portail", "intelligence artificielle", "chatbot", "agent ia", "erp", "crm", "logiciel", "systeme d'information")):
-        return 22000.0, 45000.0, 95000.0, "Développement / Intégration IA-IT", "low", "Estimation forfait étude + dev + recette (~30 J/H)"
-
-    if any(k in combined for k in ("formation", "assistance", "audit", "etude", "conseil", "accompagnement")):
-        return 10000.0, 22000.0, 48000.0, "Prestation Conseil / Formation", "low", "Prestation intellectuelle / accompagnement"
-
-    if any(k in combined for k in ("maintenance", "entretien", "reparation", "nettoyage", "gardiennage", "jardinage")):
-        return 12000.0, 28000.0, 65000.0, "Maintenance / Service", "low", "Forfait prestation service / entretien"
-
-    # 10. Honest unclassified fallback (never inflate silently to 15k!)
-    return 2500.0, 5000.0, 15000.0, "Poste non classifié (À sourcer)", "low", "Coût indicatif à confirmer — saisir un prix fournisseur"
 
 
 # Configurable Decree n° 2-22-431 (Art. 43–44) rejection thresholds relative to MO estimation (EMO).
 DECREE_2_22_431_PRICE_THRESHOLDS: Dict[str, Dict[str, float]] = {
     "travaux": {"oab_pct": -20.0, "excessive_pct": 20.0},
-    "default": {"oab_pct": -25.0, "excessive_pct": 20.0},  # fournitures, services, études
+    "default": {"oab_pct": -25.0, "excessive_pct": 20.0},  # fournitures, services (études tracked separately in P1)
 }
 
 
@@ -219,7 +472,8 @@ def compute_selling_price_ht(
 ) -> Tuple[float, float, float]:
     """Single canonical pricing math helper shared by CostEstimator, v3/economics, and AI runner.
 
-    Delegates to `src/engine/pricing_math.py::compute_sell_from_cost` (exact Decimal).
+    Delegates all arithmetic to ``src.engine.pricing_math.compute_sell_from_cost`` (exact Decimal).
+    Returns ``(selling_price_ht, gross_margin_mad, equivalent_other_pct)``.
     """
     from src.engine.pricing_math import compute_sell_from_cost
 
@@ -229,9 +483,7 @@ def compute_selling_price_ht(
 
 
 class CostEstimator:
-    """
-    Produces transparent line-by-line & corridor pricing estimates for BDC and AO consultations.
-    """
+    """Computes realistic, spec-aware cost ranges and interactive margin projections."""
 
     @staticmethod
     def estimate_tender(
@@ -249,7 +501,7 @@ class CostEstimator:
     ) -> Dict[str, Any]:
         """
         Computes line-by-line cost estimates, HT cost range [min, base, max],
-        floor price TTC, recommended quote TTC, and confidence metadata.
+        floor price TTC, recommended quote TTC, status counts, and match traces.
         """
         items = list(line_items or [])
         saved_line_map: Dict[str, float] = {}
@@ -265,7 +517,7 @@ class CostEstimator:
                     try:
                         val = float(v)
                         if val >= 0:
-                            saved_line_map[str(k)] = val
+                            saved_line_map[str(k)] = round(val, 2)
                     except (TypeError, ValueError):
                         pass
             raw_bds = saved_override.get("line_breakdowns") or {}
@@ -298,13 +550,15 @@ class CostEstimator:
         total_base_ht = 0.0
         total_max_ht = 0.0
         conf_ranks = {"high": 3, "medium": 2, "low": 1}
-        min_conf_rank = 3 if (has_ao_est or saved_line_map) else 3
+        min_conf_rank = 3
         any_user_override = len(saved_line_map) > 0
         unquantified_ao_lots_count = 0
+        priced_lines_count = 0
+        unresolved_lines_count = 0
+        invalid_lines_count = 0
 
         if not items:
-            # Synthesize single virtual item from tender title
-            u_min, u_base, u_max, cat, conf, rat = _estimate_line_unit_cost(
+            est = _estimate_line_with_trace(
                 designation=title or "",
                 specs="",
                 unit_raw="U",
@@ -312,11 +566,22 @@ class CostEstimator:
                 tender_title=title or "",
             )
             key = "0"
+            u_min = est["unit_min_ht"]
+            u_base = est["unit_base_ht"]
+            u_max = est["unit_max_ht"]
+            cat = est["category"]
+            conf = est["confidence"]
+            rat = est["rationale"]
+            p_status = est["price_status"]
+            p_basis = est["pricing_basis"]
+            m_trace = est["match_trace"]
+
             if key in saved_line_map:
                 u_base = saved_line_map[key]
                 u_min = u_base
                 u_max = u_base
                 conf = "high"
+                p_status = "MANUAL_UNVERIFIED"
                 rat = "Coût unitaire saisi manuellement"
             elif has_ao_est:
                 implied = round((float(ao_estimation_mad) / (1.0 + tva_rate / 100.0)) / (1.0 + margin_pct / 100.0), 2)
@@ -324,63 +589,90 @@ class CostEstimator:
                 u_min = round(implied * 0.85, 2)
                 u_max = round(implied * 1.15, 2)
                 conf = "high"
+                p_status = "BUDGET_ALLOCATION_SCENARIO"
                 rat = "Rétro-calculé depuis l'Estimation Officielle MO"
 
-            total_min_ht = u_min
-            total_base_ht = u_base
-            total_max_ht = u_max
-            min_conf_rank = conf_ranks.get(conf, 1)
+            if u_base is not None:
+                total_min_ht = u_min if u_min is not None else u_base
+                total_base_ht = u_base
+                total_max_ht = u_max if u_max is not None else u_base
+                priced_lines_count = 1
+                min_conf_rank = conf_ranks.get(conf, 1)
+            else:
+                unresolved_lines_count = 1
+                min_conf_rank = 1
+
             line_estimates.append({
                 "key": key,
                 "item_order": 1,
                 "designation": title or "Prestation globale",
                 "unit": "U",
                 "quantity": 1.0,
-                "unit_min_ht": round(u_min, 2),
-                "unit_cost_ht": round(u_base, 2),
-                "unit_max_ht": round(u_max, 2),
-                "line_total_ht": round(u_base, 2),
+                "quantity_invalid": False,
+                "unit_min_ht": round(u_min, 2) if u_min is not None else None,
+                "unit_cost_ht": round(u_base, 2) if u_base is not None else None,
+                "unit_max_ht": round(u_max, 2) if u_max is not None else None,
+                "line_total_ht": round(u_base, 2) if u_base is not None else None,
                 "category": cat,
                 "confidence": conf,
                 "rationale": rat,
+                "pricing_basis": p_basis,
+                "price_status": p_status,
+                "match_trace": m_trace,
                 "is_overridden": key in saved_line_map,
                 "breakdown": saved_breakdowns.get(key) or [],
             })
         else:
-            raw_heuristics: List[Tuple[str, Any, float, float, float, float, str, str, str]] = []
+            raw_heuristics: List[Tuple[str, Any, Optional[float], bool, Dict[str, Any]]] = []
             heuristic_sum_ht = 0.0
             for idx, item in enumerate(items):
-                qty = float(getattr(item, "quantity", None) or 1.0)
-                if qty <= 0:
-                    qty = 1.0
+                raw_qty = getattr(item, "quantity", None)
+                qty_invalid = False
+                qty: Optional[float]
+                try:
+                    qty = float(raw_qty) if raw_qty is not None else None
+                except (TypeError, ValueError):
+                    qty = None
+                if qty is None or qty <= 0:
+                    qty_invalid = True
+                    qty = None
+
                 desig = str(getattr(item, "designation", None) or getattr(item, "title", None) or "").strip()
                 specs = str(getattr(item, "technical_specs", None) or "").strip()
                 unit_lbl = str(getattr(item, "unit", None) or "U").strip()
                 order_num = getattr(item, "item_order", None) or (idx + 1)
                 key = str(order_num)
-                u_min, u_base, u_max, cat, conf, rat = _estimate_line_unit_cost(
+                est = _estimate_line_with_trace(
                     designation=desig,
                     specs=specs,
                     unit_raw=unit_lbl,
-                    quantity=qty,
+                    quantity=qty if qty is not None else 0.0,
                     tender_title=title or "",
                 )
-                # Never apply the 5,000 DH BDC unit fallback to un-quantified AO lot headers!
+
+                # Never fabricate a cost for un-quantified AO lot headers!
                 is_lot_placeholder = (
                     str(source_type or "").lower() == "ao"
                     and unit_lbl.strip().lower() in ("lot", "lots")
-                    and qty <= 1.0
-                    and conf == "low"
+                    and (qty is None or qty <= 1.0)
+                    and est["confidence"] == "low"
                 )
                 if is_lot_placeholder and not has_ao_est and key not in saved_line_map:
-                    u_min, u_base, u_max = 0.0, 0.0, 0.0
-                    cat = "Lot AO non chiffré (DCE requis)"
-                    rat = "Quantités unitaires absentes — charger le DCE ou saisir un coût"
+                    est = _needs_source_result(
+                        category="Lot AO non chiffré (DCE requis)",
+                        rationale="Quantités unitaires absentes — charger le DCE ou saisir un coût",
+                        pricing_basis="PER_LOT",
+                        match_trace={"field": "unit_only", "rule": "ao_unquantified_lot", "keyword": unit_lbl},
+                    )
                     unquantified_ao_lots_count += 1
-                raw_heuristics.append((key, item, qty, u_min, u_base, u_max, cat, conf, rat))
-                heuristic_sum_ht += u_base * qty
 
-            # If anchored to AO official estimation without user override, scale lines proportionally
+                raw_heuristics.append((key, item, qty, qty_invalid, est))
+                # For AO budget allocation, count base weight safely even when heuristic is NEEDS_SOURCE
+                if qty is not None and qty > 0:
+                    weight = est["unit_base_ht"] if est["unit_base_ht"] is not None else 1.0
+                    heuristic_sum_ht += weight * qty
+
+            # If anchored to AO official estimation without user override, allocate budget proportionally
             ao_implied_ht = (
                 round((float(ao_estimation_mad) / (1.0 + tva_rate / 100.0)) / (1.0 + margin_pct / 100.0), 2)
                 if has_ao_est
@@ -388,61 +680,98 @@ class CostEstimator:
             )
             scale = (ao_implied_ht / heuristic_sum_ht) if (ao_implied_ht and heuristic_sum_ht > 0) else 1.0
 
-            for idx, (key, item, qty, u_min, u_base, u_max, cat, conf, rat) in enumerate(raw_heuristics):
+            for idx, (key, item, qty, qty_invalid, est) in enumerate(raw_heuristics):
                 order_num = getattr(item, "item_order", None) or (idx + 1)
                 desig = str(getattr(item, "designation", None) or getattr(item, "title", None) or "").strip()
                 unit_lbl = str(getattr(item, "unit", None) or "U").strip()
+                u_min = est["unit_min_ht"]
+                u_base = est["unit_base_ht"]
+                u_max = est["unit_max_ht"]
+                cat = est["category"]
+                conf = est["confidence"]
+                rat = est["rationale"]
+                p_status = est["price_status"]
+                p_basis = est["pricing_basis"]
+                m_trace = est["match_trace"]
 
                 if key in saved_line_map:
-                    eff_base = saved_line_map[key]
-                    eff_min = eff_base
-                    eff_max = eff_base
+                    eff_base: Optional[float] = saved_line_map[key]
+                    eff_min: Optional[float] = eff_base
+                    eff_max: Optional[float] = eff_base
                     eff_conf = "high"
+                    eff_status = "INVALID_INPUT" if qty_invalid else "MANUAL_UNVERIFIED"
                     eff_rat = "Coût unitaire saisi manuellement"
-                elif has_ao_est and not any_user_override:
-                    eff_base = round(u_base * scale, 2)
+                elif has_ao_est and not any_user_override and not qty_invalid:
+                    base_weight = u_base if u_base is not None else 1.0
+                    eff_base = round(base_weight * scale, 2)
                     eff_min = round(eff_base * 0.85, 2)
                     eff_max = round(eff_base * 1.15, 2)
                     eff_conf = "high"
+                    eff_status = "BUDGET_ALLOCATION_SCENARIO"
                     eff_rat = "Ventilé depuis l'Estimation Officielle MO"
+                elif qty_invalid:
+                    eff_base = None
+                    eff_min = None
+                    eff_max = None
+                    eff_conf = "low"
+                    eff_status = "INVALID_INPUT"
+                    eff_rat = "Quantité absente ou invalide (≤ 0) — vérifier le BPU/bordereau"
                 else:
                     eff_base = u_base
                     eff_min = u_min
                     eff_max = u_max
                     eff_conf = conf
+                    eff_status = p_status
                     eff_rat = rat
 
-                min_conf_rank = min(min_conf_rank, conf_ranks.get(eff_conf, 1))
-                total_min_ht += eff_min * qty
-                total_base_ht += eff_base * qty
-                total_max_ht += eff_max * qty
+                eff_line_total: Optional[float] = None
+                if qty_invalid:
+                    invalid_lines_count += 1
+                    min_conf_rank = 1
+                elif eff_base is None or qty is None:
+                    unresolved_lines_count += 1
+                    min_conf_rank = 1
+                else:
+                    priced_lines_count += 1
+                    min_conf_rank = min(min_conf_rank, conf_ranks.get(eff_conf, 1))
+                    total_min_ht += (eff_min if eff_min is not None else eff_base) * qty
+                    total_base_ht += eff_base * qty
+                    total_max_ht += (eff_max if eff_max is not None else eff_base) * qty
+                    eff_line_total = round(eff_base * qty, 2)
+
                 line_estimates.append({
                     "key": key,
                     "item_order": order_num,
                     "designation": desig or f"Poste {order_num}",
                     "unit": unit_lbl,
-                    "quantity": round(qty, 3),
-                    "unit_min_ht": round(eff_min, 2),
-                    "unit_cost_ht": round(eff_base, 2),
-                    "unit_max_ht": round(eff_max, 2),
-                    "line_total_ht": round(eff_base * qty, 2),
+                    "quantity": round(qty, 3) if qty is not None else None,
+                    "quantity_invalid": qty_invalid,
+                    "unit_min_ht": round(eff_min, 2) if eff_min is not None else None,
+                    "unit_cost_ht": round(eff_base, 2) if eff_base is not None else None,
+                    "unit_max_ht": round(eff_max, 2) if eff_max is not None else None,
+                    "line_total_ht": eff_line_total,
                     "category": cat,
                     "confidence": eff_conf,
                     "rationale": eff_rat,
+                    "pricing_basis": p_basis,
+                    "price_status": eff_status,
+                    "match_trace": m_trace,
                     "is_overridden": key in saved_line_map,
                     "breakdown": saved_breakdowns.get(key) or [],
                 })
 
         has_unquantified_ao_lots = unquantified_ao_lots_count > 0 and not has_ao_est and not any_user_override
+        is_complete_estimate = unresolved_lines_count == 0 and invalid_lines_count == 0
+        is_priceable = priced_lines_count > 0 and not (has_unquantified_ao_lots and total_base_ht <= 0.0)
+
         if custom_logistics is not None:
             logistics_cost = custom_logistics
-        elif (has_ao_est or has_unquantified_ao_lots) and not any_user_override:
+        elif not is_priceable or ((has_ao_est or has_unquantified_ao_lots) and not any_user_override):
             logistics_cost = 0.0
         else:
             logistics_cost = float(default_logistics_mad)
 
         subtotal_ht = total_base_ht + logistics_cost
-        is_priceable = not (has_unquantified_ao_lots and total_base_ht <= 0.0)
         tva_factor = 1.0 + (tva_rate / 100.0)
         basis_override = str((saved_override or {}).get("margin_basis") or margin_basis or "markup").strip().lower()
         is_price_basis = basis_override in ("price", "selling_price", "marge")
@@ -457,7 +786,7 @@ class CostEstimator:
 
         if any_user_override:
             estimation_source = "user_override"
-            overall_confidence = "high"
+            overall_confidence = "high" if is_complete_estimate else "medium"
             is_sourced = True
         elif has_ao_est:
             estimation_source = "ao_estimation"
@@ -469,6 +798,7 @@ class CostEstimator:
             is_sourced = False
 
         statutory_cap = None if source_type == "ao" else 500000.0
+        pricing_warning_type: Optional[str] = None
         warnings: List[str] = []
         unreliable_reason: Optional[str] = None
         if has_unquantified_ao_lots and total_base_ht <= 0.0:
@@ -477,15 +807,36 @@ class CostEstimator:
                 "ni estimation officielle."
             )
             warnings.append(unreliable_reason)
+        elif not is_priceable:
+            unreliable_reason = (
+                f"Chiffrage à sourcer : {unresolved_lines_count} poste(s) sans tarif catalogue "
+                f"et {invalid_lines_count} poste(s) à quantité invalide."
+            )
+            warnings.append(unreliable_reason)
+        elif not is_complete_estimate:
+            warnings.append(
+                f"Sous-total partiel : {unresolved_lines_count} poste(s) à sourcer"
+                + (f" et {invalid_lines_count} quantité(s) invalide(s)" if invalid_lines_count else "")
+                + " non inclus dans le total."
+            )
         elif not is_sourced:
             warnings.append("Coût estimé par heuristique catalogue — vérifiez auprès d'un fournisseur avant soumission.")
+
         if statutory_cap and recommended_bid_ttc > statutory_cap:
-            warnings.append(f"Offre TTC ({recommended_bid_ttc:,.0f} DH) supérieure au plafond BDC Art. 91 (500 000 DH).")
+            pricing_warning_type = "PRICING_SANITY_WARNING"
+            warnings.append(
+                f"Simulation TTC ({recommended_bid_ttc:,.0f} DH) supérieure à 500 000 DH "
+                "(alerte de vraisemblance — vérifier le cumul annuel Art. 91 et l'annexe 4)."
+            )
 
         return {
             "portal_id": portal_id,
             "source_type": source_type,
             "line_item_count": len(line_estimates),
+            "priced_lines_count": priced_lines_count,
+            "unresolved_lines_count": unresolved_lines_count,
+            "invalid_lines_count": invalid_lines_count,
+            "is_complete_estimate": is_complete_estimate,
             "estimation_mad": float(ao_estimation_mad) if has_ao_est else None,
             "cost_min_ht": round(total_min_ht, 2),
             "base_cost_ht": round(total_base_ht, 2),
@@ -502,6 +853,7 @@ class CostEstimator:
             "gross_margin_on_price_pct": gross_margin_on_price_pct,
             "statutory_cap_mad": statutory_cap,
             "is_within_statutory_cap": True if source_type == "ao" else (recommended_bid_ttc <= 500000.0),
+            "pricing_warning_type": pricing_warning_type,
             "estimation_source": estimation_source,
             "confidence": overall_confidence,
             "is_sourced": is_sourced,
