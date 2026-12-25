@@ -191,6 +191,11 @@ function radarPage() {
         competitorsAllSectorsLoading: false,
         showAllCompetitorsAllSectorsList: false,
         buyersTotalCount: 0,
+        buyerMainSectorOnly: false,
+        buyersAllSectors: [],
+        buyersAllSectorsTotalCount: 0,
+        buyersAllSectorsLoading: false,
+        showAllBuyersAllSectorsList: false,
         competitorsSearchError: '',
         buyersSearchError: '',
         competitorsLoadingInline: false,
@@ -2517,6 +2522,7 @@ function radarPage() {
                 const buyerParams = new URLSearchParams({
                     alert: this.radarFilters.buyerAlert || 'all',
                     source_type: sourceType,
+                    sort_by: this.radarFilters.sortBy || 'amount',
                     limit: '30',
                 });
                 const activeBuyerParams = new URLSearchParams({
@@ -2557,6 +2563,7 @@ function radarPage() {
                     if (this.competitorMainSectorOnly) compParams.set('main_sector_only', 'true');
                     aoParams.set('nature', this.radarFilters.nature);
                     buyerParams.set('nature', this.radarFilters.nature);
+                    if (this.buyerMainSectorOnly) buyerParams.set('main_sector_only', 'true');
                     activeBuyerParams.set('nature', this.radarFilters.nature);
                 }
 
@@ -2628,26 +2635,55 @@ function radarPage() {
                     return mainP;
                 };
 
-                const startBuyerFetch = () => window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal })
-                    .then(async (buyerRes) => {
-                        if (isStale()) return buyerRes;
-                        if (buyerRes && buyerRes.ok) {
-                            const rows = await buyerRes.json();
+                const startBuyerFetch = () => {
+                    const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
+                    const mainP = window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal })
+                        .then(async (buyerRes) => {
                             if (isStale()) return buyerRes;
-                            this.marketRadar.buyers = Array.isArray(rows) ? rows : [];
-                            const tb = parseInt(buyerRes.headers && buyerRes.headers.get ? (buyerRes.headers.get('x-total-count') || '') : '', 10);
-                            this.buyersTotalCount = Number.isFinite(tb) ? tb : this.marketRadar.buyers.length;
-                            this.buyersSearchError = '';
-                        } else {
-                            this.marketRadar.buyers = [];
-                            this.buyersTotalCount = 0;
-                            if (buyerRes && !this.radarError) {
-                                this.radarError = `Certaines données de l'Observatoire n'ont pas pu être chargées (HTTP ${buyerRes.status}).`;
+                            if (buyerRes && buyerRes.ok) {
+                                const rows = await buyerRes.json();
+                                if (isStale()) return buyerRes;
+                                this.marketRadar.buyers = Array.isArray(rows) ? rows : [];
+                                const tb = parseInt(buyerRes.headers && buyerRes.headers.get ? (buyerRes.headers.get('x-total-count') || '') : '', 10);
+                                this.buyersTotalCount = Number.isFinite(tb) ? tb : this.marketRadar.buyers.length;
+                                this.buyersSearchError = '';
+                            } else {
+                                this.marketRadar.buyers = [];
+                                this.buyersTotalCount = 0;
+                                if (buyerRes && !this.radarError) {
+                                    this.radarError = `Certaines données de l'Observatoire n'ont pas pu être chargées (HTTP ${buyerRes.status}).`;
+                                }
                             }
-                        }
-                        return buyerRes;
-                    })
-                    .finally(() => { if (!isStale()) this.loadingBuyers = false; });
+                            return buyerRes;
+                        })
+                        .finally(() => { if (!isStale()) this.loadingBuyers = false; });
+
+                    if (hasSec) {
+                        const allParams = new URLSearchParams(buyerParams.toString());
+                        allParams.delete('nature');
+                        allParams.delete('main_sector_only');
+                        this.buyersAllSectorsLoading = true;
+                        const allP = window.BergagAPI.get('/api/analytics/buyers?' + allParams.toString(), { signal })
+                            .then(async (allRes) => {
+                                if (isStale()) return allRes;
+                                if (allRes && allRes.ok) {
+                                    const rows = await allRes.json();
+                                    if (isStale()) return allRes;
+                                    this.buyersAllSectors = Array.isArray(rows) ? rows : [];
+                                    const tb = parseInt(allRes.headers && allRes.headers.get ? (allRes.headers.get('x-total-count') || '') : '', 10);
+                                    this.buyersAllSectorsTotalCount = Number.isFinite(tb) ? tb : this.buyersAllSectors.length;
+                                }
+                                return allRes;
+                            })
+                            .catch(() => null)
+                            .finally(() => { if (!isStale()) this.buyersAllSectorsLoading = false; });
+                        return Promise.all([mainP, allP]).then(([r]) => r);
+                    }
+                    this.buyersAllSectors = [];
+                    this.buyersAllSectorsTotalCount = 0;
+                    this.buyersAllSectorsLoading = false;
+                    return mainP;
+                };
 
                 const compPromise = (wantComp && !deferSecondaryTabs) ? startCompFetch() : Promise.resolve(null);
                 const buyerPromise = (wantBuyers && !deferSecondaryTabs) ? startBuyerFetch() : Promise.resolve(null);
@@ -3554,11 +3590,28 @@ function radarPage() {
                     params.set('months', '12');
                 }
                 if (isBuyerTab) {
+                    const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
                     params.set('alert', this.radarFilters.buyerAlert || 'all');
+                    params.set('sort_by', this.radarFilters.sortBy || 'amount');
                     if (q) params.set('buyer', q);
                     else if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
                     if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
-                    const res = await window.BergagAPI.get('/api/analytics/buyers?' + params.toString(), { signal });
+                    if (hasSec && this.buyerMainSectorOnly) params.set('main_sector_only', 'true');
+
+                    const allParams = new URLSearchParams(params.toString());
+                    allParams.delete('nature');
+                    allParams.delete('main_sector_only');
+                    if (hasSec) this.buyersAllSectorsLoading = true;
+                    else {
+                        this.buyersAllSectors = [];
+                        this.buyersAllSectorsTotalCount = 0;
+                        this.buyersAllSectorsLoading = false;
+                    }
+
+                    const [res, allRes] = await Promise.all([
+                        window.BergagAPI.get('/api/analytics/buyers?' + params.toString(), { signal }),
+                        hasSec ? window.BergagAPI.get('/api/analytics/buyers?' + allParams.toString(), { signal }).catch(() => null) : Promise.resolve(null),
+                    ]);
                     if (isStale()) return;
                     if (!res || !res.ok) {
                         this.buyersSearchError = `Erreur de chargement des acheteurs (HTTP ${res ? res.status : 'réseau'}).`;
@@ -3569,6 +3622,17 @@ function radarPage() {
                     this.marketRadar.buyers = Array.isArray(rows) ? rows : [];
                     const tb = parseInt(res.headers && res.headers.get ? (res.headers.get('x-total-count') || '') : '', 10);
                     this.buyersTotalCount = Number.isFinite(tb) ? tb : this.marketRadar.buyers.length;
+                    if (hasSec) {
+                        if (allRes && allRes.ok) {
+                            const allRows = await allRes.json();
+                            if (!isStale()) {
+                                this.buyersAllSectors = Array.isArray(allRows) ? allRows : [];
+                                const atb = parseInt(allRes.headers && allRes.headers.get ? (allRes.headers.get('x-total-count') || '') : '', 10);
+                                this.buyersAllSectorsTotalCount = Number.isFinite(atb) ? atb : this.buyersAllSectors.length;
+                            }
+                        }
+                        if (!isStale()) this.buyersAllSectorsLoading = false;
+                    }
                 } else {
                     const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
                     params.set('page', '1');
@@ -3654,8 +3718,11 @@ function radarPage() {
             if (!periodId || this.radarFilters.period === periodId) return;
             this.radarFilters.period = periodId;
             this.showAllCompetitorsList = false;
+            this.showAllCompetitorsAllSectorsList = false;
+            this.showAllBuyersList = false;
+            this.showAllBuyersAllSectorsList = false;
             this.syncUrl('replace');
-            this.fetchMarketRadar({ tabOnly: 'competitors' });
+            this.fetchMarketRadar({ tabOnly: this.mobileTab === 'buyers' ? 'buyers' : 'competitors' });
         },
 
         competitorLifecycleBadge(c) {
@@ -3673,6 +3740,39 @@ function radarPage() {
             if (!iso) return '—';
             const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
             return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso);
+        },
+
+        setBuyerSector(natureId) {
+            const raw = String(natureId || 'all').trim() || 'all';
+            const match = (this.natureTags || []).find((t) => t.id === raw || t.slug === raw || t.label === raw);
+            const next = match ? match.id : raw;
+            this.radarFilters.nature = next;
+            if (next === 'all') {
+                this.buyerMainSectorOnly = false;
+                this.buyersAllSectors = [];
+                this.buyersAllSectorsTotalCount = 0;
+            }
+            this.showAllBuyersList = false;
+            this.showAllBuyersAllSectorsList = false;
+            this.syncUrl('push');
+            this.fetchMarketRadar({ tabOnly: 'buyers' });
+        },
+
+        toggleBuyerMainSectorOnly() {
+            this.buyerMainSectorOnly = !this.buyerMainSectorOnly;
+            this.showAllBuyersList = false;
+            this.runLiveListSearch('buyers', { limit: 30, immediate: true });
+        },
+
+        async toggleShowAllBuyersAllSectors() {
+            if (this.showAllBuyersAllSectorsList) {
+                this.showAllBuyersAllSectorsList = false;
+                return;
+            }
+            this.showAllBuyersAllSectorsList = true;
+            if ((this.buyersAllSectorsTotalCount || 0) > this.buyersAllSectors.length && this.buyersAllSectors.length < 100) {
+                await this.runLiveListSearch('buyers', { limit: Math.min(100, this.buyersAllSectorsTotalCount) });
+            }
         },
 
         setCompetitorSector(natureId) {

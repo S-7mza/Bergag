@@ -2,7 +2,7 @@ import calendar
 import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy import select, func, desc, extract, case, and_, or_, exists
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoAwardLot, AoDetail, Award, Buyer, Tender
@@ -410,6 +410,97 @@ class BuyerRadar:
             })
         return results
 
+    async def _attach_buyer_main_sectors(
+        self,
+        items: List[Dict[str, Any]],
+        *,
+        source_type: str,
+        year: Optional[int],
+        months: Optional[int],
+        is_pg: bool,
+    ) -> None:
+        """Populates `main_sector_*` fields for each returned buyer in 1 lightweight query."""
+        if not items:
+            return
+        from src.engine.competitor_radar import (
+            UNCLASSIFIED_SECTOR_LABEL,
+            UNCLASSIFIED_SECTOR_SLUG,
+            get_radar_sector_catalog,
+        )
+        cat_map: Dict[str, Dict[str, str]] = {
+            UNCLASSIFIED_SECTOR_SLUG: {
+                "label": UNCLASSIFIED_SECTOR_LABEL,
+                "short_label": "Autre",
+                "icon": "📦",
+            }
+        }
+        for sec in get_radar_sector_catalog():
+            cat_map[sec["slug"]] = {
+                "label": sec["label"],
+                "short_label": sec["short_label"],
+                "icon": sec["icon"],
+            }
+
+        names = list({str(it.get("buyer_name") or "") for it in items if it.get("buyer_name")})
+        if not names:
+            return
+        is_ao_expr = _is_ao_award_expr()
+        is_bdc_expr = _is_bdc_award_expr()
+        sec_col = func.coalesce(func.nullif(Award.sector_slug, ""), UNCLASSIFIED_SECTOR_SLUG).label("sec_slug")
+        q = (
+            select(
+                Award.buyer_name_raw.label("bkey"),
+                sec_col,
+                func.count(Award.id).label("cnt"),
+                func.coalesce(func.sum(Award.amount_ttc), 0).label("amt"),
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué", Award.buyer_name_raw.in_(names))
+        )
+        if source_type == "ao":
+            q = q.where(is_ao_expr)
+        elif source_type == "bdc":
+            q = q.where(is_bdc_expr)
+        if year and year > 0:
+            q = q.where(extract("year", Award.published_at) == year)
+        elif months and months > 0:
+            q = q.where(Award.published_at >= datetime.now(timezone.utc) - timedelta(days=months * 30))
+
+        sec_rows = (await self.session.execute(q.group_by(Award.buyer_name_raw, sec_col))).all()
+        by_key: Dict[str, List[Tuple[str, int, float]]] = {}
+        for r in sec_rows:
+            bk_raw = getattr(r, "bkey", None)
+            if not isinstance(bk_raw, str) or not bk_raw:
+                continue
+            cnt_raw = getattr(r, "cnt", None)
+            if not isinstance(cnt_raw, (int, float)):
+                continue
+            amt_raw = getattr(r, "amt", 0.0)
+            sec_raw = getattr(r, "sec_slug", None)
+            sec_str = sec_raw if isinstance(sec_raw, str) and sec_raw else UNCLASSIFIED_SECTOR_SLUG
+            by_key.setdefault(bk_raw, []).append((sec_str, int(cnt_raw), float(amt_raw or 0.0)))
+
+        for it in items:
+            entries = by_key.get(str(it.get("buyer_name") or "")) or []
+            if not entries:
+                it["main_sector_slug"] = None
+                it["main_sector_label"] = None
+                it["main_sector_short_label"] = None
+                it["main_sector_icon"] = None
+                it["main_sector_share_pct"] = None
+                it["sectors_count"] = 0
+                continue
+            total_c = sum(c for _, c, _ in entries) or 1
+            entries.sort(key=lambda t: (-t[1], 1 if t[0] == UNCLASSIFIED_SECTOR_SLUG else 0, -t[2]))
+            top_slug, top_cnt, _ = entries[0]
+            meta = cat_map.get(top_slug, cat_map[UNCLASSIFIED_SECTOR_SLUG])
+            it["main_sector_slug"] = top_slug
+            it["main_sector_label"] = meta["label"]
+            it["main_sector_short_label"] = meta["short_label"]
+            it["main_sector_icon"] = meta["icon"]
+            it["main_sector_share_pct"] = int(round((top_cnt * 100.0) / total_c))
+            it["sectors_count"] = len(entries)
+
     async def _get_ao_buyers_ranking(
         self,
         *,
@@ -421,11 +512,16 @@ class BuyerRadar:
         nature: Optional[str],
         alert_filter: str,
         limit: int,
+        sort_by: str = "amount",
+        main_sector_only: bool = False,
         meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Ranks public buyers by Appel d'Offres (AO) count, priced volume, estimation MO, and active AO pipeline."""
+        from src.engine.competitor_radar import _match_radar_sector
         is_pg = _is_postgres_session(self.session)
         has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
+        matched_sec = _match_radar_sector(nature)
+        target_sector_slug = matched_sec["slug"] if matched_sec else None
         nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
         is_ao_expr = _is_ao_award_expr()
         named_expr = _named_winner_expr(is_pg=is_pg)
@@ -461,11 +557,17 @@ class BuyerRadar:
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
 
-        stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("ao_count"), desc("ao_total_mad"))
-        if is_pg and meta_out is not None:
+        if sort_by == "wins":
+            stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("ao_count"), desc("ao_total_mad"))
+        elif sort_by == "avg_amount":
+            stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("ao_total_mad"), desc("ao_count"))
+        else:
+            stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("ao_total_mad"), desc("ao_count"))
+        if is_pg and meta_out is not None and not (main_sector_only and target_sector_slug):
             cnt_sub = stmt.subquery("ao_buyers_cnt_sub")
             meta_out["total_count"] = int((await self.session.execute(select(func.count()).select_from(cnt_sub))).scalar() or 0)
-        stmt = stmt.limit(max(limit * 2, 60))
+        pool_limit = max(limit * 5, 250) if (main_sector_only and target_sector_slug) or sort_by == "avg_amount" else max(limit * 2, 60)
+        stmt = stmt.limit(pool_limit)
         rows = (await self.session.execute(stmt)).all()
         if not rows:
             if meta_out is not None:
@@ -618,9 +720,27 @@ class BuyerRadar:
                 "top_winner_name": overall_conc["top_winner_name"],
                 "top_winner_share_pct": overall_conc["top_winner_share_pct"],
             })
-            if len(results) >= limit:
-                break
 
+        await self._attach_buyer_main_sectors(
+            results,
+            source_type="ao",
+            year=year,
+            months=months,
+            is_pg=is_pg,
+        )
+        if main_sector_only and target_sector_slug:
+            results = [r for r in results if r.get("main_sector_slug") == target_sector_slug]
+            if meta_out is not None:
+                meta_out["total_count"] = len(results)
+        if sort_by == "wins":
+            results.sort(key=lambda x: (x.get("ao_count") or 0, x.get("ao_total_mad") or 0.0), reverse=True)
+        elif sort_by == "avg_amount":
+            results.sort(key=lambda x: (x.get("ao_avg_mad") or 0.0, x.get("ao_count") or 0), reverse=True)
+        else:
+            results.sort(key=lambda x: (x.get("ao_total_mad") or 0.0, x.get("ao_count") or 0), reverse=True)
+        results = results[:limit]
+        for idx, item in enumerate(results):
+            item["rank"] = idx + 1
         return results
 
     async def get_buyer_spending_velocity(
@@ -634,6 +754,8 @@ class BuyerRadar:
         alert_filter: str = "all",
         limit: int = 30,
         source_type: str = "bdc",
+        sort_by: str = "amount",
+        main_sector_only: bool = False,
         meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
@@ -651,12 +773,17 @@ class BuyerRadar:
                 nature=nature,
                 alert_filter=alert_filter,
                 limit=limit,
+                sort_by=sort_by,
+                main_sector_only=main_sector_only,
                 meta_out=meta_out,
             )
 
+        from src.engine.competitor_radar import _match_radar_sector
         target_year = year or datetime.now().year
         is_pg = _is_postgres_session(self.session)
         has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
+        matched_sec = _match_radar_sector(nature)
+        target_sector_slug = matched_sec["slug"] if matched_sec else None
         nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
         has_filters = any([
             buyer_keyword,
@@ -700,11 +827,17 @@ class BuyerRadar:
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
 
-        stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("total_spent_mad"))
-        if is_pg and meta_out is not None:
+        if sort_by == "wins":
+            stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("bdc_count"), desc("total_spent_mad"))
+        elif sort_by == "avg_amount":
+            stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("avg_bdc_mad"), desc("total_spent_mad"))
+        else:
+            stmt = stmt.group_by(Award.buyer_name_raw).order_by(desc("total_spent_mad"))
+        if is_pg and meta_out is not None and not (main_sector_only and target_sector_slug):
             cnt_sub = stmt.subquery("buyers_cnt_sub")
             meta_out["total_count"] = int((await self.session.execute(select(func.count()).select_from(cnt_sub))).scalar() or 0)
-        stmt = stmt.limit(max(limit * 2, 60))
+        pool_limit = max(limit * 5, 250) if (main_sector_only and target_sector_slug) or sort_by == "avg_amount" else max(limit * 2, 60)
+        stmt = stmt.limit(pool_limit)
 
         res = await self.session.execute(stmt)
         rows = res.all()
@@ -946,9 +1079,27 @@ class BuyerRadar:
                 "top_winner_name": overall_conc["top_winner_name"],
                 "top_winner_share_pct": overall_conc["top_winner_share_pct"],
             })
-            if len(results) >= limit:
-                break
 
+        await self._attach_buyer_main_sectors(
+            results,
+            source_type=st_clean,
+            year=None if (months and int(months) > 0 and not year) else target_year,
+            months=months,
+            is_pg=is_pg,
+        )
+        if main_sector_only and target_sector_slug:
+            results = [r for r in results if r.get("main_sector_slug") == target_sector_slug]
+            if meta_out is not None:
+                meta_out["total_count"] = len(results)
+        if sort_by == "wins":
+            results.sort(key=lambda x: (x.get("bdc_count") or 0, x.get("total_spent_mad") or 0.0), reverse=True)
+        elif sort_by == "avg_amount":
+            results.sort(key=lambda x: (x.get("avg_bdc_mad") or 0.0, x.get("bdc_count") or 0), reverse=True)
+        else:
+            results.sort(key=lambda x: (x.get("total_spent_mad") or 0.0, x.get("bdc_count") or 0), reverse=True)
+        results = results[:limit]
+        for idx, item in enumerate(results):
+            item["rank"] = idx + 1
         return results
 
     async def get_buyer_dossier(

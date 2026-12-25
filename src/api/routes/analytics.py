@@ -703,6 +703,8 @@ async def get_buyer_spending_velocity(
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     winner: Optional[str] = Query(None, description="Filter by winning supplier name"),
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
+    main_sector_only: bool = Query(False, description="Keep only buyers whose overall dominant sector matches nature"),
+    sort_by: str = Query("amount", description="Sort by: amount, wins, avg_amount"),
     alert: str = Query("all", description="Alert filter: all, ao_imminent, warning, available, monopoly, priced, open_ao"),
     source_type: str = Query("bdc", description="Contract scope: bdc, ao, all"),
     limit: int = Query(30, ge=1, le=100),
@@ -721,8 +723,8 @@ async def get_buyer_spending_velocity(
     response.headers["X-Data-Trust-Scope"] = (source_type or "bdc").strip().lower()
     response.headers["X-Data-Trust-Date-Basis"] = "award"
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:buyers:v5:{year or ''}:{months or ''}:{_norm_key_token(buyer)}:"
-        f"{_norm_key_token(keyword)}:{_norm_key_token(winner)}:{nature or ''}:{alert}:{limit}:{source_type}"
+        f"bergag:radar:e:{radar_epoch}:buyers:v6:{year or ''}:{months or ''}:{_norm_key_token(buyer)}:"
+        f"{_norm_key_token(keyword)}:{_norm_key_token(winner)}:{nature or ''}:{1 if main_sector_only else 0}:{sort_by}:{alert}:{limit}:{source_type}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -745,6 +747,8 @@ async def get_buyer_spending_velocity(
         alert_filter=alert,
         limit=limit,
         source_type=source_type,
+        sort_by=sort_by,
+        main_sector_only=main_sector_only,
         meta_out=meta_b,
     )
     total_b = int(meta_b.get("total_count", len(res)))
@@ -1049,7 +1053,7 @@ async def prewarm_radar_analytics_caches(
     for raw_st in source_types:
         st = "ao" if str(raw_st).lower() == "ao" else "bdc"
         comp_key = f"bergag:radar:e:{radar_epoch}:comp:v6:30:0::::{cur_year}::amount::0:{st}"
-        buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v5::::::all:30:{st}"
+        buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v6::::::0:amount:all:30:{st}"
         slots = [
             (
                 comp_key,

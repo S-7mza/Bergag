@@ -698,7 +698,7 @@ async def test_buyer_radar_ao_velocity_and_dossier_count_mode():
     open_res.all.return_value = [MagicMock(official_name="MINISTERE EQUIPEMENT", open_ao_cnt=2)]
 
     sess_vel = AsyncMock()
-    sess_vel.execute.side_effect = [agg_res, detail_res, open_res]
+    sess_vel.execute.side_effect = [agg_res, detail_res, open_res, MagicMock(all=MagicMock(return_value=[]))]
     ao_buyers = await BuyerRadar(sess_vel).get_buyer_spending_velocity(source_type="ao", limit=10)
     assert len(ao_buyers) == 1
     assert ao_buyers[0]["source_type"] == "ao"
@@ -720,6 +720,7 @@ async def test_buyer_radar_ao_velocity_and_dossier_count_mode():
         MagicMock(all=MagicMock(return_value=agg_res.all.return_value)),
         MagicMock(all=MagicMock(return_value=detail_res.all.return_value)),
         MagicMock(all=MagicMock(return_value=open_res.all.return_value)),
+        MagicMock(all=MagicMock(return_value=[])),
     ]
     app.dependency_overrides[get_db_session] = lambda: sess_route
     try:
@@ -902,4 +903,44 @@ async def test_top_competitors_main_sector_enrichment_and_filter():
     assert core[0]["main_sector_slug"] == "it_hardware"
     assert core[0]["main_sector_share_pct"] == 75
     assert core[0]["sectors_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_buyer_radar_main_sector_enrichment_and_sort():
+    from src.engine.buyer_radar import BuyerRadar
+
+    agg_rows = [
+        MagicMock(buyer_name_raw="BUYER IT", ao_count=4, ao_priced_count=4, ao_unpriced_count=0, ao_total_mad=800000.0, ao_estimated_mad=0.0, named_count=4),
+        MagicMock(buyer_name_raw="BUYER BTP", ao_count=10, ao_priced_count=10, ao_unpriced_count=0, ao_total_mad=5000000.0, ao_estimated_mad=0.0, named_count=10),
+    ]
+    res_agg = MagicMock()
+    res_agg.all.return_value = agg_rows
+    res_det = MagicMock()
+    res_det.all.return_value = []
+    res_open = MagicMock()
+    res_open.all.return_value = []
+    res_sec = MagicMock()
+    res_sec.all.return_value = [
+        MagicMock(bkey="BUYER IT", sec_slug="it_hardware", cnt=3, amt=700000.0),
+        MagicMock(bkey="BUYER IT", sec_slug="btp_construction", cnt=1, amt=100000.0),
+        MagicMock(bkey="BUYER BTP", sec_slug="btp_construction", cnt=9, amt=4800000.0),
+        MagicMock(bkey="BUYER BTP", sec_slug="it_hardware", cnt=1, amt=200000.0),
+    ]
+    res_cnt = MagicMock()
+    res_cnt.scalar.return_value = 2
+    session = AsyncMock()
+    session.execute.side_effect = [res_agg, res_det, res_open, res_sec]
+
+    core = await BuyerRadar(session).get_buyer_spending_velocity(
+        source_type="ao",
+        nature="it_hardware",
+        main_sector_only=True,
+        sort_by="wins",
+        limit=10,
+    )
+    assert [r["buyer_name"] for r in core] == ["BUYER IT"]
+    assert core[0]["main_sector_slug"] == "it_hardware"
+    assert core[0]["main_sector_share_pct"] == 75
+    assert core[0]["rank"] == 1
+
 
