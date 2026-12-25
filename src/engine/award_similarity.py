@@ -796,6 +796,7 @@ class AwardSimilarityEngine:
                                 FROM tenders t
                                 JOIN awards a ON a.tender_id = t.portal_id
                                 WHERE t.embedding IS NOT NULL
+                                  AND t.canonical_tender_id IS NULL
                                   AND t.portal_id <> :excl_pid
                                   AND a.status = 'Attribué'
                                   AND (a.winner_name IS NULL OR (a.winner_name NOT ILIKE '%Infructueux%' AND a.winner_name NOT ILIKE '%Annul%' AND a.winner_name NOT ILIKE '%Sans suite%'))
@@ -975,6 +976,7 @@ class AwardSimilarityEngine:
                                         FROM tenders t
                                         JOIN ao_details ad ON ad.tender_id = t.portal_id
                                         WHERE t.embedding IS NOT NULL
+                                          AND t.canonical_tender_id IS NULL
                                           AND t.portal_id <> :excl_pid
                                           AND ad.estimation_mad > 0
                                         ORDER BY t.embedding <=> CAST(:qvec AS vector) ASC

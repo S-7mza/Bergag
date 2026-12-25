@@ -1470,6 +1470,10 @@ async def get_tender_feed(
                         stmt = stmt.where(Tender.status == "active")
                 if source_type != "all":
                     stmt = stmt.where(Tender.source_type == source_type)
+                # Hide deduplicated child AO notices (result copies / superseded relaunches) from list views
+                # while keeping direct lookup by exact portal_id working.
+                if not (search and search.strip().lstrip("#").strip().isdigit()):
+                    stmt = stmt.where(Tender.canonical_tender_id.is_(None))
                 if buyer_id:
                     try:
                         import uuid as _uuid_mod
@@ -2523,8 +2527,8 @@ async def _build_tender_detail(
                                 and str(t.status or "").lower() in ("awarded", "closed", "infructueux", "annule")
                             )
                         )
-                        _parent_ao_pid = None
-                        if _is_result_notice and getattr(t, "compound_natural_key", None):
+                        _parent_ao_pid = getattr(t, "canonical_tender_id", None)
+                        if _parent_ao_pid is None and _is_result_notice and getattr(t, "compound_natural_key", None):
                             _parent_ao_pid = (
                                 await session.execute(
                                     select(Tender.portal_id)

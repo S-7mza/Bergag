@@ -60,6 +60,8 @@ class Tender(Base, TimestampMixin):
     missing_scan_strikes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     published_at_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     content_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    canonical_tender_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
+    record_role: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
 
     buyer: Mapped["Buyer"] = relationship("Buyer", back_populates="tenders")
     line_items: Mapped[List["LineItem"]] = relationship(

@@ -393,6 +393,7 @@ async def embed_missing_offers_incremental(
                             SELECT t.portal_id, t.title, t.main_category, t.prestation_type
                             FROM tenders t
                             WHERE t.embedding IS NULL
+                              AND t.canonical_tender_id IS NULL
                             ORDER BY t.portal_id DESC
                             LIMIT :lim
                             """
