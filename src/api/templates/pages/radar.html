@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261224a"></script>
+<script src="/static/js/pages/radar.js?v=20261225a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -581,10 +581,10 @@
                                 class="text-sm font-bold text-white leading-snug line-clamp-2"
                                 x-text="b.niche_label"></h3>
 
-                            <!-- Structured Chips (Volume / Urgency / Growth) -->
-                            <div x-show="Array.isArray(b.chips) && b.chips.length > 0"
+                            <!-- Structured Chips (Volume / Urgency / Growth — works on both fresh & legacy cached snapshots) -->
+                            <div x-show="briefChips(b).length > 0"
                                  class="flex flex-wrap items-center gap-1.5">
-                                <template x-for="(ch, chIdx) in (b.chips || [])" :key="'bc-' + b.niche_id + '-' + chIdx">
+                                <template x-for="(ch, chIdx) in briefChips(b)" :key="'bc-' + b.niche_id + '-' + chIdx">
                                     <span class="px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold tabular-nums"
                                           :class="{
                                               'bg-amber-500/15 border-amber-500/40 text-amber-300': ch.tone === 'amber',
@@ -597,14 +597,11 @@
                                 </template>
                             </div>
 
-                            <!-- Concise 1-Line Insight / Risk (fallback to legacy text for cached snapshots) -->
-                            <p x-show="b.insight"
+                            <!-- Concise 1-Line Insight / Risk (no duplicated title or verdict) -->
+                            <p x-show="briefInsight(b)"
                                class="text-[11px] leading-snug line-clamp-2"
-                               :class="b.insight_tone === 'rose' ? 'text-rose-200/90' : (b.insight_tone === 'cyan' ? 'text-cyan-200/90' : 'text-slate-300')"
-                               x-text="b.insight"></p>
-                            <p x-show="!b.insight && b.text"
-                               class="text-xs text-slate-300 leading-snug line-clamp-3"
-                               x-text="b.text"></p>
+                               :class="(b.insight_tone === 'rose' || b.kind === 'trap') ? 'text-rose-200/90' : ((b.insight_tone === 'cyan' || b.kind === 'rising') ? 'text-cyan-200/90' : 'text-slate-300')"
+                               x-text="briefInsight(b)"></p>
                         </div>
 
                         <div class="space-y-2.5">
@@ -615,11 +612,11 @@
                                         <span class="block text-[9px] font-mono uppercase tracking-wider text-slate-500 truncate" x-text="m.label"></span>
                                         <span class="block text-[13px] font-extrabold tabular-nums truncate mt-0.5"
                                               :class="{
-                                                  'text-emerald-300': m.tone === 'emerald',
-                                                  'text-amber-300': m.tone === 'amber',
-                                                  'text-rose-300': m.tone === 'rose',
-                                                  'text-slate-300': m.tone === 'muted',
-                                                  'text-white': !m.tone || m.tone === 'default'
+                                                  'text-emerald-300': briefMetricTone(m) === 'emerald',
+                                                  'text-amber-300': briefMetricTone(m) === 'amber',
+                                                  'text-rose-300': briefMetricTone(m) === 'rose',
+                                                  'text-slate-300': briefMetricTone(m) === 'muted',
+                                                  'text-white': !briefMetricTone(m) || briefMetricTone(m) === 'default'
                                               }"
                                               x-text="m.value"></span>
                                         <span x-show="m.hint"

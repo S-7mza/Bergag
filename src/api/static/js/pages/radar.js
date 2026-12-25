@@ -932,6 +932,72 @@ function radarPage() {
             return 'bg-slate-800 text-slate-400 border-slate-700';
         },
 
+        briefChips(b) {
+            if (!b) return [];
+            if (Array.isArray(b.chips) && b.chips.length > 0) return b.chips;
+            // Backfill chips client-side when displaying older cached Redis / SW snapshots
+            const txt = String(b.text || '');
+            const label = String(b.niche_label || '');
+            const body = label && txt.startsWith(label) ? txt.slice(label.length).replace(/^\s*:\s*/, '') : txt;
+            const firstSentence = (body.split(/\.\s+/)[0] || '').trim();
+            if (!firstSentence) return [];
+            const chips = [];
+            for (const raw of firstSentence.split(/,\s+/)) {
+                const seg = raw.trim().replace(/\.$/, '');
+                if (!seg) continue;
+                if (/urgent.*<72h/i.test(seg)) {
+                    chips.push({ label: seg, tone: 'amber' });
+                } else if (/volume estim[ée]/i.test(seg)) {
+                    chips.push({ label: seg.replace(/volume estim[ée]\s+/i, 'Vol. est. '), tone: 'slate' });
+                } else if (/devis typ/i.test(seg)) {
+                    const q = parseInt(seg, 10) || 0;
+                    chips.push({ label: seg, tone: q >= 10 ? 'rose' : (q >= 6 ? 'amber' : 'slate') });
+                } else if (/%\s*vs\s*N-1/i.test(seg)) {
+                    chips.push({ label: seg, tone: seg.startsWith('-') ? 'rose' : 'emerald' });
+                } else if (seg.length <= 36) {
+                    chips.push({ label: seg, tone: 'neutral' });
+                }
+            }
+            return chips;
+        },
+
+        briefInsight(b) {
+            if (!b) return '';
+            if (b.insight) return b.insight;
+            const txt = String(b.text || '');
+            const label = String(b.niche_label || '');
+            const body = label && txt.startsWith(label) ? txt.slice(label.length).replace(/^\s*:\s*/, '') : txt;
+            const dotIdx = body.indexOf('. ');
+            if (dotIdx === -1) return '';
+            let rest = body.slice(dotIdx + 2).trim();
+            // Drop redundant verdict sentence or duplicated open-offer count
+            if (/^(Priorit[ée]|Verdict)\s*:/i.test(rest)) return '';
+            rest = rest
+                .replace(/\s*·\s*\d+\s+offre\(s\)\s+ouverte\(s\)/gi, '')
+                .replace(/^Atouts\s*:\s*/i, '')
+                .replace(/acheteur cl[ée]\s*:\s*([A-ZÀ-ÿ0-9 '\-]{8,})/g, (_, name) => {
+                    const tc = name.toLowerCase().replace(/(^|[\s\-'])([a-zà-ÿ])/g, (m, p, c) => p + c.toUpperCase());
+                    return 'Clé : ' + tc;
+                })
+                .replace(/\.$/, '')
+                .trim();
+            return rest;
+        },
+
+        briefMetricTone(m) {
+            if (!m) return 'default';
+            if (m.tone) return m.tone;
+            const lbl = String(m.label || '').toLowerCase();
+            const val = String(m.value || '').trim();
+            const num = parseFloat(val.replace(/\s/g, '').replace(',', '.'));
+            if (lbl.includes('croissance') && !isNaN(num)) return num >= 0 ? 'emerald' : 'rose';
+            if (lbl.includes('score') && !isNaN(num)) return num >= 65 ? 'emerald' : (num >= 45 ? 'amber' : 'muted');
+            if (lbl.includes('compat') && !isNaN(num)) return num >= 70 ? 'emerald' : (num >= 35 ? 'amber' : 'muted');
+            if (lbl.includes('devis') && !isNaN(num)) return num >= 10 ? 'rose' : (num >= 6 ? 'amber' : 'muted');
+            if (lbl.includes('captiv') && !isNaN(num)) return num >= 35 ? 'rose' : (num >= 20 ? 'amber' : 'muted');
+            return 'default';
+        },
+
         verdictDotColor(verdict) {
             if (verdict === 'Prioriser') return '#10b981';
             if (verdict === 'Explorer') return '#22d3ee';
