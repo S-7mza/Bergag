@@ -623,6 +623,8 @@ function radarPage() {
             const rawQ = params.get('q') || '';
             if (rawQ && (pp.tab === 'buyers' || pp.tab === 'competitors')) {
                 this.companyQuery = rawQ;
+            } else if (this.radarFilters.winner && pp.tab === 'competitors') {
+                this.companyQuery = this.radarFilters.winner;
             }
             this.radarFilters.keyword = params.get('keyword') || ((pp.tab === 'buyers' || pp.tab === 'competitors') ? '' : rawQ);
             this.oppFilters.q = this.radarFilters.keyword;
@@ -3468,6 +3470,10 @@ function radarPage() {
             if (!q) {
                 this.showAllCompetitorsList = false;
                 this.showAllBuyersList = false;
+                if (tab === 'competitors' && this.radarFilters.winner) {
+                    this.radarFilters.winner = '';
+                    this.syncUrl('replace');
+                }
                 this.runLiveListSearch(tab, { limit: 30, immediate: true });
                 return;
             }
