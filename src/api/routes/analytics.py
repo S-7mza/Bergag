@@ -264,6 +264,7 @@ async def get_top_competitors(
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     sort_by: str = Query("amount", description="Sort by: amount, wins, avg_amount, competition"),
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
+    main_sector_only: bool = Query(False, description="Keep only suppliers whose overall dominant sector matches nature"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
@@ -279,8 +280,8 @@ async def get_top_competitors(
     response.headers["X-Data-Trust-Scope"] = (source_type or "all").strip().lower()
     response.headers["X-Data-Trust-Date-Basis"] = "award"
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:comp:v5:{limit}:{offset}:{_norm_key_token(keyword)}:"
-        f"{_norm_key_token(buyer)}:{_norm_key_token(winner)}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{source_type}"
+        f"bergag:radar:e:{radar_epoch}:comp:v6:{limit}:{offset}:{_norm_key_token(keyword)}:"
+        f"{_norm_key_token(buyer)}:{_norm_key_token(winner)}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{1 if main_sector_only else 0}:{source_type}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -304,6 +305,7 @@ async def get_top_competitors(
         sort_by=sort_by,
         nature=nature,
         source_type=source_type,
+        main_sector_only=main_sector_only,
         meta_out=meta,
     )
     total_cnt = int(meta.get("total_count", len(res)))
@@ -1046,7 +1048,7 @@ async def prewarm_radar_analytics_caches(
     cur_year = datetime.now(timezone.utc).year
     for raw_st in source_types:
         st = "ao" if str(raw_st).lower() == "ao" else "bdc"
-        comp_key = f"bergag:radar:e:{radar_epoch}:comp:v5:30:0::::{cur_year}::amount::{st}"
+        comp_key = f"bergag:radar:e:{radar_epoch}:comp:v6:30:0::::{cur_year}::amount::0:{st}"
         buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v5::::::all:30:{st}"
         slots = [
             (

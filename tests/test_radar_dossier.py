@@ -231,7 +231,7 @@ async def test_ao_non_company_criterion_phrase_rejected_from_companies():
     radar = CompetitorRadar(mock_session)
     top = await radar.get_top_competitors(source_type="ao", limit=10)
     assert [c["winner_name"] for c in top] == ["OMNIDATA MAROC SA"]
-    compiled_params = " ".join(str(v).lower() for v in mock_session.execute.call_args[0][0].compile().params.values())
+    compiled_params = " ".join(str(v).lower() for v in mock_session.execute.call_args_list[0][0][0].compile().params.values())
     assert "%plus avantageuse%" in compiled_params
 
     profile = await radar.get_competitor_profile(bad_phrase)

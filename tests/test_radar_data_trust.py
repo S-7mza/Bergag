@@ -866,3 +866,40 @@ async def test_data_quality_structured_findings_and_amount_status_isolation():
         assert "detected_at" in f and "evidence" in f
     assert dq["findings_summary"]["total"] == len(dq["findings"])
     assert dq["findings_summary"]["high"] == 2
+
+
+@pytest.mark.asyncio
+async def test_top_competitors_main_sector_enrichment_and_filter():
+    def _agg_row(name, wins, amt):
+        return MagicMock(
+            winner_name=name, total_wins=wins, ao_wins=wins, bdc_wins=0,
+            total_awarded_mad=amt, ao_total_mad=amt, bdc_total_mad=0.0,
+            avg_contract_mad=amt / wins, total_devis=0,
+        )
+
+    def _sec_row(gkey, sec_slug, cnt, amt):
+        return MagicMock(gkey=gkey, sec_slug=sec_slug, cnt=cnt, amt=amt)
+
+    res_agg = MagicMock()
+    res_agg.all.return_value = [
+        _agg_row("DISWAY TEST", 4, 650000.0),
+        _agg_row("BTP GIANT TEST", 4, 3500000.0),
+    ]
+    res_sec = MagicMock()
+    res_sec.all.return_value = [
+        _sec_row("DISWAY TEST", "it_hardware", 3, 600000.0),
+        _sec_row("DISWAY TEST", "btp_construction", 1, 50000.0),
+        _sec_row("BTP GIANT TEST", "btp_construction", 3, 3000000.0),
+        _sec_row("BTP GIANT TEST", "it_hardware", 1, 500000.0),
+    ]
+    session = AsyncMock()
+    session.execute.side_effect = [res_agg, res_sec]
+
+    core = await CompetitorRadar(session).get_top_competitors(
+        nature="it_hardware", main_sector_only=True, limit=10
+    )
+    assert [r["winner_name"] for r in core] == ["DISWAY TEST"]
+    assert core[0]["main_sector_slug"] == "it_hardware"
+    assert core[0]["main_sector_share_pct"] == 75
+    assert core[0]["sectors_count"] == 2
+

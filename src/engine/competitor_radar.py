@@ -1330,11 +1330,14 @@ class CompetitorRadar:
         sort_by: str = "amount",
         nature: Optional[str] = None,
         source_type: str = "all",
+        main_sector_only: bool = False,
         meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Calculates the top winning suppliers filtered by object keyword, buyer/city,
         procurement nature/section, time window, source_type (all/ao/bdc), and sort metric.
+        When ``main_sector_only=True`` and ``nature`` selects a sector, keeps only
+        suppliers whose overall dominant sector in that scope matches ``nature``.
         """
         is_ao_expr = _is_ao_award_expr()
         is_bdc_expr = _is_bdc_award_expr()
@@ -1443,6 +1446,8 @@ class CompetitorRadar:
         ])
 
         has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
+        matched_nature_sec = _match_radar_sector(nature_clean)
+        target_sector_slug = matched_nature_sec["slug"] if matched_nature_sec else None
         nature_expr = build_nature_filter_expr(nature_clean, include_legacy_fallback=has_null_sec)
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
@@ -1536,6 +1541,74 @@ class CompetitorRadar:
             lot_aware_cte = union_all(flat_rows, lot_rows).cte("comp_lot_aware")
             la_c = lot_aware_cte.c
 
+            # Optional "main sector only" filter: keeps only companies whose overall dominant
+            # sector (across the same source_type / period, ignoring `nature`) matches `target_sector_slug`.
+            dom_filter_cte = None
+            if main_sector_only and target_sector_slug:
+                def _apply_scope_no_nature(q):
+                    q = q.outerjoin(Tender, Award.tender_id == Tender.portal_id).where(Award.status == "Attribué")
+                    if st_clean == "ao":
+                        q = q.where(is_ao_expr)
+                    elif st_clean == "bdc":
+                        q = q.where(is_bdc_expr)
+                    if year and yr_cur_start is not None and yr_cur_end is not None:
+                        q = q.where(and_(Award.published_at >= yr_cur_start, Award.published_at < yr_cur_end))
+                    elif not year and months and months > 0:
+                        cutoff = now_utc - timedelta(days=months * 30)
+                        q = q.where(Award.published_at >= cutoff)
+                    return q
+
+                dom_sec_col = func.coalesce(func.nullif(Award.sector_slug, ""), UNCLASSIFIED_SECTOR_SLUG).label("sec_slug")
+                dom_flat = _apply_scope_no_nature(
+                    select(group_expr.label("gkey"), dom_sec_col, Award.amount_ttc.label("amt"))
+                ).where(_named_winner_expr(is_pg=True)).where(~has_attrib_lot)
+                dom_lots = _apply_scope_no_nature(
+                    select(
+                        func.coalesce(func.nullif(AoAwardLot.winner_key, ""), AoAwardLot.winner_name).label("gkey"),
+                        dom_sec_col,
+                        case(
+                            (AoAwardLot.tax_basis == "ht", literal(0)),
+                            else_=func.coalesce(AoAwardLot.amount_mad, 0),
+                        ).cast(Numeric(15, 2)).label("amt"),
+                    ).join(AoAwardLot, AoAwardLot.award_id == Award.id)
+                ).where(
+                    AoAwardLot.lot_status == "attribue",
+                    AoAwardLot.winner_name.isnot(None),
+                    AoAwardLot.winner_name != "",
+                    ~AoAwardLot.winner_name.ilike("%voir avis%"),
+                )
+                dom_union = union_all(dom_flat, dom_lots).cte("comp_dom_union")
+                dom_counts = (
+                    select(
+                        dom_union.c.gkey,
+                        dom_union.c.sec_slug,
+                        func.count().label("sec_wins"),
+                        func.coalesce(func.sum(dom_union.c.amt), 0).label("sec_amt"),
+                    )
+                    .group_by(dom_union.c.gkey, dom_union.c.sec_slug)
+                    .cte("comp_dom_counts")
+                )
+                dom_ranked = (
+                    select(
+                        dom_counts.c.gkey,
+                        dom_counts.c.sec_slug,
+                        func.row_number().over(
+                            partition_by=dom_counts.c.gkey,
+                            order_by=[
+                                desc(dom_counts.c.sec_wins),
+                                case((dom_counts.c.sec_slug == UNCLASSIFIED_SECTOR_SLUG, 1), else_=0),
+                                desc(dom_counts.c.sec_amt),
+                            ],
+                        ).label("rn"),
+                    )
+                    .cte("comp_dom_ranked")
+                )
+                dom_filter_cte = (
+                    select(dom_ranked.c.gkey)
+                    .where(dom_ranked.c.rn == 1, dom_ranked.c.sec_slug == target_sector_slug)
+                    .cte("comp_dom_match")
+                )
+
             if year and yr_cur_start is not None and yr_cur_end is not None and yr_prev_start is not None and yr_prev_end is not None:
                 b_in_cur = and_(la_c.published_at >= yr_cur_start, la_c.published_at < yr_cur_end)
                 b_in_prev = and_(la_c.published_at >= yr_prev_start, la_c.published_at < yr_prev_end)
@@ -1609,24 +1682,34 @@ class CompetitorRadar:
                 )
             if winner_clean:
                 filt_stmt = filt_stmt.where(la_c.winner_name.ilike(f"%{winner_clean}%"))
+            if dom_filter_cte is not None:
+                filt_stmt = filt_stmt.join(dom_filter_cte, dom_filter_cte.c.gkey == la_c.gkey)
+                base_cte_src = base_cte
+                ranked_source = (
+                    select(base_cte_src)
+                    .join(dom_filter_cte, dom_filter_cte.c.gkey == base_cte_src.c.gkey)
+                    .cte("comp_base_dom")
+                )
+            else:
+                ranked_source = base_cte
 
             sort_cte_map = {
-                "wins": desc(base_cte.c.total_wins),
-                "avg_amount": desc(base_cte.c.avg_contract_mad).nulls_last(),
-                "competition": desc(base_cte.c.total_devis),
-                "amount": desc(base_cte.c.total_awarded_mad),
+                "wins": desc(ranked_source.c.total_wins),
+                "avg_amount": desc(ranked_source.c.avg_contract_mad).nulls_last(),
+                "competition": desc(ranked_source.c.total_devis),
+                "amount": desc(ranked_source.c.total_awarded_mad),
             }
             rk_order = sort_cte_map.get(sort_by, sort_cte_map["amount"])
-            prev_rk_order = desc(base_cte.c.prev_wins) if sort_by == "wins" else desc(base_cte.c.prev_awarded_mad)
+            prev_rk_order = desc(ranked_source.c.prev_wins) if sort_by == "wins" else desc(ranked_source.c.prev_awarded_mad)
             ranked_cte = select(
-                base_cte.c.gkey,
-                func.row_number().over(order_by=[rk_order, desc(base_cte.c.total_wins)]).label("global_rank"),
+                ranked_source.c.gkey,
+                func.row_number().over(order_by=[rk_order, desc(ranked_source.c.total_wins)]).label("global_rank"),
                 case(
                     (
-                        base_cte.c.prev_wins > 0,
+                        ranked_source.c.prev_wins > 0,
                         func.row_number().over(
-                            partition_by=case((base_cte.c.prev_wins > 0, 1), else_=0),
-                            order_by=[prev_rk_order, desc(base_cte.c.prev_wins)],
+                            partition_by=case((ranked_source.c.prev_wins > 0, 1), else_=0),
+                            order_by=[prev_rk_order, desc(ranked_source.c.prev_wins)],
                         ),
                     ),
                     else_=None,
@@ -1707,6 +1790,7 @@ class CompetitorRadar:
             if cur is None:
                 merged[canon] = {
                     "winner_name": raw_name,
+                    "_gkey": str(getattr(r, "gkey", "") or canon),
                     "rank": g_rank if g_rank > 0 else None,
                     "prev_rank": prev_rank_val,
                     "total_wins": t_wins,
@@ -1779,6 +1863,26 @@ class CompetitorRadar:
             "amount": lambda x: (x["total_awarded_mad"], x["total_wins"]),
         }
         deduped.sort(key=sort_key_map.get(sort_by, sort_key_map["amount"]), reverse=True)
+        # Attach each returned company's overall main sector (same source_type/period, ignoring `nature`)
+        target_items = deduped if (is_pg or (main_sector_only and target_sector_slug)) else deduped[max(0, offset):max(0, offset) + limit]
+        await self._attach_main_sectors(
+            target_items,
+            source_type=st_clean,
+            year=int(year) if year else None,
+            months=int(months) if months else None,
+            now_utc=now_utc,
+            is_pg=is_pg,
+        )
+        for item in target_items:
+            item.pop("_gkey", None)
+        if not is_pg and main_sector_only and target_sector_slug:
+            filtered_dom = [it for it in deduped if it.get("main_sector_slug") == target_sector_slug]
+            if meta_out is not None:
+                meta_out["total_count"] = len(filtered_dom)
+            sliced_dom = filtered_dom[max(0, offset):max(0, offset) + limit]
+            for idx, item in enumerate(sliced_dom):
+                item["rank"] = max(0, offset) + idx + 1
+            return sliced_dom
         if is_pg:
             if meta_out is not None:
                 meta_out["total_count"] = total_count_override if total_count_override is not None else len(deduped)
@@ -1793,6 +1897,139 @@ class CompetitorRadar:
             if not item.get("rank"):
                 item["rank"] = max(0, offset) + idx + 1
         return sliced
+
+    async def _attach_main_sectors(
+        self,
+        items: List[Dict[str, Any]],
+        *,
+        source_type: str,
+        year: Optional[int],
+        months: Optional[int],
+        now_utc: datetime,
+        is_pg: bool,
+    ) -> None:
+        """Populates `main_sector_*` fields in 1 lightweight query over the returned page."""
+        if not items:
+            return
+        cat_map: Dict[str, Dict[str, str]] = {
+            UNCLASSIFIED_SECTOR_SLUG: {
+                "label": UNCLASSIFIED_SECTOR_LABEL,
+                "short_label": "Autre",
+                "icon": "📦",
+            }
+        }
+        for sec in get_radar_sector_catalog():
+            cat_map[sec["slug"]] = {
+                "label": sec["label"],
+                "short_label": sec["short_label"],
+                "icon": sec["icon"],
+            }
+
+        is_ao_expr = _is_ao_award_expr()
+        is_bdc_expr = _is_bdc_award_expr()
+        if is_pg:
+            gkeys = list({str(it.get("_gkey") or "") for it in items if it.get("_gkey")})
+            if not gkeys:
+                return
+            group_expr = func.coalesce(func.nullif(Award.winner_key, ""), Award.winner_name)
+            sec_col = func.coalesce(func.nullif(Award.sector_slug, ""), UNCLASSIFIED_SECTOR_SLUG).label("sec_slug")
+
+            def _apply_dt_st(q):
+                q = q.outerjoin(Tender, Award.tender_id == Tender.portal_id).where(Award.status == "Attribué")
+                if source_type == "ao":
+                    q = q.where(is_ao_expr)
+                elif source_type == "bdc":
+                    q = q.where(is_bdc_expr)
+                if year:
+                    ys, ye, _, _, _, _ = _competitor_period_bounds(year, now_utc)
+                    q = q.where(and_(Award.published_at >= ys, Award.published_at < ye))
+                elif months and months > 0:
+                    q = q.where(Award.published_at >= now_utc - timedelta(days=months * 30))
+                return q
+
+            has_attrib_lot = exists(
+                select(1).where(AoAwardLot.award_id == Award.id, AoAwardLot.lot_status == "attribue")
+            )
+            f_q = _apply_dt_st(
+                select(group_expr.label("gkey"), sec_col, Award.amount_ttc.label("amt"))
+            ).where(group_expr.in_(gkeys)).where(~has_attrib_lot)
+            lot_gkey = func.coalesce(func.nullif(AoAwardLot.winner_key, ""), AoAwardLot.winner_name)
+            l_q = _apply_dt_st(
+                select(
+                    lot_gkey.label("gkey"),
+                    sec_col,
+                    case(
+                        (AoAwardLot.tax_basis == "ht", literal(0)),
+                        else_=func.coalesce(AoAwardLot.amount_mad, 0),
+                    ).cast(Numeric(15, 2)).label("amt"),
+                ).join(AoAwardLot, AoAwardLot.award_id == Award.id)
+            ).where(AoAwardLot.lot_status == "attribue", lot_gkey.in_(gkeys))
+            u = union_all(f_q, l_q).cte("comp_sec_u")
+            sec_rows = (
+                await self.session.execute(
+                    select(
+                        u.c.gkey,
+                        u.c.sec_slug,
+                        func.count().label("cnt"),
+                        func.coalesce(func.sum(u.c.amt), 0).label("amt"),
+                    ).group_by(u.c.gkey, u.c.sec_slug)
+                )
+            ).all()
+        else:
+            names = list({str(it.get("winner_name") or "") for it in items if it.get("winner_name")})
+            if not names:
+                return
+            sec_col = func.coalesce(func.nullif(Award.sector_slug, ""), UNCLASSIFIED_SECTOR_SLUG).label("sec_slug")
+            q = (
+                select(Award.winner_name.label("gkey"), sec_col, func.count().label("cnt"), func.coalesce(func.sum(Award.amount_ttc), 0).label("amt"))
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.status == "Attribué", Award.winner_name.in_(names))
+            )
+            if source_type == "ao":
+                q = q.where(is_ao_expr)
+            elif source_type == "bdc":
+                q = q.where(is_bdc_expr)
+            if year:
+                ys, ye, _, _, _, _ = _competitor_period_bounds(year, now_utc)
+                q = q.where(and_(Award.published_at >= ys, Award.published_at < ye))
+            elif months and months > 0:
+                q = q.where(Award.published_at >= now_utc - timedelta(days=months * 30))
+            sec_rows = (await self.session.execute(q.group_by(Award.winner_name, sec_col))).all()
+
+        by_key: Dict[str, List[Tuple[str, int, float]]] = {}
+        for r in sec_rows:
+            gk_raw = getattr(r, "gkey", None)
+            if not isinstance(gk_raw, str) or not gk_raw:
+                continue
+            cnt_raw = getattr(r, "cnt", None)
+            if not isinstance(cnt_raw, (int, float)):
+                continue
+            amt_raw = getattr(r, "amt", 0.0)
+            sec_raw = getattr(r, "sec_slug", None)
+            sec_str = sec_raw if isinstance(sec_raw, str) and sec_raw else UNCLASSIFIED_SECTOR_SLUG
+            by_key.setdefault(gk_raw, []).append((sec_str, int(cnt_raw), float(amt_raw or 0.0)))
+
+        for it in items:
+            lookup_k = str(it.get("_gkey") or "") if is_pg else str(it.get("winner_name") or "")
+            entries = by_key.get(lookup_k) or []
+            if not entries:
+                it["main_sector_slug"] = None
+                it["main_sector_label"] = None
+                it["main_sector_short_label"] = None
+                it["main_sector_icon"] = None
+                it["main_sector_share_pct"] = None
+                it["sectors_count"] = 0
+                continue
+            total_c = sum(c for _, c, _ in entries) or 1
+            entries.sort(key=lambda t: (-t[1], 1 if t[0] == UNCLASSIFIED_SECTOR_SLUG else 0, -t[2]))
+            top_slug, top_cnt, _ = entries[0]
+            meta = cat_map.get(top_slug, cat_map[UNCLASSIFIED_SECTOR_SLUG])
+            it["main_sector_slug"] = top_slug
+            it["main_sector_label"] = meta["label"]
+            it["main_sector_short_label"] = meta["short_label"]
+            it["main_sector_icon"] = meta["icon"]
+            it["main_sector_share_pct"] = int(round((top_cnt * 100.0) / total_c))
+            it["sectors_count"] = len(entries)
 
     async def get_competitor_profile(
         self,
