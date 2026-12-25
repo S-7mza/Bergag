@@ -355,6 +355,37 @@ def test_ao_award_lots_builder_and_migration_041_chain():
     assert lots_1075827[1]["winner_name"] == "SOCIETE SOMAPADIVE"
     assert lots_1075827[1]["amount_mad"] == Decimal("6760543.92")
 
+    # Multi-winner avis with empty `lots[]` (e.g. CHUIS summary tables without amounts)
+    lots_chuis = build_ao_award_lot_dicts(
+        {
+            "outcome": "attribue",
+            "is_multi_lot": True,
+            "tax_basis": "unknown",
+            "lots": [],
+            "winner_names": ["PROMAMEC", "CHIRURGIE MED", "STE PROMAMEC S.A", "STERIFIL"],
+            "observations": "Lots 1..40",
+        },
+        award_id=aid,
+        tender_id=10001022053,
+    )
+    assert len(lots_chuis) == 3  # STE PROMAMEC S.A deduplicated with PROMAMEC
+    assert all(l["amount_mad"] is None for l in lots_chuis)
+    assert {l["winner_key"] for l in lots_chuis} == {"promamec", "chirurgiemed", "sterifil"}
+    assert all("Multi-attributaires" in (l["notes"] or "") for l in lots_chuis)
+
+    # 2-company non-multi-lot entry must NOT be split (likely a consortium)
+    lots_gme_2 = build_ao_award_lot_dicts(
+        {
+            "outcome": "attribue",
+            "is_multi_lot": False,
+            "lots": [],
+            "winner_names": ["MFA ARCHITECTURES", "PUNTO ARCHITECTURE"],
+        },
+        award_id=aid,
+        tender_id=10001045509,
+    )
+    assert lots_gme_2 == []
+
     # Migration 041 chain check
     assert AoAwardLot.__tablename__ == "ao_award_lots"
     mig_src = Path("alembic/versions/041_ao_award_lots.py").read_text(encoding="utf-8")

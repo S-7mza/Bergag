@@ -126,6 +126,50 @@ def build_ao_award_lot_dicts(
                     "notes": lot_note,
                 }
             )
+    elif outcome == "attribue":
+        # Fallback for multi-winner avis where the PDF omits per-lot amounts (so `lots[]` is empty)
+        # while still listing individual winning companies cleanly in `winner_names[]`.
+        # Keeps `amount_mad=None` (never fabricates/splits a combined total) and refuses to split
+        # 2-company Groupement / non-multi-lot entries.
+        raw_winners = raw_json.get("winner_names")
+        is_multi_lot = bool(raw_json.get("is_multi_lot"))
+        if isinstance(raw_winners, list) and len(raw_winners) >= 2:
+            seen_keys: set[str] = set()
+            clean_winners: List[Tuple[str, str]] = []
+            for rw in raw_winners:
+                w_str = str(rw or "").strip()
+                if not w_str or is_non_company_winner(w_str):
+                    continue
+                if _GROUPEMENT_RE.search(w_str):
+                    continue
+                wk = company_group_key(w_str)
+                if not wk or wk in seen_keys:
+                    continue
+                seen_keys.add(wk)
+                clean_winners.append((w_str, wk))
+            if len(clean_winners) >= 2 and (is_multi_lot or len(clean_winners) >= 3):
+                note_prefix = "Multi-attributaires (sans détail de montant par société dans l'avis)"
+                merged_note = f"{note_prefix} | {default_notes}" if default_notes else note_prefix
+                for w_str, wk in clean_winners:
+                    out.append(
+                        {
+                            "award_id": award_id,
+                            "tender_id": int(tender_id),
+                            "jal_extraction_id": jal_extraction_id,
+                            "lot_no": None,
+                            "lot_title": "Attributaire (détail lots/montants non publié dans l'avis)",
+                            "lot_status": "attribue",
+                            "winner_name": w_str,
+                            "winner_key": wk,
+                            "is_groupement": False,
+                            "groupement_members": None,
+                            "amount_mad": None,
+                            "tax_basis": "unknown",
+                            "award_date": award_date,
+                            "source_url": source_url,
+                            "notes": merged_note,
+                        }
+                    )
     return out
 
 
