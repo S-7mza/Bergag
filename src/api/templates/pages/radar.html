@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261225b"></script>
+<script src="/static/js/pages/radar.js?v=20261225c"></script>
 {% endblock %}
 
 {% block shell %}
@@ -1401,8 +1401,8 @@
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
     </button>
 
-    <!-- Optional AO Awards Section (only shown if user switches away from BDC) -->
-    <div x-show="radarFilters.sourceType !== 'bdc' && mobileTab !== 'company' && mobileTab !== 'buyer'" x-cloak class="bg-slate-900 rounded-2xl border border-cyan-500/25 overflow-hidden shadow-xl">
+    <!-- Optional AO Awards Section (Market tab only when not on BDC) -->
+    <div x-show="radarFilters.sourceType !== 'bdc' && mobileTab === 'market'" x-cloak class="bg-slate-900 rounded-2xl border border-cyan-500/25 overflow-hidden shadow-xl">
         <div class="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-cyan-950/15">
             <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-sm font-bold text-white">Appels d'Offres attribués (<span class="tabular-nums" x-text="marketRadar.aoAwardsTotalCount || marketRadar.aoAwards.length"></span>)</h2>

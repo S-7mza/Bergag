@@ -2673,7 +2673,7 @@ function radarPage() {
                     })
                     : Promise.resolve(null);
 
-                const aoPromise = (sourceType !== 'bdc' && (wantComp || tabOnly === 'all'))
+                const aoPromise = (sourceType !== 'bdc' && this.mobileTab === 'market' && (wantMarketCore || tabOnly === 'all'))
                     ? window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString(), { signal }).then(async (aoRes) => {
                         if (isStale()) return aoRes;
                         if (aoRes && aoRes.ok) {
