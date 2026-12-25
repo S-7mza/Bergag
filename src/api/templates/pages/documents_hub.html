@@ -1,0 +1,439 @@
+{% extends "layouts/base.html" %}
+{% block title %}Coffre Documents &amp; Conformité — Mostachar{% endblock %}
+
+{% block content %}
+<div x-data="documentsHubApp('{{ initial_tab or 'readiness' }}')" x-init="init()" class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Header & Readiness Hero -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-2 text-xs text-emerald-400 font-semibold uppercase tracking-wider">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/></svg>
+                <span>Coffre Documentaire &amp; Conformité</span>
+            </div>
+            <h1 class="text-2xl font-bold text-white mt-1">Préparation Administrative &amp; Validité</h1>
+            <p class="text-sm text-slate-400 mt-0.5">Centralisez vos pièces, suivez les échéances légales (Décret 2-22-431) et anticipez chaque AO / BDC.</p>
+        </div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+            <button type="button" @click="openUploadModal()"
+                    class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm flex items-center gap-2 transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                <span>Téléverser une pièce</span>
+            </button>
+            <button type="button" @click="refreshAll()"
+                    class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-medium flex items-center gap-2 transition-colors">
+                <svg class="w-4 h-4" :class="loading ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 4v5h5M20 20v-5h-5M20 9A8 8 0 006.3 5.3L4 9m16 6l-2.3 3.7A8 8 0 014 15"/></svg>
+                <span>Actualiser</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Error / Status Toast -->
+    <div x-show="toast.message" x-cloak
+         class="rounded-xl px-4 py-3 text-sm border flex items-center justify-between"
+         :class="toast.kind === 'error' ? 'bg-rose-500/10 border-rose-500/30 text-rose-200' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'">
+        <span x-text="toast.message"></span>
+        <button type="button" @click="toast.message = ''" class="text-xs opacity-70 hover:opacity-100">Fermer</button>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="flex items-center gap-1.5 border-b border-white/[0.08] overflow-x-auto pb-2">
+        <template x-for="t in tabs" :key="t.id">
+            <button type="button" @click="activeTab = t.id"
+                    class="px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors"
+                    :class="activeTab === t.id ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'">
+                <span x-text="t.label"></span>
+            </button>
+        </template>
+    </div>
+
+    <!-- ==================== TAB 1: READINESS DASHBOARD ==================== -->
+    <div x-show="activeTab === 'readiness'" class="space-y-6">
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+                <div class="text-[11px] uppercase tracking-wider text-slate-400">Indice de préparation</div>
+                <div class="text-2xl font-bold text-emerald-400 mt-1 tabular-nums" x-text="(readiness.readiness_score_pct ?? 0) + '%'"></div>
+            </div>
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+                <div class="text-[11px] uppercase tracking-wider text-slate-400">Vérifiés &amp; valides</div>
+                <div class="text-2xl font-bold text-white mt-1 tabular-nums" x-text="readiness.counts?.valid_verified ?? 0"></div>
+            </div>
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+                <div class="text-[11px] uppercase tracking-wider text-amber-400">Échéance proche</div>
+                <div class="text-2xl font-bold text-amber-300 mt-1 tabular-nums" x-text="readiness.counts?.approaching_expiry ?? 0"></div>
+            </div>
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+                <div class="text-[11px] uppercase tracking-wider text-rose-400">Expirés</div>
+                <div class="text-2xl font-bold text-rose-300 mt-1 tabular-nums" x-text="readiness.counts?.expired ?? 0"></div>
+            </div>
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+                <div class="text-[11px] uppercase tracking-wider text-rose-400">Absents du coffre</div>
+                <div class="text-2xl font-bold text-rose-300 mt-1 tabular-nums" x-text="readiness.counts?.missing_baseline ?? 0"></div>
+            </div>
+            <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+                <div class="text-[11px] uppercase tracking-wider text-cyan-400">Demandes en cours</div>
+                <div class="text-2xl font-bold text-cyan-300 mt-1 tabular-nums" x-text="readiness.counts?.pending_requests ?? 0"></div>
+            </div>
+        </div>
+
+        <!-- 5 Priority Queues -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <template x-for="q in priorityQueueDefs" :key="q.key">
+                <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden">
+                    <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2 h-2 rounded-full" :class="q.dotClass"></span>
+                            <span class="text-sm font-semibold text-white" x-text="q.label"></span>
+                        </div>
+                        <span class="text-xs font-mono text-slate-400" x-text="(readiness.queues?.[q.key] || []).length"></span>
+                    </div>
+                    <div class="divide-y divide-slate-800/80 max-h-72 overflow-y-auto">
+                        <template x-if="!(readiness.queues?.[q.key] || []).length">
+                            <div class="p-4 text-xs text-slate-500">Aucun élément dans cette file.</div>
+                        </template>
+                        <template x-for="(item, idx) in (readiness.queues?.[q.key] || [])" :key="q.key + '-' + idx">
+                            <div class="p-3.5 hover:bg-white/[0.02] flex items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="text-sm font-medium text-slate-100 truncate" x-text="item.title"></div>
+                                    <div class="text-xs text-slate-400 mt-0.5" x-text="(item.reasons || [])[0] || item.next_action"></div>
+                                    <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
+                                        <span x-show="item.required_stage" x-text="'Étape : ' + stageLabel(item.required_stage)"></span>
+                                        <span x-show="item.due_date" x-text="'Échéance : ' + item.due_date"></span>
+                                    </div>
+                                </div>
+                                <div class="shrink-0 flex flex-col gap-1">
+                                    <button type="button" x-show="item.kind === 'missing_rule' || item.status === 'expired' || item.status === 'max_age_exceeded'"
+                                            @click="startRequest(item.document_type_code, item.document_id)"
+                                            class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
+                                        Préparer
+                                    </button>
+                                    <button type="button" x-show="item.document_id"
+                                            @click="openDocById(item.document_id)"
+                                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]">
+                                        Ouvrir
+                                    </button>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- ==================== TAB 2: VAULT & FOLDERS ==================== -->
+    <div x-show="activeTab === 'vault'" class="grid grid-cols-1 lg:grid-cols-4 gap-5">
+        <!-- Dynamic Folder Sidebar -->
+        <aside class="lg:col-span-1 rounded-2xl bg-slate-900/70 border border-slate-800 p-3 space-y-2 h-fit">
+            <div class="flex items-center justify-between px-1.5 pb-1 border-b border-slate-800">
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Dossiers</span>
+                <button type="button" @click="promptNewFolder()" class="text-xs text-emerald-400 hover:text-emerald-300 font-semibold">+ Nouveau</button>
+            </div>
+            <button type="button" @click="selectedFolderId = null; loadDocuments()"
+                    class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium flex items-center justify-between"
+                    :class="!selectedFolderId ? 'bg-emerald-500/15 text-emerald-300' : 'text-slate-300 hover:bg-white/[0.04]'">
+                <span>Tous les documents</span>
+                <span class="font-mono opacity-75" x-text="documents.length"></span>
+            </button>
+            <div class="space-y-0.5 max-h-[540px] overflow-y-auto">
+                <template x-for="f in folders" :key="f.id">
+                    <div class="flex items-center gap-1">
+                        <button type="button" @click="selectedFolderId = f.id; loadDocuments()"
+                                class="flex-1 text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between min-w-0"
+                                :class="[selectedFolderId === f.id ? 'bg-emerald-500/15 text-emerald-300' : 'text-slate-300 hover:bg-white/[0.04]', f.parent_id ? 'pl-5 text-[11px]' : 'font-medium']">
+                            <span class="truncate" x-text="f.display_name"></span>
+                            <span class="font-mono text-[10px] opacity-70 ml-2 shrink-0" x-text="f.document_count"></span>
+                        </button>
+                        <button type="button" @click="promptRenameFolder(f)" title="Renommer"
+                                class="p-1 text-slate-500 hover:text-slate-200 shrink-0">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </aside>
+
+        <!-- Document Table -->
+        <section class="lg:col-span-3 space-y-3">
+            <div class="flex flex-col sm:flex-row gap-2">
+                <input type="text" x-model="searchQuery" @input.debounce.300ms="loadDocuments()"
+                       placeholder="Rechercher un document, émetteur, n° certificat..."
+                       class="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:border-emerald-500/50 focus:outline-none">
+                <select x-model="filterSector" @change="loadDocuments()"
+                        class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-200">
+                    <option value="">Tous secteurs</option>
+                    <template x-for="s in catalog.sectors" :key="s.code">
+                        <option :value="s.code" x-text="s.label"></option>
+                    </template>
+                </select>
+            </div>
+
+            <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                    <thead class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                        <tr>
+                            <th class="px-4 py-3">Document</th>
+                            <th class="px-3 py-3">Type / Portée</th>
+                            <th class="px-3 py-3">Émission</th>
+                            <th class="px-3 py-3">Expiration / Révision</th>
+                            <th class="px-3 py-3">Statut</th>
+                            <th class="px-3 py-3 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/80">
+                        <template x-if="!documents.length">
+                            <tr>
+                                <td colspan="6" class="px-4 py-10 text-center text-slate-500">
+                                    Aucun document dans cette vue. Téléversez une pièce pour démarrer.
+                                </td>
+                            </tr>
+                        </template>
+                        <template x-for="d in documents" :key="d.id">
+                            <tr class="hover:bg-white/[0.02]">
+                                <td class="px-4 py-3">
+                                    <div class="font-semibold text-white" x-text="d.title"></div>
+                                    <div class="text-[11px] text-slate-500" x-text="(d.issuing_authority || 'Émetteur non précisé') + (d.current_version ? ' · v' + d.current_version.version_number : '')"></div>
+                                </td>
+                                <td class="px-3 py-3 text-slate-300">
+                                    <div x-text="d.document_type_code"></div>
+                                    <div class="text-[10px] text-slate-500" x-text="d.scope_type"></div>
+                                </td>
+                                <td class="px-3 py-3 font-mono text-slate-300" x-text="d.issue_date || '—'"></td>
+                                <td class="px-3 py-3 font-mono text-slate-300" x-text="d.expiry_date || d.next_review_date || 'À vérifier'"></td>
+                                <td class="px-3 py-3">
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                                          :class="statusBadgeClass(d.computed?.status)"
+                                          x-text="statusLabel(d.computed?.status)"></span>
+                                </td>
+                                <td class="px-3 py-3 text-right whitespace-nowrap space-x-1.5">
+                                    <button type="button" @click="openDocDetail(d)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">Gérer</button>
+                                    <a :href="'/api/documents/items/' + d.id + '/download'" target="_blank"
+                                       class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 inline-block">Voir</a>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <!-- ==================== TAB 3: ACQUISITION & RENEWAL REQUESTS ==================== -->
+    <div x-show="activeTab === 'requests'" class="space-y-4">
+        <div class="flex items-center justify-between">
+            <h2 class="text-base font-semibold text-white">Demandes d'obtention &amp; renouvellement</h2>
+            <p class="text-xs text-slate-400">Bergag génère des brouillons de demande (jamais de certificats officiels simulés).</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <template x-if="!requests.length">
+                <div class="md:col-span-2 rounded-2xl bg-slate-900/70 border border-slate-800 p-8 text-center text-sm text-slate-500">
+                    Aucune demande active. Lancez une préparation depuis le tableau de bord ou la matrice d'un AO/BDC.
+                </div>
+            </template>
+            <template x-for="r in requests" :key="r.id">
+                <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <div class="text-sm font-semibold text-white" x-text="r.title"></div>
+                            <div class="text-xs text-slate-400 mt-0.5" x-text="'Autorité : ' + (r.authority_name || 'À confirmer')"></div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] bg-cyan-500/15 text-cyan-300 border border-cyan-500/30" x-text="r.status"></span>
+                    </div>
+                    <div class="text-[11px] text-slate-400 flex flex-wrap gap-3">
+                        <span x-text="'Voie : ' + r.workflow_path"></span>
+                        <span x-text="r.lead_time_verified ? ('Délai estimé : ' + r.estimated_lead_time_days + ' j') : 'Délai officiel non vérifié'"></span>
+                        <a x-show="r.authority_url" :href="r.authority_url" target="_blank" class="text-emerald-400 hover:underline">Portail officiel ↗</a>
+                    </div>
+                    <ul class="space-y-1 text-xs text-slate-300">
+                        <template x-for="(ck, idx) in (r.checklist || [])" :key="idx">
+                            <li class="flex items-start gap-2">
+                                <span class="w-1.5 h-1.5 rounded-full bg-slate-500 mt-1.5 shrink-0"></span>
+                                <span x-text="ck.label"></span>
+                            </li>
+                        </template>
+                    </ul>
+                    <div class="flex items-center gap-2 pt-2 border-t border-slate-800 flex-wrap">
+                        <a :href="'/api/documents/requests/' + r.id + '/draft-docx'"
+                           class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+                            Télécharger brouillon (.docx)
+                        </a>
+                        <select @change="transitionRequest(r.id, $event.target.value)" :value="r.status"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                            <option value="to_prepare">À préparer</option>
+                            <option value="ready_for_submission">Prête à déposer</option>
+                            <option value="submitted">Déposée</option>
+                            <option value="awaiting_info">Complément demandé</option>
+                            <option value="under_review">En cours d'étude</option>
+                            <option value="issued">Délivrée</option>
+                            <option value="rejected">Rejetée</option>
+                            <option value="cancelled">Annulée</option>
+                        </select>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- ==================== TAB 4: ENTITIES & SECTORS ==================== -->
+    <div x-show="activeTab === 'entities'" class="space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <template x-for="ent in entitiesData.entities" :key="ent.id">
+                <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 space-y-3">
+                    <div class="flex items-start justify-between">
+                        <div>
+                            <div class="text-base font-bold text-white" x-text="ent.legal_name"></div>
+                            <div class="text-xs text-slate-400" x-text="ent.legal_form.toUpperCase() + ' · Statut : ' + ent.bidder_type + (ent.is_primary ? ' · Entité principale' : ' · ' + ent.entity_role)"></div>
+                        </div>
+                        <button type="button" @click="openEditEntity(ent)" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">Configurer</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-xs text-slate-300">
+                        <div><span class="text-slate-500">ICE :</span> <span class="font-mono" x-text="ent.ice || '—'"></span></div>
+                        <div><span class="text-slate-500">RC :</span> <span class="font-mono" x-text="(ent.rc || '—') + ' ' + (ent.rc_ville || '')"></span></div>
+                        <div><span class="text-slate-500">CNSS :</span> <span class="font-mono" x-text="ent.cnss || '—'"></span></div>
+                        <div><span class="text-slate-500">IF :</span> <span class="font-mono" x-text="ent.identifiant_fiscal || '—'"></span></div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5 pt-1">
+                        <template x-for="sc in (ent.sectors || [])" :key="sc">
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px]" x-text="sectorLabel(sc)"></span>
+                        </template>
+                        <span x-show="!(ent.sectors || []).length" class="text-xs text-slate-500">Aucun secteur configuré — cliquez Configurer pour adapter les dossiers.</span>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- Upload Modal -->
+    <div x-show="uploadModalOpen" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="uploadModalOpen = false">
+        <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-white" x-text="uploadForm.replace_document_id ? 'Nouvelle version (renouvellement)' : 'Téléverser un document'"></h3>
+                <button type="button" @click="uploadModalOpen = false" class="text-slate-400 hover:text-white text-sm">✕</button>
+            </div>
+            <div class="space-y-3 text-sm">
+                <input type="file" @change="uploadForm.file = $event.target.files[0]"
+                       class="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-500/20 file:text-emerald-300">
+                <p class="text-[11px] text-slate-500">Formats acceptés : PDF, DOCX, XLSX, PNG, JPG. Clés privées (.p12, .pfx, .key) strictement refusées.</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <select x-model="uploadForm.document_type_code" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                        <option value="">Détection automatique</option>
+                        <template x-for="dt in catalog.doc_types" :key="dt.code">
+                            <option :value="dt.code" x-text="dt.label"></option>
+                        </template>
+                    </select>
+                    <select x-model="uploadForm.scope_type" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                        <option value="company">Portée : Entreprise</option>
+                        <option value="person">Portée : Salarié / Personne</option>
+                        <option value="site">Portée : Site / Établissement</option>
+                        <option value="vehicle">Portée : Véhicule / Engin</option>
+                        <option value="product">Portée : Produit / Modèle</option>
+                        <option value="activity">Portée : Activité / Classe</option>
+                    </select>
+                    <div>
+                        <label class="text-[10px] text-slate-400">Date d'émission (optionnel)</label>
+                        <input type="date" x-model="uploadForm.issue_date" class="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">
+                    </div>
+                    <div>
+                        <label class="text-[10px] text-slate-400">Expiration imprimée (ne jamais inventer)</label>
+                        <input type="date" x-model="uploadForm.expiry_date" class="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">
+                    </div>
+                </div>
+                <input type="text" x-model="uploadForm.issuing_authority" placeholder="Autorité émettrice (ex. DGI, CNSS, ONSSA...)"
+                       class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" @click="uploadModalOpen = false" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs">Annuler</button>
+                <button type="button" @click="submitUpload()" :disabled="uploading"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs disabled:opacity-50"
+                        x-text="uploading ? 'Envoi...' : 'Enregistrer dans le coffre'"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Document Detail / Verify Modal -->
+    <div x-show="selectedDoc" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="selectedDoc = null">
+        <div class="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 max-h-[90vh] overflow-y-auto" x-if="selectedDoc">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <h3 class="text-base font-bold text-white" x-text="selectedDoc?.title"></h3>
+                    <p class="text-xs text-slate-400" x-text="'Type : ' + (selectedDoc?.document_type_code || '') + ' · Statut vérif. : ' + (selectedDoc?.verification_status || '')"></p>
+                </div>
+                <button type="button" @click="selectedDoc = null" class="text-slate-400 hover:text-white text-sm">✕</button>
+            </div>
+            <div x-show="selectedDoc?.needs_review_reason" class="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200" x-text="selectedDoc?.needs_review_reason"></div>
+            <div class="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                    <label class="text-slate-400">Date d'émission</label>
+                    <input type="date" x-model="editDocForm.issue_date" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                </div>
+                <div>
+                    <label class="text-slate-400">Date d'expiration</label>
+                    <input type="date" x-model="editDocForm.expiry_date" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                </div>
+                <div>
+                    <label class="text-slate-400">Prochaine révision périodique</label>
+                    <input type="date" x-model="editDocForm.next_review_date" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                </div>
+                <div>
+                    <label class="text-slate-400">Délai obtention estimé (jours)</label>
+                    <input type="number" x-model="editDocForm.estimated_lead_time_days" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                </div>
+                <div class="col-span-2">
+                    <label class="text-slate-400">Activité / périmètre couvert</label>
+                    <input type="text" x-model="editDocForm.activity_covered" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                </div>
+            </div>
+            <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
+                <button type="button" @click="saveDocChanges(false)" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium">Enregistrer</button>
+                <button type="button" @click="saveDocChanges(true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold">Confirmer &amp; vérifier</button>
+                <button type="button" @click="openReplaceVersion(selectedDoc)" class="px-3.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-xs font-semibold">Renouveler (nouvelle version)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Entity Sector Config Modal -->
+    <div x-show="editEntity" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="editEntity = null">
+        <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
+            <h3 class="text-base font-bold text-white">Configurer l'entité &amp; les secteurs d'activité</h3>
+            <div class="space-y-3 text-xs">
+                <input type="text" x-model="editEntity.legal_name" placeholder="Raison sociale" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                <div class="grid grid-cols-2 gap-2">
+                    <select x-model="editEntity.legal_form" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                        <option value="sarl">SARL</option>
+                        <option value="sarl_au">SARL AU</option>
+                        <option value="sa">SA</option>
+                        <option value="auto_entrepreneur">Auto-entrepreneur</option>
+                        <option value="cooperative">Coopérative</option>
+                        <option value="public_establishment">Établissement public</option>
+                        <option value="foreign">Société étrangère</option>
+                    </select>
+                    <select x-model="editEntity.bidder_type" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                        <option value="standard">Société standard</option>
+                        <option value="auto_entrepreneur">Auto-entrepreneur</option>
+                        <option value="cooperative">Coopérative</option>
+                        <option value="public_establishment">Établissement public</option>
+                        <option value="foreign">Étranger</option>
+                        <option value="consortium">Groupement</option>
+                    </select>
+                </div>
+                <div>
+                    <div class="text-slate-400 mb-1.5">Secteurs (crée automatiquement les sous-dossiers et règles adaptés) :</div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <template x-for="s in catalog.sectors.filter(x => x.code !== 'general')" :key="s.code">
+                            <label class="flex items-center gap-2 p-1.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+                                <input type="checkbox" :value="s.code" x-model="editEntity.sectors">
+                                <span class="text-slate-200" x-text="s.label"></span>
+                            </label>
+                        </template>
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" @click="editEntity = null" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs">Annuler</button>
+                <button type="button" @click="saveEntity()" class="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs">Enregistrer &amp; adapter les dossiers</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script src="/static/js/documents_hub.js?v=20261225a"></script>
+{% endblock %}

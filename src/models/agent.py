@@ -396,6 +396,16 @@ class DossierRequirement(Base, TimestampMixin):
     evidence_ref: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     created_run: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     dce_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Documents Hub integration extensions (all nullable for backward compatibility)
+    procedure_type: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    required_stage: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    source_category: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    source_clause: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    document_type_code: Mapped[Optional[str]] = mapped_column(String(96), nullable=True)
+    entity_scope: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    rule_code: Mapped[Optional[str]] = mapped_column(String(96), nullable=True)
+    is_conflict: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    conflict_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class DocumentDraft(Base, TimestampMixin):

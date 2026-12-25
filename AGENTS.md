@@ -34,5 +34,6 @@
 - Attachment & OCR: [`docs/modules/attachment-worker.md`](./docs/modules/attachment-worker.md)
 - FastAPI, RBAC & Radars: [`docs/modules/api-and-analytics.md`](./docs/modules/api-and-analytics.md)
 - Procurement law: [`docs/domain/moroccan-procurement.md`](./docs/domain/moroccan-procurement.md)
+- AO doc compliance: [`docs/domain/ao-document-compliance.md`](./docs/domain/ao-document-compliance.md)
 - Testing & dev: [`docs/runbooks/testing-and-dev.md`](./docs/runbooks/testing-and-dev.md)
 - Subdomain deploy: [`docs/runbooks/subdomain-deployment.md`](./docs/runbooks/subdomain-deployment.md)

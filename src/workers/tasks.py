@@ -2145,3 +2145,58 @@ async def task_build_radar_opportunities_snapshot(
                     await r.aclose()
         except Exception:
             pass
+
+
+async def task_evaluate_document_readiness(ctx, tenant_id: str | None = None):
+    """Scheduled daily check across tenants for expiring/missing documents and 90/60/30/7-day reminders."""
+    import uuid
+    from datetime import date
+    from sqlalchemy import select
+    from src.database.session import async_session_factory
+    from src.engine.compliance.readiness_service import compute_company_readiness
+    from src.models.tenant import Tenant
+
+    summary = {"tenants_checked": 0, "critical_items": 0, "urgent_items": 0, "reminders_created": 0}
+    async with async_session_factory() as session:
+        stmt = select(Tenant).where(Tenant.is_active.is_(True))
+        if tenant_id:
+            stmt = stmt.where(Tenant.id == uuid.UUID(str(tenant_id)))
+        tenants = (await session.execute(stmt)).scalars().all()
+
+        for t in tenants:
+            try:
+                res = await compute_company_readiness(session, t.id, today=date.today())
+                crit = len((res.get("queues") or {}).get("critical") or [])
+                urg = len((res.get("queues") or {}).get("urgent") or [])
+                summary["tenants_checked"] += 1
+                summary["critical_items"] += crit
+                summary["urgent_items"] += urg
+                if crit + urg > 0:
+                    try:
+                        from src.models.notification import Notification
+                        dedupe_key = f"doc_readiness:{t.id}:{date.today().isoformat()}"
+                        exists = (
+                            await session.execute(
+                                select(Notification).where(Notification.dedupe_key == dedupe_key).limit(1)
+                            )
+                        ).scalar_one_or_none()
+                        if exists is None:
+                            session.add(
+                                Notification(
+                                    tenant_id=t.id,
+                                    user_email=t.billing_email or "admin@bergag.local",
+                                    dedupe_key=dedupe_key,
+                                    category="compliance",
+                                    priority="P0" if crit > 0 else "P1",
+                                    title=f"Coffre Documents : {crit} critique(s), {urg} urgent(s)",
+                                    body="Consultez /documents pour renouveler ou vérifier vos pièces avant vos prochains AO/BDC.",
+                                    action_url="/documents",
+                                )
+                            )
+                            summary["reminders_created"] += 1
+                    except Exception as n_exc:
+                        logger.debug(f"Document readiness notification skipped for tenant {t.id}: {n_exc}")
+            except Exception as exc:
+                logger.warning(f"task_evaluate_document_readiness failed for tenant {t.id}: {exc}")
+        await session.commit()
+    return summary

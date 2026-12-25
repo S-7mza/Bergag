@@ -40,3 +40,9 @@ Moroccan public procurement through the Treasury portal (`marchespublics.gov.ma`
 - **CPS (*Cahier des Prescriptions Spéciales*):** Detailed technical specifications dossier.
 - **Moins-Disant:** Lowest-priced quote satisfying all stated technical criteria.
 - **TGR (*Trésorerie Générale du Royaume*):** Ministry of Economy and Finance body running `marchespublics.gov.ma`.
+
+---
+
+## 4. Related Domain Specs
+
+- **AO Document Compliance & Validity Engine (Arts. 27, 28, 29, 43, bidder types, sector rules & target schema):** [`docs/domain/ao-document-compliance.md`](./ao-document-compliance.md)

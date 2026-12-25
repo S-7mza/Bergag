@@ -1,0 +1,175 @@
+"""Integration tests for Documents Hub: tenant isolation, AO/BDC matching, conflicts, and acquisition drafts."""
+
+from datetime import date, timedelta
+import uuid
+
+import pytest
+import pytest_asyncio
+
+from src.engine.agent.submission_audit import compliance_matrix_to_audit_inputs
+from src.engine.compliance.acquisition_service import (
+    create_acquisition_request,
+    generate_acquisition_draft_docx,
+    transition_acquisition_request,
+)
+from src.engine.compliance.bootstrap import ensure_tenant_folders, seed_compliance_rules
+from src.engine.compliance.readiness_service import compute_company_readiness
+from src.engine.compliance.tender_matcher import match_tender_against_hub
+from src.engine.v3.legal_morocco import evaluate_moroccan_legal_compliance
+from src.models.documents_hub import (
+    CompanyDocument,
+    CompanyEntity,
+    DocFolder,
+)
+from src.models.tenant import Tenant
+from tests.test_agent_runtime_api import _make_session
+
+
+@pytest_asyncio.fixture
+async def hub_session():
+    engine, session = _make_session()
+    await seed_compliance_rules(session)
+    try:
+        yield session
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_ao_vs_bdc_separation_and_tenant_isolation(hub_session):
+    t1 = Tenant(id=uuid.uuid4(), slug="alpha-it", company_name="Alpha IT SARL")
+    t2 = Tenant(id=uuid.uuid4(), slug="beta-ae", company_name="Beta Auto-Entrepreneur")
+    hub_session.add_all([t1, t2])
+    await hub_session.flush()
+
+    e1 = CompanyEntity(
+        tenant_id=t1.id, entity_role="primary", legal_name="Alpha IT SARL",
+        legal_form="sarl", bidder_type="standard", sectors=["it_telecom"], is_primary=True,
+    )
+    e2 = CompanyEntity(
+        tenant_id=t2.id, entity_role="primary", legal_name="Beta AE",
+        legal_form="auto_entrepreneur", bidder_type="auto_entrepreneur", sectors=["it_telecom"], is_primary=True,
+    )
+    hub_session.add_all([e1, e2])
+    await hub_session.flush()
+
+    today = date(2026, 12, 25)
+    # Tenant 1 has a CONFIRMED fiscal attestation valid for 300+ days, and an UNVERIFIED CNSS attestation
+    hub_session.add_all([
+        CompanyDocument(
+            tenant_id=t1.id, entity_id=e1.id, document_type_code="attestation_fiscale",
+            title="Attestation Fiscale 2026", issue_date=today - timedelta(days=30),
+            validity_rule_type="max_age_from_event", verification_status="confirmed",
+        ),
+        CompanyDocument(
+            tenant_id=t1.id, entity_id=e1.id, document_type_code="attestation_cnss",
+            title="Attestation CNSS Draft", issue_date=today - timedelta(days=10),
+            validity_rule_type="max_age_from_event", verification_status="pending_review",
+        ),
+    ])
+    await hub_session.flush()
+
+    # AO check for Tenant 1 (includes conflict text in RC)
+    ao_res = await match_tender_against_hub(
+        hub_session, tenant_id=t1.id, portal_id=9001, source_type="ao",
+        title="Fourniture de serveurs et audit PASSI",
+        deadline_at=today + timedelta(days=20),
+        dce_text="Le RC exige un Modèle 9 de moins de 3 mois et Barid eSign exclusivement.",
+        today=today,
+    )
+    rows_by_code = {r["rule_code"]: r for r in ao_res["rows"] if r.get("rule_code")}
+    assert rows_by_code["AO_ATTESTATION_FISCALE"]["compliance_status"] == "compliant"
+    assert rows_by_code["AO_ATTESTATION_CNSS"]["compliance_status"] == "awaiting_verification"
+    assert ao_res["summary"]["conflicts"] >= 2
+    assert "AO_DECL_HONNEUR" in rows_by_code
+
+    # BDC check for Tenant 1 uses BDC rules (NOT AO 7-day Art. 43 rulebook)
+    bdc_res = await match_tender_against_hub(
+        hub_session, tenant_id=t1.id, portal_id=9002, source_type="bdc",
+        title="Achat matériel informatique",
+        deadline_at=today + timedelta(days=4),
+        today=today,
+    )
+    bdc_codes = {r["rule_code"] for r in bdc_res["rows"] if r.get("rule_code")}
+    assert "BDC_DEVIS_CHIFFRE" in bdc_codes
+    assert "BDC_CONFIRMATION_24H" in bdc_codes
+    assert "AO_ACTE_ENGAGEMENT" not in bdc_codes
+
+    # Tenant 2 (auto_entrepreneur) MUST NOT see Tenant 1's fiscal cert AND MUST NOT get standard CNSS rule
+    ae_ao = await match_tender_against_hub(
+        hub_session, tenant_id=t2.id, portal_id=9001, source_type="ao",
+        title="Développement portail web", deadline_at=today + timedelta(days=20), today=today,
+    )
+    ae_by_code = {r["rule_code"]: r for r in ae_ao["rows"] if r.get("rule_code")}
+    assert ae_by_code["AO_ATTESTATION_FISCALE"]["compliance_status"] == "missing_from_hub"
+    assert "AO_AUTO_ENTREPRENEUR_REG" in ae_by_code
+    assert "AO_ATTESTATION_CNSS" not in ae_by_code
+
+    # Audit bridge helper works cleanly
+    ev_items, req_docs = compliance_matrix_to_audit_inputs(ao_res)
+    assert len(req_docs) == len(ao_res["rows"])
+    assert len(ev_items) >= 2
+
+
+@pytest.mark.asyncio
+async def test_folder_rename_decoupled_from_taxonomy_and_acquisition_workflow(hub_session):
+    t = Tenant(id=uuid.uuid4(), slug="gamma-btp", company_name="Gamma BTP SA")
+    hub_session.add(t)
+    await hub_session.flush()
+    e = CompanyEntity(
+        tenant_id=t.id, entity_role="primary", legal_name="Gamma BTP SA",
+        legal_form="sa", bidder_type="standard", sectors=["btp"], is_primary=True,
+    )
+    hub_session.add(e)
+    await hub_session.flush()
+
+    await ensure_tenant_folders(hub_session, t.id, ["btp"])
+    from sqlalchemy import select
+    tax_folder = (
+        await hub_session.execute(
+            select(DocFolder).where(DocFolder.tenant_id == t.id, DocFolder.taxonomy_code == "tax_social")
+        )
+    ).scalar_one()
+    tax_folder.display_name = "Mes Papiers Impôts"
+    await hub_session.flush()
+    # Re-running folder bootstrap preserves user rename and does not duplicate
+    created_again = await ensure_tenant_folders(hub_session, t.id, ["btp"])
+    assert created_again == []
+    assert tax_folder.display_name == "Mes Papiers Impôts"
+    assert tax_folder.taxonomy_code == "tax_social"
+
+    # Readiness dashboard flags missing BTP baseline
+    rd = await compute_company_readiness(hub_session, t.id)
+    assert rd["counts"]["missing_baseline"] >= 1
+
+    # Acquisition assistant Path B creates a REQUEST LETTER draft (never fabricates certificate)
+    req = await create_acquisition_request(
+        hub_session, tenant_id=t.id, entity=e,
+        document_type_code="attestation_fiscale", actor_email="admin@gamma.ma",
+    )
+    assert req.workflow_path == "B_authority"
+    assert req.lead_time_verified is False
+    fname, docx_bytes = generate_acquisition_draft_docx(entity=e, req=req)
+    assert fname.startswith("BROUILLON_Demande_")
+    assert len(docx_bytes) > 1000
+
+    await transition_acquisition_request(
+        hub_session, req=req, new_status="submitted",
+        actor_email="admin@gamma.ma", reference_number="DGI-2026-42",
+    )
+    assert req.status == "submitted"
+    assert req.submitted_at is not None
+
+
+def test_legal_morocco_expanded_sector_triggers():
+    res = evaluate_moroccan_legal_compliance(
+        source_type="ao",
+        title="Travaux BTP, gardiennage et collecte des déchets médicaux",
+        line_texts=["Prestation de restauration collective"],
+        dce_text="",
+    )
+    sectors = {c["sector"] for c in res["sector_regulatory_checks"]}
+    assert "BTP_CLASSIFICATION" in sectors
+    assert "GARDIENNAGE" in sectors
+    assert "WASTE_LAW_28_00" in sectors
+    assert "FOOD_ONSSA" in sectors

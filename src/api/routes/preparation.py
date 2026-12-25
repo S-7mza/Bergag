@@ -473,12 +473,27 @@ async def get_tender_preparation(
         )
         company = load_company_profile(tenant_id=current_user.tenant_id)
         readiness = compute_readiness(state, company)
+        compliance_matrix = None
+        try:
+            from src.engine.compliance.tender_matcher import match_tender_against_hub
+            compliance_matrix = await match_tender_against_hub(
+                session,
+                tenant_id=current_user.tenant_id,
+                portal_id=portal_id,
+                source_type=(tender.source_type or "bdc").lower(),
+                title=tender.title or "",
+                deadline_at=tender.deadline_at,
+                persist=False,
+            )
+        except Exception as exc:
+            logger.debug(f"Documents Hub matrix unavailable for #{portal_id}: {exc}")
         return {
             "success": True,
             "tender": _serialize_tender_summary(tender, ao),
             "company_profile": company,
             "preparation": state,
             "readiness": readiness,
+            "compliance_matrix": compliance_matrix,
             "ai_configured": bool(settings.gemini_api_key or settings.openai_api_key),
         }
 

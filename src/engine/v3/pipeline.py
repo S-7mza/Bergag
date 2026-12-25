@@ -88,6 +88,7 @@ def build_v3_from_stage_outputs(
     target_margin_pct: float = 25.0,
     art91_info: Optional[Dict[str, Any]] = None,
     evidence_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+    hub_compliance_matrix: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Pure deterministic Stage 0/3/4 builder (used by both live runs and free evidence reassessment)."""
     files_inc = list((dce_bundle or {}).get("files_included") or [])
@@ -103,11 +104,14 @@ def build_v3_from_stage_outputs(
         art91_info=art91_info,
         legal_verification_date=str(config.get("legal_verification_date") or "2026-12-20"),
     )
+    merged_overrides = dict((hub_compliance_matrix or {}).get("v3_evidence_overrides") or {})
+    if evidence_overrides:
+        merged_overrides.update(evidence_overrides)
     documentation = build_default_documentation_register(
         source_type=source_type,
         procurement_compliance=legal,
         stage1_docs=list(stage1_parsed.get("conditional_docs") or []),
-        evidence_overrides=evidence_overrides,
+        evidence_overrides=merged_overrides or None,
     )
     econ = compute_v3_economics_and_decision(
         stage1=stage1_parsed,
@@ -184,6 +188,7 @@ def build_v3_from_stage_outputs(
         "brief_markdown": render_v3_brief_markdown(report),
         "stage1": stage1_parsed,
         "stage2": stage2_parsed,
+        "document_compliance_matrix": hub_compliance_matrix,
     }
 
 

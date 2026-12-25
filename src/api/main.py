@@ -49,6 +49,7 @@ from src.api.routes.agent_live import router as agent_live_router
 from src.api.routes.price_evidence import router as price_evidence_router
 from src.api.routes.jobs import router as jobs_router
 from src.api.routes.preparation import router as preparation_router
+from src.api.routes.documents_hub import router as documents_hub_router
 from src.api.routes.shares import router as shares_router
 from src.api.routes.radar_shares import router as radar_shares_router
 from src.api.routes.radar_opportunities import router as radar_opportunities_router
@@ -230,6 +231,7 @@ app.include_router(agent_live_router)
 app.include_router(price_evidence_router)
 app.include_router(jobs_router)
 app.include_router(preparation_router)
+app.include_router(documents_hub_router)
 app.include_router(shares_router)
 app.include_router(radar_shares_router)
 app.include_router(radar_opportunities_router)

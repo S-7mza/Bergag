@@ -1,0 +1,1221 @@
+"""REST API for the Company Documents Hub & Procurement Readiness Engine."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Any, Dict, List, Optional
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.api.auth import User, get_current_user, require_role
+from src.database.session import get_db_session
+from src.engine.compliance.acquisition_service import (
+    create_acquisition_request,
+    generate_acquisition_draft_docx,
+    transition_acquisition_request,
+)
+from src.engine.compliance.audit import record_doc_audit
+from src.engine.compliance.bootstrap import (
+    ensure_primary_company_entity,
+    ensure_tenant_folders,
+    seed_compliance_rules,
+)
+from src.engine.compliance.doc_extractor import extract_document_metadata
+from src.engine.compliance.readiness_service import compute_company_readiness
+from src.engine.compliance.taxonomy import (
+    DOC_TYPE_META,
+    SECTOR_LABELS,
+    get_folder_code_for_doc_type,
+    get_sensitivity_for_doc_type,
+    normalize_sector_codes,
+)
+from src.engine.compliance.tender_matcher import match_tender_against_hub
+from src.engine.compliance.validity_engine import compute_entity_change_flags, evaluate_document_validity
+from src.models.documents_hub import (
+    CompanyAsset,
+    CompanyDocument,
+    CompanyDocumentVersion,
+    CompanyEntity,
+    CompanyPersonnel,
+    CompanyProduct,
+    CompanySite,
+    ComplianceRule,
+    DocAcquisitionRequest,
+    DocAuditLog,
+    DocFolder,
+    DocFolderLink,
+)
+from src.models.tender import Tender
+from src.services.vault_storage import VaultSecurityError, VaultStorageService
+
+router = APIRouter(prefix="/api/documents", tags=["Company Documents Hub"])
+_storage = VaultStorageService()
+
+
+# ==================== Helpers & Permissions ====================
+
+def _parse_uuid(val: str, label: str = "id") -> uuid.UUID:
+    try:
+        return uuid.UUID(str(val))
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"Identifiant {label} invalide.")
+
+
+def _parse_date_opt(val: Optional[str]) -> Optional[date]:
+    if not val:
+        return None
+    try:
+        return date.fromisoformat(str(val)[:10])
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"Date invalide : {val} (attendu YYYY-MM-DD).")
+
+
+def _can_access_sensitivity(user: User, sensitivity: str) -> bool:
+    perms = set(user.permissions or [])
+    if sensitivity == "sensitive_hr":
+        return "documents:sensitive_hr" in perms or user.role == "admin"
+    if sensitivity == "financial_legal":
+        return "documents:financial_legal" in perms or user.role in ("admin", "analyst")
+    return True
+
+
+def _serialize_entity(e: CompanyEntity) -> Dict[str, Any]:
+    return {
+        "id": str(e.id),
+        "entity_role": e.entity_role,
+        "legal_name": e.legal_name,
+        "legal_form": e.legal_form,
+        "bidder_type": e.bidder_type,
+        "ice": e.ice,
+        "rc": e.rc,
+        "rc_ville": e.rc_ville,
+        "cnss": e.cnss,
+        "patente": e.patente,
+        "identifiant_fiscal": e.identifiant_fiscal,
+        "rib": e.rib,
+        "address": e.address,
+        "city": e.city,
+        "country": e.country,
+        "representant_name": e.representant_name,
+        "representant_qualite": e.representant_qualite,
+        "representant_cin": e.representant_cin,
+        "email": e.email,
+        "phone": e.phone,
+        "capital_mad": e.capital_mad,
+        "banque_nom": e.banque_nom,
+        "banque_agence": e.banque_agence,
+        "sectors": list(e.sectors or []),
+        "activities": list(e.activities or []),
+        "is_primary": e.is_primary,
+        "is_active": e.is_active,
+    }
+
+
+def _serialize_folder(f: DocFolder, doc_count: int = 0) -> Dict[str, Any]:
+    return {
+        "id": str(f.id),
+        "parent_id": str(f.parent_id) if f.parent_id else None,
+        "taxonomy_code": f.taxonomy_code,
+        "display_name": f.display_name,
+        "description": f.description,
+        "sector_code": f.sector_code,
+        "sort_order": f.sort_order,
+        "is_system": f.is_system,
+        "archived_at": f.archived_at.isoformat() if f.archived_at else None,
+        "document_count": doc_count,
+    }
+
+
+def _serialize_document(
+    d: CompanyDocument,
+    folder_ids: List[str],
+    current_version: Optional[CompanyDocumentVersion] = None,
+) -> Dict[str, Any]:
+    ev = evaluate_document_validity(
+        verification_status=d.verification_status,
+        validity_rule_type=d.validity_rule_type,
+        issue_date=d.issue_date,
+        expiry_date=d.expiry_date,
+        next_review_date=d.next_review_date,
+        max_age_days=365 if d.document_type_code in ("attestation_fiscale", "attestation_cnss", "auto_entrepreneur_reg") else None,
+        estimated_lead_time_days=d.estimated_lead_time_days,
+        needs_review_reason=d.needs_review_reason,
+        is_tender_specific=d.is_tender_specific,
+    )
+    return {
+        "id": str(d.id),
+        "entity_id": str(d.entity_id),
+        "document_type_code": d.document_type_code,
+        "title": d.title,
+        "issuing_authority": d.issuing_authority,
+        "certificate_number": d.certificate_number,
+        "language": d.language,
+        "sensitivity_level": d.sensitivity_level,
+        "scope_type": d.scope_type,
+        "site_id": str(d.site_id) if d.site_id else None,
+        "person_id": str(d.person_id) if d.person_id else None,
+        "asset_id": str(d.asset_id) if d.asset_id else None,
+        "product_id": str(d.product_id) if d.product_id else None,
+        "sector_code": d.sector_code,
+        "activity_covered": d.activity_covered,
+        "geo_scope": d.geo_scope,
+        "validity_rule_type": d.validity_rule_type,
+        "applicable_rule_code": d.applicable_rule_code,
+        "issue_date": d.issue_date.isoformat() if d.issue_date else None,
+        "effective_date": d.effective_date.isoformat() if d.effective_date else None,
+        "expiry_date": d.expiry_date.isoformat() if d.expiry_date else None,
+        "next_review_date": d.next_review_date.isoformat() if d.next_review_date else None,
+        "required_renewal_date": d.required_renewal_date.isoformat() if d.required_renewal_date else None,
+        "last_verified_at": d.last_verified_at.isoformat() if d.last_verified_at else None,
+        "estimated_lead_time_days": d.estimated_lead_time_days,
+        "verification_status": d.verification_status,
+        "verification_method": d.verification_method,
+        "verified_by": d.verified_by,
+        "confidence": d.confidence,
+        "notes": d.notes,
+        "metadata_json": dict(d.metadata_json or {}),
+        "is_tender_specific": d.is_tender_specific,
+        "source_portal_id": d.source_portal_id,
+        "needs_review_reason": d.needs_review_reason,
+        "folder_ids": folder_ids,
+        "current_version": {
+            "id": str(current_version.id),
+            "version_number": current_version.version_number,
+            "file_name": current_version.file_name,
+            "mime_type": current_version.mime_type,
+            "byte_size": current_version.byte_size,
+            "sha256": current_version.sha256,
+            "uploaded_by": current_version.uploaded_by,
+            "created_at": current_version.created_at.isoformat() if current_version.created_at else None,
+        } if current_version else None,
+        "computed": {
+            "status": ev.status,
+            "risk_level": ev.risk_level,
+            "urgency_bucket": ev.urgency_bucket,
+            "days_remaining": ev.days_remaining,
+            "lead_time_breached": ev.lead_time_breached,
+            "reasons": ev.reasons,
+        },
+        "updated_at": d.updated_at.isoformat() if d.updated_at else None,
+    }
+
+
+def _serialize_request(r: DocAcquisitionRequest) -> Dict[str, Any]:
+    return {
+        "id": str(r.id),
+        "document_id": str(r.document_id) if r.document_id else None,
+        "entity_id": str(r.entity_id) if r.entity_id else None,
+        "document_type_code": r.document_type_code,
+        "title": r.title,
+        "linked_portal_id": r.linked_portal_id,
+        "workflow_path": r.workflow_path,
+        "status": r.status,
+        "authority_name": r.authority_name,
+        "authority_url": r.authority_url,
+        "reference_number": r.reference_number,
+        "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
+        "expected_response_at": r.expected_response_at.isoformat() if r.expected_response_at else None,
+        "due_date": r.due_date.isoformat() if r.due_date else None,
+        "lead_time_verified": r.lead_time_verified,
+        "estimated_lead_time_days": r.estimated_lead_time_days,
+        "assigned_to": r.assigned_to,
+        "checklist": list(r.checklist_json or []),
+        "history": list(r.history_json or []),
+        "notes": r.notes,
+        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+    }
+
+
+# ==================== Payloads ====================
+
+class FolderCreatePayload(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=180)
+    parent_id: Optional[str] = None
+    description: str = Field(default="", max_length=400)
+    sort_order: int = 500
+
+
+class FolderUpdatePayload(BaseModel):
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=180)
+    parent_id: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=400)
+    sort_order: Optional[int] = None
+    archived: Optional[bool] = None
+
+
+class DocumentUpdatePayload(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    document_type_code: Optional[str] = None
+    issuing_authority: Optional[str] = None
+    certificate_number: Optional[str] = None
+    activity_covered: Optional[str] = None
+    geo_scope: Optional[str] = None
+    scope_type: Optional[str] = None
+    sector_code: Optional[str] = None
+    validity_rule_type: Optional[str] = None
+    issue_date: Optional[str] = None
+    effective_date: Optional[str] = None
+    expiry_date: Optional[str] = None
+    next_review_date: Optional[str] = None
+    estimated_lead_time_days: Optional[int] = None
+    verification_status: Optional[str] = None
+    sensitivity_level: Optional[str] = None
+    notes: Optional[str] = None
+    folder_ids: Optional[List[str]] = None
+    clear_needs_review: bool = False
+
+
+class EntityPayload(BaseModel):
+    entity_role: str = "consortium_member"
+    legal_name: str = Field(..., min_length=1, max_length=255)
+    legal_form: str = "sarl"
+    bidder_type: str = "standard"
+    ice: str = ""
+    rc: str = ""
+    rc_ville: str = ""
+    cnss: str = ""
+    patente: str = ""
+    identifiant_fiscal: str = ""
+    rib: str = ""
+    address: str = ""
+    city: str = ""
+    representant_name: str = ""
+    representant_qualite: str = "Gérant"
+    representant_cin: str = ""
+    email: str = ""
+    phone: str = ""
+    sectors: List[str] = Field(default_factory=list)
+    activities: List[str] = Field(default_factory=list)
+
+
+class ScopedObjectPayload(BaseModel):
+    entity_id: Optional[str] = None
+    name: str = Field(..., min_length=1, max_length=255)
+    kind: str = ""
+    identifier: str = ""
+    extra: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AcquisitionCreatePayload(BaseModel):
+    document_type_code: str
+    document_id: Optional[str] = None
+    entity_id: Optional[str] = None
+    linked_portal_id: Optional[int] = None
+    notes: str = ""
+
+
+class AcquisitionUpdatePayload(BaseModel):
+    status: str
+    reference_number: Optional[str] = None
+    note: str = ""
+
+
+# ==================== Readiness & Taxonomy ====================
+
+@router.get("/readiness")
+async def get_readiness_dashboard(
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    await seed_compliance_rules(session)
+    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
+    data = await compute_company_readiness(session, current_user.tenant_id)
+    await session.commit()
+    return {"success": True, **data}
+
+
+@router.get("/catalog")
+async def get_taxonomy_catalog(
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    await seed_compliance_rules(session)
+    rules = (
+        await session.execute(select(ComplianceRule).where(ComplianceRule.is_active.is_(True)))
+    ).scalars().all()
+    await session.commit()
+    return {
+        "success": True,
+        "sectors": [{"code": k, "label": v} for k, v in SECTOR_LABELS.items()],
+        "doc_types": [
+            {"code": k, "label": v["label"], "folder": v["folder"], "sensitivity": v["sensitivity"]}
+            for k, v in sorted(DOC_TYPE_META.items(), key=lambda kv: kv[1]["label"])
+        ],
+        "rules_count": len(rules),
+    }
+
+
+# ==================== Folders ====================
+
+@router.get("/folders")
+async def list_folders(
+    include_archived: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
+    stmt = select(DocFolder).where(DocFolder.tenant_id == current_user.tenant_id)
+    if not include_archived:
+        stmt = stmt.where(DocFolder.archived_at.is_(None))
+    folders = (await session.execute(stmt.order_by(DocFolder.sort_order, DocFolder.display_name))).scalars().all()
+    links = (
+        await session.execute(
+            select(DocFolderLink).where(DocFolderLink.tenant_id == current_user.tenant_id)
+        )
+    ).scalars().all()
+    counts: Dict[uuid.UUID, int] = {}
+    for lk in links:
+        counts[lk.folder_id] = counts.get(lk.folder_id, 0) + 1
+    await session.commit()
+    return {
+        "success": True,
+        "folders": [_serialize_folder(f, counts.get(f.id, 0)) for f in folders],
+    }
+
+
+@router.post("/folders")
+async def create_folder(
+    payload: FolderCreatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    parent_uuid = _parse_uuid(payload.parent_id, "parent_id") if payload.parent_id else None
+    f = DocFolder(
+        tenant_id=current_user.tenant_id,
+        parent_id=parent_uuid,
+        taxonomy_code=None,  # custom folder
+        display_name=payload.display_name.strip(),
+        description=payload.description.strip(),
+        sort_order=payload.sort_order,
+        is_system=False,
+    )
+    session.add(f)
+    await session.flush()
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="folder_created",
+        target_type="doc_folder",
+        target_id=str(f.id),
+        after_json={"display_name": f.display_name},
+    )
+    await session.commit()
+    return {"success": True, "folder": _serialize_folder(f, 0)}
+
+
+@router.patch("/folders/{folder_id}")
+async def update_folder(
+    folder_id: str,
+    payload: FolderUpdatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    fid = _parse_uuid(folder_id, "folder_id")
+    f = (
+        await session.execute(
+            select(DocFolder).where(DocFolder.id == fid, DocFolder.tenant_id == current_user.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if not f:
+        raise HTTPException(status_code=404, detail="Dossier introuvable.")
+    before = {"display_name": f.display_name, "archived": bool(f.archived_at)}
+    if payload.display_name is not None:
+        # User-facing rename NEVER modifies `taxonomy_code`!
+        f.display_name = payload.display_name.strip()
+    if payload.description is not None:
+        f.description = payload.description.strip()
+    if payload.sort_order is not None:
+        f.sort_order = payload.sort_order
+    if payload.parent_id is not None:
+        f.parent_id = _parse_uuid(payload.parent_id, "parent_id") if payload.parent_id else None
+    if payload.archived is not None:
+        f.archived_at = datetime.now(timezone.utc) if payload.archived else None
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="folder_updated",
+        target_type="doc_folder",
+        target_id=str(f.id),
+        before_json=before,
+        after_json={"display_name": f.display_name, "archived": bool(f.archived_at)},
+    )
+    await session.commit()
+    return {"success": True, "folder": _serialize_folder(f)}
+
+
+# ==================== Documents Upload, List, Version, Edit, Download ====================
+
+@router.get("/items")
+async def list_documents(
+    folder_id: Optional[str] = Query(default=None),
+    sector_code: Optional[str] = Query(default=None),
+    document_type_code: Optional[str] = Query(default=None),
+    entity_id: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    include_tender_specific: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    stmt = select(CompanyDocument).where(
+        CompanyDocument.tenant_id == current_user.tenant_id,
+        CompanyDocument.archived_at.is_(None),
+    )
+    if not include_tender_specific:
+        stmt = stmt.where(CompanyDocument.is_tender_specific.is_(False))
+    if sector_code:
+        stmt = stmt.where(CompanyDocument.sector_code == sector_code)
+    if document_type_code:
+        stmt = stmt.where(CompanyDocument.document_type_code == document_type_code)
+    if entity_id:
+        stmt = stmt.where(CompanyDocument.entity_id == _parse_uuid(entity_id, "entity_id"))
+    docs = (await session.execute(stmt.order_by(CompanyDocument.updated_at.desc()))).scalars().all()
+
+    links = (
+        await session.execute(
+            select(DocFolderLink).where(DocFolderLink.tenant_id == current_user.tenant_id)
+        )
+    ).scalars().all()
+    folders_by_doc: Dict[uuid.UUID, List[str]] = {}
+    for lk in links:
+        folders_by_doc.setdefault(lk.document_id, []).append(str(lk.folder_id))
+
+    if folder_id:
+        fid_str = str(_parse_uuid(folder_id, "folder_id"))
+        docs = [d for d in docs if fid_str in folders_by_doc.get(d.id, [])]
+
+    if q:
+        ql = q.lower().strip()
+        docs = [
+            d for d in docs
+            if ql in (d.title or "").lower()
+            or ql in (d.document_type_code or "").lower()
+            or ql in (d.issuing_authority or "").lower()
+            or ql in (d.certificate_number or "").lower()
+        ]
+
+    # RBAC sensitivity filter
+    docs = [d for d in docs if _can_access_sensitivity(current_user, d.sensitivity_level)]
+
+    ver_ids = [d.current_version_id for d in docs if d.current_version_id]
+    versions: Dict[uuid.UUID, CompanyDocumentVersion] = {}
+    if ver_ids:
+        vrows = (
+            await session.execute(
+                select(CompanyDocumentVersion).where(
+                    CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                    CompanyDocumentVersion.id.in_(ver_ids),
+                )
+            )
+        ).scalars().all()
+        versions = {v.id: v for v in vrows}
+
+    return {
+        "success": True,
+        "documents": [
+            _serialize_document(d, folders_by_doc.get(d.id, []), versions.get(d.current_version_id) if d.current_version_id else None)
+            for d in docs
+        ],
+    }
+
+
+@router.post("/upload")
+async def upload_document(
+    file: UploadFile = File(...),
+    document_type_code: Optional[str] = Form(default=None),
+    title: Optional[str] = Form(default=None),
+    entity_id: Optional[str] = Form(default=None),
+    folder_id: Optional[str] = Form(default=None),
+    replace_document_id: Optional[str] = Form(default=None),
+    sector_code: Optional[str] = Form(default=None),
+    scope_type: str = Form(default="company"),
+    issue_date: Optional[str] = Form(default=None),
+    expiry_date: Optional[str] = Form(default=None),
+    issuing_authority: Optional[str] = Form(default=None),
+    certificate_number: Optional[str] = Form(default=None),
+    is_tender_specific: bool = Form(default=False),
+    source_portal_id: Optional[int] = Form(default=None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    raw = await file.read()
+    try:
+        stored = _storage.store(current_user.tenant_id, file.filename or "document.pdf", raw, file.content_type)
+    except VaultSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # Duplicate check (same SHA-256 within tenant)
+    dup = (
+        await session.execute(
+            select(CompanyDocumentVersion).where(
+                CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                CompanyDocumentVersion.sha256 == stored["sha256"],
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+
+    extracted_text, ai_meta = await extract_document_metadata(
+        raw, stored["file_name"], stored["mime_type"], allow_llm=False
+    )
+
+    if replace_document_id:
+        did = _parse_uuid(replace_document_id, "replace_document_id")
+        doc = (
+            await session.execute(
+                select(CompanyDocument).where(
+                    CompanyDocument.id == did,
+                    CompanyDocument.tenant_id == current_user.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not doc:
+            raise HTTPException(status_code=404, detail="Document à renouveler introuvable.")
+        prev_versions = (
+            await session.execute(
+                select(CompanyDocumentVersion).where(CompanyDocumentVersion.document_id == doc.id)
+            )
+        ).scalars().all()
+        for pv in prev_versions:
+            pv.is_current = False
+        next_num = max((pv.version_number for pv in prev_versions), default=0) + 1
+        ver = CompanyDocumentVersion(
+            tenant_id=current_user.tenant_id,
+            document_id=doc.id,
+            version_number=next_num,
+            supersedes_version_id=doc.current_version_id,
+            file_name=stored["file_name"],
+            mime_type=stored["mime_type"],
+            byte_size=stored["byte_size"],
+            sha256=stored["sha256"],
+            storage_rel_path=stored["storage_rel_path"],
+            extracted_text=extracted_text,
+            ai_extracted_json=ai_meta,
+            ai_confidence=ai_meta.get("confidence"),
+            uploaded_by=current_user.email,
+            is_current=True,
+        )
+        session.add(ver)
+        await session.flush()
+        doc.current_version_id = ver.id
+        doc.verification_status = "pending_review"
+        doc.needs_review_reason = None
+        if issue_date:
+            doc.issue_date = _parse_date_opt(issue_date)
+        elif ai_meta.get("issue_date"):
+            doc.issue_date = _parse_date_opt(ai_meta["issue_date"])
+        if expiry_date:
+            doc.expiry_date = _parse_date_opt(expiry_date)
+        elif ai_meta.get("expiry_date"):
+            doc.expiry_date = _parse_date_opt(ai_meta["expiry_date"])
+        await record_doc_audit(
+            session,
+            tenant_id=current_user.tenant_id,
+            actor_email=current_user.email,
+            action="document_version_uploaded",
+            target_type="company_document",
+            target_id=str(doc.id),
+            after_json={"version_number": next_num, "sha256": stored["sha256"]},
+        )
+        links = (
+            await session.execute(select(DocFolderLink).where(DocFolderLink.document_id == doc.id))
+        ).scalars().all()
+        await session.commit()
+        return {
+            "success": True,
+            "duplicate_detected": dup is not None,
+            "document": _serialize_document(doc, [str(l.folder_id) for l in links], ver),
+            "ai_extraction": ai_meta,
+        }
+
+    # New document
+    if entity_id:
+        eid = _parse_uuid(entity_id, "entity_id")
+        entity = (
+            await session.execute(
+                select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == current_user.tenant_id)
+            )
+        ).scalar_one_or_none()
+        if not entity:
+            raise HTTPException(status_code=404, detail="Entité juridique introuvable.")
+    else:
+        entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+
+    resolved_type = (document_type_code or ai_meta.get("document_type_code") or "other").strip()
+    meta = DOC_TYPE_META.get(resolved_type) or {}
+    resolved_title = (title or meta.get("label") or stored["file_name"])[:255]
+    parsed_issue = _parse_date_opt(issue_date) or _parse_date_opt(ai_meta.get("issue_date"))
+    # Strict invariant: NEVER invent expiry_date if absent in form AND extraction
+    parsed_expiry = _parse_date_opt(expiry_date) or _parse_date_opt(ai_meta.get("expiry_date"))
+
+    doc = CompanyDocument(
+        tenant_id=current_user.tenant_id,
+        entity_id=entity.id,
+        document_type_code=resolved_type,
+        title=resolved_title,
+        issuing_authority=(issuing_authority or ai_meta.get("issuing_authority") or "")[:200],
+        certificate_number=(certificate_number or ai_meta.get("certificate_number") or "")[:128],
+        sensitivity_level=get_sensitivity_for_doc_type(resolved_type),
+        scope_type=scope_type,
+        sector_code=sector_code or "general",
+        validity_rule_type="fixed_expiry" if parsed_expiry else "no_fixed_expiry_status_check",
+        issue_date=parsed_issue,
+        expiry_date=parsed_expiry,
+        verification_status="pending_review",  # Always reviewable before becoming confirmed!
+        verification_method=ai_meta.get("extraction_method", "heuristic"),
+        confidence=ai_meta.get("confidence"),
+        is_tender_specific=bool(is_tender_specific),
+        source_portal_id=source_portal_id,
+    )
+    session.add(doc)
+    await session.flush()
+
+    ver = CompanyDocumentVersion(
+        tenant_id=current_user.tenant_id,
+        document_id=doc.id,
+        version_number=1,
+        file_name=stored["file_name"],
+        mime_type=stored["mime_type"],
+        byte_size=stored["byte_size"],
+        sha256=stored["sha256"],
+        storage_rel_path=stored["storage_rel_path"],
+        extracted_text=extracted_text,
+        ai_extracted_json=ai_meta,
+        ai_confidence=ai_meta.get("confidence"),
+        uploaded_by=current_user.email,
+        is_current=True,
+    )
+    session.add(ver)
+    await session.flush()
+    doc.current_version_id = ver.id
+
+    # Link to explicit folder or auto-suggested taxonomy folder (single file, no copy)
+    await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
+    target_folder_id: Optional[uuid.UUID] = None
+    if folder_id:
+        target_folder_id = _parse_uuid(folder_id, "folder_id")
+    else:
+        tax_code = get_folder_code_for_doc_type(resolved_type)
+        fld = (
+            await session.execute(
+                select(DocFolder).where(
+                    DocFolder.tenant_id == current_user.tenant_id,
+                    DocFolder.taxonomy_code == tax_code,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if fld:
+            target_folder_id = fld.id
+
+    linked_ids: List[str] = []
+    if target_folder_id:
+        session.add(DocFolderLink(tenant_id=current_user.tenant_id, folder_id=target_folder_id, document_id=doc.id))
+        linked_ids.append(str(target_folder_id))
+
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="document_uploaded",
+        target_type="company_document",
+        target_id=str(doc.id),
+        after_json={"document_type_code": resolved_type, "sha256": stored["sha256"], "is_tender_specific": bool(is_tender_specific)},
+    )
+    await session.commit()
+    return {
+        "success": True,
+        "duplicate_detected": dup is not None,
+        "duplicate_document_id": str(dup.document_id) if dup else None,
+        "document": _serialize_document(doc, linked_ids, ver),
+        "ai_extraction": ai_meta,
+    }
+
+
+@router.patch("/items/{document_id}")
+async def update_document_metadata(
+    document_id: str,
+    payload: DocumentUpdatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    did = _parse_uuid(document_id, "document_id")
+    doc = (
+        await session.execute(
+            select(CompanyDocument).where(
+                CompanyDocument.id == did,
+                CompanyDocument.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document introuvable.")
+    if not _can_access_sensitivity(current_user, doc.sensitivity_level):
+        raise HTTPException(status_code=403, detail="Accès restreint à ce niveau de confidentialité.")
+
+    before = {"title": doc.title, "verification_status": doc.verification_status, "expiry_date": str(doc.expiry_date)}
+    for attr in ("title", "document_type_code", "issuing_authority", "certificate_number", "activity_covered", "geo_scope", "scope_type", "sector_code", "validity_rule_type", "estimated_lead_time_days", "sensitivity_level", "notes"):
+        val = getattr(payload, attr)
+        if val is not None:
+            setattr(doc, attr, val)
+    if payload.issue_date is not None:
+        doc.issue_date = _parse_date_opt(payload.issue_date)
+    if payload.effective_date is not None:
+        doc.effective_date = _parse_date_opt(payload.effective_date)
+    if payload.expiry_date is not None:
+        doc.expiry_date = _parse_date_opt(payload.expiry_date)
+    if payload.next_review_date is not None:
+        doc.next_review_date = _parse_date_opt(payload.next_review_date)
+    if payload.clear_needs_review:
+        doc.needs_review_reason = None
+    if payload.verification_status is not None:
+        if payload.verification_status == "confirmed" and "documents:verify" not in (current_user.permissions or []) and current_user.role != "admin":
+            raise HTTPException(status_code=403, detail="Permission `documents:verify` requise pour confirmer un document.")
+        doc.verification_status = payload.verification_status
+        if payload.verification_status == "confirmed":
+            doc.last_verified_at = datetime.now(timezone.utc)
+            doc.verified_by = current_user.email
+            doc.needs_review_reason = None
+
+    if payload.folder_ids is not None:
+        old_links = (
+            await session.execute(select(DocFolderLink).where(DocFolderLink.document_id == doc.id))
+        ).scalars().all()
+        for lk in old_links:
+            await session.delete(lk)
+        for fid_str in dict.fromkeys(payload.folder_ids):
+            session.add(DocFolderLink(tenant_id=current_user.tenant_id, folder_id=_parse_uuid(fid_str, "folder_id"), document_id=doc.id))
+
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="document_updated",
+        target_type="company_document",
+        target_id=str(doc.id),
+        before_json=before,
+        after_json={"title": doc.title, "verification_status": doc.verification_status, "expiry_date": str(doc.expiry_date)},
+    )
+    await session.flush()
+    links = (await session.execute(select(DocFolderLink).where(DocFolderLink.document_id == doc.id))).scalars().all()
+    ver = (
+        await session.execute(select(CompanyDocumentVersion).where(CompanyDocumentVersion.id == doc.current_version_id))
+    ).scalar_one_or_none() if doc.current_version_id else None
+    await session.commit()
+    return {"success": True, "document": _serialize_document(doc, [str(l.folder_id) for l in links], ver)}
+
+
+@router.get("/items/{document_id}/versions")
+async def list_document_versions(
+    document_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    did = _parse_uuid(document_id, "document_id")
+    doc = (
+        await session.execute(
+            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == current_user.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document introuvable.")
+    if not _can_access_sensitivity(current_user, doc.sensitivity_level):
+        raise HTTPException(status_code=403, detail="Accès restreint.")
+    versions = (
+        await session.execute(
+            select(CompanyDocumentVersion)
+            .where(CompanyDocumentVersion.document_id == doc.id, CompanyDocumentVersion.tenant_id == current_user.tenant_id)
+            .order_by(CompanyDocumentVersion.version_number.desc())
+        )
+    ).scalars().all()
+    return {
+        "success": True,
+        "versions": [
+            {
+                "id": str(v.id),
+                "version_number": v.version_number,
+                "supersedes_version_id": str(v.supersedes_version_id) if v.supersedes_version_id else None,
+                "file_name": v.file_name,
+                "mime_type": v.mime_type,
+                "byte_size": v.byte_size,
+                "sha256": v.sha256,
+                "uploaded_by": v.uploaded_by,
+                "is_current": v.is_current,
+                "created_at": v.created_at.isoformat() if v.created_at else None,
+            }
+            for v in versions
+        ],
+    }
+
+
+@router.get("/items/{document_id}/download")
+async def download_document(
+    document_id: str,
+    version_id: Optional[str] = Query(default=None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    did = _parse_uuid(document_id, "document_id")
+    doc = (
+        await session.execute(
+            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == current_user.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document introuvable.")
+    if not _can_access_sensitivity(current_user, doc.sensitivity_level):
+        raise HTTPException(status_code=403, detail="Accès restreint à ce niveau de confidentialité.")
+    vid = _parse_uuid(version_id, "version_id") if version_id else doc.current_version_id
+    if not vid:
+        raise HTTPException(status_code=404, detail="Aucune version de fichier.")
+    ver = (
+        await session.execute(
+            select(CompanyDocumentVersion).where(
+                CompanyDocumentVersion.id == vid,
+                CompanyDocumentVersion.document_id == doc.id,
+                CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not ver:
+        raise HTTPException(status_code=404, detail="Version introuvable.")
+    try:
+        blob = _storage.read_bytes(current_user.tenant_id, ver.storage_rel_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Fichier absent du stockage.")
+    return Response(
+        content=blob,
+        media_type=ver.mime_type or "application/octet-stream",
+        headers={"Content-Disposition": f'inline; filename="{ver.file_name}"'},
+    )
+
+
+# ==================== Entities, Operational Scope & Event-Driven Change Flags ====================
+
+@router.get("/entities")
+async def list_entities(
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    primary = await ensure_primary_company_entity(session, current_user.tenant_id)
+    entities = (
+        await session.execute(
+            select(CompanyEntity)
+            .where(CompanyEntity.tenant_id == current_user.tenant_id, CompanyEntity.is_active.is_(True))
+            .order_by(CompanyEntity.is_primary.desc(), CompanyEntity.legal_name)
+        )
+    ).scalars().all()
+    sites = (await session.execute(select(CompanySite).where(CompanySite.tenant_id == current_user.tenant_id))).scalars().all()
+    personnel = (await session.execute(select(CompanyPersonnel).where(CompanyPersonnel.tenant_id == current_user.tenant_id))).scalars().all()
+    assets = (await session.execute(select(CompanyAsset).where(CompanyAsset.tenant_id == current_user.tenant_id))).scalars().all()
+    products = (await session.execute(select(CompanyProduct).where(CompanyProduct.tenant_id == current_user.tenant_id))).scalars().all()
+    await session.commit()
+    return {
+        "success": True,
+        "primary_entity_id": str(primary.id),
+        "entities": [_serialize_entity(e) for e in entities],
+        "sites": [{"id": str(s.id), "entity_id": str(s.entity_id), "name": s.site_name, "kind": s.site_type, "city": s.city} for s in sites],
+        "personnel": [{"id": str(p.id), "entity_id": str(p.entity_id), "name": p.full_name, "kind": p.person_category, "role_title": p.role_title} for p in personnel],
+        "assets": [{"id": str(a.id), "entity_id": str(a.entity_id), "name": a.name, "kind": a.asset_type, "identifier": a.identifier} for a in assets],
+        "products": [{"id": str(pr.id), "entity_id": str(pr.entity_id), "name": pr.product_name, "kind": pr.product_category, "manufacturer": pr.manufacturer} for pr in products],
+    }
+
+
+@router.post("/entities")
+async def create_entity(
+    payload: EntityPayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    sectors = normalize_sector_codes(payload.sectors)
+    ent = CompanyEntity(
+        tenant_id=current_user.tenant_id,
+        entity_role=payload.entity_role,
+        legal_name=payload.legal_name,
+        legal_form=payload.legal_form,
+        bidder_type=payload.bidder_type,
+        ice=payload.ice,
+        rc=payload.rc,
+        rc_ville=payload.rc_ville,
+        cnss=payload.cnss,
+        patente=payload.patente,
+        identifiant_fiscal=payload.identifiant_fiscal,
+        rib=payload.rib,
+        address=payload.address,
+        city=payload.city,
+        representant_name=payload.representant_name,
+        representant_qualite=payload.representant_qualite,
+        representant_cin=payload.representant_cin,
+        email=payload.email,
+        phone=payload.phone,
+        sectors=sectors,
+        activities=payload.activities,
+        is_primary=False,
+    )
+    session.add(ent)
+    await session.flush()
+    await ensure_tenant_folders(session, current_user.tenant_id, sectors)
+    await session.commit()
+    return {"success": True, "entity": _serialize_entity(ent)}
+
+
+@router.patch("/entities/{entity_id}")
+async def update_entity(
+    entity_id: str,
+    payload: EntityPayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    eid = _parse_uuid(entity_id, "entity_id")
+    ent = (
+        await session.execute(
+            select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == current_user.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if not ent:
+        raise HTTPException(status_code=404, detail="Entité introuvable.")
+    changed: List[str] = []
+    for fld in ("legal_name", "legal_form", "bidder_type", "ice", "rc", "rc_ville", "cnss", "patente", "identifiant_fiscal", "rib", "address", "city", "representant_name", "representant_qualite", "representant_cin"):
+        new_val = getattr(payload, fld)
+        if getattr(ent, fld) != new_val:
+            setattr(ent, fld, new_val)
+            changed.append(fld)
+    new_sectors = normalize_sector_codes(payload.sectors)
+    if list(ent.sectors or []) != new_sectors:
+        ent.sectors = new_sectors
+        changed.append("sectors")
+        await ensure_tenant_folders(session, current_user.tenant_id, new_sectors)
+    if list(ent.activities or []) != list(payload.activities):
+        ent.activities = list(payload.activities)
+        changed.append("activities")
+
+    # Event-driven invalidation / review flagging on impacted documents
+    flagged_docs = 0
+    if changed:
+        docs = (
+            await session.execute(
+                select(CompanyDocument).where(
+                    CompanyDocument.tenant_id == current_user.tenant_id,
+                    CompanyDocument.entity_id == ent.id,
+                    CompanyDocument.archived_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        for d in docs:
+            reason = compute_entity_change_flags(d.document_type_code, d.validity_rule_type, changed)
+            if reason:
+                d.needs_review_reason = reason
+                if d.verification_status == "confirmed":
+                    d.verification_status = "pending_review"
+                flagged_docs += 1
+
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="entity_updated",
+        target_type="company_entity",
+        target_id=str(ent.id),
+        after_json={"changed_fields": changed, "flagged_docs": flagged_docs},
+    )
+    await session.commit()
+    return {"success": True, "entity": _serialize_entity(ent), "changed_fields": changed, "flagged_documents": flagged_docs}
+
+
+@router.post("/scope/{scope_kind}")
+async def create_scoped_object(
+    scope_kind: str,
+    payload: ScopedObjectPayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    eid = _parse_uuid(payload.entity_id, "entity_id") if payload.entity_id else entity.id
+    if scope_kind == "sites":
+        obj = CompanySite(tenant_id=current_user.tenant_id, entity_id=eid, site_name=payload.name, site_type=payload.kind or "branch", city=str(payload.extra.get("city") or ""))
+    elif scope_kind == "personnel":
+        obj = CompanyPersonnel(tenant_id=current_user.tenant_id, entity_id=eid, full_name=payload.name, person_category=payload.kind or "general", cin_or_ref=payload.identifier, role_title=str(payload.extra.get("role_title") or ""))
+    elif scope_kind == "assets":
+        obj = CompanyAsset(tenant_id=current_user.tenant_id, entity_id=eid, name=payload.name, asset_type=payload.kind or "vehicle", identifier=payload.identifier, brand_model=str(payload.extra.get("brand_model") or ""))
+    elif scope_kind == "products":
+        obj = CompanyProduct(tenant_id=current_user.tenant_id, entity_id=eid, product_name=payload.name, product_category=payload.kind or "other", registration_number=payload.identifier, manufacturer=str(payload.extra.get("manufacturer") or ""))
+    else:
+        raise HTTPException(status_code=400, detail="Type d'objet invalide (sites|personnel|assets|products).")
+    session.add(obj)
+    await session.commit()
+    return {"success": True, "id": str(obj.id), "scope_kind": scope_kind}
+
+
+# ==================== Tender Compliance Matrix (AO & BDC) ====================
+
+@router.get("/tender/{portal_id}/matrix")
+async def get_tender_compliance_matrix(
+    portal_id: int,
+    refresh: bool = Query(default=True),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    tender = (
+        await session.execute(select(Tender).where(Tender.portal_id == portal_id))
+    ).scalar_one_or_none()
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+    result = await match_tender_against_hub(
+        session,
+        tenant_id=current_user.tenant_id,
+        portal_id=portal_id,
+        source_type=tender.source_type or "bdc",
+        title=tender.title or "",
+        deadline_at=tender.deadline_at,
+        persist=refresh,
+    )
+    if refresh:
+        await session.commit()
+    return {"success": True, **result}
+
+
+# ==================== Acquisition & Renewal Assistant ====================
+
+@router.get("/requests")
+async def list_acquisition_requests(
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    rows = (
+        await session.execute(
+            select(DocAcquisitionRequest)
+            .where(DocAcquisitionRequest.tenant_id == current_user.tenant_id)
+            .order_by(DocAcquisitionRequest.updated_at.desc())
+        )
+    ).scalars().all()
+    return {"success": True, "requests": [_serialize_request(r) for r in rows]}
+
+
+@router.post("/requests")
+async def create_request_endpoint(
+    payload: AcquisitionCreatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    if payload.entity_id:
+        eid = _parse_uuid(payload.entity_id, "entity_id")
+        ent = (
+            await session.execute(
+                select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == current_user.tenant_id)
+            )
+        ).scalar_one_or_none()
+        if ent:
+            entity = ent
+    did = _parse_uuid(payload.document_id, "document_id") if payload.document_id else None
+    req = await create_acquisition_request(
+        session,
+        tenant_id=current_user.tenant_id,
+        entity=entity,
+        document_type_code=payload.document_type_code,
+        actor_email=current_user.email,
+        document_id=did,
+        linked_portal_id=payload.linked_portal_id,
+        notes=payload.notes,
+    )
+    await session.commit()
+    return {"success": True, "request": _serialize_request(req)}
+
+
+@router.patch("/requests/{request_id}")
+async def update_request_endpoint(
+    request_id: str,
+    payload: AcquisitionUpdatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    rid = _parse_uuid(request_id, "request_id")
+    req = (
+        await session.execute(
+            select(DocAcquisitionRequest).where(
+                DocAcquisitionRequest.id == rid,
+                DocAcquisitionRequest.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not req:
+        raise HTTPException(status_code=404, detail="Demande introuvable.")
+    try:
+        await transition_acquisition_request(
+            session,
+            req=req,
+            new_status=payload.status,
+            actor_email=current_user.email,
+            reference_number=payload.reference_number,
+            note=payload.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await session.commit()
+    return {"success": True, "request": _serialize_request(req)}
+
+
+@router.get("/requests/{request_id}/draft-docx")
+async def download_request_draft_docx(
+    request_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    rid = _parse_uuid(request_id, "request_id")
+    req = (
+        await session.execute(
+            select(DocAcquisitionRequest).where(
+                DocAcquisitionRequest.id == rid,
+                DocAcquisitionRequest.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not req:
+        raise HTTPException(status_code=404, detail="Demande introuvable.")
+    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    fname, content = generate_acquisition_draft_docx(entity=entity, req=req)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+# ==================== Audit Log ====================
+
+@router.get("/audit")
+async def list_audit_logs(
+    limit: int = Query(default=60, le=200),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    logs = (
+        await session.execute(
+            select(DocAuditLog)
+            .where(DocAuditLog.tenant_id == current_user.tenant_id)
+            .order_by(DocAuditLog.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    return {
+        "success": True,
+        "logs": [
+            {
+                "id": str(lg.id),
+                "actor_email": lg.actor_email,
+                "action": lg.action,
+                "target_type": lg.target_type,
+                "target_id": lg.target_id,
+                "before_json": lg.before_json,
+                "after_json": lg.after_json,
+                "created_at": lg.created_at.isoformat() if lg.created_at else None,
+            }
+            for lg in logs
+        ],
+    }

@@ -228,6 +228,21 @@ async def pricing_page(
     return templates.TemplateResponse(request, "pages/pricing.html", _page_ctx(ssr_user, active_nav="pricing"))
 
 
+@router.get("/documents", response_class=HTMLResponse)
+@router.get("/documents/{tab}", response_class=HTMLResponse)
+async def documents_hub_page(
+    request: Request,
+    tab: str = "readiness",
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Company Documents Hub & Procurement Readiness Engine page."""
+    return templates.TemplateResponse(
+        request,
+        "pages/documents_hub.html",
+        _page_ctx(ssr_user, active_nav="documents", initial_tab=tab),
+    )
+
+
 @router.get("/admin/ingestion", response_class=HTMLResponse)
 async def admin_ingestion_page(
     request: Request,

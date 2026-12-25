@@ -1,0 +1,87 @@
+<!-- Reusable AO/BDC Document Compliance Matrix (links to Company Documents Hub) -->
+<section x-data="{
+            matrix: null,
+            loading: false,
+            stageFilter: 'all',
+            async loadMatrix() {
+                this.loading = true;
+                try {
+                    const r = await fetch('/api/documents/tender/{{ portal_id }}/matrix');
+                    if (r.ok) this.matrix = await r.json();
+                } finally { this.loading = false; }
+            },
+            async launchReq(docType) {
+                const r = await fetch('/api/documents/requests', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ document_type_code: docType, linked_portal_id: {{ portal_id }} })
+                });
+                if (r.ok) window.location.href = '/documents/requests';
+            }
+         }"
+         x-init="loadMatrix()"
+         class="rounded-2xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+            <h3 class="text-sm font-semibold text-white">Matrice de conformité documentaire (Coffre Entreprise)</h3>
+            <p class="text-[11px] text-slate-400" x-text="matrix?.notice || 'Vérification automatique indicative de vos pièces par étape.'"></p>
+        </div>
+        <div class="flex items-center gap-2 text-[11px]">
+            <a href="/documents" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300">Ouvrir le coffre →</a>
+        </div>
+    </div>
+
+    <div x-show="matrix" x-cloak class="flex flex-wrap gap-2 text-[11px]">
+        <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" x-text="'Conformes : ' + (matrix?.summary?.compliant ?? 0)"></span>
+        <span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30" x-text="'Absents du coffre : ' + (matrix?.summary?.missing_from_hub ?? 0)"></span>
+        <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30" x-text="'À risque / expirés : ' + (matrix?.summary?.expired_or_at_risk ?? 0)"></span>
+        <span class="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30" x-text="'À vérifier : ' + (matrix?.summary?.awaiting_verification ?? 0)"></span>
+        <span x-show="(matrix?.summary?.conflicts ?? 0) > 0" class="px-2 py-0.5 rounded-full bg-rose-500/25 text-rose-200 border border-rose-400/40" x-text="'Conflits RC/Loi : ' + (matrix?.summary?.conflicts ?? 0)"></span>
+    </div>
+
+    <div class="flex items-center gap-1.5 text-[11px] overflow-x-auto">
+        <button type="button" @click="stageFilter = 'all'" :class="stageFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-950 text-slate-400'" class="px-2.5 py-1 rounded-lg">Toutes</button>
+        <button type="button" @click="stageFilter = 'bid_submission'" :class="stageFilter === 'bid_submission' ? 'bg-slate-700 text-white' : 'bg-slate-950 text-slate-400'" class="px-2.5 py-1 rounded-lg">Dépôt</button>
+        <button type="button" @click="stageFilter = 'provisional_award'" :class="stageFilter === 'provisional_award' ? 'bg-slate-700 text-white' : 'bg-slate-950 text-slate-400'" class="px-2.5 py-1 rounded-lg">Attribution</button>
+        <button type="button" @click="stageFilter = 'execution'" :class="stageFilter === 'execution' ? 'bg-slate-700 text-white' : 'bg-slate-950 text-slate-400'" class="px-2.5 py-1 rounded-lg">Exécution</button>
+    </div>
+
+    <div class="overflow-x-auto">
+        <table class="w-full text-left text-[11px]">
+            <thead class="text-slate-400 border-b border-slate-800 uppercase tracking-wider text-[10px]">
+                <tr>
+                    <th class="py-2 pr-3">Exigence</th>
+                    <th class="py-2 pr-3">Source / Clause</th>
+                    <th class="py-2 pr-3">Étape</th>
+                    <th class="py-2 pr-3">Pièce coffre</th>
+                    <th class="py-2 pr-3">Date cible</th>
+                    <th class="py-2 pr-3">Résultat</th>
+                    <th class="py-2 text-right">Action</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/70">
+                <template x-for="row in (matrix?.rows || []).filter(r => stageFilter === 'all' || r.required_stage === stageFilter)" :key="row.match_key">
+                    <tr>
+                        <td class="py-2 pr-3 font-medium text-slate-100" x-text="row.requirement"></td>
+                        <td class="py-2 pr-3 text-slate-400" x-text="row.source_page_clause"></td>
+                        <td class="py-2 pr-3 text-slate-300" x-text="row.required_stage"></td>
+                        <td class="py-2 pr-3 text-slate-300" x-text="row.matched_document_title || '—'"></td>
+                        <td class="py-2 pr-3 font-mono text-slate-400" x-text="row.evaluated_against_date || '—'"></td>
+                        <td class="py-2 pr-3">
+                            <span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                                  :class="row.compliance_status === 'compliant' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : (row.compliance_status === 'conflicting_requirements' ? 'bg-rose-500/25 text-rose-200 border-rose-400/40' : 'bg-amber-500/15 text-amber-300 border-amber-500/30')"
+                                  x-text="row.compliance_status"></span>
+                        </td>
+                        <td class="py-2 text-right whitespace-nowrap">
+                            <button type="button" x-show="row.document_type_code && row.compliance_status !== 'compliant'"
+                                    @click="launchReq(row.document_type_code)"
+                                    class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300">
+                                Préparer
+                            </button>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+</section>

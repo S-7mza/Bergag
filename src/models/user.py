@@ -15,14 +15,18 @@ ROLE_PERMISSIONS = {
         "feed:view", "feed:export", "tender:action", "tender:pricing_calculator",
         "radar:view_all", "radar:article91_alarms", "profiles:manage",
         "crawler:trigger", "crawler:telemetry", "users:manage",
-        "batches:manage", "quality:view", "diagnostic:run"
+        "batches:manage", "quality:view", "diagnostic:run",
+        "documents:view", "documents:manage", "documents:verify",
+        "documents:sensitive_hr", "documents:financial_legal",
     ],
     "analyst": [
         "feed:view", "feed:export", "tender:action", "tender:pricing_calculator",
-        "radar:view_all", "radar:view_competitors", "profiles:view", "crawler:telemetry"
+        "radar:view_all", "radar:view_competitors", "profiles:view", "crawler:telemetry",
+        "documents:view", "documents:manage", "documents:financial_legal",
     ],
     "viewer": [
-        "feed:view_curated", "tender:view_summary"
+        "feed:view_curated", "tender:view_summary",
+        "documents:view",
     ]
 }
 

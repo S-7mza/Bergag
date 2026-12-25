@@ -41,6 +41,21 @@ from src.models.agent import (
     LegalChunk,
 )
 from src.models.price_evidence import SupplierPriceEvidence
+from src.models.documents_hub import (
+    CompanyEntity,
+    CompanySite,
+    CompanyPersonnel,
+    CompanyAsset,
+    CompanyProduct,
+    DocFolder,
+    CompanyDocument,
+    CompanyDocumentVersion,
+    DocFolderLink,
+    ComplianceRule,
+    TenderDocMatch,
+    DocAcquisitionRequest,
+    DocAuditLog,
+)
 
 __all__ = [
     "Base",
@@ -89,5 +104,18 @@ __all__ = [
     "AgentInjectionEvent",
     "LegalChunk",
     "SupplierPriceEvidence",
+    "CompanyEntity",
+    "CompanySite",
+    "CompanyPersonnel",
+    "CompanyAsset",
+    "CompanyProduct",
+    "DocFolder",
+    "CompanyDocument",
+    "CompanyDocumentVersion",
+    "DocFolderLink",
+    "ComplianceRule",
+    "TenderDocMatch",
+    "DocAcquisitionRequest",
+    "DocAuditLog",
 ]
 

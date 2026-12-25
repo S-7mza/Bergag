@@ -22,6 +22,57 @@ _MEDICAL_DEVICE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SECTOR_CHECK_PATTERNS = (
+    (
+        re.compile(r"\b(btp|g[eé]nie\s+civil|voirie|travaux\s+de\s+construction|r[eé]habilitation\s+de\s+b[aâ]timent|ma[cç]onnerie|rev[eê]tement)\b", re.IGNORECASE),
+        "BTP_CLASSIFICATION",
+        "Qualification & classification BTP (5 ans / vérif. biennale)",
+        "Vérifier l'activité, la catégorie, la classe et le maintien biennal des critères d'encadrement et masse salariale.",
+    ),
+    (
+        re.compile(r"\b(passi|pentest|test\s+d['’]intrusion|audit\s+de\s+s[eé]curit[eé]\s+des?\s+si|syst[eè]me\s+d['’]information\s+sensible)\b", re.IGNORECASE),
+        "IT_PASSI_DGSSI",
+        "Qualification PASSI — DGSSI (max 3 ans + auditeur)",
+        "Vérifier si le SI entre dans le périmètre réglementé DGSSI ; contrôler à la fois le prestataire et l'auditeur nommé.",
+    ),
+    (
+        re.compile(r"\b(onssa|denr[eé]es?\s+alimentaires?|restauration\s+collective|traiteur|repas|cantines?)\b", re.IGNORECASE),
+        "FOOD_ONSSA",
+        "ONSSA & Arrêté conjoint n° 983-13",
+        "Vérifier l'agrément sanitaire de l'établissement exact, la surveillance médicale semestrielle (6 mois) des manipulateurs et le type de véhicule.",
+    ),
+    (
+        re.compile(r"\b(gardiennage|surveillance\s+priv[eé]e|agent\s+de\s+s[eé]curit[eé])\b", re.IGNORECASE),
+        "GARDIENNAGE",
+        "Autorisation Wali & cartes professionnelles",
+        "Vérifier l'autorisation de la société (Wali, modifications sous 7j) et séparément les cartes/déclarations des agents déployés.",
+    ),
+    (
+        re.compile(r"\b(d[eé]chets?\s+(?:dangereux|m[eé]dicaux|pharmaceutiques|hospitaliers|biom[eé]dicaux)|dasri)\b", re.IGNORECASE),
+        "WASTE_LAW_28_00",
+        "Loi n° 28-00 (collecte & transport, max 5 ans)",
+        "Vérifier l'autorisation spécifique par catégorie de déchets (distincte des installations de traitement), la RC et les bordereaux de suivi.",
+    ),
+    (
+        re.compile(r"\b(transport\s+routier\s+de\s+marchandises|transport\s+scolaire|transport\s+du\s+personnel|fret\s+routier)\b", re.IGNORECASE),
+        "TRANSPORT_ORDER_664_03",
+        "Arrêté n° 664-03 Art. 11 (carte véhicule & visite technique)",
+        "Vérifier la carte d'autorisation, la visite technique et l'assurance pour chaque véhicule déployé.",
+    ),
+    (
+        re.compile(r"\b(bureau\s+d['’][eé]tudes\s+techniques|\bbet\b|ma[iî]trise\s+d['’][ooe]uvre\s+technique)\b", re.IGNORECASE),
+        "BET_AGREMENT",
+        "Agrément BET (3 ans — exclut architectes/IGT)",
+        "Vérifier les domaines d'agrément couverts et la notification des changements ; le réexamen annuel reste facultatif.",
+    ),
+    (
+        re.compile(r"\b(laboratoire\s+btp|essais?\s+g[eé]otechniques?|iso[\s/]*iec\s*17025|iso\s*15189|iso[\s/]*iec\s*17020|semac)\b", re.IGNORECASE),
+        "LAB_SEMAC",
+        "Qualification labo BTP / Accréditation SEMAC",
+        "Distinguer la qualification labo BTP de l'accréditation SEMAC et vérifier la portée exacte des essais/analyses demandés.",
+    ),
+)
+
 _ELECTRONIC_PORTAL_RE = re.compile(
     r"(voie\s+[eé]lectronique|portail\s+des\s+march[eé]s|signature\s+[eé]lectronique|"
     r"marchespublics\.gov\.ma|d[eé]p[oô]t\s+[eé]lectronique|devis\s+g[eé]n[eé]r[eé])",
@@ -116,8 +167,15 @@ def evaluate_moroccan_legal_compliance(
         sector_regulatory_checks.append({
             "sector": "DISPOSITIFS_MEDICAUX",
             "framework": "Loi 84-12 / Décret 2-14-607 / AMMPS",
-            "note": "Vérifier l'applicabilité des autorisations d'établissement, enregistrement AMMPS et certificats produit selon la classification exacte (ne pas supposer CE/ISO 13485 obligatoire sans vérification).",
+            "note": "Vérifier l'applicabilité des autorisations d'établissement, enregistrement AMMPS (5 ans) et certificats produit selon la classification exacte (ne pas supposer CE/ISO 13485 obligatoire sans vérification).",
         })
+    for pat, sec_key, framework, note in _SECTOR_CHECK_PATTERNS:
+        if pat.search(corpus):
+            sector_regulatory_checks.append({
+                "sector": sec_key,
+                "framework": framework,
+                "note": note,
+            })
 
     return {
         "applicable_procedure": "BDC_ART_91" if is_bdc else "APPEL_OFFRES",

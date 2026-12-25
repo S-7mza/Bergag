@@ -296,6 +296,28 @@ def run_pre_submission_audit(
     }
 
 
+def compliance_matrix_to_audit_inputs(matrix: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Converts a Documents Hub compliance matrix into `(evidence_items, required_docs)` for `run_pre_submission_audit`."""
+    evidence_items: List[Dict[str, Any]] = []
+    required_docs: List[Dict[str, Any]] = []
+    for row in (matrix or {}).get("rows") or []:
+        required_docs.append({
+            "name": row.get("requirement") or row.get("document_type_code") or "Pièce",
+            "stage": row.get("required_stage") or "bid_submission",
+            "mandatory": bool(row.get("is_mandatory", True)),
+            "status": row.get("compliance_status"),
+        })
+        if row.get("matched_document_id"):
+            evidence_items.append({
+                "id": row["matched_document_id"],
+                "title": row.get("matched_document_title") or row.get("requirement"),
+                "status": "ok" if row.get("compliance_status") == "compliant" else "invalid",
+                "expiry_date": (row.get("evidence_snapshot") or {}).get("expiry_date"),
+                "verification_status": row.get("verification_status"),
+            })
+    return evidence_items, required_docs
+
+
 def build_submission_pack_zip(
     *,
     portal_id: int,

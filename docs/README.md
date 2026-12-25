@@ -20,6 +20,8 @@
 | **Verify exact Radar KPI formulas & denominators** | [`docs/radar/kpi-contracts.md`](./radar/kpi-contracts.md) |
 | **Operate Radar migrations, backfill & cache invalidation** | [`docs/radar/operational-runbook.md`](./radar/operational-runbook.md) |
 | **Clarify Moroccan procurement laws (Decree 2-22-431)** | [`docs/domain/moroccan-procurement.md`](./domain/moroccan-procurement.md) |
+| **Build or review AO document compliance, certificates & validity rules** | [`docs/domain/ao-document-compliance.md`](./domain/ao-document-compliance.md) |
+| **Work on Company Documents Hub, Vault storage & readiness engine** | [`docs/modules/documents-hub.md`](./modules/documents-hub.md) |
 | **Run tests, create migrations, or debug locally** | [`docs/runbooks/testing-and-dev.md`](./runbooks/testing-and-dev.md) |
 | **Deploy or configure subdomain / reverse proxy** | [`docs/runbooks/subdomain-deployment.md`](./runbooks/subdomain-deployment.md) |
 
