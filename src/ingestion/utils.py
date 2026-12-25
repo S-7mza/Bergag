@@ -98,16 +98,24 @@ def is_non_company_winner(name: str | None) -> bool:
     if re.fullmatch(r"[\d\s.,/:-]+", plain):
         return True
     # Detect OCR table-fragment garbage (e.g. "NT ١١ 10 AMENT II 14", "EDICAMENT II 43",
-    # truncated uppercase words interleaved with Roman numerals / Arabic-Indic digits).
-    tokens = re.findall(r"[A-Za-zÀ-ÿ\u0600-\u06FF0-9\u0660-\u0669]+", raw)
+    # "HEURE / VI 07 ZENITH PHARMA 12.800,00 / ...") without falsely rejecting real companies
+    # that merely carry a leading scraped date/time prefix like "10h00 04/12/2026 HYDROLEADER".
+    stripped_dt = re.sub(
+        r"^(?:le\s+)?(?:\d{1,2}h\d{2}\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}\s+",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    ).strip()
+    tokens = re.findall(r"[A-Za-zÀ-ÿ\u0600-\u06FF0-9\u0660-\u0669]+", stripped_dt)
     if len(tokens) >= 4:
         num_or_roman = sum(
             1 for tok in tokens
             if re.fullmatch(r"[\d\u0660-\u0669]+", tok) or tok.upper() in ("I", "II", "III", "IV", "V", "VI", "NT")
         )
-        arabic_digits = sum(1 for ch in raw if "\u0660" <= ch <= "\u0669")
-        has_ocr_frag = bool(re.search(r"\b(?:AMENT|EDICAMENT|DICAMENT|NT\s+[I1١]{1,2}\s+\d)\b", raw))
-        if (num_or_roman / len(tokens) >= 0.55) or (arabic_digits >= 2 and num_or_roman >= 2) or has_ocr_frag:
+        arabic_digits = sum(1 for ch in stripped_dt if "\u0660" <= ch <= "\u0669")
+        has_ocr_frag = bool(re.search(r"\b(?:AMENT|EDICAMENT|DICAMENT|NT\s+[I1١]{1,2}\s+\d)\b", stripped_dt))
+        has_table_dump = bool(re.search(r"\bHEURE\s*/\s*V[I1]|\d{2}\.\d{3},\d{2}", stripped_dt))
+        if (num_or_roman / len(tokens) >= 0.55) or (arabic_digits >= 2 and num_or_roman >= 2) or has_ocr_frag or has_table_dump:
             return True
     return False
 
