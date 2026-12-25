@@ -29,6 +29,7 @@ from src.workers.tasks import (
     task_send_daily_digest,
     task_sync_ai_db,
     task_sync_all_profiles,
+    task_sync_ao_canonical_links,
     task_sync_sector_catalog,
 )
 
@@ -40,6 +41,7 @@ class FastWorkerSettings:
         task_recalculate_scores,
         task_sync_ai_db,
         task_sync_all_profiles,
+        task_sync_ao_canonical_links,
         task_send_daily_digest,
         task_evaluate_notifications,
         task_check_deadline_countdowns,

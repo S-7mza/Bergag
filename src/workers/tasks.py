@@ -770,6 +770,10 @@ async def task_backfill_ao_awards(
             keyword=keyword,
             triggered_by=triggered_by,
         )
+        try:
+            await enqueue_job("task_sync_ao_canonical_links", queue_name=QUEUE_FAST)
+        except Exception as _canon_err:
+            logger.debug(f"[AO Backfill] canonical link enqueue skipped: {_canon_err}")
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Enrichissement JAL AO terminé", result=res)
         return res
@@ -1688,6 +1692,25 @@ async def task_check_deadline_countdowns(ctx: Dict[str, Any], tenant_id: Optiona
     sess_cm = tenant_db_session(tenant_id) if tenant_id else system_db_session()
     async with sess_cm as session:
         return await check_deadline_countdowns(session, tenant_id=tenant_id)
+
+
+async def task_sync_ao_canonical_links(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Links duplicate AO result notices & superseded relaunch rounds to their canonical market row."""
+    import uuid as _uuid
+    from scripts.backfill_ao_canonical_links import run as _run_ao_canonical_backfill
+
+    lock_owner = f"ao-canonical-sync:{_uuid.uuid4()}"
+    if not await acquire_ingestion_lock("ao_canonical_sync", lock_owner, ttl_seconds=600):
+        return {"skipped": True, "reason": "ao_canonical_sync lock held"}
+    try:
+        stats = await _run_ao_canonical_backfill(apply=True, batch_size=500)
+        logger.info(
+            f"[AoCanonicalSync] Completed: scanned={stats.get('scanned')} "
+            f"updated={stats.get('updated')} linked={stats.get('linked')} roles={stats.get('roles')}"
+        )
+        return stats
+    finally:
+        await release_ingestion_lock("ao_canonical_sync", owner=lock_owner)
 
 
 async def task_sync_sector_catalog(ctx: Dict[str, Any], force: bool = False) -> Dict[str, Any]:

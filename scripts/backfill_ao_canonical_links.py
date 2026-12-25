@@ -23,7 +23,7 @@ from src.database.session import async_session_factory
 from src.ingestion.ao.canonical_linker import AoGroupRow, plan_ao_group_links
 
 
-async def run(apply: bool = False, batch_size: int = 500) -> None:
+async def run(apply: bool = False, batch_size: int = 500) -> Dict[str, object]:
     async with async_session_factory() as session:
         rows = (
             await session.execute(
@@ -115,9 +115,20 @@ async def run(apply: bool = False, batch_size: int = 500) -> None:
             after = by_pid.get(pid, existing[pid])
             print(f"  {pid}: {existing[pid]} -> {after}")
 
+    stats: Dict[str, object] = {
+        "apply": apply,
+        "scanned": len(rows),
+        "groups": len(groups),
+        "roles": dict(role_counts),
+        "linked": sum(linked_counts.values()),
+        "linked_by_role": dict(linked_counts),
+        "needing_update": len(updates),
+        "updated": 0,
+    }
+
     if not apply:
         print("\n[DRY RUN] No changes written. Re-run with --apply to persist.")
-        return
+        return stats
 
     written = 0
     for i in range(0, len(updates), batch_size):
@@ -139,7 +150,9 @@ async def run(apply: bool = False, batch_size: int = 500) -> None:
         if written % 2500 == 0 or written == len(updates):
             print(f"[APPLY] updated {written}/{len(updates)}")
 
+    stats["updated"] = written
     print(f"\n[DONE] Applied {written} updates.")
+    return stats
 
 
 def main() -> None:

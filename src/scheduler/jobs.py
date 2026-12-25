@@ -1607,6 +1607,14 @@ async def dispatch_unified_arq_tick(
         dispatched_slots.add(ao_jal_slot)
         dispatched_now.append(ao_jal_slot)
 
+    # 7c. Post-wave AO canonical linking (08:10, 12:50, 16:50, 21:15, 23:50 Casablanca)
+    for slot_h, slot_m in ((8, 10), (12, 50), (16, 50), (21, 15), (23, 50)):
+        canon_slot = f"ao_canonical_sync:{today_str}-{slot_h:02d}{slot_m:02d}"
+        if hhmm >= (slot_h, slot_m) and canon_slot not in dispatched_slots:
+            await enq("task_sync_ao_canonical_links", queue_name=QUEUE_FAST)
+            dispatched_slots.add(canon_slot)
+            dispatched_now.append(canon_slot)
+
     # 8. 21:30: Auto-acquire DCE ZIPs for high-fit GO AO tenders
     dce_slot = f"dce_batch:{today_str}"
     if hhmm >= (21, 30) and dce_slot not in dispatched_slots:
