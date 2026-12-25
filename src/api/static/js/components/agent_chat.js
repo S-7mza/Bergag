@@ -1379,7 +1379,19 @@
           const act = btn.dataset.act;
           if (act === "deepen") {
             if (isStreaming) return;
-            sendMessage("Approfondir cette réponse", { deepenMessageId: msg.id });
+            const msgLang = String(msg.language || "fr").toLowerCase();
+            const msgScript = String(msg.script || "latin").toLowerCase();
+            const deepenPrompt =
+              msgLang === "en"
+                ? "Deepen this answer"
+                : msgLang === "ar"
+                  ? "تعمق أكثر في هذه الإجابة"
+                  : msgLang === "darija" && msgScript === "arabic"
+                    ? "تعمق أكثر فهاد الجواب"
+                    : msgLang === "darija"
+                      ? "Zid f tefsil f had jawab"
+                      : "Approfondir cette réponse";
+            sendMessage(deepenPrompt, { deepenMessageId: msg.id });
             return;
           }
           if (act === "copy") {

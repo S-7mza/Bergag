@@ -633,6 +633,67 @@ async def run_agent_turn(
         gate.scope = "in"
         if gate.intent in ("other", "smalltalk"):
             gate.intent = "offer_qa" if thread.portal_id is not None else "radar_qa"
+        # Preserve previous message's language, script & analytical intent when deepening
+        # (never let the hardcoded French 'Approfondir cette réponse' trigger flip the thread to French).
+        _early_target: Optional[AgentMessage] = None
+        if deepen_target_message_id is not None:
+            _early_target = next(
+                (r for r in hist_rows if r.id == deepen_target_message_id and r.role == "assistant"),
+                None,
+            )
+            if _early_target is None:
+                try:
+                    _early_target = (
+                        await session.execute(
+                            select(AgentMessage).where(
+                                AgentMessage.id == deepen_target_message_id,
+                                AgentMessage.thread_id == thread.id,
+                                AgentMessage.role == "assistant",
+                            )
+                        )
+                    ).scalar_one_or_none()
+                except Exception:
+                    _early_target = None
+        if _early_target is None:
+            for r in reversed(hist_rows):
+                if r.role == "assistant" and r.status == "done" and len((r.content or "").strip()) > 30:
+                    _early_target = r
+                    break
+        if _early_target is not None:
+            _t_idx = next((i for i, r in enumerate(hist_rows) if r.id == _early_target.id), -1)
+            _prev_user_msg: Optional[AgentMessage] = None
+            if _t_idx > 0:
+                for i in range(_t_idx - 1, -1, -1):
+                    if hist_rows[i].role == "user":
+                        _prev_user_msg = hist_rows[i]
+                        break
+            if _is_deepen_req(user_message) or deepen_target_message_id is not None:
+                _inherited_lang = (
+                    (_early_target.language or "").strip()
+                    or ((_prev_user_msg.language if _prev_user_msg else "") or "").strip()
+                    or (thread.active_language or "").strip()
+                )
+                _inherited_script = (
+                    (_early_target.script or "").strip()
+                    or ((_prev_user_msg.script if _prev_user_msg else "") or "").strip()
+                )
+                if _inherited_lang in ("fr", "en", "ar", "darija"):
+                    gate.language = _inherited_lang  # type: ignore[assignment]
+                if _inherited_script in ("latin", "arabic", "mixed"):
+                    gate.script = _inherited_script  # type: ignore[assignment]
+                elif gate.language == "ar":
+                    gate.script = "arabic"  # type: ignore[assignment]
+                elif gate.language in ("fr", "en"):
+                    gate.script = "latin"  # type: ignore[assignment]
+                # Preserve the original turn's analytical intent/trend when the deepen trigger is generic
+                _prev_gate = (_prev_user_msg.gate_json if (_prev_user_msg and isinstance(_prev_user_msg.gate_json, dict)) else {})
+                _prev_intent = str(_prev_gate.get("intent") or "").strip()
+                if (
+                    _prev_intent
+                    and _prev_intent not in ("other", "smalltalk")
+                    and gate.intent in ("other", "smalltalk", "offer_qa", "radar_qa")
+                ):
+                    gate.intent = _prev_intent  # type: ignore[assignment]
     user_row.language = gate.language
     user_row.script = gate.script
     user_row.gate_json = gate.model_dump()
@@ -1195,6 +1256,7 @@ async def run_agent_turn(
                     user_feedback=user_message,
                     missing_gaps=deepen_missing_gaps,
                     language=gate.language,
+                    script=gate.script,
                 )
             )
         # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).

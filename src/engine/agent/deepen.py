@@ -161,6 +161,21 @@ def resolve_deepen_model(cfg: Dict[str, Any], base_model: str) -> str:
     return base_model or "gemini-2.5-flash"
 
 
+def resolve_deepen_language_label(language: str, script: str = "latin") -> str:
+    """Returns a strict, unambiguous language+script label for Deepen prompts."""
+    lang = (language or "fr").lower()
+    scr = (script or "latin").lower()
+    if lang == "en":
+        return "English (EXCLUSIVELY in English — do NOT switch to French)"
+    if lang == "ar":
+        return "العربية الفصحى (Modern Standard Arabic, EXCLUSIVELY in Arabic script — do NOT switch to French)"
+    if lang == "darija":
+        if scr == "arabic":
+            return "الدارجة المغربية بالحروف العربية (Moroccan Darija in Arabic script ONLY — do NOT switch to French)"
+        return "Moroccan Darija in Latin script (Arabizi ONLY — zero Arabic characters, do NOT switch to French)"
+    return "français"
+
+
 def build_deepen_instructions(
     *,
     original_request: str,
@@ -168,22 +183,19 @@ def build_deepen_instructions(
     user_feedback: str,
     missing_gaps: Sequence[Dict[str, Any]],
     language: str,
+    script: str = "latin",
 ) -> str:
-    """Tight (~250-word) procurement-specific deepening prompt — zero fluff."""
+    """Tight (~250-word) procurement-specific deepening prompt — zero fluff, strict language lock."""
     gap_lines = "\n".join(f"- {g['label']}" for g in missing_gaps) if missing_gaps else "- Vérifier les calculs et la cohérence face aux pièces sources."
     prev_snippet = (previous_answer or "").strip()[:1400]
     orig_snippet = (original_request or "").strip()[:600]
     fb_snippet = (user_feedback or "").strip()[:400]
-    lang_note = {
-        "fr": "français",
-        "en": "English",
-        "ar": "العربية",
-        "darija": "الدارجة المغربية / Darija",
-    }.get(language, "français")
+    lang_note = resolve_deepen_language_label(language, script)
+    is_non_fr = (language or "fr").lower() != "fr"
 
     lines = [
         "MODE APPROFONDIR (RE-EXÉCUTION CIBLÉE — PAS UNE SIMPLE REFORMULATION) :",
-        "1. Préserve exactement l'objectif initial de l'utilisateur et réponds en " + lang_note + ".",
+        f"1. LANGUE & TENDANCE OBLIGATOIRES : préserve exactement l'objectif, le style, la structure et la langue de la réponse précédente. Réponds en : {lang_note}.",
         "2. Cherche la profondeur, PAS la longueur : ne répète pas la réponse précédente, apporte de vraies vérifications nouvelles.",
         "3. Manques détectés dans la passe précédente (à couvrir avec les données brutes récupérées) :",
         gap_lines,
@@ -196,7 +208,13 @@ def build_deepen_instructions(
     ]
     if fb_snippet and not is_deepen_request(fb_snippet):
         lines.append(f"Critique / précision utilisateur : {fb_snippet}")
-    lines.append(f"Réponse précédente (à dépasser, ne pas recopier) :\n{prev_snippet}")
+    lines.append(f"Réponse précédente (à approfondir dans le même fil et la même langue, sans recopier) :\n{prev_snippet}")
+    if is_non_fr:
+        lines.append(
+            f"\nSTRICT LANGUAGE LOCK (HIGHEST PRIORITY): Even though these system instructions and gap labels "
+            f"are written in French, your entire final answer MUST be written strictly in {lang_note}. "
+            "Follow the same language, script, and analytical tone as the previous answer above."
+        )
     return "\n".join(lines)
 
 

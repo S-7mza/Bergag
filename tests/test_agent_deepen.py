@@ -140,3 +140,149 @@ def test_serialize_message_exposes_deepen_meta():
     assert ser is not None
     assert ser["deepen_meta"]["outcome"] == "materially_improved"
     assert ser["deepen_meta"]["new_primary_citations"] == 2
+
+
+def test_build_deepen_instructions_locks_non_french_language_and_script():
+    en_txt = build_deepen_instructions(
+        original_request="Should we bid on this tender?",
+        previous_answer="Yes, margins look attractive.",
+        user_feedback="Approfondir cette réponse",
+        missing_gaps=[{"id": "dce_primary_sources", "label": "Pièces originales DCE / OCR non consultées"}],
+        language="en",
+        script="latin",
+    )
+    assert "EXCLUSIVELY in English" in en_txt
+    assert "do NOT switch to French" in en_txt
+    assert "STRICT LANGUAGE LOCK" in en_txt
+
+    ar_txt = build_deepen_instructions(
+        original_request="هل يجب المشاركة في هذه الصفقة؟",
+        previous_answer="نعم، تبدو فرصة مناسبة.",
+        user_feedback="Approfondir cette réponse",
+        missing_gaps=[],
+        language="ar",
+        script="arabic",
+    )
+    assert "Modern Standard Arabic" in ar_txt
+    assert "do NOT switch to French" in ar_txt
+
+    dz_lat = build_deepen_instructions(
+        original_request="wach ncharko f had marché?",
+        previous_answer="ah kayn forsa mzyana",
+        user_feedback="Approfondir cette réponse",
+        missing_gaps=[],
+        language="darija",
+        script="latin",
+    )
+    assert "Arabizi ONLY" in dz_lat
+    assert "zero Arabic characters" in dz_lat
+
+    dz_ar = build_deepen_instructions(
+        original_request="واش نشاركو فهاد الصفقة؟",
+        previous_answer="آه كاينة فرصة مزيانة",
+        user_feedback="Approfondir cette réponse",
+        missing_gaps=[],
+        language="darija",
+        script="arabic",
+    )
+    assert "الدارجة المغربية بالحروف العربية" in dz_ar
+
+
+def test_deepen_preserves_previous_language_script_and_intent_on_fr_trigger():
+    import asyncio
+    from src.engine.agent.orchestrator import run_agent_turn
+    from src.models.agent import AgentMessage, AgentThread
+    from src.models import DBUser, Tenant
+    from tests.test_agent_runtime_api import _make_session
+
+    async def _run():
+        engine, session = _make_session()
+        try:
+            tenant = Tenant(id=uuid.uuid4(), slug="test-deepen", company_name="Test Maroc SARL")
+            user = DBUser(
+                email="tester@bergag.ma",
+                username="tester_deepen",
+                password_hash="hash",
+                full_name="Tester",
+                role="admin",
+                tenant_id=tenant.id,
+            )
+            session.add_all([tenant, user])
+            await session.flush()
+            thread = AgentThread(
+                tenant_id=tenant.id,
+                user_id=user.id,
+                portal_id=420447,
+                title="English pricing thread",
+                active_language="en",
+                message_count=2,
+            )
+            session.add(thread)
+            await session.flush()
+            prev_user = AgentMessage(
+                thread_id=thread.id,
+                tenant_id=tenant.id,
+                user_id=user.id,
+                role="user",
+                content="Is the margin good on this IT tender?",
+                language="en",
+                script="latin",
+                status="done",
+                gate_json={"scope": "in", "intent": "pricing", "language": "en", "script": "latin"},
+            )
+            prev_asst = AgentMessage(
+                thread_id=thread.id,
+                tenant_id=tenant.id,
+                user_id=user.id,
+                role="assistant",
+                content="Initial estimate: looks viable based on the summary digest, but DCE pricing lines were not checked yet.",
+                language="en",
+                script="latin",
+                status="done",
+                gate_json={"scope": "in", "intent": "pricing", "language": "en", "script": "latin"},
+            )
+            session.add_all([prev_user, prev_asst])
+            await session.flush()
+            prev_asst_id = prev_asst.id
+            await session.commit()
+
+            captured = {}
+
+            async def _fake_llm(**kwargs):
+                captured["system_instruction"] = kwargs.get("system_prompt") or kwargs.get("system_instruction") or ""
+                return {
+                    "text": "Deeper analysis in English: checked pricing thresholds and comparables.",
+                    "model": "gemini-2.5-flash",
+                    "input_tokens": 100,
+                    "output_tokens": 40,
+                    "citations": [],
+                }
+
+            res = await run_agent_turn(
+                session,
+                thread=thread,
+                user=user,
+                tenant_id=tenant.id,
+                user_message="Approfondir cette réponse",
+                deepen_target_message_id=prev_asst_id,
+                deepen_mode=True,
+                llm_fn=_fake_llm,
+            )
+
+            assert res["user_message"]["language"] == "en"
+            assert res["assistant_message"]["language"] == "en"
+            assert res["assistant_message"]["script"] == "latin"
+            assert thread.active_language == "en"
+            assert "EXCLUSIVELY in English" in captured["system_instruction"]
+            assert "LANGUAGE & VOICE — ENGLISH" in captured["system_instruction"]
+            assert res["assistant_message"]["deepen_meta"] is not None
+            # Verify the original pricing intent/trend was preserved instead of being reset to offer_qa
+            from sqlalchemy import select
+            db_user_msg = (
+                await session.execute(select(AgentMessage).where(AgentMessage.id == uuid.UUID(res["user_message"]["id"])))
+            ).scalar_one()
+            assert (db_user_msg.gate_json or {}).get("intent") == "pricing"
+        finally:
+            engine.dispose()
+
+    asyncio.run(_run())
