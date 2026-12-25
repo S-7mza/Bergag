@@ -4,9 +4,12 @@
          isNamedWinnerObj(obj) {
              if (!obj || !obj.winner_name) return false;
              if (obj.is_named_winner === false) return false;
-             const w = String(obj.winner_name || '').trim().toLowerCase();
-             if (!w || w === '-' || w === '—' || w === 'n/a' || w === 'néant' || w === 'neant') return false;
-             return !/voir\s+avis|infructueux|annul[ée]|sans\s+suite|non\s+pr[ée]cis[ée]|offre\s+retenue|moins[\s\-]disant|mieux[\s\-]disant/.test(w);
+             const w = String(obj.winner_name || '').trim();
+             const wl = w.toLowerCase();
+             if (!wl || wl === '-' || wl === '—' || wl === 'n/a' || wl === 'néant' || wl === 'neant') return false;
+             if (/voir\s+avis|infructueux|annul[ée]|sans\s+suite|non\s+pr[ée]cis[ée]|offre\s+retenue|moins[\s\-]disant|mieux[\s\-]disant/.test(wl)) return false;
+             if (/\b(?:AMENT|EDICAMENT|DICAMENT)\b/.test(w) || /\bNT\s+[I1١]{1,2}\s+\d/.test(w)) return false;
+             return true;
          },
          similarSearchQuery(title) {
              return String(title || '')
@@ -15,6 +18,32 @@
                  .filter(w => w.length >= 5)
                  .slice(0, 2)
                  .join(' ');
+         },
+         openJalPdfPopup() {
+             const jalUrl = this.tender.outcome?.jal_source_url || this.tender.outcome?.award_lots?.[0]?.source_url || '';
+             if (!jalUrl) return false;
+             const linkedPid = this.tender.outcome?.linked_award_portal_id;
+             const localJal = '/api/tenders/' + (linkedPid || this.tender.portal_id) + '/jal-pdf';
+             window.dispatchEvent(new CustomEvent('bergag:open-pdf-preview', {
+                 detail: { url: localJal, fallbackUrl: jalUrl, title: 'Avis officiel — ' + (this.tender.reference || ('#' + this.tender.portal_id)), size: '', raw_path: null }
+             }));
+             return true;
+         },
+         openOriginalDocPopup() {
+             const files = this.attachmentFiles?.files || [];
+             const firstRenderable = files.find(f => f.is_browser_renderable);
+             if (firstRenderable) {
+                 window.dispatchEvent(new CustomEvent('bergag:open-pdf-preview', {
+                     detail: { url: firstRenderable.click_url, title: firstRenderable.filename, size: firstRenderable.size_formatted, raw_path: firstRenderable.raw_path }
+                 }));
+                 return true;
+             }
+             return this.openJalPdfPopup();
+         },
+         get hasOriginalDocForPopup() {
+             const files = this.attachmentFiles?.files || [];
+             if (files.some(f => f.is_browser_renderable)) return true;
+             return Boolean(this.tender.outcome?.jal_source_url || this.tender.outcome?.award_lots?.[0]?.source_url);
          }
      }"
      class="mt-2.5 p-3 sm:p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-3 text-xs">
@@ -70,15 +99,23 @@
                x-text="'Avis d\'attribution (#' + (tender.outcome?.linked_award_portal_id || '') + ') ↗'"></a>
             <a x-show="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url"
                :href="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
+               @click="$event.preventDefault(); openJalPdfPopup();"
                class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
-                Vérifier Avis PDF ↗
+                Vérifier Avis PDF
             </a>
             <a x-show="isNamedWinnerObj(tender.outcome) && !(tender.outcome?.award_lots && tender.outcome.award_lots.filter(l => l.lot_status === 'attribue' && isNamedWinnerObj(l)).length > 1)"
                :href="'/radar/concurrent/' + encodeURIComponent(tender.outcome?.winner_name || '')"
                class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40">
                 Voir fiche concurrent →
             </a>
-            <a :href="'/?source=' + (tender.source_type === 'ao' ? 'ao' : 'bdc') + '&status=active&q=' + encodeURIComponent(similarSearchQuery(tender.title))"
+            <button type="button"
+                    x-show="hasOriginalDocForPopup"
+                    @click="openOriginalDocPopup()"
+                    class="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 underline decoration-emerald-500/40 inline-flex items-center gap-1">
+                <span>Ouvrir document original</span>
+            </button>
+            <a x-show="!hasOriginalDocForPopup"
+               :href="'/?source=' + (tender.source_type === 'ao' ? 'ao' : 'bdc') + '&status=active&q=' + encodeURIComponent(similarSearchQuery(tender.title))"
                class="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 underline decoration-emerald-500/40">
                 AO ouverts similaires →
             </a>
@@ -249,8 +286,9 @@
                x-text="'Avis d\'attribution (#' + (tender.outcome?.linked_award_portal_id || '') + ') ↗'"></a>
             <a x-show="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url"
                :href="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
+               @click="$event.preventDefault(); openJalPdfPopup();"
                class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
-                Vérifier Avis PDF ↗
+                Vérifier Avis PDF
             </a>
             <a x-show="tender.outcome?.superseded_by_portal_id"
                :href="(tender?.source_type === 'ao' ? '/ao/' : '/avis/') + (tender?.outcome?.superseded_by_portal_id || '')"

@@ -821,6 +821,64 @@ async def stream_tender_attachment_single_file(
         headers=resp_headers,
     )
 
+@router.get("/tenders/{portal_id}/jal-pdf")
+async def stream_tender_jal_pdf(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_file_download_user),
+) -> Response:
+    """Serve the archived official JAL result PDF same-origin for inline popup preview.
+
+    Falls back to redirecting to the official TGR `source_url` if no local PDF archive exists.
+    """
+    from fastapi.responses import RedirectResponse
+    from src.models.tender import AoAwardLot, AoJalExtraction, Tender
+
+    tender = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    lookup_ids = [int(portal_id)]
+    if tender is not None and getattr(tender, "canonical_tender_id", None):
+        cid = int(tender.canonical_tender_id)
+        if cid not in lookup_ids:
+            lookup_ids.append(cid)
+
+    jal_row = (
+        await session.execute(
+            select(AoJalExtraction.pdf_local_path, AoJalExtraction.source_url)
+            .where(AoJalExtraction.tender_id.in_(lookup_ids))
+            .order_by(AoJalExtraction.anchor_verified.desc(), AoJalExtraction.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    local_path_str = jal_row[0] if jal_row else None
+    source_url = jal_row[1] if jal_row else None
+    if not source_url:
+        lot_src = (
+            await session.execute(
+                select(AoAwardLot.source_url)
+                .where(AoAwardLot.tender_id.in_(lookup_ids), AoAwardLot.source_url.isnot(None))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        source_url = lot_src
+
+    if local_path_str:
+        p = Path(local_path_str)
+        if not p.is_absolute():
+            p = Path(".") / p
+        if p.exists() and p.is_file():
+            ext = p.suffix.lower() or ".pdf"
+            mime_type = "application/pdf" if ext == ".pdf" else (mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+            headers = {
+                "Content-Disposition": build_content_disposition("inline", p.name),
+                "X-Frame-Options": "SAMEORIGIN",
+            }
+            return Response(content=p.read_bytes(), media_type=mime_type, headers=headers)
+
+    if source_url and source_url.startswith(("http://", "https://")):
+        return RedirectResponse(url=source_url, status_code=302)
+    raise HTTPException(status_code=404, detail="Aucun avis PDF archivé pour cette consultation.")
+
+
 @router.get("/tenders/{portal_id}/attachment/text-preview")
 async def get_attachment_document_text_preview(
     portal_id: int,

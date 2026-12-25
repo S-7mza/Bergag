@@ -2,6 +2,7 @@
 <!-- Zone 2B: Direct CPS / RC / DCE Document Explorer (Promoted alongside Bordereau/Lots) -->
 <div x-data="{ pdfPreview: null }"
      @keydown.escape.window="pdfPreview = null"
+     @bergag:open-pdf-preview.window="pdfPreview = $event.detail"
      class="no-print rounded-xl border border-emerald-500/25 bg-slate-900/60 p-3.5 space-y-2.5">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0 flex items-center gap-2 flex-wrap">
@@ -102,7 +103,7 @@
                                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold">
                             OCR
                         </button>
-                        <a :href="pdfPreview?.url || '#'" target="_blank" rel="noopener noreferrer"
+                        <a :href="pdfPreview?.fallbackUrl || pdfPreview?.url || '#'" target="_blank" rel="noopener noreferrer"
                            class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap">
                             <span>Ouvrir dans un nouvel onglet</span>
                             <span aria-hidden="true">&nearr;</span>

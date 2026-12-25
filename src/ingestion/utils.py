@@ -80,7 +80,7 @@ _NON_COMPANY_WINNER_PHRASES = (
 
 
 def is_non_company_winner(name: str | None) -> bool:
-    """Returns True when a `winner_name` value is empty, a placeholder, or an attribution rule phrase."""
+    """Returns True when a `winner_name` value is empty, a placeholder, OCR table garbage, or an attribution rule phrase."""
     if not name:
         return True
     raw = str(name).strip()
@@ -97,6 +97,18 @@ def is_non_company_winner(name: str | None) -> bool:
         return True
     if re.fullmatch(r"[\d\s.,/:-]+", plain):
         return True
+    # Detect OCR table-fragment garbage (e.g. "NT ١١ 10 AMENT II 14", "EDICAMENT II 43",
+    # truncated uppercase words interleaved with Roman numerals / Arabic-Indic digits).
+    tokens = re.findall(r"[A-Za-zÀ-ÿ\u0600-\u06FF0-9\u0660-\u0669]+", raw)
+    if len(tokens) >= 4:
+        num_or_roman = sum(
+            1 for tok in tokens
+            if re.fullmatch(r"[\d\u0660-\u0669]+", tok) or tok.upper() in ("I", "II", "III", "IV", "V", "VI", "NT")
+        )
+        arabic_digits = sum(1 for ch in raw if "\u0660" <= ch <= "\u0669")
+        has_ocr_frag = bool(re.search(r"\b(?:AMENT|EDICAMENT|DICAMENT|NT\s+[I1١]{1,2}\s+\d)\b", raw))
+        if (num_or_roman / len(tokens) >= 0.55) or (arabic_digits >= 2 and num_or_roman >= 2) or has_ocr_frag:
+            return True
     return False
 
 
