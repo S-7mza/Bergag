@@ -36,7 +36,7 @@ echo.
 echo [3/3] Running remote git pull, image build, migrations, and health check in /opt/bergag...
 echo.
 
-ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=20 192.168.1.3 "cd /opt/bergag && (git diff --quiet || git stash push -m 'auto-pre-deploy') && git pull origin main && docker compose up -d --build && docker compose exec -T web alembic upgrade head && timeout 60 sh -c 'until curl -fsS http://127.0.0.1:8000/health/ready; do sleep 2; done' && docker compose exec -T web env PYTHONPATH=. python scripts/migrate_json_to_postgres.py && docker compose ps"
+ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=20 192.168.1.3 "cd /opt/bergag && OLD_HEAD=$(git rev-parse HEAD) && (git diff --quiet || git stash push -m 'auto-pre-deploy') && git pull origin main && NEW_HEAD=$(git rev-parse HEAD) && if git diff --name-only $OLD_HEAD $NEW_HEAD | grep -Eq '^(Dockerfile|requirements|docker-compose\.yml|tailwind\.config\.js|package|src/api/static/css/tailwind\.input\.css)'; then echo '[DEPLOY] Build inputs changed - running docker compose up -d --build'; docker compose up -d --build; else echo '[DEPLOY] Code-only change - fast restart (no rebuild)'; docker compose restart web worker-fast; fi && docker compose exec -T web alembic upgrade head && timeout 60 sh -c 'until curl -fsS http://127.0.0.1:8000/health/ready; do sleep 2; done' && docker compose exec -T web env PYTHONPATH=. python scripts/migrate_json_to_postgres.py && docker compose ps"
 
 if errorlevel 1 (
     echo.
