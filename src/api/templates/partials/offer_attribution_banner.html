@@ -1,5 +1,22 @@
 <!-- Official Attribution Banner (Visible ONLY when the Avis/AO has an attribution) -->
 <div x-show="tender.outcome && tender.outcome.status === 'attribue'" x-cloak
+     x-data="{
+         isNamedWinnerObj(obj) {
+             if (!obj || !obj.winner_name) return false;
+             if (obj.is_named_winner === false) return false;
+             const w = String(obj.winner_name || '').trim().toLowerCase();
+             if (!w || w === '-' || w === '—' || w === 'n/a' || w === 'néant' || w === 'neant') return false;
+             return !/voir\s+avis|infructueux|annul[ée]|sans\s+suite|non\s+pr[ée]cis[ée]|offre\s+retenue|moins[\s\-]disant|mieux[\s\-]disant/.test(w);
+         },
+         similarSearchQuery(title) {
+             return String(title || '')
+                 .replace(/[,.;:!?()\[\]{}\x22«»]/g, ' ')
+                 .split(/\s+/)
+                 .filter(w => w.length >= 5)
+                 .slice(0, 2)
+                 .join(' ');
+         }
+     }"
      class="mt-2.5 p-3 sm:p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-3 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
@@ -28,7 +45,8 @@
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-200 min-w-0">
             <span>
                 Attributaire :
-                <strong class="text-white font-bold" x-text="tender.outcome?.winner_name || 'Non précisé'"></strong>
+                <strong x-show="isNamedWinnerObj(tender.outcome)" class="text-white font-bold" x-text="tender.outcome?.winner_name"></strong>
+                <span x-show="!isNamedWinnerObj(tender.outcome)" class="text-slate-300 italic">Nom non encore extrait — consultez l’Avis AO</span>
             </span>
             <span x-show="tender.outcome?.devis_count"
                   class="font-mono text-slate-300"
@@ -49,12 +67,12 @@
                class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
                 Vérifier Avis PDF ↗
             </a>
-            <a x-show="tender.outcome?.winner_name && !(tender.outcome?.award_lots && tender.outcome.award_lots.filter(l => l.lot_status === 'attribue' && l.winner_name).length > 1)"
+            <a x-show="isNamedWinnerObj(tender.outcome) && !(tender.outcome?.award_lots && tender.outcome.award_lots.filter(l => l.lot_status === 'attribue' && isNamedWinnerObj(l)).length > 1)"
                :href="'/radar/concurrent/' + encodeURIComponent(tender.outcome?.winner_name || '')"
                class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40">
                 Voir fiche concurrent →
             </a>
-            <a :href="'/?source=' + (tender.source_type === 'ao' ? 'ao' : 'bdc') + '&status=active&q=' + encodeURIComponent(((tender.title || '').split(/\s+/).filter(w => w.length >= 5).slice(0, 2).join(' ')))"
+            <a :href="'/?source=' + (tender.source_type === 'ao' ? 'ao' : 'bdc') + '&status=active&q=' + encodeURIComponent(similarSearchQuery(tender.title))"
                class="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 underline decoration-emerald-500/40">
                 AO ouverts similaires →
             </a>
@@ -90,13 +108,16 @@
                                       x-text="lot.lot_status === 'attribue' ? 'Attribué' : (lot.lot_status === 'infructueux' ? 'Infructueux' : lot.lot_status)"></span>
                             </td>
                             <td class="px-2 py-1.5">
-                                <template x-if="lot.winner_name">
+                                <template x-if="lot.winner_name && isNamedWinnerObj(lot)">
                                     <div class="flex flex-wrap items-center gap-1">
                                         <a :href="'/radar/concurrent/' + encodeURIComponent(lot.winner_name)"
                                            class="font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40"
                                            x-text="lot.winner_name"></a>
                                         <span x-show="lot.is_groupement" class="px-1 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-200 text-[9px] font-mono">GME</span>
                                     </div>
+                                </template>
+                                <template x-if="lot.winner_name && !isNamedWinnerObj(lot)">
+                                    <span class="text-slate-400 italic" x-text="lot.winner_name"></span>
                                 </template>
                                 <template x-if="!lot.winner_name">
                                     <span class="text-slate-500">—</span>

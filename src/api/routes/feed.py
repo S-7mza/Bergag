@@ -2397,6 +2397,9 @@ async def _build_tender_detail(
                 aw_amt = ao_info_detail.get("awarded_amount_mad")
                 serialized_out["status"] = "attribue"
                 serialized_out["winner_name"] = serialized_out.get("winner_name") or w_name
+                from src.ingestion.utils import is_non_company_winner as _is_non_co_w
+                eff_w = serialized_out.get("winner_name")
+                serialized_out["is_named_winner"] = bool(eff_w and not _is_non_co_w(eff_w))
                 if serialized_out.get("awarded_amount_ttc") is None and aw_amt is not None:
                     serialized_out["awarded_amount_ttc"] = float(aw_amt)
                 if serialized_out.get("awarded_amount_ttc") is not None and bid_amt is not None and float(bid_amt) > 0:
@@ -2415,12 +2418,14 @@ async def _build_tender_detail(
                     ).scalars().all()
                     jal_source_url = None
                     if lot_rows:
+                        from src.ingestion.utils import is_non_company_winner as _is_non_co_lot
                         serialized_out["award_lots"] = [
                             {
                                 "lot_no": lr.lot_no,
                                 "lot_title": lr.lot_title,
                                 "lot_status": lr.lot_status,
                                 "winner_name": lr.winner_name,
+                                "is_named_winner": bool(lr.winner_name and not _is_non_co_lot(lr.winner_name)),
                                 "is_groupement": bool(lr.is_groupement),
                                 "groupement_members": lr.groupement_members,
                                 "amount_mad": float(lr.amount_mad) if lr.amount_mad is not None else None,

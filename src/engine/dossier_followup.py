@@ -15,6 +15,7 @@ from src.ingestion.awards.matcher import (
     clean_procurement_reference,
     compute_compound_ref_key,
 )
+from src.ingestion.utils import is_non_company_winner
 from src.models.tender import Award, Buyer, Tender, TenderOutcome
 
 logger = logging.getLogger(__name__)
@@ -91,9 +92,12 @@ def _serialize_outcome(
     if awarded_amount is not None and bid_amt_clean is not None:
         bid_delta_mad = round(bid_amt_clean - float(awarded_amount), 2)
 
+    is_named_winner = bool(winner_name and not is_non_company_winner(winner_name))
+
     return {
         "status": status,
         "winner_name": winner_name,
+        "is_named_winner": is_named_winner,
         "awarded_amount_ttc": awarded_amount,
         "bid_amount_mad": bid_amt_clean,
         "bid_delta_mad": bid_delta_mad,
