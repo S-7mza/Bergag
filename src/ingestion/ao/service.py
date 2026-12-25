@@ -304,7 +304,21 @@ class AoIngestionService:
             "cancelled" if "annul" in str(ao_data.get("status") or "").lower() else "active"
         )
         raw_winner = (ao_data.get("winner_name") or "").strip()
-        real_winner = "" if is_non_company_winner(raw_winner) else raw_winner
+        # Strip leading scraped session timestamps (e.g. "10h00 04/12/2026 CID", "Le 24/12/2026 ASTATRAM")
+        raw_winner = re.sub(
+            r"^(?:le\s+)?(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}\s+",
+            "",
+            raw_winner,
+            flags=re.IGNORECASE,
+        ).strip()
+        winner_is_garbage = bool(raw_winner) and is_non_company_winner(raw_winner)
+        real_winner = "" if (not raw_winner or winner_is_garbage) else raw_winner
+        # If an unverified ao_result_card yields garbled OCR table text as winner, also quarantine its
+        # amount (often misread column sums like 63.3M vs 2.85M) so the JAL LLM Vision wave re-extracts it.
+        if prov_extraction == "ao_result_card" and winner_is_garbage:
+            amt = Decimal("0.00")
+            ao_amount_status = "unpublished"
+            prov_tax_basis = "unknown"
 
         from src.engine.art91_mapping import build_art91_text_bundle
         from src.engine.award_enrichment import enrich_award
