@@ -1140,18 +1140,39 @@ async def update_entity(
     if not ent:
         raise HTTPException(status_code=404, detail="Entité introuvable.")
     changed: List[str] = []
+    before_vals: Dict[str, Any] = {}
+    after_vals: Dict[str, Any] = {}
+
+    def _mask_audit_val(field_name: str, val: Any) -> Any:
+        if field_name in ("rib", "representant_cin") and val:
+            s = str(val).strip()
+            return ("***" + s[-4:]) if len(s) > 4 else "***"
+        return val
+
     for fld in ("legal_name", "legal_form", "bidder_type", "ice", "rc", "rc_ville", "cnss", "patente", "identifiant_fiscal", "rib", "address", "city", "representant_name", "representant_qualite", "representant_cin"):
+        old_val = getattr(ent, fld)
         new_val = getattr(payload, fld)
-        if getattr(ent, fld) != new_val:
+        if old_val != new_val:
+            before_vals[fld] = _mask_audit_val(fld, old_val)
+            after_vals[fld] = _mask_audit_val(fld, new_val)
             setattr(ent, fld, new_val)
             changed.append(fld)
-    new_sectors = normalize_sector_codes(payload.sectors)
-    if list(ent.sectors or []) != new_sectors:
+
+    old_sectors = sorted({s for s in (ent.sectors or []) if s})
+    new_sectors = sorted(set(normalize_sector_codes(payload.sectors)))
+    if old_sectors != new_sectors:
+        before_vals["sectors"] = old_sectors
+        after_vals["sectors"] = new_sectors
         ent.sectors = new_sectors
         changed.append("sectors")
         await ensure_tenant_folders(session, current_user.tenant_id, new_sectors)
-    if list(ent.activities or []) != list(payload.activities):
-        ent.activities = list(payload.activities)
+
+    old_activities = sorted({str(a).strip() for a in (ent.activities or []) if str(a).strip()})
+    new_activities = sorted({str(a).strip() for a in (payload.activities or []) if str(a).strip()})
+    if old_activities != new_activities:
+        before_vals["activities"] = old_activities
+        after_vals["activities"] = new_activities
+        ent.activities = new_activities
         changed.append("activities")
 
     # Event-driven invalidation / review flagging on impacted documents
@@ -1174,15 +1195,16 @@ async def update_entity(
                     d.verification_status = "pending_review"
                 flagged_docs += 1
 
-    await record_doc_audit(
-        session,
-        tenant_id=current_user.tenant_id,
-        actor_email=current_user.email,
-        action="entity_updated",
-        target_type="company_entity",
-        target_id=str(ent.id),
-        after_json={"changed_fields": changed, "flagged_docs": flagged_docs},
-    )
+        await record_doc_audit(
+            session,
+            tenant_id=current_user.tenant_id,
+            actor_email=current_user.email,
+            action="entity_updated",
+            target_type="company_entity",
+            target_id=str(ent.id),
+            before_json=before_vals,
+            after_json={**after_vals, "changed_fields": changed, "flagged_docs": flagged_docs},
+        )
     await session.commit()
     return {"success": True, "entity": _serialize_entity(ent), "changed_fields": changed, "flagged_documents": flagged_docs}
 

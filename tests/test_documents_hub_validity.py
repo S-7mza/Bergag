@@ -153,3 +153,10 @@ def test_dynamic_folder_plan_and_rulebook_integrity():
     # Verify Modèle 9 has no invented max_age_days
     m9 = next(r for r in rules if r["rule_code"] == "AO_RC_MODELE_9")
     assert m9.get("max_age_days") is None
+
+
+def test_bidder_type_change_flags_art28_documents():
+    assert "Art. 28" in (compute_entity_change_flags("attestation_cnss", "max_age_from_event", ["bidder_type"]) or "")
+    assert "Art. 28" in (compute_entity_change_flags("auto_entrepreneur_reg", "max_age_from_event", ["bidder_type"]) or "")
+    assert "Art. 28" in (compute_entity_change_flags("declaration_honneur", "tender_specific", ["bidder_type"]) or "")
+    assert compute_entity_change_flags("visite_technique", "fixed_expiry", ["bidder_type"]) is None

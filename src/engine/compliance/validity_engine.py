@@ -404,7 +404,19 @@ def compute_entity_change_flags(
     signatory_fields = {"representant_name", "representant_qualite", "representant_cin"}
     bank_fields = {"rib", "banque_nom", "banque_agence"}
     activity_fields = {"activities", "sectors", "patente"}
+    bidder_type_docs = {
+        "declaration_honneur",
+        "attestation_fiscale",
+        "attestation_cnss",
+        "rc_modele_9",
+        "auto_entrepreneur_reg",
+        "cooperative_reg",
+        "public_est_auth_text",
+        "foreign_origin_equiv",
+    }
 
+    if "bidder_type" in changed and doc_type_code in bidder_type_docs:
+        return "Changement de statut du soumissionnaire (Art. 28 Décret 2-22-431) — vérifier l'applicabilité et la validité de cette pièce."
     if doc_type_code in ("procuration_pouvoirs", "pv_nomination", "statuts_societe", "esign_certificate_meta") and (
         changed & (signatory_fields | identity_fields)
     ):
