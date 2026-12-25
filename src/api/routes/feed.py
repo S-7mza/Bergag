@@ -2416,6 +2416,20 @@ async def _build_tender_detail(
             if serialized_out.get("status") in ("attribue", "infructueux", "annule", "replaced"):
                 try:
                     from src.models.tender import AoAwardLot, AoJalExtraction
+                    linked_aw_pid = (
+                        int(aw_row.tender_id)
+                        if aw_row is not None
+                        and getattr(aw_row, "tender_id", None)
+                        and int(aw_row.tender_id) != int(t.portal_id)
+                        else None
+                    )
+                    if linked_aw_pid is not None:
+                        serialized_out["linked_award_portal_id"] = linked_aw_pid
+                        serialized_out["linked_award_source_type"] = (
+                            "ao"
+                            if str(getattr(aw_row, "compound_ref_key", "") or "").upper().startswith("AO:")
+                            else "bdc"
+                        )
                     lot_rows = (
                         await session.execute(
                             select(AoAwardLot)
@@ -2423,6 +2437,14 @@ async def _build_tender_detail(
                             .order_by(AoAwardLot.lot_no.asc().nulls_last(), AoAwardLot.created_at.asc())
                         )
                     ).scalars().all()
+                    if not lot_rows and linked_aw_pid is not None:
+                        lot_rows = (
+                            await session.execute(
+                                select(AoAwardLot)
+                                .where(AoAwardLot.tender_id == linked_aw_pid)
+                                .order_by(AoAwardLot.lot_no.asc().nulls_last(), AoAwardLot.created_at.asc())
+                            )
+                        ).scalars().all()
                     jal_source_url = None
                     if lot_rows:
                         from src.ingestion.utils import is_non_company_winner as _is_non_co_lot
@@ -2450,14 +2472,24 @@ async def _build_tender_detail(
                             if eff_tb in ("ttc", "ht", "unknown"):
                                 serialized_out["amount_tax_basis"] = eff_tb
                     if not jal_source_url or not serialized_out.get("amount_tax_basis"):
+                        jal_target_pid = linked_aw_pid if (not lot_rows and linked_aw_pid is not None) else t.portal_id
                         jal_row = (
                             await session.execute(
                                 select(AoJalExtraction.source_url, AoJalExtraction.tax_basis)
-                                .where(AoJalExtraction.tender_id == t.portal_id)
+                                .where(AoJalExtraction.tender_id == jal_target_pid)
                                 .order_by(AoJalExtraction.created_at.desc())
                                 .limit(1)
                             )
                         ).first()
+                        if jal_row is None and linked_aw_pid is not None and jal_target_pid != linked_aw_pid:
+                            jal_row = (
+                                await session.execute(
+                                    select(AoJalExtraction.source_url, AoJalExtraction.tax_basis)
+                                    .where(AoJalExtraction.tender_id == linked_aw_pid)
+                                    .order_by(AoJalExtraction.created_at.desc())
+                                    .limit(1)
+                                )
+                            ).first()
                         if jal_row is not None:
                             if not jal_source_url and jal_row[0]:
                                 jal_source_url = jal_row[0]

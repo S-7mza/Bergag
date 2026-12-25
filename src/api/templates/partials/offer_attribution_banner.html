@@ -62,6 +62,10 @@
                     class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors">
                 🎯 Simuler marge gagnante
             </button>
+            <a x-show="tender.outcome?.linked_award_portal_id"
+               :href="(tender.outcome?.linked_award_source_type === 'ao' ? '/ao/' : '/avis/') + tender.outcome?.linked_award_portal_id"
+               class="px-2 py-0.5 rounded-md bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/35 text-[10px] font-semibold text-cyan-200 transition-colors whitespace-nowrap"
+               x-text="'Avis d\'attribution (#' + (tender.outcome?.linked_award_portal_id || '') + ') ↗'"></a>
             <a x-show="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url"
                :href="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
                class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
@@ -231,6 +235,10 @@
                   x-text="'Vérifié le ' + (tender?.outcome?.last_checked_at || '')"></span>
         </div>
         <div class="no-print flex flex-wrap items-center gap-2 shrink-0">
+            <a x-show="tender.outcome?.linked_award_portal_id"
+               :href="(tender.outcome?.linked_award_source_type === 'ao' ? '/ao/' : '/avis/') + tender.outcome?.linked_award_portal_id"
+               class="px-2 py-0.5 rounded-md bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/35 text-[10px] font-semibold text-cyan-200 transition-colors whitespace-nowrap"
+               x-text="'Avis d\'attribution (#' + (tender.outcome?.linked_award_portal_id || '') + ') ↗'"></a>
             <a x-show="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url"
                :href="tender.outcome?.jal_source_url || tender.outcome?.award_lots?.[0]?.source_url" target="_blank" rel="noopener"
                class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40">
