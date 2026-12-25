@@ -1,7 +1,7 @@
 {% extends "layouts/base.html" %}
 {% from "partials/_info_toolkit.html" import info_plus %}
 
-{% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
+{% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
 <script src="/static/js/components/radar_dossiers.js?v=20261224d"></script>
@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="aoDetailPage({{ portal_id }})" class="detail-container space-y-3">
+<div x-data="aoDetailPage({{ portal_id }})" class="detail-container space-y-3 pb-28 sm:pb-24">
     <!-- Loading / Error -->
     {% with is_ao_page=true %}{% include "partials/offer_detail_skeleton.html" %}{% endwith %}
     <div x-show="!loading && error" x-cloak role="alert" class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
@@ -33,7 +33,7 @@
                     <!-- Print-Only Executive Letterhead -->
                     <div class="print-only px-2 pb-3 mb-3 border-b-2 border-slate-800">
                         <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-600">
-                            <span class="font-bold">BERGAG INTELLIGENCE · FICHE APPEL D'OFFRES (AO)</span>
+                            <span class="font-bold">MOSTACHAR INTELLIGENCE · FICHE APPEL D'OFFRES (AO)</span>
                             <span x-text="(printMode === 'rfq' ? 'DEMANDE DE PRIX FOURNISSEUR' : (printMode === 'exec' ? 'FICHE EXÉCUTIVE' : 'DOSSIER COMPLET')) + ' · ' + (printTimestamp || '')"></span>
                         </div>
                     </div>
@@ -112,14 +112,12 @@
                               x-text="'Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH'"></span>
                     </div>
 
-                    <!-- Decree 2-22-431 Contract Typology Strip -->
-                    <div class="rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <!-- Decree 2-22-431 Contract Typology Strip (no duplicate procedure label) -->
+                    <div class="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <div class="space-y-0.5 min-w-0">
                             <div class="flex flex-wrap items-center gap-1.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Typologie Décret 2-22-431 :</span>
+                                <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Cadre Décret 2-22-431 :</span>
                                 <span class="font-bold text-slate-100" x-text="aoTypeInfo().formFull"></span>
-                                <span class="text-slate-500">&bull;</span>
-                                <span class="text-cyan-300 font-medium" x-text="aoTypeInfo().procedureFull"></span>
                             </div>
                             <div x-show="aoTypeInfo().evidence || aoTypeInfo().details?.min_raw || aoTypeInfo().details?.duration_hint || !aoTypeInfo().dceVerified"
                                  class="text-[10px] text-slate-400 leading-snug">

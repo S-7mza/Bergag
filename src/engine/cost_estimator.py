@@ -178,7 +178,7 @@ def _estimate_line_unit_cost(
         return 12000.0, 28000.0, 65000.0, "Maintenance / Service", "low", "Forfait prestation service / entretien"
 
     # 10. Honest unclassified fallback (never inflate silently to 15k!)
-    return 2500.0, 5000.0, 15000.0, "Poste non classifié (À sourcer)", "low", "Heuristique générique — saisir un coût fournisseur"
+    return 2500.0, 5000.0, 15000.0, "Poste non classifié (À sourcer)", "low", "Coût indicatif à confirmer — saisir un prix fournisseur"
 
 
 # Configurable Decree n° 2-22-431 (Art. 43–44) rejection thresholds relative to MO estimation (EMO).
