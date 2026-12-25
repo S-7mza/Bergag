@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261225g"></script>
+<script src="/static/js/pages/radar.js?v=20261225h"></script>
 {% endblock %}
 
 {% block shell %}
@@ -200,11 +200,13 @@
                         <span x-show="buyersLoadingInline" x-cloak class="w-4 h-4 rounded-full border-2 border-emerald-400/30 border-t-emerald-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
                     </div>
                     <div class="sm:w-64 shrink-0">
-                        <select id="radar-buyer-sector" :value="radarFilters.nature || 'all'" @change="setBuyerSector($event.target.value)"
+                        <select id="radar-buyer-sector" :value="radarFilters.nature || 'all'"
+                                x-effect="$nextTick(() => { const v = radarFilters.nature || 'all'; if ($el.value !== v) $el.value = v; })"
+                                @change="setBuyerSector($event.target.value)"
                                 aria-label="Filtrer les acheteurs par secteur"
                                 class="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-emerald-500/60">
                             <template x-for="tag in natureTags" :key="'bs-' + tag.id">
-                                <option :value="tag.id" x-text="tag.label"></option>
+                                <option :value="tag.id" :selected="tag.id === (radarFilters.nature || 'all')" x-text="tag.label"></option>
                             </template>
                         </select>
                     </div>
@@ -480,11 +482,13 @@
                         <span x-show="competitorsLoadingInline" x-cloak class="w-4 h-4 rounded-full border-2 border-emerald-400/30 border-t-emerald-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
                     </div>
                     <div class="sm:w-64 shrink-0">
-                        <select id="radar-competitor-sector" :value="radarFilters.nature || 'all'" @change="setCompetitorSector($event.target.value)"
+                        <select id="radar-competitor-sector" :value="radarFilters.nature || 'all'"
+                                x-effect="$nextTick(() => { const v = radarFilters.nature || 'all'; if ($el.value !== v) $el.value = v; })"
+                                @change="setCompetitorSector($event.target.value)"
                                 aria-label="Filtrer par secteur"
                                 class="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-emerald-500/60">
                             <template x-for="tag in natureTags" :key="tag.id">
-                                <option :value="tag.id" x-text="tag.label"></option>
+                                <option :value="tag.id" :selected="tag.id === (radarFilters.nature || 'all')" x-text="tag.label"></option>
                             </template>
                         </select>
                     </div>
@@ -764,6 +768,7 @@
                         </button>
                         <select x-show="oppFilters.mode === 'year'" x-cloak
                                 :value="oppFilters.year"
+                                x-effect="$nextTick(() => { const v = String(oppFilters.year || ''); if (v && $el.value !== v) $el.value = v; })"
                                 @change="setOppMode('year', $event.target.value)"
                                 aria-label="Choisir l'année complète"
                                 class="shrink-0 min-h-[30px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg sm:rounded-md bg-slate-900 border border-indigo-500/45 text-indigo-200 text-[11px] font-bold tabular-nums outline-none cursor-pointer">

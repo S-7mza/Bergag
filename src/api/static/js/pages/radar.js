@@ -377,7 +377,7 @@ function radarPage() {
                         .then(async (secRes) => {
                             if (secRes && secRes.ok) {
                                 const secTags = await secRes.json();
-                                if (Array.isArray(secTags) && secTags.length > 0) this.natureTags = secTags;
+                                if (Array.isArray(secTags) && secTags.length > 0) this._setNatureTags(secTags);
                             }
                         })
                         .catch(() => {});
@@ -476,12 +476,56 @@ function radarPage() {
             return found ? found.id : (val.includes('-') && !val.includes(' ') ? alt : val);
         },
 
+        _syncSectorSelects() {
+            if (typeof this.$nextTick !== 'function') return;
+            this.$nextTick(() => {
+                if (typeof document === 'undefined') return;
+                const val = this.radarFilters.nature || 'all';
+                ['radar-buyer-sector', 'radar-competitor-sector'].forEach((id) => {
+                    const el = document.getElementById(id);
+                    if (el && el.value !== val) el.value = val;
+                });
+            });
+        },
+
+        _setNatureTags(tags) {
+            if (!Array.isArray(tags) || tags.length === 0) return;
+            this.natureTags = tags;
+            const cur = this.radarFilters.nature;
+            if (cur && cur !== 'all') {
+                const resolved = this._resolveRadarNature(cur);
+                if (resolved && resolved !== cur) {
+                    this.radarFilters.nature = resolved;
+                }
+            }
+            this._syncSectorSelects();
+        },
+
         _buildRadarUrlParams() {
             const params = new URLSearchParams();
+            const curYear = new Date().getFullYear();
             const kw = (this.radarFilters.keyword || this.oppFilters?.q || '').trim();
             if (kw) params.set('q', kw);
             if ((this.radarFilters.winner || '').trim()) params.set('winner', this.radarFilters.winner.trim());
             if ((this.radarFilters.buyer || '').trim()) params.set('buyer', this.radarFilters.buyer.trim());
+            if (this.mobileTab === 'buyers' || this.mobileTab === 'competitors') {
+                const liveQ = String(this.companyQuery || '').trim();
+                if (liveQ) {
+                    if (this.mobileTab === 'buyers') params.set('buyer', liveQ);
+                    else params.set('winner', liveQ);
+                }
+                if (this.radarFilters.period && this.radarFilters.period !== `year_${curYear}`) {
+                    params.set('period', String(this.radarFilters.period));
+                }
+                const defSort = this.radarFilters.sourceType === 'ao' ? 'wins' : 'amount';
+                if (this.radarFilters.sortBy && (this._userPickedSort || this.radarFilters.sortBy !== defSort)) {
+                    params.set('sort_by', this.radarFilters.sortBy);
+                }
+                if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
+                    if (this.mobileTab === 'buyers' && this.buyerMainSectorOnly) params.set('bm', '1');
+                    if (this.mobileTab === 'competitors' && this.competitorMainSectorOnly) params.set('cm', '1');
+                }
+            }
             if (this.radarFilters.buyerAlert && this.radarFilters.buyerAlert !== 'all') params.set('alert', this.radarFilters.buyerAlert);
             if (this.mobileTab === 'company' && this.selectedCompetitor?.winner_name) {
                 if (this.competitorYear !== null && this.competitorYear !== undefined && this.competitorYear !== '') {
@@ -626,22 +670,27 @@ function radarPage() {
 
         _applyUrlParams(params) {
             const pp = this._parseCleanRadarPath();
-            const qSrc = params.get('source_type');
+            const qSrc = params.get('source_type') || params.get('b_src');
             const sourceType = ['bdc', 'ao', 'all'].includes(pp.sourceType)
                 ? pp.sourceType
                 : (['bdc', 'ao', 'all'].includes(qSrc) ? qSrc : 'bdc');
             this.radarFilters.winner = params.get('winner') || '';
+            this.radarFilters.buyer = params.get('buyer') || '';
             const rawQ = params.get('q') || '';
-            if (rawQ && (pp.tab === 'buyers' || pp.tab === 'competitors')) {
-                this.companyQuery = rawQ;
-            } else if (this.radarFilters.winner && pp.tab === 'competitors') {
-                this.companyQuery = this.radarFilters.winner;
+            if (pp.tab === 'competitors') {
+                this.companyQuery = rawQ || this.radarFilters.winner || '';
+            } else if (pp.tab === 'buyers') {
+                this.companyQuery = rawQ || this.radarFilters.buyer || '';
+            } else {
+                this.companyQuery = '';
             }
             this.radarFilters.keyword = params.get('keyword') || ((pp.tab === 'buyers' || pp.tab === 'competitors') ? '' : rawQ);
             this.oppFilters.q = this.radarFilters.keyword;
-            this.radarFilters.buyer = params.get('buyer') || '';
             const rawNat = (pp.nature || params.get('nature') || '').trim();
             this.radarFilters.nature = this._resolveRadarNature(rawNat);
+            this.buyerMainSectorOnly = (this.radarFilters.nature !== 'all') && params.get('bm') === '1';
+            this.competitorMainSectorOnly = (this.radarFilters.nature !== 'all') && params.get('cm') === '1';
+            this._syncSectorSelects();
             const winRaw = Number(params.get('window') || 0);
             const periodRaw = params.get('period') || '';
             if ([6, 12, 24].includes(winRaw)) {
@@ -737,7 +786,10 @@ function radarPage() {
                 this.radarFilters.winner || '',
                 this.radarFilters.keyword || '',
                 this.radarFilters.buyer || '',
+                String(this.companyQuery || '').trim(),
                 this.radarFilters.nature || 'all',
+                this.buyerMainSectorOnly ? '1' : '0',
+                this.competitorMainSectorOnly ? '1' : '0',
                 this.radarFilters.period || 'all',
                 this.radarFilters.buyerAlert || 'all',
                 this.radarFilters.sourceType || 'bdc',
@@ -747,6 +799,7 @@ function radarPage() {
 
         async handlePopState() {
             const prevMarketKey = this._marketFilterKey();
+            const prevTab = this.mobileTab;
             const prevCompKey = `${this.selectedCompetitor?.winner_name || ''}|${this.competitorYear ?? ''}|${this.competitorNatureScope || 'all'}|${this.radarFilters.sourceType || 'bdc'}`;
             const prevBuyerKey = `${this.selectedBuyer?.buyer_name || ''}|${this.buyerDashboardYear ?? 0}|${this.radarFilters.sourceType || 'bdc'}`;
             const prevSegTabActive = this.mobileTab === 'segments';
@@ -759,9 +812,22 @@ function radarPage() {
                 const nextCompKey = `${parsed.deepCompetitor || ''}|${parsed.compYearVal ?? ''}|${parsed.compNatVal || 'all'}|${this.radarFilters.sourceType || 'bdc'}`;
                 const nextBuyerKey = `${parsed.deepBuyer || ''}|${parsed.buyerYearVal ?? 0}|${this.radarFilters.sourceType || 'bdc'}`;
 
+                if (nextMarketKey !== prevMarketKey || this.mobileTab !== prevTab) {
+                    this.showAllBuyersList = false;
+                    this.showAllCompetitorsList = false;
+                    this.showAllBuyersAllSectorsList = false;
+                    this.showAllCompetitorsAllSectorsList = false;
+                }
+                if (this.radarFilters.nature === 'all') {
+                    this.buyersAllSectors = [];
+                    this.buyersAllSectorsTotalCount = 0;
+                    this.competitorsAllSectors = [];
+                    this.competitorsAllSectorsTotalCount = 0;
+                }
+
                 const tasks = [];
-                if (nextMarketKey !== prevMarketKey) {
-                    tasks.push(this.fetchMarketRadar({ skipUrlSync: true }));
+                if (nextMarketKey !== prevMarketKey || ((this.mobileTab === 'buyers' || this.mobileTab === 'competitors') && this.mobileTab !== prevTab)) {
+                    tasks.push(this.fetchMarketRadar({ skipUrlSync: true, activeTabOnly: this.mobileTab, force: true }));
                 }
                 if (this.mobileTab === 'segments' && (!this.segmentationData || !prevSegTabActive || nextMarketKey !== prevMarketKey)) {
                     tasks.push(this.fetchSegmentation(false));
@@ -781,6 +847,7 @@ function radarPage() {
                     await Promise.all(tasks);
                 }
             } finally {
+                this._syncSectorSelects();
                 this._restoringHistory = false;
             }
         },
@@ -1312,7 +1379,7 @@ function radarPage() {
                 this.marketRadar.sectorOverview = snap.sectorOverview;
                 if (snap.sectorOverview.default_metric) this.marketSectorMetric = snap.sectorOverview.default_metric;
                 if (Array.isArray(snap.sectorOverview.catalog) && snap.sectorOverview.catalog.length > 0) {
-                    this.natureTags = snap.sectorOverview.catalog;
+                    this._setNatureTags(snap.sectorOverview.catalog);
                 }
             }
             if (snap.seasonality && typeof snap.seasonality === 'object') {
@@ -2706,7 +2773,7 @@ function radarPage() {
                                 const secData = await sectorRes.json();
                                 this.marketRadar.sectorOverview = secData;
                                 if (secData?.default_metric) this.marketSectorMetric = secData.default_metric;
-                                if (Array.isArray(secData?.catalog) && secData.catalog.length > 0) this.natureTags = secData.catalog;
+                                if (Array.isArray(secData?.catalog) && secData.catalog.length > 0) this._setNatureTags(secData.catalog);
                             }
                             return sectorRes;
                         })
@@ -3553,12 +3620,18 @@ function radarPage() {
                 this.showAllBuyersList = false;
                 if (tab === 'competitors' && this.radarFilters.winner) {
                     this.radarFilters.winner = '';
-                    this.syncUrl('replace');
                 }
+                if (tab === 'buyers' && this.radarFilters.buyer) {
+                    this.radarFilters.buyer = '';
+                }
+                this.syncUrl('replace');
                 this.runLiveListSearch(tab, { limit: 30, immediate: true });
                 return;
             }
-            this._liveSearchTimer = setTimeout(() => this.runLiveListSearch(tab, { limit: 30 }), 180);
+            this._liveSearchTimer = setTimeout(() => {
+                this.syncUrl('replace');
+                this.runLiveListSearch(tab, { limit: 30 });
+            }, 180);
         },
 
         async runLiveListSearch(tab = 'competitors', opts = {}) {
@@ -3829,6 +3902,7 @@ function radarPage() {
         toggleBuyerMainSectorOnly() {
             this.buyerMainSectorOnly = !this.buyerMainSectorOnly;
             this.showAllBuyersList = false;
+            this.syncUrl('replace');
             this.runLiveListSearch('buyers', { limit: 30, immediate: true });
         },
 
@@ -3863,6 +3937,7 @@ function radarPage() {
         toggleCompetitorMainSectorOnly() {
             this.competitorMainSectorOnly = !this.competitorMainSectorOnly;
             this.showAllCompetitorsList = false;
+            this.syncUrl('replace');
             this.runLiveListSearch('competitors', { limit: 30, immediate: true });
         },
 
