@@ -2572,6 +2572,16 @@ async def _build_tender_detail(
                 except Exception:
                     pass
                 attribution_outcome = serialized_out
+
+            if t_source == "bdc" and getattr(t, "buyer_id", None):
+                try:
+                    relaunch_chain = await DossierFollowupService.find_bdc_relaunch_chain(session, t)
+                    if relaunch_chain.get("previous") or relaunch_chain.get("next"):
+                        target_out = attribution_outcome if isinstance(attribution_outcome, dict) else serialized_out
+                        target_out["relaunch_chain"] = relaunch_chain
+                        attribution_outcome = target_out
+                except Exception:
+                    pass
         except Exception:
             attribution_outcome = None
 

@@ -1,12 +1,13 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.engine.award_similarity import _stem_fr, extract_meaningful_tokens, normalize_text
 from src.engine.cancellation_tracker import (
     extract_target_cancelled_reference,
     is_cancellation_notice,
@@ -19,6 +20,113 @@ from src.ingestion.utils import is_non_company_winner
 from src.models.tender import Award, Buyer, Tender, TenderOutcome
 
 logger = logging.getLogger(__name__)
+
+_RELAUNCH_NOISE_EXTRA: Set[str] = {
+    "achat", "fourniture", "fournitures", "acquisition", "prestation", "prestations",
+    "profit", "ecole", "nationale", "sciences", "appliquees", "faculte", "universite",
+    "institut", "superieure", "haute", "performance", "scientifique", "scientifiques",
+    "portable", "bureau", "informatique", "informatiques", "technique", "techniques",
+    "service", "services", "lot", "lots", "unique", "equipement", "materiel",
+    "pour", "compte", "besoins", "berrechid", "berrchid",
+}
+
+
+def compute_bdc_relaunch_chain(
+    target_portal_id: int,
+    target_title: str,
+    target_published_at: Optional[datetime],
+    buyer_name: str,
+    candidates: Sequence[Any],
+    max_days: int = 45,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Identify earlier/later same-buyer BDC rounds matching the same object (pure helper)."""
+    buyer_tokens = {
+        _stem_fr(t)
+        for t in normalize_text(buyer_name or "").split()
+        if len(t) >= 3
+    }
+
+    def _subject_key(title: str) -> Tuple[str, Set[str]]:
+        norm = normalize_text(title or "")
+        toks = [
+            _stem_fr(t)
+            for t in extract_meaningful_tokens(title or "")
+            if _stem_fr(t) not in buyer_tokens and _stem_fr(t) not in _RELAUNCH_NOISE_EXTRA and t not in _RELAUNCH_NOISE_EXTRA
+        ]
+        return norm, set(toks)
+
+    def _coerce_utc(dt: Optional[datetime]) -> Optional[datetime]:
+        if dt is None:
+            return None
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    t_norm, t_stems = _subject_key(target_title)
+    t_pub = _coerce_utc(target_published_at)
+    if not t_norm or (not t_stems and len(t_norm) < 12):
+        return {"previous": [], "next": []}
+
+    prev_items: List[Dict[str, Any]] = []
+    next_items: List[Dict[str, Any]] = []
+
+    for c in candidates:
+        c_pid = int(getattr(c, "portal_id"))
+        if c_pid == int(target_portal_id):
+            continue
+        c_pub = _coerce_utc(getattr(c, "published_at", None))
+        if t_pub and c_pub and abs((c_pub - t_pub).days) > max_days:
+            continue
+
+        c_norm, c_stems = _subject_key(getattr(c, "title", "") or "")
+        if not c_norm:
+            continue
+
+        exact = c_norm == t_norm
+        if not exact:
+            if not t_stems or not c_stems:
+                continue
+            shared = t_stems & c_stems
+            if len(shared) < 2:
+                continue
+            # Either high Jaccard overlap OR full containment of the shorter specific subject
+            shorter = min(len(t_stems), len(c_stems))
+            jaccard = len(shared) / max(len(t_stems | c_stems), 1)
+            if jaccard < 0.72 and len(shared) < shorter:
+                continue
+
+        c_dl = _coerce_utc(getattr(c, "deadline_at", None))
+        c_status = str(getattr(c, "status", "") or "").lower().strip()
+        item = {
+            "portal_id": c_pid,
+            "reference": getattr(c, "reference", None) or f"#{c_pid}",
+            "status": c_status,
+            "status_label": {
+                "active": "Active",
+                "open": "Active",
+                "withdrawn": "Retirée",
+                "closed": "Clôturée",
+                "attribue": "Attribuée",
+                "awarded": "Attribuée",
+                "infructueux": "Infructueuse",
+                "annule": "Annulée",
+            }.get(c_status, c_status or "—"),
+            "published_at": c_pub.strftime("%d/%m/%Y") if c_pub else None,
+            "deadline_at": c_dl.strftime("%d/%m/%Y %H:%M") if c_dl else None,
+            "is_exact_match": exact,
+            "_sort_pub": c_pub.isoformat() if c_pub else "",
+        }
+        if c_pid > int(target_portal_id):
+            next_items.append(item)
+        else:
+            prev_items.append(item)
+
+    # Prefer active rounds first in `next`, then newest; in `previous`, show chronological oldest->newest
+    next_items.sort(key=lambda x: (1 if x["status"] in ("active", "open") else 0, x["_sort_pub"], x["portal_id"]), reverse=True)
+    prev_items.sort(key=lambda x: (x["_sort_pub"], x["portal_id"]))
+    for lst in (prev_items, next_items):
+        for it in lst:
+            it.pop("_sort_pub", None)
+
+    return {"previous": prev_items[:5], "next": next_items[:5]}
 
 
 def _serialize_outcome(
@@ -228,6 +336,42 @@ class DossierFollowupService:
                 if c_ref == clean_ref and c_yr == year and _compatible(cand):
                     return cand
         return None
+
+    @classmethod
+    async def find_bdc_relaunch_chain(
+        cls,
+        session: AsyncSession,
+        tender: Tender,
+        max_days: int = 45,
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """Query same-buyer BDCs within ±max_days to detect silent relaunches/withdrawals."""
+        if (getattr(tender, "source_type", "bdc") or "bdc").lower() != "bdc" or not getattr(tender, "buyer_id", None):
+            return {"previous": [], "next": []}
+        pub = tender.published_at
+        if pub is None:
+            return {"previous": [], "next": []}
+        pub_utc = pub if pub.tzinfo else pub.replace(tzinfo=timezone.utc)
+        rows = (
+            await session.execute(
+                select(Tender)
+                .where(Tender.source_type == "bdc")
+                .where(Tender.buyer_id == tender.buyer_id)
+                .where(Tender.portal_id != tender.portal_id)
+                .where(Tender.published_at >= pub_utc - timedelta(days=max_days))
+                .where(Tender.published_at <= pub_utc + timedelta(days=max_days))
+                .order_by(desc(Tender.published_at))
+                .limit(80)
+            )
+        ).scalars().all()
+        buyer_name = tender.buyer.official_name if getattr(tender, "buyer", None) else ""
+        return compute_bdc_relaunch_chain(
+            target_portal_id=int(tender.portal_id),
+            target_title=tender.title or "",
+            target_published_at=pub_utc,
+            buyer_name=buyer_name,
+            candidates=rows,
+            max_days=max_days,
+        )
 
     @staticmethod
     async def _find_cancellation_notice_in_db(
