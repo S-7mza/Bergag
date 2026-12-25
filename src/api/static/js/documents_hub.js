@@ -34,6 +34,8 @@ window.documentsHubApp = function (initialTab = "readiness") {
     selectedFolderId: null,
     searchQuery: "",
     filterSector: "",
+    criticalProcFilter: "all",
+    criticalCollapsed: {},
     uploadModalOpen: false,
     uploadForm: { file: null, document_type_code: "", scope_type: "", issue_date: "", expiry_date: "", issuing_authority: "", activity_covered: "", amount_mad: "", allow_ai_ocr: true, replace_document_id: "" },
     selectedDoc: null,
@@ -346,8 +348,196 @@ window.documentsHubApp = function (initialTab = "readiness") {
 
     sectorLabel(code) { return (this.catalog.sectors || []).find((s) => s.code === code)?.label || code; },
     docTypeLabel(code) { return (this.catalog.doc_types || []).find((d) => d.code === code)?.label || code; },
+    procedureLabel(proc) {
+      return ({ ao: "AO", bdc: "BDC", both: "AO & BDC" })[proc] || "";
+    },
+    procedureBadgeClass(proc) {
+      if (proc === "ao") return "hub-badge hub-badge--review";
+      if (proc === "bdc") return "hub-badge hub-badge--info";
+      return "border border-slate-700 bg-slate-800/70 text-slate-300";
+    },
+    scopeLabel(scope) {
+      return ({
+        company: "Société",
+        person: "Par signataire / personne",
+        site: "Par site",
+        product: "Par produit",
+        vehicle: "Par véhicule",
+        activity: "Par activité",
+        lot: "Par lot",
+      })[scope] || "";
+    },
     stageLabel(st) {
-      return ({ bid_submission: "Dépôt de l'offre", provisional_award: "Attribution (Art. 43 / BDC)", pre_mobilisation: "Avant démarrage", execution: "Exécution", renewal: "Renouvellement" })[st] || st;
+      return ({ expired_docs: "Expirés à renouveler", bid_submission: "Dépôt de l'offre", provisional_award: "Attribution (Art. 43 / BDC)", pre_mobilisation: "Avant démarrage", execution: "Exécution", renewal: "Renouvellement" })[st] || st;
+    },
+    _criticalPhaseDefs() {
+      return [
+        {
+          key: "expired_docs",
+          title: "Expirés dans le coffre",
+          subtitle: "Pièces déjà déposées dont la validité ou l'âge légal est dépassé — à remplacer immédiatement.",
+          badge: "Urgent",
+          badgeClass: "hub-badge hub-badge--danger",
+          dotColor: "#f43f5e",
+        },
+        {
+          key: "bid_submission",
+          title: "Dépôt de l'offre",
+          subtitle: "Pièces exigées dès la soumission — leur absence peut empêcher le dépôt ou provoquer un rejet.",
+          badge: "Bloquant au dépôt",
+          badgeClass: "hub-badge hub-badge--danger",
+          dotColor: "#f43f5e",
+        },
+        {
+          key: "provisional_award",
+          title: "Attribution provisoire (Art. 43 / BDC)",
+          subtitle: "Non demandées dans le pli initial, mais à fournir sous délai court (7 j en AO) une fois retenu.",
+          badge: "Délai court",
+          badgeClass: "hub-badge hub-badge--warn",
+          dotColor: "#f59e0b",
+        },
+        {
+          key: "pre_mobilisation",
+          title: "Avant démarrage",
+          subtitle: "Pièces requises avant ordre de service ou mobilisation sur site.",
+          badge: "Pré-démarrage",
+          badgeClass: "hub-badge hub-badge--info",
+          dotColor: "#06b6d4",
+        },
+        {
+          key: "execution",
+          title: "Pendant l'exécution",
+          subtitle: "Contrôles périodiques à maintenir valides tout au long du marché.",
+          badge: "Exécution",
+          badgeClass: "hub-badge hub-badge--review",
+          dotColor: "#6366f1",
+        },
+      ];
+    },
+    _itemPhaseKey(item) {
+      if (item?.phase_key) return item.phase_key;
+      if (item?.kind === "document" && ["expired", "max_age_exceeded", "expiring_before_required_stage"].includes(item.status)) {
+        return "expired_docs";
+      }
+      return item?.required_stage || "bid_submission";
+    },
+    filteredCriticalItems() {
+      const items = this.readiness.queues?.critical || [];
+      if (this.criticalProcFilter === "all") return items;
+      return items.filter((it) => {
+        const pt = it.procedure_type || "both";
+        return pt === "both" || pt === this.criticalProcFilter;
+      });
+    },
+    criticalCountForProc(proc) {
+      const items = this.readiness.queues?.critical || [];
+      if (proc === "all") return items.length;
+      return items.filter((it) => {
+        const pt = it.procedure_type || "both";
+        return pt === "both" || pt === proc;
+      }).length;
+    },
+    criticalPhases() {
+      const items = this.filteredCriticalItems();
+      const grouped = {};
+      for (const it of items) {
+        const k = this._itemPhaseKey(it);
+        if (!grouped[k]) grouped[k] = [];
+        grouped[k].push(it);
+      }
+      const defs = this._criticalPhaseDefs();
+      const known = new Set(defs.map((d) => d.key));
+      const out = defs
+        .filter((d) => (grouped[d.key] || []).length > 0)
+        .map((d) => ({ ...d, items: grouped[d.key] }));
+      for (const [k, list] of Object.entries(grouped)) {
+        if (!known.has(k) && list.length > 0) {
+          out.push({
+            key: k,
+            title: this.stageLabel(k),
+            subtitle: "",
+            badge: "À préparer",
+            badgeClass: "hub-badge hub-badge--warn",
+            dotColor: "#94a3b8",
+            items: list,
+          });
+        }
+      }
+      return out;
+    },
+    criticalPhaseSummary() {
+      const phases = this.criticalPhases();
+      if (!phases.length) return "";
+      const short = {
+        expired_docs: "expiré(s)",
+        bid_submission: "au dépôt",
+        provisional_award: "à l'attribution",
+        pre_mobilisation: "avant démarrage",
+        execution: "en exécution",
+      };
+      return phases.map((p) => `${p.items.length} ${short[p.key] || p.title.toLowerCase()}`).join(" · ");
+    },
+    toggleCriticalPhase(key) {
+      this.criticalCollapsed = { ...this.criticalCollapsed, [key]: !this.criticalCollapsed[key] };
+    },
+    auditActionLabel(action) {
+      return ({
+        entity_updated: "Entité modifiée",
+        acquisition_request_created: "Démarche créée",
+        acquisition_request_status: "Statut démarche",
+        document_uploaded: "Pièce déposée",
+        document_version_uploaded: "Nouvelle version",
+        document_updated: "Pièce modifiée",
+        document_archived: "Pièce archivée",
+        folder_created: "Dossier créé",
+        folder_updated: "Dossier modifié",
+        folder_archived: "Dossier archivé",
+        folder_deleted: "Dossier supprimé",
+      })[action] || action;
+    },
+    auditTargetLabel(target) {
+      return ({
+        company_entity: "Entité",
+        doc_acquisition_request: "Démarche",
+        company_document: "Document",
+        doc_folder: "Dossier",
+      })[target] || target;
+    },
+    _fmtAuditVal(v) {
+      if (v == null || v === "") return "vide";
+      if (Array.isArray(v)) return v.length ? v.join(", ") : "aucun";
+      return String(v);
+    },
+    formatAuditDiff(lg) {
+      const before = lg?.before_json || {};
+      const after = lg?.after_json || {};
+      const hasBefore = lg?.before_json && Object.keys(before).length > 0;
+      const lines = [];
+      if (hasBefore) {
+        const skip = new Set(["changed_fields", "flagged_docs"]);
+        for (const k of Object.keys(before)) {
+          if (skip.has(k)) continue;
+          const bVal = this._fmtAuditVal(before[k]);
+          const aVal = k in after ? this._fmtAuditVal(after[k]) : "—";
+          lines.push(`${k} : ${bVal} → ${aVal}`);
+        }
+        if (typeof after.flagged_docs === "number" && after.flagged_docs > 0) {
+          lines.push(`${after.flagged_docs} pièce(s) à revoir`);
+        }
+        return lines.join(" · ");
+      }
+      if (after.document_type_code) {
+        const label = this.docTypeLabel(after.document_type_code);
+        const st = after.status ? ` · ${this.requestStatusLabel(after.status)}` : "";
+        const mode = after.action_mode || after.workflow_path || "";
+        return `${label}${mode ? " · " + mode : ""}${st}`;
+      }
+      if (Array.isArray(after.changed_fields)) {
+        const f = after.changed_fields.join(", ");
+        const fl = typeof after.flagged_docs === "number" ? ` (${after.flagged_docs} à revoir)` : "";
+        return `Champs : ${f}${fl} · (avant non enregistré)`;
+      }
+      return JSON.stringify(after);
     },
     statusLabel(st) {
       return ({ compliant: "Conforme", expired: "Expiré", max_age_exceeded: "Âge dépassé", expiring_before_required_stage: "Expire avant échéance", awaiting_verification: "À vérifier", missing_from_hub: "Absent du coffre", pending_issuance_or_renewal: "En cours" })[st] || st || "À vérifier";

@@ -251,3 +251,129 @@ async def test_wave1_guardrails_activity_coverage_consortium_caution_and_portal_
     )
     by_key_8 = {r["match_key"]: r for r in res_8888["rows"]}
     assert by_key_8["rule:AO_CAUTION_PROVISOIRE"]["compliance_status"] == "missing_from_hub"
+
+
+@pytest.mark.asyncio
+async def test_delete_folder_hard_deletes_empty_custom_and_archives_system_or_non_empty(hub_session):
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from src.api.routes.documents_hub import delete_folder, list_folders
+    from src.models.documents_hub import DocFolderLink
+
+    t = Tenant(id=uuid.uuid4(), slug="del-folder-test", company_name="Del Folder SARL")
+    hub_session.add(t)
+    await hub_session.flush()
+    e = CompanyEntity(
+        tenant_id=t.id, entity_role="primary", legal_name="Del Folder SARL",
+        legal_form="sarl", bidder_type="standard", sectors=["it_telecom"], is_primary=True,
+    )
+    hub_session.add(e)
+    await hub_session.flush()
+    user = SimpleNamespace(id=t.id, email="admin@delfolder.ma", role="admin", tenant_id=t.id)
+    if not hasattr(hub_session, "delete"):
+        async def _async_delete(obj):
+            hub_session._s.delete(obj)
+        hub_session.delete = _async_delete
+    if not hasattr(hub_session, "refresh"):
+        async def _async_refresh(obj):
+            hub_session._s.refresh(obj)
+        hub_session.refresh = _async_refresh
+
+    await ensure_tenant_folders(hub_session, t.id, ["it_telecom"])
+    await hub_session.commit()
+
+    # 1. Empty custom folder with a child folder -> hard-deleted, child reparented to None
+    custom = DocFolder(tenant_id=t.id, display_name="Temp Custom", is_system=False, sort_order=99)
+    hub_session.add(custom)
+    await hub_session.flush()
+    child = DocFolder(tenant_id=t.id, parent_id=custom.id, display_name="Nested Child", is_system=False, sort_order=100)
+    hub_session.add(child)
+    await hub_session.commit()
+
+    res_custom = await delete_folder(str(custom.id), session=hub_session, current_user=user)
+    assert res_custom["mode"] == "deleted"
+    assert (await hub_session.execute(select(DocFolder).where(DocFolder.id == custom.id))).scalar_one_or_none() is None
+    await hub_session.refresh(child)
+    assert child.parent_id is None
+
+    # 2. System folder -> soft-archived and NOT recreated by ensure_tenant_folders()
+    tax_folder = (
+        await hub_session.execute(
+            select(DocFolder).where(DocFolder.tenant_id == t.id, DocFolder.taxonomy_code == "tax_social")
+        )
+    ).scalar_one()
+    res_sys = await delete_folder(str(tax_folder.id), session=hub_session, current_user=user)
+    assert res_sys["mode"] == "archived"
+    await hub_session.refresh(tax_folder)
+    assert tax_folder.archived_at is not None
+
+    recreated = await ensure_tenant_folders(hub_session, t.id, ["it_telecom"])
+    assert recreated == []
+    listed = await list_folders(include_archived=False, session=hub_session, current_user=user)
+    assert all(f["id"] != str(tax_folder.id) for f in listed["folders"])
+
+    # 3. Non-empty custom folder -> soft-archived (documents stay linked/accessible)
+    doc = CompanyDocument(
+        tenant_id=t.id, entity_id=e.id, document_type_code="other_document", title="Keep Safe",
+        validity_rule_type="manual_review", verification_status="confirmed",
+    )
+    hub_session.add(doc)
+    await hub_session.flush()
+    hub_session.add(DocFolderLink(tenant_id=t.id, folder_id=child.id, document_id=doc.id))
+    await hub_session.commit()
+
+    res_non_empty = await delete_folder(str(child.id), session=hub_session, current_user=user)
+    assert res_non_empty["mode"] == "archived"
+    await hub_session.refresh(child)
+    assert child.archived_at is not None
+    assert (await hub_session.execute(select(CompanyDocument).where(CompanyDocument.id == doc.id))).scalar_one_or_none() is not None
+
+
+@pytest.mark.asyncio
+async def test_readiness_critical_queue_segmented_by_phase_and_clean_french(hub_session):
+    t = Tenant(id=uuid.uuid4(), slug="phase-seg-test", company_name="MedPhase SARL")
+    hub_session.add(t)
+    await hub_session.flush()
+    e = CompanyEntity(
+        tenant_id=t.id, entity_role="primary", legal_name="MedPhase SARL",
+        legal_form="sarl", bidder_type="standard", sectors=["healthcare_medical"], is_primary=True,
+    )
+    hub_session.add(e)
+    await hub_session.flush()
+
+    today = date(2026, 12, 25)
+    # Add one expired document in the vault -> must appear FIRST in expired_docs phase
+    hub_session.add(CompanyDocument(
+        tenant_id=t.id, entity_id=e.id, document_type_code="rib",
+        title="Ancien RIB Expiré", expiry_date=today - timedelta(days=5),
+        validity_rule_type="fixed_expiry", verification_status="confirmed",
+    ))
+    await hub_session.flush()
+
+    rd = await compute_company_readiness(hub_session, t.id, today=today)
+    crit = rd["queues"]["critical"]
+    assert len(crit) >= 5
+    # 1. No raw English "stage :" leaks into any user-facing reason
+    for item in crit:
+        for reason in item.get("reasons") or []:
+            assert "stage :" not in reason.lower()
+        assert item.get("phase_key") in ("expired_docs", "bid_submission", "provisional_award", "pre_mobilisation", "execution")
+        assert item.get("procedure_type") in ("ao", "bdc", "both")
+
+    # 2. Ordering: expired_docs first, then bid_submission (general before sector-specific), then provisional_award
+    phase_rank = {"expired_docs": 0, "bid_submission": 1, "provisional_award": 2, "pre_mobilisation": 3, "execution": 4}
+    ranks = [phase_rank[x["phase_key"]] for x in crit]
+    assert ranks == sorted(ranks)
+    assert crit[0]["phase_key"] == "expired_docs"
+
+    # Within bid_submission, general baseline items come before healthcare_medical sector-specific items
+    bid_items = [x for x in crit if x["phase_key"] == "bid_submission"]
+    sector_flags = [1 if x.get("is_sector_specific") else 0 for x in bid_items]
+    assert sector_flags == sorted(sector_flags)
+
+    # 3. critical_by_phase summary matches actual list counts
+    cbp = rd["critical_by_phase"]
+    assert sum(cbp.values()) == len(crit)
+    assert cbp["expired_docs"] == 1
+    assert cbp["bid_submission"] >= 1
+    assert cbp["provisional_award"] >= 1

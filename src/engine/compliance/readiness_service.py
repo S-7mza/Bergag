@@ -20,6 +20,42 @@ from src.models.documents_hub import (
 )
 
 
+_STAGE_ORDER: Dict[str, int] = {
+    "bid_submission": 1,
+    "provisional_award": 2,
+    "pre_mobilisation": 3,
+    "execution": 4,
+    "renewal": 5,
+}
+
+_STAGE_MISSING_REASON: Dict[str, str] = {
+    "bid_submission": "Pièce absente du coffre — requise dès le dépôt de l'offre.",
+    "provisional_award": "Pièce absente du coffre — à fournir sous délai court en cas d'attribution (Art. 43 / BDC).",
+    "pre_mobilisation": "Pièce absente du coffre — requise avant le démarrage ou la mobilisation.",
+    "execution": "Pièce absente du coffre — requise pendant l'exécution du marché.",
+    "renewal": "Pièce absente du coffre — requise pour le renouvellement.",
+}
+
+_STAGE_CONSEQUENCE: Dict[str, str] = {
+    "bid_submission": "Risque de rejet de l'offre dès l'ouverture des plis.",
+    "provisional_award": "Risque de retrait de l'attribution provisoire faute de réponse dans le délai légal.",
+    "pre_mobilisation": "Peut bloquer l'ordre de service ou la mobilisation.",
+    "execution": "Peut bloquer les attachements, paiements ou réceptions.",
+}
+
+_PROC_ORDER: Dict[str, int] = {"both": 0, "ao": 1, "bdc": 2}
+
+
+def _phase_key_for_item(item: Dict[str, Any]) -> str:
+    if item.get("kind") == "document" and item.get("status") in (
+        "expired",
+        "max_age_exceeded",
+        "expiring_before_required_stage",
+    ):
+        return "expired_docs"
+    return str(item.get("required_stage") or "bid_submission")
+
+
 def _rule_matches_entity(rule: ComplianceRule, entity: CompanyEntity, sectors: List[str]) -> bool:
     bt = rule.bidder_types or ["*"]
     if "*" not in bt and entity.bidder_type not in bt:
@@ -116,6 +152,7 @@ async def compute_company_readiness(
             today=ref_today,
         )
         due = d.expiry_date or d.next_review_date or d.required_renewal_date
+        rule_sectors = list(matched_rule.sectors or ["*"]) if matched_rule else ["*"]
         item = {
             "kind": "document",
             "document_id": str(d.id),
@@ -123,6 +160,13 @@ async def compute_company_readiness(
             "title": d.title,
             "status": ev.status,
             "risk_level": ev.risk_level,
+            "required_stage": matched_rule.required_stage if matched_rule else None,
+            "procedure_type": matched_rule.procedure_type if matched_rule else "both",
+            "scope_type": matched_rule.scope_type if matched_rule else (d.scope_type or "company"),
+            "rule_sectors": rule_sectors,
+            "is_sector_specific": bool(rule_sectors and "*" not in rule_sectors),
+            "source_reference": matched_rule.source_reference if matched_rule else None,
+            "source_category": matched_rule.source_category if matched_rule else None,
             "due_date": due.isoformat() if due else None,
             "days_remaining": ev.days_remaining,
             "lead_time_breached": ev.lead_time_breached,
@@ -177,20 +221,30 @@ async def compute_company_readiness(
         if req:
             continue  # Already tracked in pending queue
         counts["missing_baseline"] += 1
+        rule_sectors = list(rule.sectors or ["*"])
+        is_sector_specific = bool(rule_sectors and "*" not in rule_sectors)
+        stage_key = rule.required_stage or "bid_submission"
         queues["critical"].append({
             "kind": "missing_rule",
             "rule_code": rule.rule_code,
             "document_type_code": rule.document_type_code,
             "title": rule.title_fr or get_label_for_doc_type(rule.document_type_code),
             "status": "missing_from_hub",
-            "risk_level": "critical" if rule.required_stage == "bid_submission" else "high",
-            "required_stage": rule.required_stage,
+            "risk_level": "critical" if stage_key == "bid_submission" else "high",
+            "required_stage": stage_key,
+            "phase_key": stage_key,
+            "procedure_type": rule.procedure_type or "both",
+            "scope_type": rule.scope_type or "company",
+            "rule_sectors": rule_sectors,
+            "is_sector_specific": is_sector_specific,
             "source_reference": rule.source_reference,
             "source_category": rule.source_category,
             "due_date": None,
-            "reasons": [f"Absent du coffre (stage : {rule.required_stage}, source : {rule.source_reference})."],
+            "reasons": [_STAGE_MISSING_REASON.get(stage_key, "Pièce absente du coffre.")],
             "next_action": "Téléverser si déjà disponible ou lancer la demande guidée.",
-            "consequence": "Peut bloquer le dépôt ou l'attribution Art. 43 / BDC.",
+            "consequence": _STAGE_CONSEQUENCE.get(
+                stage_key, "Peut bloquer le dépôt ou l'attribution Art. 43 / BDC."
+            ),
         })
 
     for req in open_reqs:
@@ -206,6 +260,29 @@ async def compute_company_readiness(
             "reference_number": req.reference_number,
             "next_action": "Suivre l'avancement auprès de l'émetteur et téléverser la pièce reçue.",
         })
+
+    for item in queues["critical"]:
+        item.setdefault("phase_key", _phase_key_for_item(item))
+
+    queues["critical"].sort(
+        key=lambda x: (
+            0 if x.get("phase_key") == "expired_docs" else _STAGE_ORDER.get(str(x.get("phase_key") or ""), 9),
+            1 if x.get("is_sector_specific") else 0,
+            _PROC_ORDER.get(str(x.get("procedure_type") or "both"), 9),
+            str(x.get("title") or "").lower(),
+        )
+    )
+
+    critical_by_phase: Dict[str, int] = {
+        "expired_docs": 0,
+        "bid_submission": 0,
+        "provisional_award": 0,
+        "pre_mobilisation": 0,
+        "execution": 0,
+    }
+    for x in queues["critical"]:
+        pk = str(x.get("phase_key") or "bid_submission")
+        critical_by_phase[pk] = critical_by_phase.get(pk, 0) + 1
 
     calendar_events.sort(key=lambda e: e["date"])
 
@@ -224,6 +301,7 @@ async def compute_company_readiness(
         "as_of_date": ref_today.isoformat(),
         "readiness_score_pct": readiness_score,
         "counts": counts,
+        "critical_by_phase": critical_by_phase,
         "queues": queues,
         "calendar_events": calendar_events[:40],
     }

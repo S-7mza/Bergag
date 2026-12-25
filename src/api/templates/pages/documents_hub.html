@@ -138,42 +138,142 @@
         <!-- 5 Priority Queues -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <template x-for="q in priorityQueueDefs" :key="q.key">
-                <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden">
-                    <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-                        <div class="flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full" :style="'background:' + q.dotColor"></span>
-                            <span class="text-sm font-semibold text-white" x-text="q.label"></span>
+                <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden"
+                     :class="q.key === 'critical' ? 'lg:col-span-2' : ''">
+                    <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-2 h-2 rounded-full shrink-0" :style="'background:' + q.dotColor"></span>
+                            <div class="min-w-0">
+                                <span class="text-sm font-semibold text-white" x-text="q.label"></span>
+                                <span x-show="q.key === 'critical' && criticalPhaseSummary()"
+                                      class="ml-2 text-xs text-slate-400"
+                                      x-text="criticalPhaseSummary()"></span>
+                            </div>
                         </div>
-                        <span class="text-xs font-mono text-slate-400" x-text="(readiness.queues?.[q.key] || []).length"></span>
+                        <div class="flex items-center gap-2">
+                            <div x-show="q.key === 'critical' && (readiness.queues?.critical || []).length > 0"
+                                 class="inline-flex items-center rounded-lg bg-slate-950/80 border border-slate-800 p-0.5 text-[11px]">
+                                <button type="button" @click="criticalProcFilter = 'all'"
+                                        class="px-2 py-0.5 rounded-md font-medium transition-colors"
+                                        :class="criticalProcFilter === 'all' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'">
+                                    Tous (<span x-text="criticalCountForProc('all')"></span>)
+                                </button>
+                                <button type="button" @click="criticalProcFilter = 'ao'"
+                                        class="px-2 py-0.5 rounded-md font-medium transition-colors"
+                                        :class="criticalProcFilter === 'ao' ? 'bg-indigo-500/25 text-indigo-200' : 'text-slate-400 hover:text-slate-200'">
+                                    AO (<span x-text="criticalCountForProc('ao')"></span>)
+                                </button>
+                                <button type="button" @click="criticalProcFilter = 'bdc'"
+                                        class="px-2 py-0.5 rounded-md font-medium transition-colors"
+                                        :class="criticalProcFilter === 'bdc' ? 'bg-cyan-500/25 text-cyan-200' : 'text-slate-400 hover:text-slate-200'">
+                                    BDC (<span x-text="criticalCountForProc('bdc')"></span>)
+                                </button>
+                            </div>
+                            <span class="text-xs font-mono text-slate-400"
+                                  x-text="q.key === 'critical' ? filteredCriticalItems().length : (readiness.queues?.[q.key] || []).length"></span>
+                        </div>
                     </div>
-                    <div class="divide-y divide-slate-800/80 max-h-72 overflow-y-auto">
-                        <template x-if="!(readiness.queues?.[q.key] || []).length">
-                            <div class="p-4 text-xs text-slate-500">Aucun élément dans cette file.</div>
-                        </template>
-                        <template x-for="(item, idx) in (readiness.queues?.[q.key] || [])" :key="q.key + '-' + idx">
-                            <div class="p-3.5 hover:bg-white/[0.02] flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <div class="text-sm font-medium text-slate-100 truncate" x-text="item.title"></div>
-                                    <div class="text-xs text-slate-400 mt-0.5" x-text="(item.reasons || [])[0] || item.next_action"></div>
-                                    <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
-                                        <span x-show="item.required_stage" x-text="'Étape : ' + stageLabel(item.required_stage)"></span>
-                                        <span x-show="item.due_date" x-text="'Échéance : ' + item.due_date"></span>
+
+                    <!-- Critical Queue: Segmented by procurement phase -->
+                    <template x-if="q.key === 'critical'">
+                        <div>
+                            <template x-if="!filteredCriticalItems().length">
+                                <div class="p-4 text-xs text-slate-500">Aucun élément critique pour ce filtre.</div>
+                            </template>
+                            <div class="divide-y divide-slate-800">
+                                <template x-for="phase in criticalPhases()" :key="'phase-' + phase.key">
+                                    <div>
+                                        <button type="button" @click="toggleCriticalPhase(phase.key)"
+                                                class="w-full px-4 py-2.5 bg-slate-950/55 hover:bg-slate-900/90 flex items-center justify-between gap-3 text-left transition-colors">
+                                            <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
+                                                <span class="w-2 h-2 rounded-full shrink-0" :style="'background:' + phase.dotColor"></span>
+                                                <span class="text-xs font-bold uppercase tracking-wider text-slate-200" x-text="phase.title"></span>
+                                                <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold border"
+                                                      :class="phase.badgeClass" x-text="phase.badge"></span>
+                                                <span class="text-[11px] font-mono text-slate-400" x-text="phase.items.length + ' pièce' + (phase.items.length > 1 ? 's' : '')"></span>
+                                            </div>
+                                            <div class="flex items-center gap-2 shrink-0">
+                                                <span class="hidden md:inline text-[11px] text-slate-500" x-text="phase.subtitle"></span>
+                                                <svg class="w-4 h-4 text-slate-400 transition-transform"
+                                                     :class="criticalCollapsed[phase.key] ? '-rotate-90' : ''"
+                                                     fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+                                                </svg>
+                                            </div>
+                                        </button>
+                                        <div x-show="!criticalCollapsed[phase.key]" class="grid grid-cols-1 md:grid-cols-2 border-t border-slate-800/80">
+                                            <template x-for="(item, idx) in phase.items" :key="phase.key + '-' + (item.rule_code || item.document_id || idx)">
+                                                <div class="p-3.5 hover:bg-white/[0.02] border-b border-slate-800/70 md:[&:nth-child(odd)]:border-r flex items-start justify-between gap-3">
+                                                    <div class="min-w-0 space-y-1.5">
+                                                        <div class="text-sm font-medium text-slate-100 leading-snug" x-text="item.title"></div>
+                                                        <div class="text-xs text-slate-400" x-text="(item.reasons || [])[0] || item.next_action"></div>
+                                                        <div class="flex items-center gap-1.5 flex-wrap text-[10px]">
+                                                            <span x-show="item.procedure_type"
+                                                                  class="px-1.5 py-0.5 rounded border font-semibold"
+                                                                  :class="procedureBadgeClass(item.procedure_type)"
+                                                                  x-text="procedureLabel(item.procedure_type)"></span>
+                                                            <span x-show="item.scope_type && item.scope_type !== 'company'"
+                                                                  class="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-800/70 text-slate-300"
+                                                                  x-text="scopeLabel(item.scope_type)"></span>
+                                                            <template x-for="sec in (item.is_sector_specific ? (item.rule_sectors || []) : [])" :key="sec">
+                                                                <span class="px-1.5 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                                                      x-text="sectorLabel(sec)"></span>
+                                                            </template>
+                                                            <span x-show="item.due_date" class="text-rose-300 font-mono" x-text="'Échéance : ' + item.due_date"></span>
+                                                        </div>
+                                                        <div x-show="item.source_reference" class="text-[11px] text-slate-500 truncate" :title="item.source_reference" x-text="'Réf. : ' + item.source_reference"></div>
+                                                    </div>
+                                                    <div class="shrink-0 flex flex-col gap-1">
+                                                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer' && (item.kind === 'missing_rule' || item.status === 'expired' || item.status === 'max_age_exceeded' || item.status === 'expiring_before_required_stage')"
+                                                                @click="startRequest(item.document_type_code, item.document_id)"
+                                                                class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
+                                                            Préparer
+                                                        </button>
+                                                        <button type="button" x-show="item.document_id" @click="openDocById(item.document_id)"
+                                                                class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]">
+                                                            Ouvrir
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- Other 4 Priority Queues -->
+                    <template x-if="q.key !== 'critical'">
+                        <div class="divide-y divide-slate-800/80 max-h-72 overflow-y-auto">
+                            <template x-if="!(readiness.queues?.[q.key] || []).length">
+                                <div class="p-4 text-xs text-slate-500">Aucun élément dans cette file.</div>
+                            </template>
+                            <template x-for="(item, idx) in (readiness.queues?.[q.key] || [])" :key="q.key + '-' + idx">
+                                <div class="p-3.5 hover:bg-white/[0.02] flex items-start justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <div class="text-sm font-medium text-slate-100 truncate" x-text="item.title"></div>
+                                        <div class="text-xs text-slate-400 mt-0.5" x-text="(item.reasons || [])[0] || item.next_action"></div>
+                                        <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
+                                            <span x-show="item.required_stage" x-text="'Étape : ' + stageLabel(item.required_stage)"></span>
+                                            <span x-show="item.due_date" x-text="'Échéance : ' + item.due_date"></span>
+                                        </div>
+                                    </div>
+                                    <div class="shrink-0 flex flex-col gap-1">
+                                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer' && (item.kind === 'missing_rule' || item.status === 'expired' || item.status === 'max_age_exceeded')"
+                                                @click="startRequest(item.document_type_code, item.document_id)"
+                                                class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
+                                            Préparer
+                                        </button>
+                                        <button type="button" x-show="item.document_id" @click="openDocById(item.document_id)"
+                                                class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]">
+                                            Ouvrir
+                                        </button>
                                     </div>
                                 </div>
-                                <div class="shrink-0 flex flex-col gap-1">
-                                    <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer' && (item.kind === 'missing_rule' || item.status === 'expired' || item.status === 'max_age_exceeded')"
-                                            @click="startRequest(item.document_type_code, item.document_id)"
-                                            class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
-                                        Préparer
-                                    </button>
-                                    <button type="button" x-show="item.document_id" @click="openDocById(item.document_id)"
-                                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]">
-                                        Ouvrir
-                                    </button>
-                                </div>
-                            </div>
-                        </template>
-                    </div>
+                            </template>
+                        </div>
+                    </template>
                 </div>
             </template>
         </div>
@@ -459,9 +559,9 @@
                     <tr>
                         <td class="px-4 py-2 font-mono text-slate-400 whitespace-nowrap" x-text="(lg.created_at || '').slice(0, 19).replace('T', ' ')"></td>
                         <td class="px-3 py-2 text-slate-200" x-text="lg.actor_email"></td>
-                        <td class="px-3 py-2 text-emerald-300 font-mono" x-text="lg.action"></td>
-                        <td class="px-3 py-2 text-slate-400" x-text="lg.target_type"></td>
-                        <td class="px-3 py-2 text-slate-400 font-mono text-[10px]" x-text="JSON.stringify(lg.after_json || {})"></td>
+                        <td class="px-3 py-2 text-emerald-300 font-medium whitespace-nowrap" x-text="auditActionLabel(lg.action)"></td>
+                        <td class="px-3 py-2 text-slate-400 whitespace-nowrap" x-text="auditTargetLabel(lg.target_type)"></td>
+                        <td class="px-3 py-2 text-slate-300 text-[11px]" x-text="formatAuditDiff(lg)"></td>
                     </tr>
                 </template>
             </tbody>
@@ -657,5 +757,5 @@
         </div>
     </div>
 </div>
-<script src="/static/js/documents_hub.js?v=20261225d"></script>
+<script src="/static/js/documents_hub.js?v=20261225e"></script>
 {% endblock %}
