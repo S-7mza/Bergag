@@ -265,24 +265,24 @@ class ActiveLearningTuner:
 
             if matched_probe:
                 strategy = "confirmation_probe"
-                strategy_label = f"🔍 Test de Confirmation ({matched_probe.get('target_feature')})"
+                strategy_label = f"Test de Confirmation ({matched_probe.get('target_feature')})"
                 priority = 1000.0 + uncertainty_score
             elif disagreement >= 25.0:
                 strategy = "disagreement"
-                strategy_label = f"⚖️ Divergence IA vs Secteur ({round(ai_score)}% vs {round(cascade_score)}%)"
+                strategy_label = f"Divergence IA vs Secteur ({round(ai_score)}% vs {round(cascade_score)}%)"
                 priority = 500.0 + disagreement + uncertainty_score * 0.5
             elif 38.0 <= tuned_score <= 68.0:
                 strategy = "uncertainty_boundary"
-                strategy_label = f"🎯 Cas Frontière (Incertitude {round(tuned_score)}%)"
+                strategy_label = f"Cas Frontière (Incertitude {round(tuned_score)}%)"
                 priority = 400.0 + uncertainty_score
             elif is_hard_neg_suspect:
                 strategy = "hard_negative"
-                strategy_label = "⚔️ Hard Negative Suspecté (Piège lexical)"
+                strategy_label = "Hard Negative Suspecté (Piège lexical)"
                 priority = 350.0 + eval_res.lexical_score
             else:
                 strategy = "exploration"
                 is_active = c.get("status") == "active"
-                strategy_label = "🛡️ Exploration Marché Actif" if is_active else "📚 Exploration Archive Historique"
+                strategy_label = "Exploration Marché Actif" if is_active else "Exploration Archive Historique"
                 priority = 100.0 + random.uniform(0.0, 80.0)
 
             # Build highlighted keywords for UX
@@ -622,9 +622,9 @@ class ActiveLearningTuner:
 
         cat_bias: Dict[str, float] = weights.get("category_bias", {})
         cat_labels = {
-            "fournitures": "📦 Matériel (Fournitures)",
-            "services": "🛠️ Services",
-            "travaux": "🏗️ Travaux",
+            "fournitures": "Matériel (Fournitures)",
+            "services": "Services",
+            "travaux": "Travaux",
         }
         category_weights_list = [
             {
@@ -773,7 +773,7 @@ class ActiveLearningTuner:
             "added_positives": added_positives,
             "added_exclusions": added_exclusions,
             "saved_at": now_iso,
-            "message": f"💾 Logique enregistrée dans {target_yaml.name} (+{len(added_positives)} critères positifs, +{len(added_exclusions)} exclusions). Scores recalculés.",
+            "message": f"Logique enregistrée dans {target_yaml.name} (+{len(added_positives)} critères positifs, +{len(added_exclusions)} exclusions). Scores recalculés.",
         }
 
     def reset_session(self, profile_id: str) -> Dict[str, Any]:
