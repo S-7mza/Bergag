@@ -754,7 +754,7 @@ def build_tender_pdf_bytes(
     proc_tag = _clean_text(ao_det.get("procedure_type") or ("AOO" if is_ao else "BDC Art. 91"))
 
     company = company_profile if isinstance(company_profile, dict) else {}
-    company_name = _clean_text(company.get("company_name") or "BERGAG INTELLIGENCE")
+    company_name = _clean_text(company.get("company_name") or "MOSTACHAR INTELLIGENCE")
     now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
 
     mode_titles = {
@@ -766,7 +766,7 @@ def build_tender_pdf_bytes(
         "header_left": (
             f"{company_name}  |  DEMANDE DE PRIX {type_tag}"
             if is_rfq
-            else f"BERGAG INTELLIGENCE  |  {type_tag} #{portal_id}  |  {ref}"
+            else f"MOSTACHAR INTELLIGENCE  |  {type_tag} #{portal_id}  |  {ref}"
         ),
         "header_right": mode_titles[eff_mode],
         "footer_left": (
@@ -912,7 +912,7 @@ def build_tender_pdf_bytes(
         return buf.getvalue()
 
     # =========================================================================
-    # MODES: EXEC & FULL (Internal Bergag Executive & Complete Dossier)
+    # MODES: EXEC & FULL (Internal Mostachar Executive & Complete Dossier)
     # =========================================================================
     verdict = str(tender.get("decision_verdict") or "ANALYSE").upper()
     score = tender.get("match_score")
@@ -929,7 +929,7 @@ def build_tender_pdf_bytes(
         f'<font size="8.3" color="#64748b">  |  {escape(_clean_text(tender.get("execution_location") or "Maroc (National)"))}</font>'
     )
     verdict_html = (
-        f'<font size="6.5" color="#475569"><b>VERDICT BERGAG</b></font><br/>'
+        f'<font size="6.5" color="#475569"><b>VERDICT MOSTACHAR</b></font><br/>'
         f'<font size="11.5" color="#{v_hex}"><b>{escape(verdict + score_str)}</b></font><br/>'
         f'<font size="7" color="#475569">{escape(mode_titles[eff_mode].split()[0] + " · " + type_tag)}</font>'
     )

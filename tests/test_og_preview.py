@@ -37,7 +37,7 @@ def test_default_dashboard_og_tags_and_image(client):
             },
         )
         assert res.status_code == 200
-        assert '<meta property="og:title" content="Bergag • Veille Marchés Publics Maroc &amp; Intelligence IA">' in res.text
+        assert '<meta property="og:title" content="Mostachar • Veille Marchés Publics Maroc &amp; Intelligence IA">' in res.text
         assert '<meta property="og:image" content="https://bergag.nexenflow.com/og-image.png">' in res.text
         assert '<meta property="og:url" content="https://bergag.nexenflow.com/">' in res.text
         assert '<meta name="twitter:card" content="summary_large_image">' in res.text

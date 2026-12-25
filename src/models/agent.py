@@ -1,4 +1,4 @@
-"""ORM models for the Bergag AO/BDC Expert Agent (Slice 1 foundation).
+"""ORM models for the Mostachar AO/BDC Expert Agent (Slice 1 foundation).
 
 All tenant-owned tables carry `tenant_id` and are enforced by PostgreSQL
 FORCE ROW LEVEL SECURITY (see `alembic/versions/032_agent_foundation_and_rls_fix.py`).

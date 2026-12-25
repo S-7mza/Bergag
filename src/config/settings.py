@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     # Application Base URL (for deep-linking Fiche 60s from alerts)
-    app_url: str = Field(default="https://bergag.nexenflow.com", alias="APP_URL")
+    app_url: str = Field(default="https://mostachar.ma", alias="APP_URL")
 
     # Scraper
     scraper_rate_limit_seconds: float = Field(default=1.0, alias="SCRAPER_RATE_LIMIT_SECONDS")

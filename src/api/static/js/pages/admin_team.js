@@ -308,7 +308,7 @@ function adminTeamPage() {
             if (!this.createdCredentials) return;
             const c = this.createdCredentials;
             const text = [
-                `Accès Bergag — ${c.full_name}`,
+                `Accès Mostachar — ${c.full_name}`,
                 `URL : ${c.login_url}`,
                 `Email : ${c.email}`,
                 `Identifiant : ${c.username}`,

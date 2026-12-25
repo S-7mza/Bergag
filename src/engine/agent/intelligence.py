@@ -1,4 +1,4 @@
-"""Deterministic procurement intelligence helpers for Moustashar SSE events (Batches 2, 3, 4).
+"""Deterministic procurement intelligence helpers for Mostachar SSE events (Batches 2, 3, 4).
 
 Produces versioned (`v: 1`), strictly factual event payloads from tool outputs and
 saved analysis digests without any extra LLM calls:

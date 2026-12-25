@@ -1,4 +1,4 @@
-<!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
+<!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
 <link rel="stylesheet" href="/static/css/agent_chat.css?v=20261224a">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261221b">
 
@@ -6,13 +6,13 @@
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
      class="relative z-50">
 
-  <!-- Mobile fixed bottom bar (< 768px): Moustashar AI conversation launcher + vector menu icon -->
+  <!-- Mobile fixed bottom bar (< 768px): Mostachar AI conversation launcher + vector menu icon -->
   <div id="bergag-agent-mobile-bar"
        class="md:hidden fixed bottom-0 inset-x-0 z-50 px-3 pt-2 flex items-center gap-2"
        style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--ms-navy, #0f172a); border-top: 1px solid var(--ms-navy-border, rgba(16,185,129,0.38));">
     <button type="button"
             data-agent-open
-            aria-label="Ouvrir la conversation Moustashar AI"
+            aria-label="Ouvrir la conversation Mostachar AI"
             class="flex-1 min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border transition-colors"
             style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.38));">
       <span class="inline-flex items-center gap-2.5 min-w-0">
@@ -22,7 +22,7 @@
             <path d="M8 9h8M8 13h5"/>
           </svg>
         </span>
-        <span class="truncate">Moustashar AI</span>
+        <span class="truncate">Mostachar AI</span>
         <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300 shrink-0"></span>
       </span>
       <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
@@ -31,7 +31,7 @@
     </button>
     <button type="button"
             onclick="const o=document.querySelector('#bergag-agent-mobile-bar [data-agent-open]'); if(o) o.click(); setTimeout(()=>{ const v=document.getElementById('bergag-agent-voice-btn'); if(v){ v.classList.remove('hidden'); v.click(); } }, 250);"
-            aria-label="Conversation audio en direct avec Moustashar AI"
+            aria-label="Conversation audio en direct avec Mostachar AI"
             title="Live Audio"
             class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl inline-flex items-center justify-center shrink-0 border"
             style="background: rgba(16,185,129,0.16); color: #34d399; border-color: rgba(16,185,129,0.48);">
@@ -58,11 +58,11 @@
   <!-- Desktop floating launcher (>= 768px, deep navy) -->
   <button type="button"
           data-agent-open
-          aria-label="Ouvrir Moustashar AI"
+          aria-label="Ouvrir Mostachar AI"
           class="hidden md:inline-flex fixed bottom-5 right-5 z-40 min-h-[44px] pl-2 pr-4 rounded-full font-semibold text-sm items-center gap-2 shadow-xl border"
           style="background: var(--ms-navy, #0f172a); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.45));">
     {% with ms_size=28, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
-    <span>Moustashar AI</span>
+    <span>Mostachar AI</span>
     <span id="bergag-agent-desktop-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
   </button>
 
@@ -74,7 +74,7 @@
   <aside id="bergag-agent-panel"
          role="dialog"
          aria-modal="false"
-         aria-label="Moustashar AI — Conseiller marchés publics"
+         aria-label="Mostachar AI — Conseiller marchés publics"
          class="hidden fixed inset-0 md:inset-y-0 md:left-auto md:right-0 z-50 flex flex-col"
          style="width: min(100vw, var(--bergag-agent-width, 440px)); height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);">
 
@@ -82,7 +82,7 @@
     <div id="bergag-agent-sheet-handle" class="md:hidden shrink-0 px-2.5 flex items-center justify-between gap-2 min-h-[44px]">
       <button type="button"
               id="bergag-agent-sheet-toggle"
-              aria-label="Déplacer le panneau Moustashar"
+              aria-label="Déplacer le panneau Mostachar"
               class="min-h-[44px] flex-1 flex items-center gap-2 text-left">
         <span class="w-8 h-1 rounded-full bg-slate-500/70 shrink-0" aria-hidden="true"></span>
         <span id="bergag-agent-sheet-arrow" class="text-xs font-bold text-emerald-300" aria-hidden="true">▼</span>
@@ -102,7 +102,7 @@
       <div class="flex items-center gap-2.5 min-w-0">
         {% with ms_size=36, ms_state='is-idle', ms_id='ms-header-avatar' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
         <div class="min-w-0">
-          <div class="text-[14px] font-bold tracking-tight leading-tight truncate" style="color: var(--chat-text);">MOUSTASHAR AI</div>
+          <div class="text-[14px] font-bold tracking-tight leading-tight truncate" style="color: var(--chat-text);">MOSTACHAR AI</div>
           <div class="flex items-center gap-1.5 text-[11px] leading-tight" style="color: var(--chat-muted);">
             <span id="bergag-agent-subtitle-text" class="truncate">Votre conseiller marchés publics</span>
             <span id="bergag-agent-subtitle-sep" aria-hidden="true">·</span>
@@ -136,7 +136,7 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
         <button type="button" data-agent-close class="agent-icon-btn"
-                title="Fermer / réduire (Échap)" aria-label="Fermer ou réduire Moustashar AI">
+                title="Fermer / réduire (Échap)" aria-label="Fermer ou réduire Mostachar AI">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
@@ -215,7 +215,7 @@
       <div id="bergag-agent-sources-list" class="space-y-2 text-xs"></div>
     </div>
 
-    <!-- Collapsible Analysis Summary Bar (Repère prix · Risques · Avis de Moustashar — hidden until toggled, auto-hides on next send) -->
+    <!-- Collapsible Analysis Summary Bar (Repère prix · Risques · Avis de Mostachar — hidden until toggled, auto-hides on next send) -->
     <div id="bergag-agent-insights-bar"
          class="hidden shrink-0 px-3.5 pt-2 pb-1 space-y-2"
          style="background: var(--chat-surface); border-top: 1px solid var(--chat-border);">
@@ -244,7 +244,7 @@
            style="background: var(--chat-elevated); border-color: rgba(16,185,129,0.42); color: var(--chat-text);">
         <div class="flex items-center justify-between gap-2 min-w-0">
           <div class="inline-flex items-center gap-1.5 min-w-0">
-            <!-- Separate speaker phase pills: User (mic) vs Moustashar (thinking/speaker) -->
+            <!-- Separate speaker phase pills: User (mic) vs Mostachar (thinking/speaker) -->
             <span id="ms-phase-user"
                   title="Microphone utilisateur"
                   class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-all shrink-0"
@@ -256,7 +256,7 @@
               <span class="hidden sm:inline">Vous</span>
             </span>
             <span id="ms-phase-agent"
-                  title="Statut Moustashar (réflexion / parole)"
+                  title="Statut Mostachar (réflexion / parole)"
                   class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-all shrink-0"
                   style="border-color: var(--chat-border); color: var(--chat-muted); opacity: 0.65;">
               <svg id="ms-phase-agent-speaker" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -284,7 +284,7 @@
           <div class="inline-flex items-center gap-1.5 min-w-0">
             <select id="bergag-agent-voice-select"
                     aria-label="Choisir la voix"
-                    title="Voix Moustashar (F = Femme, H = Homme)"
+                    title="Voix Mostachar (F = Femme, H = Homme)"
                     class="px-1.5 py-0.5 rounded-lg text-[10.5px] font-medium border outline-none"
                     style="background: var(--chat-surface); border-color: var(--chat-border); color: var(--chat-text);">
               <option value="Kore">Kore (F)</option>
@@ -353,7 +353,7 @@
           <button type="button" id="bergag-agent-voice-btn"
                   aria-label="Démarrer une conversation vocale en direct"
                   aria-pressed="false"
-                  title="Mode vocal en direct (Moustashar)"
+                  title="Mode vocal en direct (Mostachar)"
                   class="ms-composer-action-btn ms-primary-live-btn">
             <svg
               viewBox="0 0 24 24"
@@ -425,7 +425,7 @@
   <div id="bergag-agent-minimized-dock"
        class="hidden"
        role="region"
-       aria-label="Appel vocal Moustashar en cours"></div>
+       aria-label="Appel vocal Mostachar en cours"></div>
 
 </div>
 

@@ -5,7 +5,7 @@
     </filter>
   </defs>
   <rect width="640" height="340" rx="16" fill="#f1f5f9"/>
-  <!-- Mock Bergag Modal (White Mode) -->
+  <!-- Mock Mostachar Modal (White Mode) -->
   <g filter="url(#sh3)">
     <rect x="40" y="30" width="560" height="280" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
   </g>

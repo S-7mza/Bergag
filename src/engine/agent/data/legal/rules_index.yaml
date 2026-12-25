@@ -167,7 +167,7 @@ entries:
 
   - id: bilingual_rc_conflict_guidance
     source_id: bergag_guidance
-    source_name: "Règle interne Bergag — Conflit RC bilingue (FR/AR) ou Loi vs DCE"
+    source_name: "Règle interne Mostachar — Conflit RC bilingue (FR/AR) ou Loi vs DCE"
     article: "Guidance interne"
     section_title: "Gestion des divergences linguistiques et réglementaires"
     version: "1.0"

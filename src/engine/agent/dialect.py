@@ -1,7 +1,7 @@
-"""Authentic Moroccan Darija & multilingual style adaptation for Moustashar AI.
+"""Authentic Moroccan Darija & multilingual style adaptation for Mostachar AI.
 
 Keeps only the active turn's compact style instruction in the system prompt
-so Moustashar sounds like a real Moroccan procurement consultant without
+so Mostachar sounds like a real Moroccan procurement consultant without
 bloating tokens or mixing scripts.
 """
 
@@ -16,7 +16,7 @@ _LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
 _ALLOWED_LATIN_ABBR_RE = re.compile(
     r"\b(?:BDC|AO|AOO|AOS|BPDE|BP|DPGF|CPS|RC|CCAG|HT|TTC|TVA|MAD|DH|CNSS|ICE|RC|IF|TGR|"
     r"ISO|CE|ANRT|AMMPS|ONSSA|PDF|DOCX|XLSX|ZIP|AI|IA|V2|V3|P[1-4]|RFQ|EV|SLA|API|REF|"
-    r"BERGAG|MOUSTASHAR)\b",
+    r"MOSTACHAR|MOSTACHAR)\b",
     re.IGNORECASE,
 )
 

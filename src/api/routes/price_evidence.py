@@ -1,4 +1,4 @@
-"""Reusable Supplier Price Evidence API (shared by Moustashar AI, Prix & Sourcing, Analysis v3 & Excel)."""
+"""Reusable Supplier Price Evidence API (shared by Mostachar AI, Prix & Sourcing, Analysis v3 & Excel)."""
 
 from __future__ import annotations
 

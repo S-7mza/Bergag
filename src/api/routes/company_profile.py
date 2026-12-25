@@ -182,8 +182,8 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
         update_lines = f"// @updateURL    {script_url}\n// @downloadURL  {script_url}\n"
 
     return f"""// ==UserScript==
-// @name         Bergag - Assistant Retrait DCE Atexo
-// @namespace    https://bergag.nexenflow.com/
+// @name         Mostachar - Assistant Retrait DCE Atexo
+// @namespace    https://mostachar.ma/
 // @version      1.3.0
 // @description  Pré-remplit vos coordonnées réelles sur marchespublics.gov.ma et transfère automatiquement le DCE ZIP vers Bergag.
 // @match        https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDemandeTelechargementDce*
@@ -276,7 +276,7 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
 
     const ctx = getContext();
 
-    // Step 2: If Atexo rendered the download link after clicking Valider, capture ZIP and forward to Bergag
+    // Step 2: If Atexo rendered the download link after clicking Valider, capture ZIP and forward to Mostachar
     const completeLink = document.getElementById('ctl0_CONTENU_PAGE_EntrepriseDownloadDce_completeDownload');
     if (completeLink) {{
         if (!ctx || typeof GM_xmlhttpRequest !== 'function') {{
@@ -327,12 +327,12 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
                     onload: function (res) {{
                         if (res.status >= 200 && res.status < 300) {{
                             try {{ sessionStorage.removeItem(STORAGE_KEY); }} catch (e) {{}}
-                            showBanner('✅ DCE reçu par Bergag ! Fermeture...', 'success');
+                            showBanner('✅ DCE reçu par Mostachar ! Fermeture...', 'success');
                             setTimeout(() => {{
                                 try {{ window.close(); }} catch (e) {{}}
                             }}, 900);
                         }} else {{
-                            showBanner(`❌ Envoi Bergag refusé (HTTP ${{res.status}}).`, 'error');
+                            showBanner(`❌ Envoi Mostachar refusé (HTTP ${{res.status}}).`, 'error');
                         }}
                     }},
                     onerror: function () {{

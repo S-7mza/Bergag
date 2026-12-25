@@ -4140,7 +4140,7 @@
                                         this.attachmentFilesData = filesData;
                                         this.activeTender.cached_zip_available = true;
                                         this.activeTender.attachment_available = true;
-                                        this.showToast('✅ DCE déjà en cache sur Bergag — ouverture directe des pièces.', 'success');
+                                        this.showToast('✅ DCE déjà en cache sur Mostachar — ouverture directe des pièces.', 'success');
                                         return;
                                     }
                                 }

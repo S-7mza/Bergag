@@ -48,7 +48,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "risk_weight": 0.5,
     "tjm_mad": 1500.0,
     "default_prep_days": 0.25,
-    # Bergag Analysis Engine v3.0 feature flags & routing (default stays v2 for safe rollout)
+    # Mostachar Analysis Engine v3.0 feature flags & routing (default stays v2 for safe rollout)
     "engine_version": "v2",
     "v3_enabled_tenants": [],
     "v3_stage1_model": "gemini-3.5-flash-lite",
@@ -57,7 +57,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "v3_max_output_tokens_stage2": 2200,
     "legal_verification_date": "2026-12-20",
     "ev_multiple": 1.0,
-    # Bergag AO/BDC Expert Agent feature flags (Slice 1A — default OFF until evals pass)
+    # Mostachar AO/BDC Expert Agent feature flags (Slice 1A — default OFF until evals pass)
     "agent_enabled": False,
     "agent_enabled_tenants": [],
     "agent_gate_model": "gemini-3.5-flash-lite",
@@ -165,7 +165,7 @@ class AiAnalysisRun(Base, TimestampMixin):
 
 
 class OfferEvidenceDocument(Base, TimestampMixin):
-    """Per-tenant dynamic document evidence register for Bergag Analysis Engine v3.0."""
+    """Per-tenant dynamic document evidence register for Mostachar Analysis Engine v3.0."""
 
     __tablename__ = "offer_evidence_documents"
     __table_args__ = (

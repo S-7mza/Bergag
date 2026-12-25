@@ -218,11 +218,11 @@ class WebhookDispatcher:
         """Dispatches a structured P0/P1 notification event to Slack, Teams, n8n, or WhatsApp bridge."""
         if not webhook_url:
             return False
-        app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+        app_base_url = (settings.app_url or "https://mostachar.ma").rstrip("/")
         action_url = notif_data.get("action_url") or "/notifications"
         full_url = action_url if action_url.startswith("http") else f"{app_base_url}{action_url}"
         prio = notif_data.get("priority", "P1")
-        title = notif_data.get("title", "Alerte Bergag")
+        title = notif_data.get("title", "Alerte Mostachar")
         body = notif_data.get("body", "")
 
         payload = {

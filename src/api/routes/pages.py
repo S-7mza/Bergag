@@ -176,7 +176,7 @@ async def offer_analysis_page(
     request: Request,
     ssr_user: Optional[User] = Depends(get_optional_current_user),
 ):
-    """Dedicated Pre-Sales AI Analysis Report page (Bergag Analysis Engine v3.0)."""
+    """Dedicated Pre-Sales AI Analysis Report page (Mostachar Analysis Engine v3.0)."""
     return templates.TemplateResponse(
         request,
         "pages/offer_analysis.html",

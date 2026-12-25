@@ -625,7 +625,7 @@ def format_structured_result_to_brief(
     coverage = parsed.get("coverage") if isinstance(parsed.get("coverage"), dict) else {}
     gaps = [str(x).strip() for x in (coverage.get("gaps") or []) if str(x).strip()]
 
-    parts: List[str] = [f"### Analyse automatique Bergag (v2) · **{verdict}** ({tier})"]
+    parts: List[str] = [f"### Analyse automatique Mostachar (v2) · **{verdict}** ({tier})"]
     if econ.get("cost_likely_ht"):
         parts.append(
             f"**Coût achat probable HT :** {econ['cost_likely_ht']:,.0f} DH "

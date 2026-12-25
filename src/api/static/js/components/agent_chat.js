@@ -1,5 +1,5 @@
 /**
- * Bergag AO/BDC Expert Agent — Client Controller (Part B Redesign)
+ * Mostachar AO/BDC Expert Agent — Client Controller (Part B Redesign)
  * - Docked resizable panel on >=1280px (no backdrop dimming), overlay on tablet, 100dvh sheet on mobile
  * - Real health indicator via GET /api/agent/health (Prêt / Réflexion / Indisponible)
  * - Static localized empty state with 2x3 starter cards (NO LLM greeting)
@@ -127,6 +127,8 @@
     "fr.hespress.com",
     "fnh.ma",
     "fr.le360.ma",
+    "mostachar.ma",
+    "www.mostachar.ma",
     "bergag.nexenflow.com",
   ];
 
@@ -545,8 +547,8 @@
       const targetH = kbOpen ? Math.max(220, Math.round(vh * 0.8)) : Math.round(vh * 0.5);
       panel.style.height = `${targetH}px`;
       if (sheetArrow) sheetArrow.textContent = "▲";
-      if (sheetLabel) sheetLabel.textContent = "Agrandir Moustashar";
-      sheetToggleBtn?.setAttribute("aria-label", "Agrandir le panneau Moustashar");
+      if (sheetLabel) sheetLabel.textContent = "Agrandir Mostachar";
+      sheetToggleBtn?.setAttribute("aria-label", "Agrandir le panneau Mostachar");
     }
     refreshSheetContextBtn();
 
@@ -882,7 +884,7 @@
       .join("");
     card.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[11px] font-mono uppercase tracking-wider font-semibold" style="color: var(--chat-muted);">Avis de Moustashar</span>
+        <span class="text-[11px] font-mono uppercase tracking-wider font-semibold" style="color: var(--chat-muted);">Avis de Mostachar</span>
         <span class="text-[10px] font-mono px-2 py-0.5 rounded-full" style="background: var(--chat-elevated); color: var(--chat-text);">${escapeHtml(dec.confidence || "INDICATIF")}</span>
       </div>
       <div class="text-xs font-bold">${escapeHtml(labelMap[dec.suggest] || dec.verdict_label || dec.suggest)}</div>
@@ -950,7 +952,7 @@
     if (!targetEl) scrollToBottom(true);
   }
 
-  // Collapsible bottom CTA bar for analysis insights (Repère prix · Risques · Avis de Moustashar).
+  // Collapsible bottom CTA bar for analysis insights (Repère prix · Risques · Avis de Mostachar).
   // Hidden by default so answers aren't spammed; auto-hides whenever the user sends a new message.
   const insightsBar = document.getElementById("bergag-agent-insights-bar");
   const insightsToggle = document.getElementById("bergag-agent-insights-toggle");
@@ -2077,7 +2079,7 @@
         await vm.saveCustomPricing();
       }
     } catch (err) {
-      console.warn("Moustashar applyUiAction failed:", err);
+      console.warn("Mostachar applyUiAction failed:", err);
       showActionNotice("La mise à jour automatique du chiffrage a échoué — vérifiez les montants dans l'Annexe A.", "error");
     }
   }
@@ -2292,7 +2294,7 @@
         headers: authHeaders(),
       });
       if (!res.ok) {
-        console.warn("Moustashar history load failed", res.status);
+        console.warn("Mostachar history load failed", res.status);
         return;
       }
       const data = await res.json();

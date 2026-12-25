@@ -1,4 +1,4 @@
-"""FastAPI WebSocket proxy for Moustashar AI Gemini Live audio beta (`/ws/agent/live`).
+"""FastAPI WebSocket proxy for Mostachar AI Gemini Live audio beta (`/ws/agent/live`).
 
 Authenticates via the exact same `bergag_session` HttpOnly cookie / Bearer token as REST routes,
 enforces the `live_voice_enabled` feature flag, daily tenant budget, idle timeout (2 min),
@@ -137,7 +137,7 @@ async def _get_or_create_live_thread(
             if existing is not None:
                 return existing.id
 
-            title = f"Vocal — Offre #{portal_id}" if portal_id is not None else "Conversation vocale Moustashar"
+            title = f"Vocal — Offre #{portal_id}" if portal_id is not None else "Conversation vocale Mostachar"
             thread = AgentThread(
                 tenant_id=tenant_id,
                 user_id=user_id,

@@ -1,5 +1,5 @@
 /**
- * Bergag Progressive Web App (PWA) & >=70% High-Score Notification Controller
+ * Mostachar Progressive Web App (PWA) & >=70% High-Score Notification Controller
  * Shared across index.html SPA and all multi-page views (via layouts/base.html).
  */
 (function () {
@@ -211,7 +211,7 @@
             info.className = 'min-w-0 space-y-0.5';
             const tEl = document.createElement('div');
             tEl.className = 'font-bold text-emerald-300 leading-snug';
-            tEl.textContent = title || 'Alerte Bergag ≥ 70%';
+            tEl.textContent = title || 'Alerte Mostachar ≥ 70%';
             const bEl = document.createElement('div');
             bEl.className = 'text-[11px] text-slate-300 line-clamp-2';
             bEl.textContent = body || '';
@@ -256,7 +256,7 @@
             if (ready) swRegistration = ready;
             return swRegistration;
         } catch (err) {
-            console.warn('[Bergag PWA] ServiceWorker registration failed:', err);
+            console.warn('[Mostachar PWA] ServiceWorker registration failed:', err);
             return null;
         }
     }
@@ -1135,7 +1135,7 @@
                 setStep(4, 100, 'Rechargement progressif des opportunités...');
                 await new Promise((r) => setTimeout(r, 150));
             } catch (err) {
-                console.warn('[Bergag PWA] Force refresh error:', err);
+                console.warn('[Mostachar PWA] Force refresh error:', err);
             }
             try {
                 const u = new URL(window.location.href);
@@ -1149,7 +1149,7 @@
         async promptInstall() {
             this.syncState();
             if (this.isInstalled) {
-                showToastMessage('Bergag est déjà installée sur cet appareil.', 'info');
+                showToastMessage('Mostachar est déjà installée sur cet appareil.', 'info');
                 return false;
             }
             if (deferredInstallPrompt) {
@@ -1161,7 +1161,7 @@
                         window.__BERGAG_PWA_PROMPT__ = null;
                         this.canNativeInstall = false;
                         this.isInstalled = true;
-                        showToastMessage("Application Bergag installée localement !", 'success');
+                        showToastMessage("Application Mostachar installée localement !", 'success');
                         return true;
                     }
                     deferredInstallPrompt = null;
@@ -1169,7 +1169,7 @@
                     this.syncState();
                     return false;
                 } catch (err) {
-                    console.warn('[Bergag PWA] Native prompt error:', err);
+                    console.warn('[Mostachar PWA] Native prompt error:', err);
                 }
             }
             this.openInstallGuide();
@@ -1244,7 +1244,7 @@
                         await reg.showNotification(title, opts);
                         osDelivered = true;
                     } catch (err) {
-                        console.warn('[Bergag PWA] SW showNotification failed, falling back to window.Notification:', err);
+                        console.warn('[Mostachar PWA] SW showNotification failed, falling back to window.Notification:', err);
                     }
                 }
 
@@ -1257,7 +1257,7 @@
                         };
                         osDelivered = true;
                     } catch (err2) {
-                        console.warn('[Bergag PWA] window.Notification failed:', err2);
+                        console.warn('[Mostachar PWA] window.Notification failed:', err2);
                     }
                 }
             }
@@ -1490,7 +1490,7 @@
                         showToastMessage(`${matches.length} offre(s) ≥ 70% sur "${profile}". ${suffix}`, 'success');
                     } else {
                         await this.deliverNotification({
-                            title: '🔔 Alertes Bergag ≥ 70% actives',
+                            title: '🔔 Alertes Mostachar ≥ 70% actives',
                             body: `Surveillance active sur "${profile}". Aucune offre ouverte ≥ 70% détectée à cet instant.`,
                             url: '/?min_score=70',
                             tag: 'bergag-alerts-enabled',
@@ -1533,7 +1533,7 @@
 
                 return unseen.length;
             } catch (err) {
-                console.warn('[Bergag PWA] checkHighScoreOffers error:', err);
+                console.warn('[Mostachar PWA] checkHighScoreOffers error:', err);
                 if (forceTest) {
                     showToastMessage('Erreur réseau lors du test d’alertes.', 'warning');
                 }
@@ -1774,8 +1774,8 @@
             `
             : `
                 <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>Dans <strong>Chrome / Edge</strong> (mobile ou PC), ouvrez le menu du navigateur (<strong>⋮</strong> ou icône d'installation dans la barre d'adresse).</span></li>
-                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>Sélectionnez <strong>« Installer l'application Bergag »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.</span></li>
-                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>Lancez ensuite Bergag comme une application native, avec alertes BDC &amp; AO ≥ 70%.</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>Sélectionnez <strong>« Installer l'application Mostachar »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>Lancez ensuite Mostachar comme une application native, avec alertes BDC &amp; AO ≥ 70%.</span></li>
             `;
 
         const wrapper = document.createElement('div');
@@ -1785,9 +1785,9 @@
             <div class="w-full sm:max-w-md bg-[#11141b] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 text-slate-200">
                 <div class="flex items-start justify-between gap-3">
                     <div class="flex items-center gap-3">
-                        <img src="/static/icons/icon-192.png" alt="Bergag" class="w-11 h-11 rounded-2xl shadow-md">
+                        <img src="/static/icons/icon-192.png" alt="Mostachar" class="w-11 h-11 rounded-2xl shadow-md">
                         <div>
-                            <h3 class="text-base font-bold text-white leading-tight">Installer Bergag localement</h3>
+                            <h3 class="text-base font-bold text-white leading-tight">Installer Mostachar localement</h3>
                             <p class="text-[11px] text-slate-400">Application Web Progressive (PWA) &bull; Accès direct</p>
                         </div>
                     </div>
@@ -1826,7 +1826,7 @@
             window.BergagPWA.canNativeInstall = false;
             window.BergagPWA.syncState();
         }
-        showToastMessage('Bergag installée sur votre appareil !', 'success');
+        showToastMessage('Mostachar installée sur votre appareil !', 'success');
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -1958,7 +1958,7 @@
                     return;
                 }
             } catch (err) {
-                console.warn('[Bergag PTR] Refresh error:', err);
+                console.warn('[Mostachar PTR] Refresh error:', err);
                 showToastMessage('Erreur lors de l’actualisation.', 'warning');
             } finally {
                 refreshing = false;

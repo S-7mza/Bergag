@@ -1,4 +1,4 @@
-# Multilingual voice confirmation lexicon for Moustashar AI (FR / AR / Darija Latin & Arabic / EN).
+# Multilingual voice confirmation lexicon for Mostachar AI (FR / AR / Darija Latin & Arabic / EN).
 # Rules enforced by voice_confirm.py:
 # - Negation beats yes ("oui mais non" -> no).
 # - Ambiguous positive words ("safi", "ok", "mzyan") count as yes for risk_tier <= 1 ONLY.

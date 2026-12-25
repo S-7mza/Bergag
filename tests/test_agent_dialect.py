@@ -93,7 +93,7 @@ def test_orchestrator_system_prompt_uses_moustashar_dialect_mode():
         ao_award_regime="mieux_disant",
         viewport_hint="mobile",
     )
-    assert "Moustashar AI" in p_lat
+    assert "Mostachar AI" in p_lat
     assert "ARABIZI" in p_lat
     assert "chnou les documents li talbin" in p_lat
 

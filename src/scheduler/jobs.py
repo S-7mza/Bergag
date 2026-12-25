@@ -1653,7 +1653,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 10800, send_em
     from src.engine.batch_manager import batch_manager
 
     logger.info(
-        f"Starting Bergag Crawler Daemon loop (unified_arq={settings.use_unified_arq_scheduler}, "
+        f"Starting Mostachar Crawler Daemon loop (unified_arq={settings.use_unified_arq_scheduler}, "
         f"interval={interval_seconds}s, pages={pages})..."
     )
     await wait_for_database_ready()
@@ -1890,7 +1890,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 10800, send_em
         await asyncio.sleep(sleep_step)
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Bergag Procurement Crawler & Ingestion Daemon")
+    parser = argparse.ArgumentParser(description="Mostachar Procurement Crawler & Ingestion Daemon")
     parser.add_argument("--pages", type=int, default=5, help="Number of listing pages to crawl (50 per page)")
     parser.add_argument("--dry-run", action="store_true", help="Crawl and score locally without writing to DB or sending email")
     parser.add_argument("--no-email", action="store_true", help="Save to DB but suppress Gmail alerts")

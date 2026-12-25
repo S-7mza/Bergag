@@ -1,4 +1,4 @@
-"""Unified read-only Radar & BDC/AO dossier query tools for Moustashar AI.
+"""Unified read-only Radar & BDC/AO dossier query tools for Mostachar AI.
 
 Keeps Live Voice lean (~15 tools total instead of 34) while giving BOTH Live Voice and
 Text Chat full access to:
@@ -162,7 +162,7 @@ def _looks_like_phonetic_alias(query: str, target: str) -> bool:
 
 
 async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str, Any]:
-    """Unified read-only gateway to all Bergag Radar & Analytics engines (indicatif)."""
+    """Unified read-only gateway to all Mostachar Radar & Analytics engines (indicatif)."""
     from src.engine.buyer_radar import BuyerRadar
     from src.engine.competitor_radar import CompetitorRadar
 

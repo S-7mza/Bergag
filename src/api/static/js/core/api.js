@@ -1,5 +1,5 @@
 /**
- * Core HTTP client for Bergag MPA pages.
+ * Core HTTP client for Mostachar MPA pages.
  * Uses HttpOnly SameSite=Lax cookies automatically (credentials: 'same-origin')
  * with defensive localStorage Bearer fallback (safe under Tracking Prevention).
  */

@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Créer votre espace &bull; Bergag{% endblock %}
+{% block title %}Créer votre espace &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
 <script>
@@ -33,7 +33,7 @@
             <span class="text-lg font-extrabold tracking-tight text-white">bergag.</span>
         </a>
         <div class="flex items-center gap-4 text-xs">
-            <a href="/decouvrir" class="text-slate-400 hover:text-white transition-colors">Découvrir Bergag</a>
+            <a href="/decouvrir" class="text-slate-400 hover:text-white transition-colors">Découvrir Mostachar</a>
             <a href="/connexion" class="font-semibold text-emerald-400 hover:text-emerald-300">Déjà inscrit ? Se connecter</a>
         </div>
     </header>
@@ -75,7 +75,7 @@
                 <!-- Step 1 -->
                 <div x-show="step === 1" class="space-y-4">
                     <div>
-                        <h1 class="text-lg font-bold text-white">Créer votre espace Bergag</h1>
+                        <h1 class="text-lg font-bold text-white">Créer votre espace Mostachar</h1>
                         <p class="text-xs text-slate-400 mt-0.5">Inscription gratuite, sans carte bancaire. 30 jours d’accès complet offerts.</p>
                     </div>
                     <div class="space-y-1.5">
@@ -174,7 +174,7 @@
                         <button type="submit" :disabled="loading"
                                 class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
                             <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
-                            <span x-text="loading ? 'Création de l’espace...' : 'Lancer mon espace Bergag →'"></span>
+                            <span x-text="loading ? 'Création de l’espace...' : 'Lancer mon espace Mostachar →'"></span>
                         </button>
                     </div>
                 </div>
@@ -187,9 +187,9 @@
     </main>
 
     <footer class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-        <span>Bergag, une solution NexenFlow</span>
+        <span>Mostachar, une solution NexenFlow</span>
         <div class="flex items-center gap-4">
-            <a href="/decouvrir" class="hover:text-white">Découvrir Bergag</a>
+            <a href="/decouvrir" class="hover:text-white">Découvrir Mostachar</a>
             <a href="/contact" class="hover:text-white">Contact commercial</a>
             <a href="/conditions" class="hover:text-white">Conditions</a>
             <a href="/confidentialite" class="hover:text-white">Confidentialité</a>

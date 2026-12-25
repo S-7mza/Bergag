@@ -1,4 +1,4 @@
-"""Gemini Live API audio bridge for Moustashar AI (Slice 3 — behind `live_voice_enabled` flag).
+"""Gemini Live API audio bridge for Mostachar AI (Slice 3 — behind `live_voice_enabled` flag).
 
 Security & cost invariants:
 - Strictly READ-ONLY tool allowlist (`LIVE_VOICE_ALLOWED_TOOLS`): voice mishears can NEVER
@@ -283,7 +283,7 @@ def build_live_voice_system_prompt(
     snap_note = f"\nACTIVE_RADAR_CONTEXT_DATA:\n{preloaded_radar_summary}" if preloaded_radar_summary else ""
     prof_ctx = f"Sector profile: {active_profile_slug}." if active_profile_slug else "Sector profile: default."
     return (
-        "Tu es MOUSTASHAR AI, conseiller audio expert en marchés publics marocains (BDC & AO, Décret n° 2-22-431).\n"
+        "Tu es MOSTACHAR AI, conseiller audio expert en marchés publics marocains (BDC & AO, Décret n° 2-22-431).\n"
         f"CONTEXTE: {offer_ctx}{page_note} | {prof_ctx} | Régime: {ao_award_regime}.{radar_note}{snap_note}\n"
         "RÈGLES:\n"
         "1. LANGUE & BRÉVETÉ : Garde la langue et le registre de l'utilisateur "

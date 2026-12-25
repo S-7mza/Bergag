@@ -1,4 +1,4 @@
-"""Pure, deterministic Data Trust helpers for Bergag Radar.
+"""Pure, deterministic Data Trust helpers for Mostachar Radar.
 
 Zero database queries, zero global mutable state, and strict separation between:
 - Published awarded amounts (`amount_ttc > 0`)

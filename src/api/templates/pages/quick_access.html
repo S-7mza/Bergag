@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Bergag &bull; Connexion &amp; Veille Marchés Publics Maroc{% endblock %}
+{% block title %}Mostachar &bull; Connexion &amp; Veille Marchés Publics Maroc{% endblock %}
 
 {% block head_extra %}
 <meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
@@ -355,7 +355,7 @@
 
             <nav class="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-sm font-semibold">
                 <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
-                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir Bergag'"></a>
+                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir Mostachar'"></a>
                 <a href="/contact" class="hidden sm:inline-block text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
                    x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
                 <div class="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#11141b] border border-slate-200 dark:border-white/10 p-0.5 text-[11px] font-bold">
@@ -377,13 +377,13 @@
         <section id="qa-discover" class="qa-col-showcase order-2 lg:order-1 w-full max-w-[600px] mx-auto lg:mx-0 flex flex-col gap-5 pt-4 lg:pt-0 border-t border-slate-200/80 dark:border-white/[0.07] lg:border-t-0">
             <div class="text-center lg:text-start space-y-2">
                 <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
-                     x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Bergag'"></div>
+                     x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Mostachar'"></div>
                 <h1 class="text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
                     x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
                 <p class="text-sm sm:text-[16px] text-slate-600 dark:text-slate-300 leading-relaxed"
                    x-text="lang === 'ar'
-                        ? 'ترصد منصة Bergag سندات الطلب وطلبات العروض في المغرب، وتحسب توافقها مع نشاطك وتكشف مؤشرات العميل والمنافسين قبل التقديم.'
-                        : 'Bergag surveille les bons de commande et appels d’offres au Maroc, score leur pertinence selon votre activité et pré-analyse le client et la concurrence. Choisissez un secteur ci-dessous :'"></p>
+                        ? 'ترصد منصة Mostachar سندات الطلب وطلبات العروض في المغرب، وتحسب توافقها مع نشاطك وتكشف مؤشرات العميل والمنافسين قبل التقديم.'
+                        : 'Mostachar surveille les bons de commande et appels d’offres au Maroc, score leur pertinence selon votre activité et pré-analyse le client et la concurrence. Choisissez un secteur ci-dessous :'"></p>
                 <div class="lg:hidden pt-0.5">
                     <a href="/decouvrir" class="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline">
                         <span x-text="lang === 'ar' ? 'اكتشف كل المزايا ←' : 'Voir la présentation complète →'"></span>
@@ -599,7 +599,7 @@
                  :class="loginCardHighlight ? 'is-highlighted' : ''">
                 <div class="space-y-1">
                     <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white"
-                        x-text="lang === 'ar' ? 'مرحباً بك في Bergag' : 'Bienvenue sur Bergag'"></h2>
+                        x-text="lang === 'ar' ? 'مرحباً بك في Mostachar' : 'Bienvenue sur Mostachar'"></h2>
                     <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400"
                        x-text="lang === 'ar'
                             ? 'سجّل الدخول إلى فضاء مقاولتك للوصول إلى جميع الصفقات والتحليلات.'
@@ -834,9 +834,9 @@
     <!-- Minimal Utility Footer -->
     <footer class="w-full border-t border-[#dde4ee] dark:border-white/[0.07]">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            <span>Bergag, une solution NexenFlow</span>
+            <span>Mostachar, une solution NexenFlow</span>
             <nav class="flex flex-wrap items-center gap-4 sm:gap-5 font-medium">
-                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Bergag' : 'Découvrir Bergag'"></a>
+                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Mostachar' : 'Découvrir Mostachar'"></a>
                 <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
                 <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'"></a>
                 <a href="/confidentialite" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'"></a>

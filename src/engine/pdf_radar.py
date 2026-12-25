@@ -601,7 +601,7 @@ def build_radar_entity_pdf_bytes(
         canvas_obj.saveState()
         canvas_obj.setFont(font_reg, 7.0)
         canvas_obj.setFillColor(_SLATE_MUTED)
-        canvas_obj.drawString(margin_x, 8 * mm, f"Bergag · {badge_label} · {entity_name[:48]} · Périmètre : {m['scope_label']} ({m['year_label']})")
+        canvas_obj.drawString(margin_x, 8 * mm, f"Mostachar · {badge_label} · {entity_name[:48]} · Périmètre : {m['scope_label']} ({m['year_label']})")
         canvas_obj.drawRightString(page_w - margin_x, 8 * mm, f"Source : marchespublics.gov.ma · Généré le {generated_str} · Page {doc_obj.page}")
         canvas_obj.restoreState()
 

@@ -1,4 +1,4 @@
-"""Orchestrator for Bergag Analysis Engine v3.0 (Stage 0 → 1 → 2 → 3 → 4 + free reassessment)."""
+"""Orchestrator for Mostachar Analysis Engine v3.0 (Stage 0 → 1 → 2 → 3 → 4 + free reassessment)."""
 
 from __future__ import annotations
 

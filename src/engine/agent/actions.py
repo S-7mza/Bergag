@@ -1,4 +1,4 @@
-"""Server-side action proposal, confirmation, idempotent apply, and undo service (Moustashar AI).
+"""Server-side action proposal, confirmation, idempotent apply, and undo service (Mostachar AI).
 
 Rules:
 - LLM may propose actions via tools; it NEVER has a tool to confirm/apply them.

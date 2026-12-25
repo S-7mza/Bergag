@@ -961,7 +961,7 @@ async def get_ai_v3_report(
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Return latest validated Bergag Analysis Engine v3.0 report + evidence overrides."""
+    """Return latest validated Mostachar Analysis Engine v3.0 report + evidence overrides."""
     tenant_id = _resolve_tenant_uuid(user)
     stmt = (
         select(AiAnalysisRun)

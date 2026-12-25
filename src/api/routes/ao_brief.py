@@ -376,7 +376,7 @@ def build_ao_ai_prompt(
 
     pricing_note = f"- Paramètres internes : Marge cible = {target_margin_pct:.1f}% | TJM Ingénierie = {tjm_mad:,.0f} MAD HT/j"
     if isinstance(pricing_data, dict) and pricing_data.get("base_cost_ht"):
-        pricing_note += f" | Baseline Bergag : Coût base HT ~{float(pricing_data['base_cost_ht']):,.0f} DH -> Offre cible TTC ~{float(pricing_data.get('recommended_bid_ttc') or 0):,.0f} DH"
+        pricing_note += f" | Baseline Mostachar : Coût base HT ~{float(pricing_data['base_cost_ht']):,.0f} DH -> Offre cible TTC ~{float(pricing_data.get('recommended_bid_ttc') or 0):,.0f} DH"
 
     radar_lines: List[str] = []
     if buyer_dossier and buyer_dossier.get("found"):
@@ -575,7 +575,7 @@ def build_bdc_ai_prompt(
     pricing_line = f"- Paramètres internes de chiffrage : Marge nette cible = {target_margin_pct:.1f}% | TJM = {tjm_mad:,.0f} MAD HT/jour"
     if isinstance(pricing_data, dict) and pricing_data.get("base_cost_ht"):
         pricing_line += (
-            f" | Estimation auto Bergag : Base HT ~{float(pricing_data['base_cost_ht']):,.0f} DH"
+            f" | Estimation auto Mostachar : Base HT ~{float(pricing_data['base_cost_ht']):,.0f} DH"
             f", Plancher TTC ~{float(pricing_data.get('floor_price_ttc') or 0):,.0f} DH"
             f", Devis cible TTC ~{float(pricing_data.get('recommended_bid_ttc') or 0):,.0f} DH"
         )
@@ -602,7 +602,7 @@ def build_bdc_ai_prompt(
                 "⚠️ Pièce(s) jointe(s) présente(s) dans le dossier .zip mais sans couche texte extractible "
                 "(PDF scanné / image — OCR indisponible sur ce nœud) :\n"
                 f"{listed}\n"
-                "→ Téléchargez ce PDF depuis Bergag et joignez-le directement à votre IA pour lecture visuelle complète."
+                "→ Téléchargez ce PDF depuis Mostachar et joignez-le directement à votre IA pour lecture visuelle complète."
             )
         else:
             warn_suffix = f" ({fetch_warning})" if fetch_warning else ""
@@ -941,7 +941,7 @@ async def generate_ao_ai_prompt(
         for f in (dce_bundle.get("files_included") or [])
     )
 
-    # Route manual prompt to Bergag Analysis Engine v3.0 when enabled for tenant or globally
+    # Route manual prompt to Mostachar Analysis Engine v3.0 when enabled for tenant or globally
     resolved_engine = "v2"
     try:
         from src.engine.ai_runner import load_ai_runtime_config

@@ -1,5 +1,5 @@
 /**
- * Dedicated Pre-Sales AI Analysis Page Controller (Bergag Analysis Engine v3.0).
+ * Dedicated Pre-Sales AI Analysis Page Controller (Mostachar Analysis Engine v3.0).
  * Consumes GET /api/tenders/{id}/ai-v3/report, POST /api/tenders/{id}/ai-auto/run,
  * PATCH /api/tenders/{id}/ai-v3/documents/{doc_id}, and falls back to /ao-brief.
  */
@@ -121,7 +121,7 @@ function offerAnalysisPage(portalId) {
                     this.auditView = 'markdown';
                 }
 
-                // Support ?autorun=1 (direct launch) & ?watching=1 (poll background run started by Moustashar AI)
+                // Support ?autorun=1 (direct launch) & ?watching=1 (poll background run started by Mostachar AI)
                 const urlParams = new URLSearchParams(window.location.search);
                 if (urlParams.get('autorun') === '1' && !this.report && !this.running) {
                     urlParams.delete('autorun');
@@ -137,7 +137,7 @@ function offerAnalysisPage(portalId) {
                     window.history.replaceState({}, '', window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash);
                     this.loading = false;
                     this.running = true;
-                    this.runningMsg = 'Analyse lancée en arrière-plan depuis Moustashar AI…';
+                    this.runningMsg = 'Analyse lancée en arrière-plan depuis Mostachar AI…';
                     this.pollForAnalysisResult();
                     return;
                 }

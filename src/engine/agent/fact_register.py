@@ -1,6 +1,6 @@
 """Structured per-thread Fact & Contradiction Register (Layer 2 — zero DB migration).
 
-Tracks five explicit engineering buckets across turns so Moustashar remembers what is
+Tracks five explicit engineering buckets across turns so Mostachar remembers what is
 established, what the user declared, what is missing, what contradicts another source,
 and what has been decided — instead of contradicting itself or re-asking resolved items.
 
@@ -136,7 +136,7 @@ def update_fact_register_from_context(
 
 
 def format_fact_register_for_prompt(register: Dict[str, List[str]]) -> str:
-    """Compact system-prompt injection so Moustashar keeps cross-turn consistency."""
+    """Compact system-prompt injection so Mostachar keeps cross-turn consistency."""
     labels = (
         ("confirmed_facts", "CONFIRMED_FACTS"),
         ("declared_info", "USER_DECLARED"),

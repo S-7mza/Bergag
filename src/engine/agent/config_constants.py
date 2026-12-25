@@ -1,4 +1,4 @@
-"""Centralized configurable defaults & runtime capability checks for Moustashar AI agents."""
+"""Centralized configurable defaults & runtime capability checks for Mostachar AI agents."""
 
 from __future__ import annotations
 

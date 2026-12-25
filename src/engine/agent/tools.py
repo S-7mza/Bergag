@@ -1272,7 +1272,7 @@ TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, An
     "get_line_items": (LineItemsArgs, "Read up to 15 matching BPDE line items (line_no, lot, designation, spec_excerpt, unit, quantity).", _tool_get_line_items),
     "search_offer_documents": (OfferDocumentsArgs, "Search and read cached OCR/extracted text from the offer's attached PDF, DOCX, and TXT files (CPS, RC, Avis, scans).", _tool_search_offer_documents),
     "calc": (CalcArgs, "Safe arithmetic calculator (+ - * / ( ) . %) — always use for multiplications and sums.", _tool_calc),
-    "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag analysis report.", _tool_get_v3_section),
+    "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Mostachar analysis report.", _tool_get_v3_section),
     "get_evidence_register": (OfferIdArgs, "Read the 4+1 category evidence status register for a tender.", _tool_get_evidence_register),
     "get_preparation_state": (OfferIdArgs, "Read checklist/sourcing summary from TenderPreparation.", _tool_get_preparation_state),
     "search_law": (LawSearchArgs, "Search dated Moroccan procurement rules (filtered by tender date, preserving verified flag).", _tool_search_law),
@@ -1286,7 +1286,7 @@ TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, An
 
 
 async def _tool_get_available_deliverables(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
-    """Return real downloadable Bergag deliverables (Excel, DOCX, PDF, ZIP) + missing-field warnings."""
+    """Return real downloadable Mostachar deliverables (Excel, DOCX, PDF, ZIP) + missing-field warnings."""
     pid = int(args.portal_id)
     tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
     prep = (
@@ -2185,7 +2185,7 @@ TOOL_REGISTRY["set_voice_preference"] = (
 )
 TOOL_REGISTRY["open_search_result"] = (
     OpenSearchResultArgs,
-    "Navigate directly inside Bergag to the N-th result (1-based index) from the most recently displayed list of similar offers.",
+    "Navigate directly inside Mostachar to the N-th result (1-based index) from the most recently displayed list of similar offers.",
     _tool_open_search_result,
 )
 TOOL_REGISTRY["get_session_summary"] = (
@@ -2292,7 +2292,7 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
 
 TOOL_REGISTRY["navigate_to_page"] = (
     NavigateToPageArgs,
-    "Navigate the user directly to ANY allowed page in Bergag (offers, pipeline, radar, buyer_radar, competitor_radar, settings, help, offer_detail, analysis, preparation, download_dce, admin_ingestion).",
+    "Navigate the user directly to ANY allowed page in Mostachar (offers, pipeline, radar, buyer_radar, competitor_radar, settings, help, offer_detail, analysis, preparation, download_dce, admin_ingestion).",
     _tool_navigate_to_page,
 )
 

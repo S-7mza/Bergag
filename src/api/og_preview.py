@@ -230,7 +230,7 @@ def _draw_brand_header(draw: ImageDraw.ImageDraw, badge_right: Optional[str] = N
     lw, lh = _text_size(draw, "B", font_logo)
     draw.text((68 + (46 - lw) // 2, 60 + (46 - lh) // 2 - 2), "B", fill=(9, 12, 18, 255), font=font_logo)
 
-    draw.text((130, 61), "BERGAG", fill=(255, 255, 255, 255), font=font_brand)
+    draw.text((130, 61), "MOSTACHAR", fill=(255, 255, 255, 255), font=font_brand)
     draw.text((130, 88), "Veille Marchés Publics Maroc  •  Décret 2-22-431", fill=(148, 163, 184, 255), font=font_sub)
 
     if badge_right:
@@ -253,7 +253,7 @@ def _draw_brand_header(draw: ImageDraw.ImageDraw, badge_right: Optional[str] = N
 
 def _render_dashboard_card(canvas: Image.Image) -> Image.Image:
     draw = ImageDraw.Draw(canvas)
-    _draw_brand_header(draw, badge_right="bergag.nexenflow.com")
+    _draw_brand_header(draw, badge_right="mostachar.ma")
 
     font_h1 = _load_font(44, bold=True)
     font_sub = _load_font(21, bold=False)
@@ -478,14 +478,14 @@ def _render_tender_card(canvas: Image.Image, tender_info: Dict[str, Any]) -> Ima
             dy += 24
 
     # Footer URL
-    draw.text((rx1 + 52, ry2 - 34), "bergag.nexenflow.com", fill=(100, 116, 139, 255), font=_load_font(15, bold=True, mono=True))
+    draw.text((rx1 + 52, ry2 - 34), "mostachar.ma", fill=(100, 116, 139, 255), font=_load_font(15, bold=True, mono=True))
     return canvas
 
 
 def generate_og_image(tender_info: Optional[Dict[str, Any]] = None) -> bytes:
     """
     Generates a best-in-class 1200x630 PNG Open Graph preview card for either
-    the main Bergag dashboard or a specific public procurement avis.
+    the main Mostachar dashboard or a specific public procurement avis.
     """
     canvas = _create_base_canvas()
     if tender_info:
@@ -510,7 +510,7 @@ def render_og_meta_tags(
     clean_base = base_url.rstrip("/")
 
     if not tender_info:
-        title = "Bergag • Veille Marchés Publics Maroc & Intelligence IA"
+        title = "Mostachar • Veille Marchés Publics Maroc & Intelligence IA"
         description = (
             "Plateforme autonome de veille et d'analyse IA des marchés publics marocains "
             "(BDC & Appels d'Offres) : scoring multi-profils, diagnostic technique, Radar Acheteurs & Concurrents."
@@ -547,7 +547,7 @@ def render_og_meta_tags(
     return "\n    ".join([
         f'<meta name="description" content="{e_desc}">',
         '<meta property="og:type" content="website">',
-        '<meta property="og:site_name" content="Bergag • Veille Marchés Publics Maroc">',
+        '<meta property="og:site_name" content="Mostachar • Veille Marchés Publics Maroc">',
         f'<meta property="og:url" content="{e_url}">',
         f'<meta property="og:title" content="{e_title}">',
         f'<meta property="og:description" content="{e_desc}">',

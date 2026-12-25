@@ -1,4 +1,4 @@
-"""Pydantic v2 contract for Bergag Analysis Engine v3.0 (schema_version='3.0')."""
+"""Pydantic v2 contract for Mostachar Analysis Engine v3.0 (schema_version='3.0')."""
 
 from __future__ import annotations
 

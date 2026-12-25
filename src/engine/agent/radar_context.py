@@ -1,7 +1,7 @@
 """Pure URL/page context parser for Radar & Feed pages (Dual-Context support).
 
 Parses `location.pathname + location.search` sent by both Live Voice and Text Chat so
-Moustashar automatically locks onto the active buyer/competitor and active URL filters
+Mostachar automatically locks onto the active buyer/competitor and active URL filters
 (e.g. `?b_year=2023`, `?c_year=2024&c_src=bdc&c_nat=fournitures`) while keeping any
 pinned BDC/AO anchor intact.
 """

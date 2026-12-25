@@ -4,7 +4,7 @@
  *  - Headings (#..####), blockquotes & alerts (> [!NOTE]/[!WARNING]/...), horizontal rules
  *  - Ordered (1.) and unordered (-/*) nested lists + task checkboxes (- [ ] / - [x])
  *  - GFM Tables with column alignments (:---, :---:, ---:) + semantic risk/verdict badges
- *  - Fenced code blocks (```json auto-collapsible for Bergag system_updates, ```mermaid charts)
+ *  - Fenced code blocks (```json auto-collapsible for Mostachar system_updates, ```mermaid charts)
  *  - Unicode / ASCII diagrams & bar charts preserved cleanly in monospace non-wrapping blocks
  *  - Inline formatting (**bold**, *italic*, ~~strike~~, `code`, [links](https://...))
  *  - Progressive Mermaid.js SVG rendering via renderChartsIn(container)
@@ -178,7 +178,7 @@
                 `</div>`;
         }
 
-        // Collapse Bergag's machine-readable system_updates JSON payload so the report reads cleanly
+        // Collapse Mostachar's machine-readable system_updates JSON payload so the report reads cleanly
         const isSystemJson = (l === 'json' || (!l && codeStr.trim().startsWith('{')))
             && (codeStr.includes('"system_updates"') || (codeStr.includes('"verdict"') && codeStr.includes('"line_costs_ht"')));
 
@@ -198,7 +198,7 @@
 
         if (isSystemJson) {
             return `<details class="bergag-md-json-collapse">` +
-                `<summary class="bergag-md-json-summary"><span>⚙️ Données JSON structurées (Synchronisation Bergag)</span><span class="bergag-md-json-hint">Cliquer pour afficher / masquer</span></summary>` +
+                `<summary class="bergag-md-json-summary"><span>⚙️ Données JSON structurées (Synchronisation Mostachar)</span><span class="bergag-md-json-hint">Cliquer pour afficher / masquer</span></summary>` +
                 `<div class="bergag-md-json-body">${preHtml}</div>` +
                 `</details>`;
         }

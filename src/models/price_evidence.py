@@ -1,6 +1,6 @@
 """ORM model for reusable, tenant-scoped supplier price evidence.
 
-Shared across Moustashar AI, Prix & Sourcing, Analysis v3, and Excel exports.
+Shared across Mostachar AI, Prix & Sourcing, Analysis v3, and Excel exports.
 Enforced by PostgreSQL FORCE ROW LEVEL SECURITY (migration 033).
 """
 

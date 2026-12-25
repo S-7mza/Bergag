@@ -1,8 +1,8 @@
-/* Bergag Moustashar AI — Gemini Live Audio Client (Slice 3.5)
+/* Mostachar Mostachar AI — Gemini Live Audio Client (Slice 3.5)
  *
  * - Echo-cancelled mono capture (`echoCancellation`, `noiseSuppression`, `autoGainControl`).
  * - AudioWorklet off-main-thread capture with muted-gain ScriptProcessor fallback.
- * - Real-time AnalyserNode waveform bars (mic & speaker) + Moustashar avatar state sync.
+ * - Real-time AnalyserNode waveform bars (mic & speaker) + Mostachar avatar state sync.
  * - Mute mic toggle, live session timer (00:00 / 10:00), normalized transcript spacing.
  * - Passes/syncs `thread_id` so voice turns persist in PostgreSQL alongside typed chat.
  * - Bounded auto-reconnect on unexpected drop; stops cleanly on close or tab hidden.
@@ -132,11 +132,11 @@
     currentPhase = phase || "listening";
     const LABELS = {
       connecting: "Connexion vocale…",
-      greeting: "Moustashar vous salue…",
+      greeting: "Mostachar vous salue…",
       listening: "À vous de parler…",
       user_speaking: "Vous parlez…",
       thinking: "Réflexion / recherche…",
-      agent_speaking: "Moustashar répond…",
+      agent_speaking: "Mostachar répond…",
       muted: "Micro coupé",
     };
     setVoiceStatus(customLabel || LABELS[currentPhase] || "Écoute…");
@@ -203,7 +203,7 @@
     isActive = active;
     voiceBtn.classList.toggle("is-live", active);
     voiceBtn.setAttribute("aria-pressed", active ? "true" : "false");
-    voiceBtn.title = active ? "Arrêter la conversation vocale" : "Parler à Moustashar (Live Audio)";
+    voiceBtn.title = active ? "Arrêter la conversation vocale" : "Parler à Mostachar (Live Audio)";
     voiceBar?.classList.toggle("hidden", !active);
     if (!active) {
       restoreFromDock();
@@ -800,12 +800,12 @@
       if (userEl && userEl.textContent.trim()) {
         lines.push(`Utilisateur : ${userEl.textContent.trim()}`);
       } else if (asstEl && asstEl.textContent.trim()) {
-        lines.push(`Moustashar : ${asstEl.textContent.trim()}`);
+        lines.push(`Mostachar : ${asstEl.textContent.trim()}`);
       } else {
         const txt = (child.innerText || child.textContent || "").trim();
         if (!txt) continue;
         const isRight = child.classList.contains("justify-end") || child.classList.contains("items-end");
-        lines.push(`${isRight ? "Utilisateur" : "Moustashar"} : ${txt}`);
+        lines.push(`${isRight ? "Utilisateur" : "Mostachar"} : ${txt}`);
       }
     }
     const payload = lines.join("\n\n");

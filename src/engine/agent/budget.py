@@ -1,4 +1,4 @@
-"""Provisional daily USD spend-cap guard for the Bergag AO/BDC Expert Agent.
+"""Provisional daily USD spend-cap guard for the Mostachar AO/BDC Expert Agent.
 
 Reuses `casablanca_day_bounds()` from `src/engine/ai_quota.py` so reset boundaries
 match Analysis Engine v2/v3 (00:00 Africa/Casablanca).

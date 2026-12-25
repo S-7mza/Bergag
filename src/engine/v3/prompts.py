@@ -244,7 +244,7 @@ def build_manual_v3_context_block(
         "============================================================",
         "0. CONTEXTE FACTUEL, PROFIL & PARAMÈTRES INTERNES",
         "============================================================",
-        f"- Consultation : {proc_label} | Réf : {ref} | ID Bergag : #{portal_id}",
+        f"- Consultation : {proc_label} | Réf : {ref} | ID Mostachar : #{portal_id}",
         f"- Objet : {title}",
         f"- Acheteur public : {buyer_name}",
         f"- Lieu d'exécution / livraison : {location}",
@@ -289,7 +289,7 @@ def build_manual_v3_context_block(
 def build_manual_v3_prompt(facts_block: str) -> str:
     """Complete manual deep-audit v3.0 prompt with Moroccan legal rules, 5-category docs & system_updates JSON."""
     return (
-        "Tu es **BERGAG v3.0**, ingénieur avant-vente senior & expert en marchés publics marocains "
+        "Tu es **MOSTACHAR v3.0**, ingénieur avant-vente senior & expert en marchés publics marocains "
         "(Décret n° 2-22-431 du 8 mars 2023, Article 91 pour les BDC ≤ 500 000 MAD TTC/an par ordonnateur et même nature ; "
         "Arrêté n° 1692-23, Articles 43–45 pour les BDC électroniques : devis portail, signature électronique, confirmation 24h).\n\n"
         f"{facts_block}\n\n"
@@ -319,7 +319,7 @@ def build_manual_v3_prompt(facts_block: str) -> str:
         "5. **Coûts d'achat HT (fourchettes), Charges externes & BFR** : tableau par ligne (`pu_ht_min`, `pu_ht_likely`, `pu_ht_max`, source, confiance, `needs_quote`, exposition = qté × (max − min)). Sépare chaque charge externe (transport vers le lieu réel, import, SAV/garantie, caution/BFR/financement, imprévus) + **Total Charges Externes HT** + effort J/H × TJM.\n"
         "6. **Devis client proposé & 3 Scénarios** : tableau par ligne + Total HT / TVA / Total TTC (vérifié `≤ 500 000 DH TTC` pour un BDC et vs estimation administration) + Agressif / Équilibré / Confort + EV et probabilité de gain.\n"
         "7. **Plan d'action & Checklist avant dépôt** : liste `- [ ]` priorisée (demandes devis fournisseurs par exposition coût, vérifications réglementaires, dépôt électronique/email).\n"
-        "8. **Bloc JSON v3.0 obligatoire (avec `system_updates` compatible import Bergag)** :\n"
+        "8. **Bloc JSON v3.0 obligatoire (avec `system_updates` compatible import Mostachar)** :\n"
         "Termine ta réponse par UN SEUL bloc ```json contenant exactement cette structure (sans valeurs d'exemple fictives — remplace par tes vrais chiffres calculés) :\n"
         "```json\n"
         "{\n"

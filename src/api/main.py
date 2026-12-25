@@ -110,7 +110,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Bergag Procurement Intelligence",
+    title="Mostachar Procurement Intelligence",
     description="Autonomous Moroccan Public Procurement (BDC & AO) Intelligence Engine with RBAC",
     version="2.3.0",
     lifespan=lifespan,
@@ -126,6 +126,8 @@ from src.config.settings import settings
 
 _allowed_origins = list(dict.fromkeys([
     settings.app_url.rstrip("/"),
+    "https://mostachar.ma",
+    "https://www.mostachar.ma",
     "https://bergag.nexenflow.com",
     "http://localhost:8000",
     "http://127.0.0.1:8000",
@@ -519,7 +521,7 @@ async def get_service_worker():
 
 @app.get("/og-image.png", include_in_schema=False)
 async def get_default_og_image():
-    """Returns a 1200x630 PNG preview image for the main Bergag dashboard."""
+    """Returns a 1200x630 PNG preview image for the main Mostachar dashboard."""
     png_bytes = generate_og_image()
     return Response(
         content=png_bytes,
@@ -645,7 +647,7 @@ async def serve_dashboard(
     tender: Optional[int] = Query(default=None, description="Optional portal_id for OG preview & deep-link"),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Interface 3 — Authenticated Bergag Workspace (noindex, dedicated application shell)."""
+    """Interface 3 — Authenticated Mostachar Workspace (noindex, dedicated application shell)."""
     base_url = _get_public_base_url(request)
     tender_info = await _resolve_tender_og_info(tender, session) if tender else None
     page_url = f"{base_url}/app?tender={tender}" if tender else f"{base_url}/app"

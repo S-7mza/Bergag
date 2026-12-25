@@ -11,7 +11,7 @@ def client():
 def test_serve_dashboard_html(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert "Bergag" in response.text
+    assert "Mostachar" in response.text
     assert "Portail Marocain des Marchés Publics" in response.text
     assert "dashboardApp()" in response.text
     assert "Chart.js" in response.text

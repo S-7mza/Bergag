@@ -1,7 +1,7 @@
 {% extends "layouts/base.html" %}
 {% from "partials/_info_toolkit.html" import info_plus %}
 
-{% block title %}Dossier #{{ portal_id }} &bull; Bon de Commande Officiel &bull; Bergag{% endblock %}
+{% block title %}Dossier #{{ portal_id }} &bull; Bon de Commande Officiel &bull; Mostachar{% endblock %}
 
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
@@ -35,7 +35,7 @@
                     <!-- Print-Only Executive Letterhead -->
                     <div class="print-only px-2 pb-3 mb-3 border-b-2 border-slate-800">
                         <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-600">
-                            <span class="font-bold">BERGAG INTELLIGENCE · FICHE MARCHÉ PUBLIC (BDC)</span>
+                            <span class="font-bold">MOSTACHAR INTELLIGENCE · FICHE MARCHÉ PUBLIC (BDC)</span>
                             <span x-text="(printMode === 'rfq' ? 'DEMANDE DE PRIX FOURNISSEUR' : (printMode === 'exec' ? 'FICHE EXÉCUTIVE' : 'DOSSIER COMPLET')) + ' · ' + (printTimestamp || '')"></span>
                         </div>
                     </div>

@@ -169,7 +169,7 @@ def render_decision_card_html(
             </div>
 
             <p style="font-size: 12px; color: #9CA3AF; text-align: center; margin-top: 24px;">
-                Alerte générée automatiquement par Bergag Alertes Marchés &bull; Profil : {profile.profile_name}
+                Alerte générée automatiquement par Mostachar Alertes Marchés &bull; Profil : {profile.profile_name}
             </p>
         </div>
     </div>
@@ -430,7 +430,7 @@ class EmailDispatcher:
         text_body: str,
         html_body: str,
         recipient_override: Optional[str] = None,
-        from_name: str = "Bergag Alertes Marchés",
+        from_name: str = "Mostachar Alertes Marchés",
     ) -> tuple[bool, str, Optional[str]]:
         target_recipient = (recipient_override or self.recipient or "").strip()
         if not self.user or not self.password:
@@ -439,10 +439,10 @@ class EmailDispatcher:
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        sender_label = (from_name or "Bergag").strip()
+        sender_label = (from_name or "Mostachar").strip()
         msg["From"] = f"{sender_label} <{self.user}>"
         msg["To"] = target_recipient
-        app_base = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+        app_base = (settings.app_url or "https://mostachar.ma").rstrip("/")
         msg["List-Unsubscribe"] = f"<{app_base}/notifications>"
 
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
@@ -468,7 +468,7 @@ class EmailDispatcher:
         text_body: str,
         html_body: str,
         recipient_override: Optional[str] = None,
-        from_name: str = "Bergag Alertes Marchés",
+        from_name: str = "Mostachar Alertes Marchés",
     ) -> bool:
         ok, _, _ = self._send_sync_with_status(
             subject,
@@ -495,10 +495,10 @@ class EmailDispatcher:
 
         safe_name = _html_escape((full_name or target).strip())
         safe_url = _html_escape(reset_url.strip())
-        subject = "Réinitialisation de votre mot de passe Bergag"
+        subject = "Réinitialisation de votre mot de passe Mostachar"
         text_body = (
             f"Bonjour {full_name or target},\n\n"
-            "Une demande de réinitialisation de votre mot de passe Bergag a été effectuée.\n\n"
+            "Une demande de réinitialisation de votre mot de passe Mostachar a été effectuée.\n\n"
             f"Cliquez sur le lien ci-dessous (valable 30 minutes) pour définir un nouveau mot de passe :\n"
             f"{reset_url}\n\n"
             "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.\n"
@@ -508,12 +508,12 @@ class EmailDispatcher:
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F1F5F9;margin:0;padding:24px;color:#0F172A;">
   <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;border:1px solid #E2E8F0;">
     <div style="background:#0F172A;color:#FFFFFF;padding:20px 24px;">
-      <div style="font-size:12px;font-weight:700;letter-spacing:0.06em;color:#34D399;text-transform:uppercase;">Bergag Sécurité</div>
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.06em;color:#34D399;text-transform:uppercase;">Mostachar Sécurité</div>
       <h1 style="margin:6px 0 0 0;font-size:18px;line-height:1.35;">Réinitialisation de mot de passe</h1>
     </div>
     <div style="padding:22px 24px;font-size:14px;line-height:1.6;color:#334155;">
       <p style="margin:0 0 12px 0;">Bonjour <strong>{safe_name}</strong>,</p>
-      <p style="margin:0 0 18px 0;">Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe pour votre compte Bergag (lien valable <strong>30 minutes</strong>) :</p>
+      <p style="margin:0 0 18px 0;">Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe pour votre compte Mostachar (lien valable <strong>30 minutes</strong>) :</p>
       <div style="margin:20px 0;">
         <a href="{safe_url}" style="background:#10B981;color:#052E16;text-decoration:none;font-weight:700;font-size:14px;padding:12px 20px;border-radius:8px;display:inline-block;">Définir un nouveau mot de passe →</a>
       </div>
@@ -530,7 +530,7 @@ class EmailDispatcher:
             text_body,
             html_body,
             target,
-            "Bergag Sécurité",
+            "Mostachar Sécurité",
         )
         redacted_url = _re.sub(r"([?&]token=)[^&\s\"'<>]+", r"\1<REDACTED>", reset_url)
         redacted_text = text_body.replace(reset_url, redacted_url)
@@ -587,11 +587,11 @@ class EmailDispatcher:
         """Sends an executive P0/P1 notification alert (award price, cancellation, replacement, or sniper match)."""
         target = (recipient_email or self.recipient or "unconfigured").strip()
         prio = notif_data.get("priority", "P1")
-        title = notif_data.get("title", "Alerte Bergag")
+        title = notif_data.get("title", "Alerte Mostachar")
         body = notif_data.get("body", "")
         payload = notif_data.get("payload") or {}
         portal_id = notif_data.get("portal_id")
-        app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+        app_base_url = (settings.app_url or "https://mostachar.ma").rstrip("/")
         action_url = notif_data.get("action_url") or "/notifications"
         full_url = action_url if action_url.startswith("http") else f"{app_base_url}{action_url}"
 
@@ -617,20 +617,20 @@ class EmailDispatcher:
             facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;'>🔄 Remplacé par :</td><td style='font-weight:700;color:#0284C7;'>Consultation #{payload['superseded_by_portal_id']}</td></tr>"
 
         facts_table = f"<table style='width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;'>{facts_rows}</table>" if facts_rows else ""
-        subject = f"[{prio} Bergag] {title[:90]}"
+        subject = f"[{prio} Mostachar] {title[:90]}"
         html_body = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"></head>
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F1F5F9;margin:0;padding:20px;">
 <div style="max-width:620px;margin:0 auto;background:#FFFFFF;border-radius:10px;overflow:hidden;border:1px solid #E2E8F0;">
   <div style="background:{header_bg};color:#FFFFFF;padding:18px 22px;">
-    <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;opacity:0.9;">Bergag Intelligence &bull; Alerte {prio}</div>
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;opacity:0.9;">Mostachar Intelligence &bull; Alerte {prio}</div>
     <h1 style="margin:6px 0 0 0;font-size:18px;line-height:1.35;">{title}</h1>
   </div>
   <div style="padding:20px 22px;color:#1E293B;font-size:14px;line-height:1.55;">
     <p style="margin:0 0 12px 0;">{body}</p>
     {facts_table}
     <div style="margin-top:18px;">
-      <a href="{full_url}" style="background:#0F172A;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block;">Ouvrir dans Bergag →</a>
+      <a href="{full_url}" style="background:#0F172A;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block;">Ouvrir dans Mostachar →</a>
     </div>
   </div>
 </div>
@@ -677,14 +677,14 @@ class EmailDispatcher:
             dl_info = _format_casablanca_deadline(it0.get("deadline_dt") or it0.get("deadline_at"))
             short_dl = f" | Clôture {dl_info['short']}" if dl_info.get("short") else ""
             loc_part = f" — {loc0}" if loc0 else ""
-            subject = f"{prefix}[Bergag] {kind0} {ref0}{loc_part}{short_dl}".strip()
+            subject = f"{prefix}[Mostachar] {kind0} {ref0}{loc_part}{short_dl}".strip()
         else:
             urgent_cnt = sum(
                 1 for i in items
                 if _format_casablanca_deadline(i.get("deadline_dt") or i.get("deadline_at")).get("urgent")
             )
             urg_txt = f" ({urgent_cnt} urgente{'s' if urgent_cnt > 1 else ''})" if urgent_cnt else ""
-            subject = f"{prefix}[Bergag] {count} nouvelles offres{urg_txt} · {digest_date}"
+            subject = f"{prefix}[Mostachar] {count} nouvelles offres{urg_txt} · {digest_date}"
         html_body = render_daily_digest_html(items, digest_date, min_score, min_score_ao=min_score_ao)
         text_body = render_daily_digest_text(items, digest_date, min_score, min_score_ao=min_score_ao)
         ok, status, err = await asyncio.to_thread(
@@ -970,7 +970,7 @@ def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str, *, co
                 {('<span style="display:inline-block;background:#FEF3C7;color:#92400E;font-size:10px;line-height:16px;letter-spacing:.5px;font-weight:700;padding:3px 7px;border-radius:4px;margin-left:4px;">PROLONGATION</span>') if item.get("alert_reason") == "deadline_extended" else ''}
                 <span style="display:inline-block;color:#66748A;font-size:11px;padding-left:6px;">#{idx} · Réf. {_esc(ref)}</span>
               </td>
-              <td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:11px;white-space:nowrap;">Bergag #{_esc(portal_id)}</td>
+              <td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif;color:#66748A;font-size:11px;white-space:nowrap;">Mostachar #{_esc(portal_id)}</td>
             </tr>
           </table>
 
@@ -1071,8 +1071,8 @@ def render_daily_digest_html(
     min_score: float = 70.0,
     min_score_ao: Optional[float] = None,
 ) -> str:
-    """Responsive table-based Bergag Workspace Digest V2 (adaptive 1-offer vs multi-offer + 4-gate limits)."""
-    app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+    """Responsive table-based Mostachar Workspace Digest V2 (adaptive 1-offer vs multi-offer + 4-gate limits)."""
+    app_base_url = (settings.app_url or "https://mostachar.ma").rstrip("/")
     count = len(items)
     compact = count > 2
     has_ao = any(str(i.get("source_type") or "bdc").lower() == "ao" for i in items)
@@ -1132,7 +1132,7 @@ def render_daily_digest_html(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Bergag Workspace — {_esc(headline)}</title>
+  <title>Mostachar Workspace — {_esc(headline)}</title>
   <style>
     html,body{{margin:0!important;padding:0!important;width:100%!important;background:#F3F5F9;}}
     table{{border-collapse:collapse!important;border-spacing:0!important;}}
@@ -1160,7 +1160,7 @@ def render_daily_digest_html(
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td align="left" valign="middle" style="font-family:Arial,Helvetica,sans-serif;">
-                    <div style="color:#FFFFFF;font-size:19px;font-weight:700;letter-spacing:.3px;">BERGAG<span style="color:#8FA7FF;">.</span></div>
+                    <div style="color:#FFFFFF;font-size:19px;font-weight:700;letter-spacing:.3px;">MOSTACHAR<span style="color:#8FA7FF;">.</span></div>
                     <div style="color:#B9C5D8;font-size:10px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;padding-top:3px;">Workspace · Veille marchés publics</div>
                   </td>
                   <td align="right" valign="middle" style="font-family:Arial,Helvetica,sans-serif;color:#D7DFEC;font-size:11px;line-height:16px;">
@@ -1204,7 +1204,7 @@ def render_daily_digest_text(
     min_score_ao: Optional[float] = None,
 ) -> str:
     """Plain-text fallback with localized Casablanca deadlines and exact BDC/AO links."""
-    app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+    app_base_url = (settings.app_url or "https://mostachar.ma").rstrip("/")
     has_ao = any(str(i.get("source_type") or "bdc").lower() == "ao" for i in items)
     has_bdc = any(str(i.get("source_type") or "bdc").lower() != "ao" for i in items)
     if min_score_ao is not None and has_ao and not has_bdc:
@@ -1214,7 +1214,7 @@ def render_daily_digest_text(
     else:
         thr_txt = f">= {min_score:.0f} %"
     lines = [
-        f"BERGAG WORKSPACE — SYNTHÈSE DU {digest_date} ({len(items)} offre(s) {thr_txt})",
+        f"MOSTACHAR WORKSPACE — SYNTHÈSE DU {digest_date} ({len(items)} offre(s) {thr_txt})",
         "=" * 72,
         "",
     ]
@@ -1246,7 +1246,7 @@ def send_plain_email(
     body: str,
     *,
     html_body: Optional[str] = None,
-    from_name: str = "Bergag Sécurité",
+    from_name: str = "Mostachar Sécurité",
 ) -> bool:
     """Synchronous plain/HTML transactional email helper backed by EmailDispatcher SMTP configuration."""
     from html import escape as _html_escape

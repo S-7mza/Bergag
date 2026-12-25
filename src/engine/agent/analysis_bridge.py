@@ -1,6 +1,6 @@
-"""Bridge between Bergag Analysis Engine (v2/v3) and Moustashar AI.
+"""Bridge between Mostachar Analysis Engine (v2/v3) and Mostachar AI.
 
-Ensures Moustashar ALWAYS knows whether an offer analysis has been run:
+Ensures Mostachar ALWAYS knows whether an offer analysis has been run:
 - If an analysis exists for `(tenant_id, portal_id)`: returns a compact digest
   (verdict, confidence, pricing, EV, blockers, conditions, doc gaps) for prompt preload.
 - If no analysis exists yet: returns `status="missing"` + exact shortlink URLs to

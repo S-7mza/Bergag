@@ -1,5 +1,5 @@
 /**
- * Bergag Progressive Web App Service Worker (root scope "/")
+ * Mostachar Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
 const SW_CACHE_VERSION = 'bergag-pwa-v34';
@@ -341,7 +341,7 @@ self.addEventListener('push', (event) => {
     }
     const sourceLabel = String(payload.source_type || '').toLowerCase() === 'ao' ? 'AO' : 'BDC';
     const scoreTxt = payload.score ? `${Math.round(Number(payload.score))}%` : '≥ 70%';
-    const title = payload.title || `🎯 ${sourceLabel} ${scoreTxt} • Bergag`;
+    const title = payload.title || `🎯 ${sourceLabel} ${scoreTxt} • Mostachar`;
     const targetUrl = payload.url || (
         payload.portal_id
             ? (sourceLabel === 'AO' ? `/ao/${payload.portal_id}` : `/avis/${payload.portal_id}`)

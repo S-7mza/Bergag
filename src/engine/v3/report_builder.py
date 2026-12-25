@@ -456,9 +456,9 @@ def render_v3_brief_markdown(report: Dict[str, Any]) -> str:
     full_rep = report.get("full_report") or {}
 
     parts: List[str] = [
-        f"# {full_rep.get('title') or 'Rapport Avant-Vente Bergag v3.0'}",
+        f"# {full_rep.get('title') or 'Rapport Avant-Vente Mostachar v3.0'}",
         f"**{full_rep.get('subtitle') or meta.get('report_title') or ''}**",
-        f"> **Acheteur :** {meta.get('buyer_name') or 'N/R'} · **Date d'analyse :** {str(meta.get('analysis_date') or '')[:10]} · **Moteur :** Bergag v3.0",
+        f"> **Acheteur :** {meta.get('buyer_name') or 'N/R'} · **Date d'analyse :** {str(meta.get('analysis_date') or '')[:10]} · **Moteur :** Mostachar v3.0",
         "---",
     ]
     for sec in (full_rep.get("sections") or []):

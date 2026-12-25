@@ -171,7 +171,7 @@ async def get_current_tenant(
     return {
         "id": str(tid),
         "slug": DEFAULT_TENANT_SLUG if tid == DEFAULT_TENANT_ID else f"tenant-{str(tid)[:8]}",
-        "company_name": "Bergag Workspace",
+        "company_name": "Mostachar Workspace",
         "plan": entitlements.effective_plan,
         "plan_status": entitlements.plan_status,
         "trial_ends_at": entitlements.trial_ends_at,
@@ -814,7 +814,7 @@ async def submit_public_contact_demo(
         "id": str(row.id),
         "reference": f"B2B-{str(row.id)[:8].upper()}",
         "message": (
-            "Votre demande a bien été transmise à l'équipe Bergag (bergag@nexenflow.com). "
+            "Votre demande a bien été transmise à l'équipe Mostachar (contact@mostachar.ma). "
             "Un interlocuteur vous contactera sous 24h ouvrées."
         ),
     }

@@ -508,7 +508,7 @@ window.BergagDossierMixin = function () {
             const autoBase = this.pricing?.auto_baseline || null;
             const refBase = aiBase || autoBase;
             const hasExplicitAiRec = Boolean(aiBase);
-            const refLabel = aiBase ? (aiBase.source_label || 'Reco IA') : (autoBase?.source_label || 'Est. Bergag');
+            const refLabel = aiBase ? (aiBase.source_label || 'Reco IA') : (autoBase?.source_label || 'Est. Mostachar');
             const refCostHt = refBase
                 ? (Number(refBase.base_cost_ht || 0) + Number(refBase.logistics_cost_mad || 0))
                 : simCostHt;
@@ -2508,13 +2508,13 @@ window.BergagDossierMixin = function () {
                 steps[3].status = 'in_progress';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 88, message: 'Préparation de la Trame IA...', steps: [...steps] });
 
-                // 4. If automatic Bergag AI analysis is available, launch it directly (no extra click!)
+                // 4. If automatic Mostachar AI analysis is available, launch it directly (no extra click!)
                 const autoStatus = this.aiAutoStatus || await this.fetchAiAutoStatus();
                 if (!options?.manualOnly && autoStatus?.available) {
                     this.fullAnalysisStep = 'auto_running';
-                    steps[3].label = 'Analyse automatique Bergag v3.0';
+                    steps[3].label = 'Analyse automatique Mostachar v3.0';
                     steps[3].status = 'in_progress';
-                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 85, message: 'Analyse automatique Bergag v3.0...', steps: [...steps] });
+                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 85, message: 'Analyse automatique Mostachar v3.0...', steps: [...steps] });
                     this.openAnalysisWizard(2);
                     await this.runAutoAnalysis();
                     // runAutoAnalysis redirects on success; if it fell back to manual mode, mark complete

@@ -2625,7 +2625,7 @@ def _attach_pricing_baselines(
     )
     payload["auto_baseline"] = _build_baseline_summary(
         auto_payload,
-        "Est. MO" if ao_estimation_mad else "Auto Bergag",
+        "Est. MO" if ao_estimation_mad else "Auto Mostachar",
     )
 
     if isinstance(ai_snapshot, dict) and (

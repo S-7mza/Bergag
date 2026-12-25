@@ -1,4 +1,4 @@
-"""FastAPI routes for the Bergag AO/BDC Expert Agent (Slice 1C — read-only, resumable SSE)."""
+"""FastAPI routes for the Mostachar AO/BDC Expert Agent (Slice 1C — read-only, resumable SSE)."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ async def _ensure_agent_enabled(session: AsyncSession, user: User, tenant_id: uu
         return
     raise HTTPException(
         status_code=403,
-        detail="L'assistant Bergag n'est pas encore activé pour cet espace.",
+        detail="L'assistant Mostachar n'est pas encore activé pour cet espace.",
     )
 
 
@@ -122,7 +122,7 @@ async def get_agent_health(
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Real health check for the Bergag AO/BDC agent (drives Prêt / Indisponible UI)."""
+    """Real health check for the Mostachar AO/BDC agent (drives Prêt / Indisponible UI)."""
     from src.config.settings import settings
 
     tenant_id = _resolve_tenant_uuid(user)

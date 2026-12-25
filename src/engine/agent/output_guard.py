@@ -19,6 +19,8 @@ APPROVED_EXTERNAL_HOSTS: Set[str] = {
     "fr.hespress.com",
     "fnh.ma",
     "fr.le360.ma",
+    "mostachar.ma",
+    "www.mostachar.ma",
     "bergag.nexenflow.com",
 }
 
