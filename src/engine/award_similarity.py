@@ -761,15 +761,19 @@ class AwardSimilarityEngine:
                         await session.execute(select(Award).where(Award.id.in_(vec_uuids)))
                     ).scalars().all()
                 for aw in vec_rows:
+                    if getattr(aw, "tender_id", None) == tender.portal_id:
+                        continue
                     candidate_by_id[str(aw.id)] = aw
             except Exception:
                 pass
 
         # Source C: `pg_trgm` GIN similarity across ALL 376k awards (3-year window, ranked by similarity!)
+        # Skip heavy trgm scan when vector HNSW already returned >= 50 strong candidates.
         clean_title_q = re.sub(r"\s+", " ", (tender.title or "").strip())[:240]
-        if len(clean_title_q) >= 10:
+        if len(clean_title_q) >= 10 and len(candidate_by_id) < 50:
             try:
                 async with session.begin_nested():
+                    await session.execute(_sa_text("SET LOCAL pg_trgm.similarity_threshold = '0.32'"))
                     src_filter_c = (
                         "AND (compound_ref_key ILIKE 'AO:%' OR amount_ttc >= 150000)"
                         if tender_source_type == "ao"
@@ -782,14 +786,15 @@ class AwardSimilarityEngine:
                                 SELECT id::text
                                 FROM awards
                                 WHERE status = 'Attribué'
+                                  AND tender_id IS DISTINCT FROM :excl_pid
                                   AND published_at >= :wide_cutoff
                                   AND title_raw % :q_title
                                   {src_filter_c}
                                 ORDER BY similarity(title_raw, :q_title) DESC
-                                LIMIT 120
+                                LIMIT 80
                                 """
                             ),
-                            {"q_title": clean_title_q, "wide_cutoff": wide_cutoff},
+                            {"q_title": clean_title_q, "wide_cutoff": wide_cutoff, "excl_pid": int(tender.portal_id)},
                         )
                     ).scalars().all()
                 if trgm_rows:
@@ -800,43 +805,63 @@ class AwardSimilarityEngine:
                             await session.execute(select(Award).where(Award.id.in_(trgm_uuids)))
                         ).scalars().all()
                         for aw in fetched_trgm:
+                            if getattr(aw, "tender_id", None) == tender.portal_id:
+                                continue
                             candidate_by_id[str(aw.id)] = aw
                     retrieval_modes.append("pg_trgm")
             except Exception:
                 pass
 
         # Source D: existing keyword ILIKE pool (keeps acronym recall + 3-year fallback if sparse)
-        filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
-        stmt = (
-            select(Award)
-            .where(Award.status == "Attribué")
-            .where(Award.published_at >= (wide_cutoff if len(candidate_by_id) < 25 else recent_cutoff))
-            .where(or_(*filters))
-        )
-        if tender_source_type == "ao":
-            stmt = stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
-        else:
-            stmt = stmt.where(
-                or_(
-                    Award.amount_ttc > 0,
-                    and_(
-                        Award.compound_ref_key.ilike("AO:%"),
-                        ~Award.winner_name.ilike("%Voir Avis AO%"),
-                    ),
-                )
+        if len(candidate_by_id) < 50:
+            filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
+            stmt = (
+                select(Award)
+                .where(Award.status == "Attribué")
+                .where(or_(Award.tender_id.is_(None), Award.tender_id != int(tender.portal_id)))
+                .where(Award.published_at >= (wide_cutoff if len(candidate_by_id) < 25 else recent_cutoff))
+                .where(or_(*filters))
             )
-        stmt = stmt.order_by(desc(Award.published_at)).limit(candidate_pool_limit)
+            if tender_source_type == "ao":
+                stmt = stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
+            else:
+                stmt = stmt.where(
+                    or_(
+                        Award.amount_ttc > 0,
+                        and_(
+                            Award.compound_ref_key.ilike("AO:%"),
+                            ~Award.winner_name.ilike("%Voir Avis AO%"),
+                        ),
+                    )
+                )
+            stmt = stmt.order_by(desc(Award.published_at)).limit(min(candidate_pool_limit, 180))
 
-        try:
-            async with session.begin_nested():
-                res = await session.execute(stmt)
-                for aw in res.scalars().all():
-                    candidate_by_id.setdefault(str(aw.id), aw)
-            retrieval_modes.append("ilike")
-        except Exception:
-            pass
+            try:
+                async with session.begin_nested():
+                    res = await session.execute(stmt)
+                    for aw in res.scalars().all():
+                        if getattr(aw, "tender_id", None) == tender.portal_id:
+                            continue
+                        candidate_by_id.setdefault(str(aw.id), aw)
+                retrieval_modes.append("ilike")
+            except Exception:
+                pass
 
-        candidates = list(candidate_by_id.values())
+        # Final safety filter: never include the tender's own award (closed/post-mortem pages)
+        # even if unlinked (matched by normalized exact reference + buyer when tender_id is null).
+        self_ref_norm = normalize_text(getattr(tender, "reference", "") or "")
+        self_buyer_norm = normalize_text(buyer_name)
+        candidates = [
+            aw for aw in candidate_by_id.values()
+            if getattr(aw, "tender_id", None) != tender.portal_id
+            and not (
+                getattr(aw, "tender_id", None) is None
+                and self_ref_norm
+                and normalize_text(getattr(aw, "reference", "") or "") == self_ref_norm
+                and self_buyer_norm
+                and self_buyer_norm[:12] in normalize_text(getattr(aw, "buyer_name_raw", "") or "")
+            )
+        ]
 
         analysis = cls.analyze_candidates(
             tender_title=tender.title or "",
