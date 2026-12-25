@@ -1419,9 +1419,14 @@ async def create_request_endpoint(
         linked_portal_id=payload.linked_portal_id,
         notes=payload.notes,
     )
+    reused = bool(getattr(req, "_reused", False))
     await session.commit()
     await session.refresh(req)
-    return {"success": True, "request": _serialize_request(req)}
+    return {
+        "success": True,
+        "reused": reused,
+        "request": _serialize_request(req),
+    }
 
 
 @router.patch("/requests/{request_id}")
@@ -1456,6 +1461,43 @@ async def update_request_endpoint(
     await session.commit()
     await session.refresh(req)
     return {"success": True, "request": _serialize_request(req)}
+
+
+@router.delete("/requests/{request_id}")
+async def delete_request_endpoint(
+    request_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Permanently removes an acquisition/renewal request while preserving an audit entry."""
+    rid = _parse_uuid(request_id, "request_id")
+    req = (
+        await session.execute(
+            select(DocAcquisitionRequest).where(
+                DocAcquisitionRequest.id == rid,
+                DocAcquisitionRequest.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not req:
+        raise HTTPException(status_code=404, detail="Demande introuvable.")
+    before = {
+        "document_type_code": req.document_type_code,
+        "title": req.title,
+        "status": req.status,
+    }
+    await session.delete(req)
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="acquisition_request_deleted",
+        target_type="doc_acquisition_request",
+        target_id=str(rid),
+        before_json=before,
+    )
+    await session.commit()
+    return {"success": True, "deleted": True, "request_id": str(rid)}
 
 
 @router.get("/requests/{request_id}/draft-docx")

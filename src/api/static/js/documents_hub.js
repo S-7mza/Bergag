@@ -29,6 +29,8 @@ window.documentsHubApp = function (initialTab = "readiness") {
     folders: [],
     documents: [],
     requests: [],
+    requestViewFilter: "active",
+    startingRequest: false,
     auditLogs: [],
     entitiesData: { entities: [], sites: [], personnel: [], assets: [], products: [] },
     selectedFolderId: null,
@@ -285,19 +287,59 @@ window.documentsHubApp = function (initialTab = "readiness") {
       } catch (e) { this.notify(e.message, "error"); }
     },
 
+    _isClosedRequestStatus(st) {
+      return ["cancelled", "rejected", "issued"].includes(st);
+    },
+    filteredRequests() {
+      const list = this.requests || [];
+      if (this.requestViewFilter === "all") return list;
+      if (this.requestViewFilter === "closed") return list.filter((r) => this._isClosedRequestStatus(r.status));
+      return list.filter((r) => !this._isClosedRequestStatus(r.status));
+    },
+    requestCountByFilter(mode) {
+      const list = this.requests || [];
+      if (mode === "all") return list.length;
+      if (mode === "closed") return list.filter((r) => this._isClosedRequestStatus(r.status)).length;
+      return list.filter((r) => !this._isClosedRequestStatus(r.status)).length;
+    },
+    requestStatusBadgeClass(st) {
+      if (st === "issued") return "hub-badge hub-badge--ok";
+      if (st === "rejected") return "hub-badge hub-badge--danger";
+      if (st === "cancelled") return "border border-slate-700 bg-slate-800/70 text-slate-400";
+      if (st === "awaiting_info") return "hub-badge hub-badge--warn";
+      return "hub-badge hub-badge--info";
+    },
     async startRequest(docTypeCode, documentId = null) {
+      if (this.startingRequest) return;
+      this.startingRequest = true;
       try {
         const res = await this._fetchJson("/api/documents/requests", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_type_code: docTypeCode, document_id: documentId }),
         });
         this.activeTab = "requests";
+        this.requestViewFilter = "active";
         await this.refreshAll();
         const r = res?.request;
-        this.notify(
-          r?.supports_docx && !r?.docx_is_optional
-            ? "Préparation lancée — modèle brouillon prêt à télécharger."
-            : "Guide de démarche créé — suivez les étapes et le portail officiel."
-        );
+        if (res?.reused) {
+          this.notify("Une démarche active existe déjà — fiche existante ouverte.");
+        } else {
+          this.notify(
+            r?.supports_docx && !r?.docx_is_optional
+              ? "Préparation lancée — modèle brouillon prêt à télécharger."
+              : "Guide de démarche créé — suivez les étapes et le portail officiel."
+          );
+        }
+      } catch (e) { this.notify(e.message, "error"); }
+      finally { this.startingRequest = false; }
+    },
+    async deleteRequest(req) {
+      if (!req || !req.id) return;
+      const msg = `Supprimer définitivement la démarche « ${req.title} » ?`;
+      if (typeof window !== "undefined" && !window.confirm(msg)) return;
+      try {
+        await this._fetchJson(`/api/documents/requests/${req.id}`, { method: "DELETE" });
+        await this.refreshAll();
+        this.notify("Demande supprimée.");
       } catch (e) { this.notify(e.message, "error"); }
     },
     requestStatusLabel(st) {

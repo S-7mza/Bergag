@@ -377,3 +377,51 @@ async def test_readiness_critical_queue_segmented_by_phase_and_clean_french(hub_
     assert cbp["expired_docs"] == 1
     assert cbp["bid_submission"] >= 1
     assert cbp["provisional_award"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_acquisition_request_idempotent_and_deletable(hub_session):
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from src.api.routes.documents_hub import delete_request_endpoint
+    from src.models.documents_hub import DocAcquisitionRequest
+
+    t = Tenant(id=uuid.uuid4(), slug="req-dedup-test", company_name="ReqDedup SARL")
+    hub_session.add(t)
+    await hub_session.flush()
+    e = CompanyEntity(
+        tenant_id=t.id, entity_role="primary", legal_name="ReqDedup SARL",
+        legal_form="sarl", bidder_type="standard", sectors=["it_telecom"], is_primary=True,
+    )
+    hub_session.add(e)
+    await hub_session.flush()
+    user = SimpleNamespace(id=t.id, email="admin@reqdedup.ma", role="admin", tenant_id=t.id)
+    if not hasattr(hub_session, "delete"):
+        async def _async_delete(obj):
+            hub_session._s.delete(obj)
+        hub_session.delete = _async_delete
+
+    # Double-clicking "Préparer" reuses the exact same open request instead of duplicating
+    r1 = await create_acquisition_request(
+        hub_session, tenant_id=t.id, entity=e,
+        document_type_code="rib", actor_email="admin@reqdedup.ma",
+    )
+    r2 = await create_acquisition_request(
+        hub_session, tenant_id=t.id, entity=e,
+        document_type_code="rib", actor_email="admin@reqdedup.ma",
+    )
+    assert r1.id == r2.id
+    assert getattr(r2, "_reused", False) is True
+
+    # Delete removes the row permanently
+    res = await delete_request_endpoint(str(r1.id), session=hub_session, current_user=user)
+    assert res["deleted"] is True
+    assert (await hub_session.execute(select(DocAcquisitionRequest).where(DocAcquisitionRequest.id == r1.id))).scalar_one_or_none() is None
+
+    # After deletion, creating again creates a fresh request cleanly
+    r3 = await create_acquisition_request(
+        hub_session, tenant_id=t.id, entity=e,
+        document_type_code="rib", actor_email="admin@reqdedup.ma",
+    )
+    assert r3.id != r1.id
+    assert getattr(r3, "_reused", False) is False

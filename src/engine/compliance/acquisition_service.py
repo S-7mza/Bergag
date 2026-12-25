@@ -453,6 +453,15 @@ def _build_request_letter_docx(
     return _save_docx(doc)
 
 
+_OPEN_REQUEST_STATUSES = (
+    "to_prepare",
+    "ready_for_submission",
+    "submitted",
+    "awaiting_info",
+    "under_review",
+)
+
+
 async def create_acquisition_request(
     session: AsyncSession,
     *,
@@ -464,7 +473,34 @@ async def create_acquisition_request(
     linked_portal_id: Optional[int] = None,
     notes: str = "",
 ) -> DocAcquisitionRequest:
-    """Creates a tracked issuance/renewal workflow seeded from the matching `ComplianceRule`."""
+    """Creates a tracked issuance/renewal workflow seeded from the matching `ComplianceRule`.
+
+    Idempotent: if an open/active request already exists for the same
+    `(tenant_id, entity_id, document_type_code, document_id, linked_portal_id)`,
+    returns that existing request instead of creating a duplicate on double-click.
+    """
+    existing_stmt = select(DocAcquisitionRequest).where(
+        DocAcquisitionRequest.tenant_id == tenant_id,
+        DocAcquisitionRequest.entity_id == entity.id,
+        DocAcquisitionRequest.document_type_code == document_type_code,
+        DocAcquisitionRequest.status.in_(_OPEN_REQUEST_STATUSES),
+    )
+    if document_id is None:
+        existing_stmt = existing_stmt.where(DocAcquisitionRequest.document_id.is_(None))
+    else:
+        existing_stmt = existing_stmt.where(DocAcquisitionRequest.document_id == document_id)
+    if linked_portal_id is None:
+        existing_stmt = existing_stmt.where(DocAcquisitionRequest.linked_portal_id.is_(None))
+    else:
+        existing_stmt = existing_stmt.where(DocAcquisitionRequest.linked_portal_id == linked_portal_id)
+
+    existing = (
+        await session.execute(existing_stmt.order_by(DocAcquisitionRequest.created_at.asc()).limit(1))
+    ).scalar_one_or_none()
+    if existing is not None:
+        setattr(existing, "_reused", True)
+        return existing
+
     rule = (
         await session.execute(
             select(ComplianceRule).where(
