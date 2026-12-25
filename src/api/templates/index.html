@@ -37,7 +37,7 @@
 
     <!-- Core API, Labels, Icons, AO Types, PWA, Notifications Center, Jobs Center & Title Preview -->
     <script src="/static/js/core/api.js?v=20261216a"></script>
-    <script src="/static/js/core/labels.js?v=20261216a"></script>
+    <script src="/static/js/core/labels.js?v=20261225a"></script>
     <script src="/static/js/core/icons.js?v=20261214a"></script>
     <script src="/static/js/core/ao_types.js?v=20261225a"></script>
     <script src="/static/js/core/pwa.js?v=20261223b"></script>
@@ -2515,20 +2515,37 @@
                                         <!-- Score & Décision -->
                                         <td class="py-3.5 pl-4 pr-2 align-middle">
                                             <div class="flex flex-col items-start gap-1.5">
-                                                <span :class="{
-                                                    'bg-emerald-500/12 text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
-                                                    'bg-amber-500/12 text-amber-300 border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
-                                                    'bg-purple-500/12 text-purple-300 border-purple-500/35': item.decision_verdict === 'CLÔTURÉ',
-                                                    'bg-rose-500/12 text-rose-300 border-rose-500/35': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
-                                                }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums">
+                                                <template x-if="!window.BergagLabels?.isClosedTender(item)">
                                                     <span :class="{
-                                                        'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
-                                                        'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
-                                                        'bg-purple-400': item.decision_verdict === 'CLÔTURÉ',
-                                                        'bg-rose-400': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
-                                                    }" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
-                                                    <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
-                                                </span>
+                                                        'bg-emerald-500/12 text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
+                                                        'bg-amber-500/12 text-amber-300 border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                                        'bg-rose-500/12 text-rose-300 border-rose-500/35': item.decision_verdict === 'NO-GO'
+                                                    }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums">
+                                                        <span :class="{
+                                                            'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
+                                                            'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                                            'bg-rose-400': item.decision_verdict === 'NO-GO'
+                                                        }" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
+                                                        <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
+                                                    </span>
+                                                </template>
+                                                <template x-if="window.BergagLabels?.isClosedTender(item)">
+                                                    <div class="flex flex-col items-start gap-1">
+                                                        <span :class="{
+                                                            'bg-emerald-500/12 text-emerald-300 border-emerald-500/35': BergagLabels.closedOutcome(item).tone === 'emerald',
+                                                            'bg-amber-500/12 text-amber-300 border-amber-500/35': BergagLabels.closedOutcome(item).tone === 'amber',
+                                                            'bg-rose-500/12 text-rose-300 border-rose-500/35': BergagLabels.closedOutcome(item).tone === 'rose',
+                                                            'bg-purple-500/12 text-purple-300 border-purple-500/35': BergagLabels.closedOutcome(item).tone === 'purple'
+                                                        }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1 text-[11px]">
+                                                            <span x-text="BergagLabels.closedOutcome(item).icon"></span>
+                                                            <span x-text="BergagLabels.closedOutcome(item).label"></span>
+                                                        </span>
+                                                        <span x-show="item.match_score != null"
+                                                              class="px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] border bg-slate-900/80 border-slate-700/80 text-slate-400"
+                                                              :title="'Alignement secteur : ' + Math.round(item.match_score || 0) + '%'"
+                                                              x-text="BergagLabels.sectorFitLabel(item.match_score)"></span>
+                                                    </div>
+                                                </template>
 
                                                 <div class="flex flex-wrap items-center gap-1">
                                                     <!-- AI Matching Rate -->
@@ -2770,20 +2787,36 @@
                                 </span>
 
                                 <div class="flex items-center justify-end gap-1.5 flex-wrap min-w-0">
-                                    <span :class="{
-                                        'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 80 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
-                                        'bg-amber-500/15 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 50 && item.match_score < 80 && item.decision_verdict !== 'CLÔTURÉ'),
-                                        'bg-purple-500/15 text-purple-300 border-purple-500/30': item.decision_verdict === 'CLÔTURÉ',
-                                        'bg-rose-500/15 text-rose-400 border-rose-500/30': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
-                                    }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1 tabular-nums">
-                                        <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="{
-                                            'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
-                                            'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
-                                            'bg-purple-400': item.decision_verdict === 'CLÔTURÉ',
-                                            'bg-rose-400': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
-                                        }"></span>
-                                        <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
-                                    </span>
+                                    <template x-if="!window.BergagLabels?.isClosedTender(item)">
+                                        <span :class="{
+                                            'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 80 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
+                                            'bg-amber-500/15 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 50 && item.match_score < 80 && item.decision_verdict !== 'CLÔTURÉ'),
+                                            'bg-rose-500/15 text-rose-400 border-rose-500/30': item.decision_verdict === 'NO-GO'
+                                        }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1 tabular-nums">
+                                            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="{
+                                                'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
+                                                'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                                'bg-rose-400': item.decision_verdict === 'NO-GO'
+                                            }"></span>
+                                            <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
+                                        </span>
+                                    </template>
+                                    <template x-if="window.BergagLabels?.isClosedTender(item)">
+                                        <div class="flex items-center justify-end gap-1 flex-wrap">
+                                            <span :class="{
+                                                'bg-emerald-500/15 text-emerald-300 border-emerald-500/30': BergagLabels.closedOutcome(item).tone === 'emerald',
+                                                'bg-amber-500/15 text-amber-300 border-amber-500/30': BergagLabels.closedOutcome(item).tone === 'amber',
+                                                'bg-rose-500/15 text-rose-300 border-rose-500/30': BergagLabels.closedOutcome(item).tone === 'rose',
+                                                'bg-purple-500/15 text-purple-300 border-purple-500/30': BergagLabels.closedOutcome(item).tone === 'purple'
+                                            }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1">
+                                                <span x-text="BergagLabels.closedOutcome(item).icon"></span>
+                                                <span x-text="BergagLabels.closedOutcome(item).label"></span>
+                                            </span>
+                                            <span x-show="item.match_score != null"
+                                                  class="px-1.5 py-0.5 rounded-md font-mono border border-slate-700/80 bg-slate-900/80 text-slate-400 text-[10px] tabular-nums"
+                                                  x-text="BergagLabels.sectorFitShort(item.match_score)"></span>
+                                        </div>
+                                    </template>
 
                                     <template x-if="item.ai_matching">
                                         <span class="px-1.5 py-0.5 rounded-md font-mono font-semibold border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 text-[10px] tabular-nums"
@@ -2896,23 +2929,32 @@
                                 <div class="flex justify-between items-start gap-2 mb-3">
 
                                     <div class="flex flex-col gap-1 items-start">
-                                        <span :class="{
-
-                                            'bg-emerald-500/10 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 80 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
-
-                                            'bg-amber-500/10 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 50 && item.match_score < 80 && item.decision_verdict !== 'CLÔTURÉ'),
-
-                                            'bg-purple-500/10 text-purple-300 border-purple-500/30': item.decision_verdict === 'CLÔTURÉ',
-
-                                            'bg-rose-500/10 text-rose-400 border-rose-500/30': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
-
-                                        }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1">
-
-                                            <span x-text="item.decision_verdict === 'GO' ? '🎯' : (item.decision_verdict === 'CONSIDER' ? '⚠️' : (item.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
-
-                                            <span x-text="item.match_score.toFixed(0) + '% ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
-
-                                        </span>
+                                        <template x-if="!window.BergagLabels?.isClosedTender(item)">
+                                            <span :class="{
+                                                'bg-emerald-500/10 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 80 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
+                                                'bg-amber-500/10 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 50 && item.match_score < 80 && item.decision_verdict !== 'CLÔTURÉ'),
+                                                'bg-rose-500/10 text-rose-400 border-rose-500/30': item.decision_verdict === 'NO-GO'
+                                            }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1">
+                                                <span x-text="item.decision_verdict === 'GO' ? '🎯' : (item.decision_verdict === 'CONSIDER' ? '⚠️' : '❌')"></span>
+                                                <span x-text="item.match_score.toFixed(0) + '% ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
+                                            </span>
+                                        </template>
+                                        <template x-if="window.BergagLabels?.isClosedTender(item)">
+                                            <div class="flex flex-wrap items-center gap-1">
+                                                <span :class="{
+                                                    'bg-emerald-500/10 text-emerald-300 border-emerald-500/30': BergagLabels.closedOutcome(item).tone === 'emerald',
+                                                    'bg-amber-500/10 text-amber-300 border-amber-500/30': BergagLabels.closedOutcome(item).tone === 'amber',
+                                                    'bg-rose-500/10 text-rose-300 border-rose-500/30': BergagLabels.closedOutcome(item).tone === 'rose',
+                                                    'bg-purple-500/10 text-purple-300 border-purple-500/30': BergagLabels.closedOutcome(item).tone === 'purple'
+                                                }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1">
+                                                    <span x-text="BergagLabels.closedOutcome(item).icon"></span>
+                                                    <span x-text="BergagLabels.closedOutcome(item).label"></span>
+                                                </span>
+                                                <span x-show="item.match_score != null"
+                                                      class="px-1.5 py-0.5 rounded-full font-mono text-[10px] border bg-slate-900/80 border-slate-700/80 text-slate-400"
+                                                      x-text="BergagLabels.sectorFitLabel(item.match_score)"></span>
+                                            </div>
+                                        </template>
 
                                         <!-- Special Field: AI Matching Rate -->
                                         <template x-if="item.ai_matching">
@@ -3658,29 +3700,46 @@
                         <span class="text-xs font-mono font-bold truncate"
                               :class="activeTender?.source_type === 'ao' ? 'text-cyan-400' : 'text-emerald-400'"
                               x-text="activeTender?.portal_id ? ((activeTender?.source_type === 'ao' ? 'AO #' : 'BDC #') + activeTender.portal_id) : 'ARCHIVE TGR'"></span>
-                        <span :class="{
-                            'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': activeTender?.decision_verdict === 'GO' || (activeTender?.match_score >= 80 && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'),
-                            'bg-amber-500/15 text-amber-400 border-amber-500/30': activeTender?.decision_verdict === 'CONSIDER' || (activeTender?.match_score >= 50 && activeTender?.match_score < 80 && activeTender?.decision_verdict !== 'CLÔTURÉ'),
-                            'bg-purple-500/15 text-purple-300 border-purple-500/30': activeTender?.decision_verdict === 'CLÔTURÉ',
-                            'bg-rose-500/15 text-rose-400 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ'
-                        }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 tabular-nums">
-                            <span x-text="activeTender?.decision_verdict === 'GO' ? '🎯' : (activeTender?.decision_verdict === 'CONSIDER' ? '⚠️' : (activeTender?.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
-                            <span x-text="(window.BergagLabels ? BergagLabels.verdict(activeTender?.decision_verdict) : (activeTender?.decision_verdict || 'ANALYSE')) + (activeTender?.match_score ? ' ' + activeTender.match_score.toFixed(0) + '%' : '')"></span>
-                        </span>
+                        <template x-if="!window.BergagLabels?.isClosedTender(activeTender)">
+                            <span :class="{
+                                'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': activeTender?.decision_verdict === 'GO' || (activeTender?.match_score >= 80 && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'),
+                                'bg-amber-500/15 text-amber-400 border-amber-500/30': activeTender?.decision_verdict === 'CONSIDER' || (activeTender?.match_score >= 50 && activeTender?.match_score < 80 && activeTender?.decision_verdict !== 'CLÔTURÉ'),
+                                'bg-rose-500/15 text-rose-400 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO'
+                            }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 tabular-nums">
+                                <span x-text="activeTender?.decision_verdict === 'GO' ? '🎯' : (activeTender?.decision_verdict === 'CONSIDER' ? '⚠️' : '❌')"></span>
+                                <span x-text="(window.BergagLabels ? BergagLabels.verdict(activeTender?.decision_verdict) : (activeTender?.decision_verdict || 'ANALYSE')) + (activeTender?.match_score != null ? ' ' + activeTender.match_score.toFixed(0) + '%' : '')"></span>
+                            </span>
+                        </template>
+                        <template x-if="window.BergagLabels?.isClosedTender(activeTender)">
+                            <div class="inline-flex items-center gap-1 shrink-0">
+                                <span :class="{
+                                    'bg-emerald-500/15 text-emerald-300 border-emerald-500/30': BergagLabels.closedOutcome(activeTender).tone === 'emerald',
+                                    'bg-amber-500/15 text-amber-300 border-amber-500/30': BergagLabels.closedOutcome(activeTender).tone === 'amber',
+                                    'bg-rose-500/15 text-rose-300 border-rose-500/30': BergagLabels.closedOutcome(activeTender).tone === 'rose',
+                                    'bg-purple-500/15 text-purple-300 border-purple-500/30': BergagLabels.closedOutcome(activeTender).tone === 'purple'
+                                }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0">
+                                    <span x-text="BergagLabels.closedOutcome(activeTender).icon"></span>
+                                    <span x-text="BergagLabels.closedOutcome(activeTender).label"></span>
+                                </span>
+                                <span x-show="activeTender?.match_score != null"
+                                      class="hidden sm:inline-flex px-1.5 py-0.5 rounded-full font-mono text-[10px] border bg-slate-900/80 border-slate-700/80 text-slate-400 tabular-nums"
+                                      x-text="BergagLabels.sectorFitShort(activeTender?.match_score)"></span>
+                            </div>
+                        </template>
                     </div>
 
                     <div class="flex items-center gap-1.5 flex-shrink-0">
-                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                        <a x-show="activeTender?.portal_id && !window.BergagLabels?.isClosedTender(activeTender)"
                            :href="'/dossier/' + activeTender?.portal_id + '/preparer'"
                            title="Ouvrir l'Assistant de Préparation (Pièces, Fournisseurs, CVs, Devis)"
                            class="px-2.5 py-1.5 sm:py-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1 tap-scale">
                             <span>🛠️</span> <span class="hidden sm:inline">Préparer</span>
                         </a>
-                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                        <a x-show="activeTender?.portal_id"
                            :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
-                           title="Ouvrir la page dédiée légère"
+                           :title="window.BergagLabels?.isClosedTender(activeTender) ? 'Ouvrir le bilan post-mortem complet' : 'Ouvrir la page dédiée légère'"
                            class="w-8 h-8 sm:w-auto sm:px-2.5 sm:py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-800 transition-colors inline-flex items-center justify-center gap-1 tap-scale">
-                            <span>📄</span> <span class="hidden sm:inline">Page ↗</span>
+                            <span>📄</span> <span class="hidden sm:inline" x-text="window.BergagLabels?.isClosedTender(activeTender) ? 'Bilan ↗' : 'Page ↗'"></span>
                         </a>
                         <button x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
                                 @click="copyFicheLink()"
@@ -3763,7 +3822,7 @@
                                 <span class="shrink-0">⚠️</span>
                                 <span x-text="'Clôture dans ' + formatCountdown(activeTender?.deadline_at) + ' — agir rapidement'"></span>
                             </li>
-                            <li x-show="activeTender?.ao_detail?.visite_obligatoire" class="flex items-start gap-1.5 text-amber-300 font-medium">
+                            <li x-show="activeTender?.ao_detail?.visite_obligatoire && !window.BergagLabels?.isClosedTender(activeTender)" class="flex items-start gap-1.5 text-amber-300 font-medium">
                                 <span class="shrink-0">⚠️</span>
                                 <span x-text="'Visite des lieux obligatoire' + (activeTender?.ao_detail?.visite_date ? ' (' + activeTender.ao_detail.visite_date + ')' : '')"></span>
                             </li>
@@ -4905,10 +4964,10 @@
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold flex items-center gap-2.5">
                             <span>❌</span> Ignorer cette consultation [X]
                         </button>
-                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                        <a x-show="activeTender?.portal_id"
                            :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
                            class="w-full text-left px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
-                            <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Ouvrir Fiche AO complète ↗' : 'Ouvrir en pleine page ↗'"></span>
+                            <span>📄</span> <span x-text="window.BergagLabels?.isClosedTender(activeTender) ? 'Ouvrir analyse post-mortem ↗' : (activeTender?.source_type === 'ao' ? 'Ouvrir Fiche AO complète ↗' : 'Ouvrir en pleine page ↗')"></span>
                         </a>
                         <template x-if="((activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || activeTender?.cached_zip_available) && activeTender?.portal_id">
                             <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download

@@ -1203,6 +1203,60 @@ window.BergagDossierMixin = function () {
             const capLabel = seg?.ligne_label || (segLabelHint ? `${segLabelHint} (0 BDC)` : 'Segment non isolé');
             const capExact = Boolean(seg || segLabelHint);
 
+            // Post-mortem Gate 3: Compare actual awarded winner against buyer's historical dominant incumbent.
+            const outStatus = String(tender?.outcome?.status || '').toLowerCase();
+            const rawWinner = String(tender?.outcome?.winner_name || '').trim();
+            const isNamedWin = outStatus === 'attribue' && rawWinner && tender?.outcome?.is_named_winner !== false
+                && !/voir\s+avis|infructueux|annul[ée]|sans\s+suite|non\s+pr[ée]cis[ée]|offre\s+retenue|moins[\s\-]disant|mieux[\s\-]disant/i.test(rawWinner);
+            if (isNamedWin) {
+                const _normCo = (s) => String(s || '')
+                    .toLowerCase()
+                    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                    .replace(/\b(sarl|au|sa|sas|snc|ste|societe|ets|etablissement|maroc)\b/g, ' ')
+                    .replace(/[^a-z0-9]+/g, ' ')
+                    .trim();
+                const aoConc = isAo ? hint?.ao_concentration : null;
+                const incName = (dom && dom.name)
+                    || (aoConc && Number(aoConc.top_winner_share_pct || 0) >= 35 ? aoConc.top_winner_name : '')
+                    || (seg && Number(seg.top_winner_share_pct || 0) >= 35 ? seg.top_winner_name : '');
+                const incShare = (dom && dom.name)
+                    ? Number(dom.share_pct || 0)
+                    : Number((aoConc?.top_winner_share_pct ?? seg?.top_winner_share_pct) || 0);
+                if (incName) {
+                    const nw = _normCo(rawWinner);
+                    const ni = _normCo(incName);
+                    const matched = Boolean(nw && ni && (nw === ni || nw.includes(ni) || ni.includes(nw)));
+                    if (matched) {
+                        return {
+                            isAlert: true,
+                            concTitle: `🔁 Titulaire confirmé (${incShare}%)`,
+                            concSub: `${rawWinner} reconduit · voir historique →`,
+                            capPct,
+                            capLabel,
+                            capExact,
+                        };
+                    }
+                    if (incShare >= 50 || (dom && dom.name)) {
+                        return {
+                            isAlert: false,
+                            concTitle: '⚡ Nouveau gagnant',
+                            concSub: `${rawWinner} (vs ${incName} ${incShare}%) →`,
+                            capPct,
+                            capLabel,
+                            capExact,
+                        };
+                    }
+                }
+                return {
+                    isAlert: false,
+                    concTitle: `🏆 ${rawWinner}`,
+                    concSub: 'Ouvrir historique acheteur →',
+                    capPct,
+                    capLabel,
+                    capExact,
+                };
+            }
+
             if (dom && dom.name) {
                 return {
                     isAlert: true,

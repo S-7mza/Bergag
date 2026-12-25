@@ -1792,11 +1792,18 @@ async def get_tender_feed(
                         cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
 
                         decision_verdict = cascade_res.decision_recommendation
-                        if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
+                        t_status_l = str(t.status or "").lower().strip()
+                        if t_status_l in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
                             decision_verdict = "ANNULÉ"
                             overall_score = 0.0
                         else:
                             overall_score = cascade_res.overall_score
+                            is_closed_now = (
+                                t_status_l in ("cloture", "clôturé", "closed", "attribue", "awarded", "infructueux")
+                                or (t.deadline_at is not None and t.deadline_at <= now)
+                            )
+                            if is_closed_now and decision_verdict not in ("ANNULÉ", "CLÔTURÉ"):
+                                decision_verdict = "CLÔTURÉ"
                         alignment_feedback = cascade_res.alignment_feedback
                         xyz_eval = cascade_res.xyz_evaluation
                         ag_study_dict = cascade_res.antigravity_study
@@ -2473,6 +2480,19 @@ async def _build_tender_detail(
             attribution_outcome.pop("bid_delta_mad", None)
             attribution_outcome.pop("bid_delta_pct", None)
 
+    detail_verdict = cascade_res.decision_recommendation
+    detail_status_l = str(t.status or "").lower().strip()
+    detail_out_status = str((attribution_outcome or {}).get("status") or "").lower().strip() if isinstance(attribution_outcome, dict) else ""
+    if detail_status_l in ("annule", "annulé", "cancelled") or detail_out_status == "annule":
+        detail_verdict = "ANNULÉ"
+    elif (
+        detail_out_status in ("attribue", "infructueux", "replaced")
+        or detail_status_l in ("cloture", "clôturé", "closed", "attribue", "awarded", "infructueux")
+        or (t.deadline_at is not None and t.deadline_at <= datetime.now(timezone.utc))
+    ):
+        if detail_verdict != "ANNULÉ":
+            detail_verdict = "CLÔTURÉ"
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
@@ -2489,7 +2509,7 @@ async def _build_tender_detail(
         cached_zip_available=has_cached_zip,
         attachment_url=t.attachment_url,
         match_score=cascade_res.overall_score,
-        decision_verdict=cascade_res.decision_recommendation,
+        decision_verdict=detail_verdict,
         coverage_score=cascade_res.coverage_score,
         red_flags=cascade_res.red_flags,
         llm_reasoning=cascade_res.llm_reasoning,

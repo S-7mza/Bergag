@@ -73,11 +73,81 @@
         return TIER_LABELS[key] || String(tier);
     }
 
+    function _parseDeadlineMs(raw) {
+        if (!raw) return NaN;
+        const s = String(raw).trim();
+        const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T]+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+        if (m) {
+            const [, dd, mm, yyyy, hh = '23', mi = '59', ss = '59'] = m;
+            // Morocco local time (UTC+1)
+            return Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+01:00`);
+        }
+        return Date.parse(s);
+    }
+
+    function isClosedTender(item) {
+        if (!item) return false;
+        if (item.is_closed_award) return true;
+        const outStatus = String(item.outcome?.status || '').trim().toLowerCase();
+        if (['attribue', 'annule', 'infructueux', 'replaced'].includes(outStatus)) return true;
+        const st = String(item.status || '').trim().toLowerCase();
+        if (['attribue', 'awarded', 'annule', 'annulé', 'cancelled', 'infructueux', 'clôturé', 'cloture', 'closed'].includes(st)) return true;
+        const v = String(item.decision_verdict || '').trim().toUpperCase();
+        if (v === 'CLÔTURÉ' || v === 'CLOTURE' || v === 'ANNULÉ' || v === 'ANNULE') return true;
+        if (item.deadline_at) {
+            const dlMs = _parseDeadlineMs(item.deadline_at);
+            if (!isNaN(dlMs) && dlMs <= Date.now()) return true;
+        }
+        return false;
+    }
+
+    function closedOutcome(item) {
+        if (!item) return { label: 'Clôturé', tone: 'purple', icon: '⏳' };
+        const outStatus = String(item.outcome?.status || '').trim().toLowerCase();
+        const st = String(item.status || '').trim().toLowerCase();
+        const v = String(item.decision_verdict || '').trim().toUpperCase();
+        if (outStatus === 'annule' || st === 'annule' || st === 'annulé' || st === 'cancelled' || v === 'ANNULÉ' || v === 'ANNULE') {
+            return { label: 'Annulé', tone: 'rose', icon: '🚫' };
+        }
+        if (outStatus === 'replaced') {
+            return { label: 'Remplacé', tone: 'rose', icon: '🔄' };
+        }
+        if (outStatus === 'infructueux' || st === 'infructueux') {
+            return { label: 'Infructueux', tone: 'amber', icon: '⚠️' };
+        }
+        if (item.is_closed_award || outStatus === 'attribue' || st === 'attribue' || st === 'awarded') {
+            return { label: 'Attribué', tone: 'emerald', icon: '🏆' };
+        }
+        return { label: 'Clôturé', tone: 'purple', icon: '⏳' };
+    }
+
+    function sectorFitLabel(score) {
+        const s = Number(score);
+        if (!Number.isFinite(s)) return '';
+        const pct = Math.round(s);
+        if (pct >= 75) return `Réf. secteur · ${pct}%`;
+        if (pct >= 40) return `Proche · ${pct}%`;
+        return `Hors secteur · ${pct}%`;
+    }
+
+    function sectorFitShort(score) {
+        const s = Number(score);
+        if (!Number.isFinite(s)) return '';
+        const pct = Math.round(s);
+        if (pct >= 75) return `Réf. ${pct}%`;
+        if (pct >= 40) return `Proche ${pct}%`;
+        return `Hors secteur ${pct}%`;
+    }
+
     window.BergagLabels = {
         verdict,
         ratingLabel,
         shortRatingTag,
         riskLevel,
         priorityTier,
+        isClosedTender,
+        closedOutcome,
+        sectorFitLabel,
+        sectorFitShort,
     };
 })();

@@ -162,16 +162,17 @@
                 <template x-if="postMortemAnalysis?.myBidTtc">
                     <div>
                         <span class="font-bold text-cyan-300 block" x-text="formatMadAmount(postMortemAnalysis?.myBidTtc)"></span>
-                        <button type="button" @click="editPostMortemBidOpen = !editPostMortemBidOpen"
+                        <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="editPostMortemBidOpen = !editPostMortemBidOpen"
                                 class="no-print text-[9px] text-slate-400 hover:text-white underline">Modifier</button>
                     </div>
                 </template>
                 <template x-if="!postMortemAnalysis?.myBidTtc">
                     <div class="pt-0.5">
-                        <button type="button" @click="editPostMortemBidOpen = !editPostMortemBidOpen"
+                        <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="editPostMortemBidOpen = !editPostMortemBidOpen"
                                 class="no-print px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] text-cyan-300 font-semibold">
                             + Saisir offre
                         </button>
+                        <span x-show="$store.app.user?.role === 'viewer'" class="text-[10px] text-slate-500">—</span>
                     </div>
                 </template>
             </div>

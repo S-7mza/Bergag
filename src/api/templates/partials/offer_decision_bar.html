@@ -62,7 +62,7 @@
             </button>
 
             <button type="button"
-                    x-show="tender.outcome?.awarded_amount_ttc > 0"
+                    x-show="postMortemAnalysis?.hasAwardedPrice && postMortemAnalysis?.isEstimateReliable"
                     @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
                     class="flex-[1.2] min-h-[40px] py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm transition-all">
                 <span>🎯</span> <span>Caler Marge Gagnant</span>
@@ -117,10 +117,25 @@
                   :class="aiProposals?.has_proposals ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'"
                   x-text="aiProposals?.has_proposals ? 'MàJ' : '✓ Prête'"></span>
         </button>
-        <button type="button" @click="setAction('bidded'); moreMenuOpen = false"
-                class="w-full text-left px-3 py-2 rounded-xl hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold flex items-center justify-between">
-            <span>✓ Marquer Offre Soumise</span>
-            <span x-show="pipelineAction === 'bidded'" class="text-[10px] font-bold">●</span>
-        </button>
+        <template x-if="!isClosedTender">
+            <button type="button" @click="setAction('bidded'); moreMenuOpen = false"
+                    class="w-full text-left px-3 py-2 rounded-xl hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold flex items-center justify-between">
+                <span>✓ Marquer Offre Soumise</span>
+                <span x-show="pipelineAction === 'bidded'" class="text-[10px] font-bold">●</span>
+            </button>
+        </template>
+        <template x-if="isClosedTender">
+            <div class="pt-1 border-t border-white/5 space-y-1">
+                <div class="px-2 pt-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">Votre résultat</div>
+                <div class="grid grid-cols-2 gap-1 px-1">
+                    <button type="button" @click="setAction('won'); moreMenuOpen = false"
+                            :class="pipelineAction === 'won' ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-900 text-emerald-300 border border-slate-700 hover:border-emerald-500/50'"
+                            class="px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors">🏆 Gagné</button>
+                    <button type="button" @click="setAction('lost'); moreMenuOpen = false"
+                            :class="pipelineAction === 'lost' ? 'bg-rose-500 text-white font-extrabold' : 'bg-slate-900 text-rose-300 border border-slate-700 hover:border-rose-500/50'"
+                            class="px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors">💔 Perdu</button>
+                </div>
+            </div>
+        </template>
     </div>
 </div>

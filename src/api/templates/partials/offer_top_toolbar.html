@@ -18,45 +18,67 @@
                       x-text="'#' + (tender.source_type === 'ao' ? (tender.ao_detail?.ref_consultation || tender.portal_id) : tender.portal_id)"></span>
             </div>
         </div>
-        <button type="button"
-                x-show="tender.decision_verdict || tender.match_score != null || tender.llm_reasoning || tender.xyz_evaluation"
-                @click="if (tender.llm_reasoning || tender.xyz_evaluation) aiSynthesisModalOpen = true"
-                title="Pertinence &amp; Synthèse IA"
-                class="px-2 py-1 rounded-lg font-mono text-[10px] sm:text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 whitespace-nowrap tabular-nums transition-colors"
-                :class="{
-                    'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25': tender.decision_verdict === 'GO' || (tender.match_score >= 80 && tender.decision_verdict !== 'CLÔTURÉ'),
-                    'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25': tender.decision_verdict === 'CONSIDER' || (tender.match_score >= 50 && tender.match_score < 80),
-                    'bg-purple-500/15 border-purple-500/40 text-purple-300 hover:bg-purple-500/25': tender.decision_verdict === 'CLÔTURÉ',
-                    'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
-                }"
-                x-text="(window.BergagLabels ? BergagLabels.verdict(tender.decision_verdict) : (tender.decision_verdict || 'À étudier')) + (tender.match_score != null ? ' · ' + Math.round(tender.match_score) + '%' : '')">
-        </button>
+        <template x-if="!isClosedTender">
+            <button type="button"
+                    x-show="tender.decision_verdict || tender.match_score != null || tender.llm_reasoning || tender.xyz_evaluation"
+                    @click="if (tender.llm_reasoning || tender.xyz_evaluation) aiSynthesisModalOpen = true"
+                    title="Pertinence &amp; Synthèse IA"
+                    class="px-2 py-1 rounded-lg font-mono text-[10px] sm:text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 whitespace-nowrap tabular-nums transition-colors"
+                    :class="{
+                        'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25': tender.decision_verdict === 'GO' || tender.match_score >= 80,
+                        'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25': tender.decision_verdict === 'CONSIDER' || (tender.match_score >= 50 && tender.match_score < 80),
+                        'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25': tender.decision_verdict === 'NO-GO'
+                    }"
+                    x-text="(window.BergagLabels ? BergagLabels.verdict(tender.decision_verdict) : (tender.decision_verdict || 'À étudier')) + (tender.match_score != null ? ' · ' + Math.round(tender.match_score) + '%' : '')">
+            </button>
+        </template>
+        <template x-if="isClosedTender">
+            <button type="button"
+                    @click="if (tender.llm_reasoning || tender.xyz_evaluation) aiSynthesisModalOpen = true"
+                    :title="tender.match_score != null ? ('Alignement secteur : ' + Math.round(tender.match_score) + '%') : 'Bilan clôturé'"
+                    class="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+                <span class="px-2 py-1 rounded-lg font-mono text-[10px] sm:text-[11px] font-bold border inline-flex items-center gap-1 transition-colors"
+                      :class="{
+                          'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25': window.BergagLabels && BergagLabels.closedOutcome(tender).tone === 'emerald',
+                          'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25': window.BergagLabels && BergagLabels.closedOutcome(tender).tone === 'amber',
+                          'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25': window.BergagLabels && BergagLabels.closedOutcome(tender).tone === 'rose',
+                          'bg-purple-500/15 border-purple-500/40 text-purple-300 hover:bg-purple-500/25': !window.BergagLabels || BergagLabels.closedOutcome(tender).tone === 'purple'
+                      }">
+                    <span x-text="window.BergagLabels ? BergagLabels.closedOutcome(tender).icon : '⏳'"></span>
+                    <span x-text="window.BergagLabels ? BergagLabels.closedOutcome(tender).label : 'Clôturé'"></span>
+                </span>
+                <span x-show="tender.match_score != null"
+                      class="hidden sm:inline-flex px-1.5 py-1 rounded-lg font-mono text-[10px] font-semibold border bg-slate-900/80 border-slate-700/80 text-slate-400 tabular-nums"
+                      x-text="window.BergagLabels ? BergagLabels.sectorFitShort(tender.match_score) : (Math.round(tender.match_score) + '%')"></span>
+            </button>
+        </template>
     </div>
 
     <!-- Right: Focused 2-Step Workflow + Unified Export/Share Menu -->
     <div class="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto min-w-0">
         <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
             <button type="button" @click="hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
-                    :title="hasAiAnalysis ? 'Ouvrir le rapport complet d\'Étude IA (v3.0)' : 'Préparer pièces/OCR et lancer l\'Étude IA'"
+                    :title="hasAiAnalysis ? 'Ouvrir le rapport complet d\'Étude IA (v3.0)' : (isClosedTender ? 'Lancer une analyse post-mortem (prix, concurrence &amp; écarts)' : 'Préparer pièces/OCR et lancer l\'Étude IA')"
                     class="px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap disabled:opacity-60 transition-all"
-                    :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
+                    :class="(hasAiAnalysis || pipelineAction === 'in_preparation' || isClosedTender)
                         ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
                         : 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950'">
                 <svg class="w-3.5 h-3.5 shrink-0" :class="fullAnalysisRunning ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <use :href="fullAnalysisRunning ? '#i-loader' : '#i-zap'"></use>
                 </svg>
-                <span class="sm:hidden" x-text="fullAnalysisRunning ? 'Étude...' : 'Étude IA'"></span>
-                <span class="hidden sm:inline" x-text="fullAnalysisRunning ? 'Étude...' : (hasAiAnalysis ? 'Consulter Étude IA' : 'Étude IA')"></span>
+                <span class="sm:hidden" x-text="fullAnalysisRunning ? 'Étude...' : (isClosedTender ? 'Post-mortem' : 'Étude IA')"></span>
+                <span class="hidden sm:inline" x-text="fullAnalysisRunning ? 'Étude...' : (isClosedTender ? (hasAiAnalysis ? 'Consulter Post-Mortem' : 'Analyse Post-Mortem') : (hasAiAnalysis ? 'Consulter Étude IA' : 'Étude IA'))"></span>
             </button>
 
-            <a href="/dossier/{{ portal_id }}/preparer"
+            <a x-show="!isClosedTender || ['in_preparation', 'bidded', 'won', 'lost'].includes(pipelineAction)"
+               href="/dossier/{{ portal_id }}/preparer"
                class="px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition-all"
-               :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
+               :class="(!isClosedTender && (hasAiAnalysis || pipelineAction === 'in_preparation'))
                    ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 shadow-sm'
                    : 'bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300'">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg>
-                <span class="sm:hidden">Préparer</span>
-                <span class="hidden sm:inline">Préparer Offre</span>
+                <span class="sm:hidden" x-text="isClosedTender ? 'Archive' : 'Préparer'"></span>
+                <span class="hidden sm:inline" x-text="isClosedTender ? 'Dossier archivé' : 'Préparer Offre'"></span>
             </a>
 
             {{ info_plus(
@@ -111,7 +133,7 @@
                         </div>
                         <div class="text-[10px] text-slate-400">Synthèse Go/No-Go, prix &amp; concurrence</div>
                     </button>
-                    <button type="button" @click="exportPdf('rfq')"
+                    <button type="button" x-show="!isClosedTender" @click="exportPdf('rfq')"
                             class="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-500/15 text-xs text-slate-100 space-y-0.5">
                         <div class="font-bold inline-flex items-center gap-1.5">
                             <svg class="w-3.5 h-3.5 text-amber-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-factory"></use></svg>

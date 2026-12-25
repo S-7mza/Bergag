@@ -5,9 +5,10 @@
         {% include "partials/offer_limits_strip.html" %}
     {% endwith %}
 
-    <!-- 2. Actions Rapides (Décision & Suite) -->
+    <!-- 2. Actions Rapides (Décision & Suite / Post-Mortem) -->
     <div class="doc-sheet rounded-2xl p-4 space-y-2">
-        <div class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Décision &amp; Suite</div>
+        <div class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400"
+             x-text="isClosedTender ? 'Bilan Post-Mortem' : 'Décision &amp; Suite'"></div>
         <template x-if="!isClosedTender">
             <div class="space-y-1.5">
                 <button type="button" @click="setAction('in_preparation')"
@@ -25,9 +26,31 @@
                 </div>
             </div>
         </template>
-        <a :href="'/dossier/' + tender.portal_id + '/preparer'"
-           class="block w-full text-center py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors">
-            Préparer le dossier
+        <template x-if="isClosedTender">
+            <div class="space-y-1.5">
+                <button type="button"
+                        @click="accPricing = true; $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
+                        class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-bold text-xs transition-colors">
+                    📊 Comparer prix &amp; écart
+                </button>
+                <button type="button"
+                        x-show="postMortemAnalysis?.hasAwardedPrice && postMortemAnalysis?.isEstimateReliable"
+                        @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
+                        class="w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-colors">
+                    🎯 Caler marge gagnant
+                </button>
+                <button type="button"
+                        x-show="tender.outcome?.winner_name && tender.outcome?.is_named_winner !== false"
+                        @click="openCompetitorDossier(tender.outcome.winner_name)"
+                        class="w-full py-1.5 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 font-semibold text-[11px] transition-colors">
+                    🏢 Voir fiche concurrent
+                </button>
+            </div>
+        </template>
+        <a x-show="!isClosedTender || ['in_preparation', 'bidded', 'won', 'lost'].includes(pipelineAction)"
+           :href="'/dossier/' + tender.portal_id + '/preparer'"
+           class="block w-full text-center py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+           x-text="isClosedTender ? 'Dossier archivé' : 'Préparer le dossier'">
         </a>
         <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
            class="block w-full text-center py-1.5 px-3 rounded-xl border border-slate-800 hover:border-slate-700 text-slate-400 hover:text-slate-200 text-[11px] font-medium transition-colors">

@@ -6,17 +6,17 @@
      x-data="{ limitsExpanded: true }">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="doc-section-title text-slate-200 flex items-center gap-1.5">
-            <span>🚦</span>
-            <span>Contrôle Limites &amp; Éligibilité</span>
+            <span x-text="isClosedTender ? '📋' : '🚦'"></span>
+            <span x-text="isClosedTender ? 'Bilan Post-Mortem &amp; Contexte' : 'Contrôle Limites &amp; Éligibilité'"></span>
             {{ info_plus(
                 "Contrôle Limites & Éligibilité",
-                "Synthèse avant-vente en 4 points : (1) Délai de remise & visite obligatoire, (2) Plafond légal Art. 91 (500 000 DH/an par secteur) ou caution provisoire AO, (3) Concentration historique chez l'acheteur, (4) Clauses bloquantes extraites des pièces.",
-                "4 gates",
+                "Synthèse avant-vente en 4 points : (1) Délai de remise & visite obligatoire (ou issue quand clôturé), (2) Plafond légal Art. 91 ou caution provisoire AO, (3) Concentration historique (ou gagnant vs titulaire habituel), (4) Clauses / pièces archivées.",
+                "4 points",
                 "left"
             ) }}
         </div>
         <div class="flex items-center gap-2">
-            <span x-show="parseDecisionNote(tender).riskTag"
+            <span x-show="!isClosedTender && parseDecisionNote(tender).riskTag"
                   class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
                   :class="parseDecisionNote(tender).riskScore >= 55 ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'"
                   x-text="'Vigilance : ' + parseDecisionNote(tender).riskTag + ' (' + parseDecisionNote(tender).riskScore + '/100)'"></span>
@@ -54,11 +54,13 @@
              role="button" tabindex="0"
              @click="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
              @keydown.enter.prevent="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
-             :class="tender.source_type === 'ao'
-                 ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200 hover:border-amber-400' : 'bg-slate-900/70 border-slate-800 text-slate-200 hover:border-indigo-400')
-                 : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct >= 85
-                     ? 'bg-rose-950/20 border-rose-500/40 text-rose-200 hover:border-rose-400'
-                     : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400')">
+             :class="isClosedTender
+                 ? 'bg-slate-900/70 border-slate-700/80 text-slate-200 hover:border-indigo-400'
+                 : (tender.source_type === 'ao'
+                     ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200 hover:border-amber-400' : 'bg-slate-900/70 border-slate-800 text-slate-200 hover:border-indigo-400')
+                     : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct >= 85
+                         ? 'bg-rose-950/20 border-rose-500/40 text-rose-200 hover:border-rose-400'
+                         : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400'))">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
                  x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capExact ? '2. Plafond Art. 91 (Ce secteur)' : '2. Plafond Art. 91 (500k/an)')"></div>
             <div class="font-bold leading-snug"
@@ -79,7 +81,8 @@
              :class="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).isAlert
                  ? 'bg-amber-950/20 border-amber-500/40 text-amber-200 hover:border-amber-400'
                  : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400'">
-            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">3. Concurrence Acheteur</div>
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
+                 x-text="isClosedTender && tender.outcome?.status === 'attribue' ? '3. Gagnant vs Historique' : '3. Concurrence Acheteur'"></div>
             <div class="font-bold leading-snug truncate"
                  x-text="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concTitle"></div>
             <div class="text-[10px] opacity-80 truncate"
@@ -88,17 +91,20 @@
 
         <!-- 4. Exigences & Risques (Multi-file RC / CPS / BPDE / Additifs) -->
         <div class="rounded-xl border p-2.5 space-y-0.5"
-             :class="{
-                 'bg-rose-950/20 border-rose-500/40 text-rose-200': requirementGatesSummary(tender).tone === 'danger',
-                 'bg-amber-950/20 border-amber-500/35 text-amber-200': requirementGatesSummary(tender).tone === 'warning',
-                 'bg-sky-950/20 border-sky-500/35 text-sky-200': requirementGatesSummary(tender).tone === 'info',
-                 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200': requirementGatesSummary(tender).tone === 'ok'
-             }">
-            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">4. Exigences &amp; Risques</div>
+             :class="isClosedTender
+                 ? 'bg-slate-900/70 border-slate-700/80 text-slate-200'
+                 : {
+                     'bg-rose-950/20 border-rose-500/40 text-rose-200': requirementGatesSummary(tender).tone === 'danger',
+                     'bg-amber-950/20 border-amber-500/35 text-amber-200': requirementGatesSummary(tender).tone === 'warning',
+                     'bg-sky-950/20 border-sky-500/35 text-sky-200': requirementGatesSummary(tender).tone === 'info',
+                     'bg-emerald-950/15 border-emerald-500/30 text-emerald-200': requirementGatesSummary(tender).tone === 'ok'
+                 }">
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
+                 x-text="isClosedTender ? '4. Pièces (Archive)' : '4. Exigences &amp; Risques'"></div>
             <div class="font-bold leading-snug"
-                 x-text="requirementGatesSummary(tender).title"></div>
+                 x-text="isClosedTender ? (tender.cached_zip_available || tender.attachment_available ? 'Dossier archivé disponible' : 'Sans archive DCE') : requirementGatesSummary(tender).title"></div>
             <div class="text-[10px] opacity-80 truncate"
-                 x-text="requirementGatesSummary(tender).sub"></div>
+                 x-text="isClosedTender ? 'Consulter le bloc pièces ci-dessous' : requirementGatesSummary(tender).sub"></div>
         </div>
     </div>
 
@@ -110,7 +116,7 @@
     </div>
 
     <!-- Compact Critical Red Flags List (Only if any) -->
-    <ul x-show="limitsExpanded && parseDecisionNote(tender).vigilances.length"
+    <ul x-show="!isClosedTender && limitsExpanded && parseDecisionNote(tender).vigilances.length"
         class="space-y-1 pt-2 border-t border-slate-800/70 text-[11px]">
         <template x-for="(vig, vidx) in parseDecisionNote(tender).vigilances" :key="'limvig-' + vidx">
             <li class="flex items-start gap-2"

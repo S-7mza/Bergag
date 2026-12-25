@@ -90,12 +90,16 @@ class ScoringCascadeEngine:
             )
 
         # Incompatible prestation family (e.g. transport, engins, travaux, alimentation) dropped immediately at Stage 1
+        is_expired_early = (
+            any("dépassée" in r.lower() or "clôturé" in r.lower() for r in hard_reasons)
+            or (tender_data.get("status") or "").lower().strip() in ("cloture", "clôturé", "closed", "attribue", "awarded", "infructueux")
+        )
         is_incompatible_prestation = any("incompatible" in r.lower() for r in hard_reasons)
         if is_incompatible_prestation:
             prestation_msg = next((r for r in hard_reasons if "incompatible" in r.lower()), "Prestation hors secteur")
             return CascadeEvaluationResult(
                 overall_score=0.0,
-                decision_recommendation="NO-GO",
+                decision_recommendation="CLÔTURÉ" if is_expired_early else "NO-GO",
                 coverage_score=0.0,
                 lexical_score=0.0,
                 feasibility_score=0.0,
@@ -138,7 +142,7 @@ class ScoringCascadeEngine:
         if not passed_lexical and ag_override_early is None:
             return CascadeEvaluationResult(
                 overall_score=0.0,
-                decision_recommendation="NO-GO",
+                decision_recommendation="CLÔTURÉ" if is_expired_early else "NO-GO",
                 coverage_score=0.0,
                 lexical_score=0.0,
                 feasibility_score=0.0,
@@ -212,7 +216,7 @@ class ScoringCascadeEngine:
         if is_hybrid and ai_diag:
             red_flags.extend(ai_diag.red_flags_and_gaps)
         is_cancelled = any("annulée" in r.lower() for r in hard_reasons)
-        is_expired = any("dépassée" in r.lower() or "clôturé" in r.lower() for r in hard_reasons)
+        is_expired = is_expired_early or any("dépassée" in r.lower() or "clôturé" in r.lower() for r in hard_reasons)
         is_urgent = any("court" in r.lower() or "urgent" in r.lower() for r in hard_reasons)
 
         if is_cancelled:
@@ -282,7 +286,8 @@ class ScoringCascadeEngine:
             else:
                 feedback_status = "misaligned"
                 overall_score = min(20.0, overall_score)
-                verdict = "NO-GO"
+                if not is_cancelled and not is_expired:
+                    verdict = "NO-GO"
                 reasoning = f"❌ Signalé hors secteur par l'expert ({feedback.get('user_name', 'Analyste')}) : Faux positif exclu."
                 red_flags.append("Signalé hors secteur par l'analyste métier.")
         else:
