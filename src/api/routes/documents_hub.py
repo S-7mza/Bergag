@@ -1208,6 +1208,65 @@ async def get_tender_compliance_matrix(
     return {"success": True, **result}
 
 
+@router.get("/tender/{portal_id}/pack-zip")
+async def export_ao_admin_pack_zip(
+    portal_id: int,
+    allow_incomplete: bool = Query(default=False),
+    award_offset_days: int = Query(default=30, ge=7, le=180),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Response:
+    """Exports a portal-slot-ordered Pack Administratif AO ZIP with pre-flight gate."""
+    from src.engine.compliance.pack_exporter import PreFlightBlockedError, build_ao_admin_pack_zip
+    from src.models.agent import DceChunk
+    from src.models.tender import AoDetail
+
+    tender = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+    ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+    caution_mad = float(ao_detail.caution_provisoire_mad) if (ao_detail and getattr(ao_detail, "caution_provisoire_mad", None)) else None
+
+    dce_parts: List[str] = []
+    try:
+        chunks = (await session.execute(select(DceChunk.text).where(DceChunk.tenant_id == current_user.tenant_id, DceChunk.portal_id == portal_id).limit(20))).scalars().all()
+        dce_parts.extend(c for c in chunks if c)
+    except Exception:
+        pass
+    if not dce_parts:
+        try:
+            from src.api.routes.preparation import _extract_cached_dce_text_async
+            txt = await _extract_cached_dce_text_async(portal_id, (tender.source_type or "bdc").lower())
+            if txt:
+                dce_parts.append(txt)
+        except Exception:
+            pass
+
+    try:
+        pack = await build_ao_admin_pack_zip(
+            session,
+            tenant_id=current_user.tenant_id,
+            portal_id=portal_id,
+            source_type=tender.source_type or "bdc",
+            title=tender.title or "",
+            deadline_at=tender.deadline_at,
+            dce_text="\n".join(dce_parts)[:24000],
+            caution_required_mad=caution_mad,
+            award_delivery_offset_days=award_offset_days,
+            allow_incomplete=allow_incomplete,
+        )
+    except PreFlightBlockedError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": str(exc), "blockers": exc.blockers},
+        )
+    return Response(
+        content=pack["zip_bytes"],
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{pack["filename"]}"'},
+    )
+
+
 # ==================== Acquisition & Renewal Assistant ====================
 
 @router.get("/requests")

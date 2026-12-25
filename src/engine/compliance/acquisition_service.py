@@ -237,7 +237,7 @@ def generate_acquisition_draft_docx(
         )
         return (
             f"BROUILLON_Declaration_Honneur_{req.document_type_code}.docx",
-            generate_declaration_honneur_docx(tender_stub, profile),
+            generate_declaration_honneur_docx(tender_stub, {}, profile, final=False),
         )
 
     return (

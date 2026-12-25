@@ -85,6 +85,18 @@
                 </select>
             </label>
             <a href="/documents" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300">Ouvrir le coffre →</a>
+            <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
+                    @click="fetch('/api/documents/tender/{{ portal_id }}/pack-zip?award_offset_days=' + awardOffset).then(async r => {
+                        if (r.ok) { const b = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'Pack_Admin_Bergag_{{ portal_id }}.zip'; a.click(); return; }
+                        if (r.status === 409) {
+                            const j = await r.json().catch(() => ({}));
+                            const msg = (j.detail?.message || 'Blocages critiques détectés.') + '\n\nExporter quand même un brouillon INCOMPLET ?';
+                            if (window.confirm(msg)) window.location.href = '/api/documents/tender/{{ portal_id }}/pack-zip?allow_incomplete=true&award_offset_days=' + awardOffset;
+                        }
+                    })"
+                    class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-semibold">
+                Exporter Pack AO (.zip)
+            </button>
         </div>
     </div>
 

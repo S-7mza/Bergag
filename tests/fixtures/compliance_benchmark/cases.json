@@ -1,0 +1,177 @@
+{
+  "benchmark_version": "2026.12.1",
+  "description": "Anonymized Moroccan public procurement (AO & BDC) compliance benchmark across sectors, legal forms, and edge-case rejection scenarios. Target: 0% false-compliant on mandatory rules.",
+  "cases": [
+    {
+      "case_id": "IT_AO_CONFLICT_RC",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["it_telecom"],
+      "title": "Conception d'un portail web et audit de sécurité PASSI",
+      "deadline_offset_days": 20,
+      "award_delivery_offset_days": 30,
+      "dce_text": "Le RC impose un Modèle 9 de moins de 3 mois et Barid eSign exclusivement.",
+      "docs": [
+        { "document_type_code": "attestation_fiscale", "issue_offset_days": -350, "verification_status": "confirmed", "activity_covered": "Développement logiciel" },
+        { "document_type_code": "attestation_cnss", "issue_offset_days": -10, "verification_status": "pending_review" }
+      ],
+      "expected": {
+        "AO_ATTESTATION_FISCALE": "expiring_before_required_stage",
+        "AO_ATTESTATION_CNSS": "awaiting_verification",
+        "min_conflicts": 2,
+        "must_not_be_compliant": ["AO_ATTESTATION_FISCALE", "AO_ATTESTATION_CNSS"]
+      }
+    },
+    {
+      "case_id": "IT_BDC_ART91",
+      "source_type": "bdc",
+      "bidder_type": "standard",
+      "sectors": ["it_telecom"],
+      "title": "Achat matériel informatique et switches réseau",
+      "deadline_offset_days": 5,
+      "docs": [
+        { "document_type_code": "taxe_professionnelle", "issue_offset_days": -500, "verification_status": "confirmed" }
+      ],
+      "expected": {
+        "BDC_TAXE_PRO": "compliant",
+        "present_rules": ["BDC_DEVIS_CHIFFRE", "BDC_CONFIRMATION_24H"],
+        "absent_rules": ["AO_ACTE_ENGAGEMENT", "AO_ATTESTATION_CNSS"]
+      }
+    },
+    {
+      "case_id": "AE_AO_EXEMPT_CNSS",
+      "source_type": "ao",
+      "bidder_type": "auto_entrepreneur",
+      "sectors": ["it_telecom"],
+      "title": "Prestation de développement logiciel",
+      "deadline_offset_days": 21,
+      "docs": [
+        { "document_type_code": "auto_entrepreneur_reg", "issue_offset_days": -360, "verification_status": "confirmed" }
+      ],
+      "expected": {
+        "AO_AUTO_ENTREPRENEUR_REG": "expiring_before_required_stage",
+        "present_rules": ["AO_ATTESTATION_FISCALE"],
+        "absent_rules": ["AO_ATTESTATION_CNSS", "AO_RC_MODELE_9"]
+      }
+    },
+    {
+      "case_id": "BTP_BIENNIAL_OVERDUE",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["btp"],
+      "title": "Travaux de réhabilitation d'un bâtiment administratif",
+      "deadline_offset_days": 25,
+      "docs": [
+        { "document_type_code": "btp_qualification", "issue_offset_days": -740, "expiry_offset_days": 1000, "next_review_offset_days": -10, "verification_status": "confirmed", "activity_covered": "Bâtiment Cat. A Classe 2" }
+      ],
+      "expected": {
+        "SEC_BTP_QUALIF": "expired",
+        "must_not_be_compliant": ["SEC_BTP_QUALIF"]
+      }
+    },
+    {
+      "case_id": "FOOD_CATERING_PARTIAL_MEDICAL",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["food_catering"],
+      "title": "Restauration collective hospitalière",
+      "deadline_offset_days": 20,
+      "personnel": [
+        { "name": "Cook 1", "category": "food_handler" },
+        { "name": "Cook 2", "category": "food_handler" }
+      ],
+      "docs": [
+        { "document_type_code": "food_handler_medical", "scope_type": "person", "person_idx": 0, "issue_offset_days": -30, "next_review_offset_days": 150, "verification_status": "confirmed" },
+        { "document_type_code": "onssa_approval", "scope_type": "site", "issue_offset_days": -400, "verification_status": "confirmed" }
+      ],
+      "expected": {
+        "SEC_FOOD_MEDICAL_6M": "wrong_subject_scope",
+        "SEC_FOOD_ONSSA": "compliant",
+        "must_not_be_compliant": ["SEC_FOOD_MEDICAL_6M"]
+      }
+    },
+    {
+      "case_id": "MED_EMPTY_ACTIVITY_NO_FALSE_COMPLIANT",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["healthcare_medical"],
+      "title": "Achat de dispositifs médicaux stériles",
+      "deadline_offset_days": 20,
+      "docs": [
+        { "document_type_code": "attestation_fiscale", "issue_offset_days": -20, "verification_status": "confirmed", "activity_covered": "" },
+        { "document_type_code": "medical_device_reg", "scope_type": "product", "issue_offset_days": -200, "expiry_offset_days": -5, "verification_status": "confirmed" }
+      ],
+      "expected": {
+        "AO_ATTESTATION_FISCALE": "awaiting_verification",
+        "SEC_MEDICAL_DEVICE_REG": "expired",
+        "must_not_be_compliant": ["AO_ATTESTATION_FISCALE", "SEC_MEDICAL_DEVICE_REG"]
+      }
+    },
+    {
+      "case_id": "WASTE_LAW_28_00",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["waste_management"],
+      "title": "Collecte et transport des déchets médicaux et pharmaceutiques",
+      "deadline_offset_days": 15,
+      "docs": [
+        { "document_type_code": "waste_hazardous_auth", "issue_offset_days": -100, "expiry_offset_days": 500, "verification_status": "confirmed", "activity_covered": "Déchets industriels dangereux" }
+      ],
+      "expected": {
+        "SEC_WASTE_HAZARDOUS": "compliant",
+        "present_rules": ["SEC_WASTE_MEDICAL"]
+      }
+    },
+    {
+      "case_id": "CONSORTIUM_PARTNER_MISSING",
+      "source_type": "ao",
+      "bidder_type": "consortium",
+      "sectors": ["btp"],
+      "partner_entity": true,
+      "title": "Travaux de voirie et assainissement",
+      "deadline_offset_days": 30,
+      "docs": [
+        { "document_type_code": "attestation_cnss", "issue_offset_days": -30, "verification_status": "confirmed" }
+      ],
+      "expected": {
+        "AO_ATTESTATION_CNSS": "compliant",
+        "partner_rule_status": { "AO_ATTESTATION_CNSS": "wrong_legal_entity" }
+      }
+    },
+    {
+      "case_id": "TRANSPORT_VEHICLE_EXPIRED_VISITE",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["transport_logistics"],
+      "title": "Transport routier de marchandises",
+      "deadline_offset_days": 15,
+      "assets": [
+        { "name": "Camion 123-A-1", "type": "vehicle" }
+      ],
+      "docs": [
+        { "document_type_code": "visite_technique", "scope_type": "vehicle", "asset_idx": 0, "issue_offset_days": -370, "expiry_offset_days": -5, "verification_status": "confirmed" }
+      ],
+      "expected": {
+        "SEC_TRANSPORT_VISITE_TECH": "wrong_subject_scope",
+        "must_not_be_compliant": ["SEC_TRANSPORT_VISITE_TECH"]
+      }
+    },
+    {
+      "case_id": "CAUTION_SHORTFALL_BLOCK",
+      "source_type": "ao",
+      "bidder_type": "standard",
+      "sectors": ["btp"],
+      "title": "Construction d'une annexe administrative",
+      "deadline_offset_days": 15,
+      "caution_required_mad": 120000,
+      "portal_id": 55501,
+      "docs": [
+        { "document_type_code": "cautionnement_provisoire", "issue_offset_days": 0, "verification_status": "confirmed", "is_tender_specific": true, "source_portal_id": 55501, "amount_mad": 90000 }
+      ],
+      "expected": {
+        "AO_CAUTION_PROVISOIRE": "wrong_activity_or_scope",
+        "must_not_be_compliant": ["AO_CAUTION_PROVISOIRE"]
+      }
+    }
+  ]
+}

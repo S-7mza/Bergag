@@ -48,6 +48,36 @@
 
     <!-- ==================== TAB 1: READINESS DASHBOARD ==================== -->
     <div x-show="activeTab === 'readiness'" class="space-y-6">
+        <!-- 3-Step First-Visit Onboarding Wizard (shown when vault is empty) -->
+        <div x-show="!loading && (readiness.counts?.total_documents ?? 0) === 0 && !localStorage.getItem('bergag_docs_onboard_dismissed')" x-cloak
+             class="rounded-2xl border p-5 space-y-3"
+             style="background:rgba(16,185,129,.07);border-color:rgba(16,185,129,.3)">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Démarrage rapide — 3 étapes</div>
+                    <h2 class="text-base font-bold text-white mt-0.5">Configurez votre coffre de préparation AO / BDC</h2>
+                </div>
+                <button type="button" @click="localStorage.setItem('bergag_docs_onboard_dismissed', '1'); $el.closest('div.rounded-2xl').remove()"
+                        class="text-xs text-slate-400 hover:text-white">Masquer</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <button type="button" @click="activeTab = 'entities'; if (entitiesData.entities?.[0]) openEditEntity(entitiesData.entities[0])"
+                        class="text-left rounded-xl bg-slate-900/80 border border-slate-700 hover:border-emerald-500/50 p-3.5 space-y-1">
+                    <div class="font-bold text-emerald-300">1. Forme juridique &amp; secteurs</div>
+                    <div class="text-slate-400">SARL, auto-entrepreneur, coopérative, groupement + vos secteurs pour créer les bons dossiers.</div>
+                </button>
+                <button type="button" @click="openUploadModal()"
+                        class="text-left rounded-xl bg-slate-900/80 border border-slate-700 hover:border-emerald-500/50 p-3.5 space-y-1">
+                    <div class="font-bold text-emerald-300">2. Déposer vos pièces existantes</div>
+                    <div class="text-slate-400">CNSS, DGI, Modèle 9, BTP, ONSSA, assurances, références — OCR IA automatique.</div>
+                </button>
+                <button type="button" @click="activeTab = 'requests'"
+                        class="text-left rounded-xl bg-slate-900/80 border border-slate-700 hover:border-emerald-500/50 p-3.5 space-y-1">
+                    <div class="font-bold text-emerald-300">3. Préparer les pièces manquantes</div>
+                    <div class="text-slate-400">Générez vos brouillons de déclaration ou lettres de demande officielle en un clic.</div>
+                </button>
+            </div>
+        </div>
         <!-- Quick Drag & Drop Bulk Upload Banner when vault is empty or low -->
         <div x-show="$store.app?.currentUser?.role !== 'viewer'"
              @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="handleBulkDrop($event)"
