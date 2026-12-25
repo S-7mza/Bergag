@@ -2487,7 +2487,8 @@ function radarPage() {
                 this.loadingActiveBuyers = false;
                 this.loadingCompetitors = false;
                 const hasSecFilter = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
-                const splitMissing = hasSecFilter && (
+                const hasSearchQ = Boolean(String(this.companyQuery || '').trim());
+                const splitMissing = hasSecFilter && hasSearchQ && (
                     (this.mobileTab === 'competitors' && this.competitorsAllSectors.length === 0 && !this.competitorsAllSectorsLoading) ||
                     (this.mobileTab === 'buyers' && this.buyersAllSectors.length === 0 && !this.buyersAllSectorsLoading)
                 );
@@ -2598,6 +2599,7 @@ function radarPage() {
 
                 const startCompFetch = () => {
                     const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
+                    const hasQ = Boolean(String(this.companyQuery || this.radarFilters.winner || '').trim());
                     const mainP = window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal })
                         .then(async (compRes) => {
                             if (isStale()) return compRes;
@@ -2615,7 +2617,7 @@ function radarPage() {
                         })
                         .finally(() => { if (!isStale()) this.loadingCompetitors = false; });
 
-                    if (hasSec) {
+                    if (hasSec && hasQ) {
                         const allParams = new URLSearchParams(compParams.toString());
                         allParams.delete('nature');
                         allParams.delete('main_sector_only');
@@ -2644,6 +2646,7 @@ function radarPage() {
 
                 const startBuyerFetch = () => {
                     const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
+                    const hasQ = Boolean(String(this.companyQuery || this.radarFilters.buyer || '').trim());
                     const mainP = window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal })
                         .then(async (buyerRes) => {
                             if (isStale()) return buyerRes;
@@ -2665,7 +2668,7 @@ function radarPage() {
                         })
                         .finally(() => { if (!isStale()) this.loadingBuyers = false; });
 
-                    if (hasSec) {
+                    if (hasSec && hasQ) {
                         const allParams = new URLSearchParams(buyerParams.toString());
                         allParams.delete('nature');
                         allParams.delete('main_sector_only');
@@ -3598,6 +3601,8 @@ function radarPage() {
                 }
                 if (isBuyerTab) {
                     const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
+                    const hasQ = Boolean(q || this.radarFilters.buyer.trim());
+                    const needOther = hasSec && hasQ;
                     params.set('alert', this.radarFilters.buyerAlert || 'all');
                     params.set('sort_by', this.radarFilters.sortBy || 'amount');
                     if (q) params.set('buyer', q);
@@ -3608,7 +3613,7 @@ function radarPage() {
                     const allParams = new URLSearchParams(params.toString());
                     allParams.delete('nature');
                     allParams.delete('main_sector_only');
-                    if (hasSec) this.buyersAllSectorsLoading = true;
+                    if (needOther) this.buyersAllSectorsLoading = true;
                     else {
                         this.buyersAllSectors = [];
                         this.buyersAllSectorsTotalCount = 0;
@@ -3617,7 +3622,7 @@ function radarPage() {
 
                     const [res, allRes] = await Promise.all([
                         window.BergagAPI.get('/api/analytics/buyers?' + params.toString(), { signal }),
-                        hasSec ? window.BergagAPI.get('/api/analytics/buyers?' + allParams.toString(), { signal }).catch(() => null) : Promise.resolve(null),
+                        needOther ? window.BergagAPI.get('/api/analytics/buyers?' + allParams.toString(), { signal }).catch(() => null) : Promise.resolve(null),
                     ]);
                     if (isStale()) return;
                     if (!res || !res.ok) {
@@ -3629,7 +3634,7 @@ function radarPage() {
                     this.marketRadar.buyers = Array.isArray(rows) ? rows : [];
                     const tb = parseInt(res.headers && res.headers.get ? (res.headers.get('x-total-count') || '') : '', 10);
                     this.buyersTotalCount = Number.isFinite(tb) ? tb : this.marketRadar.buyers.length;
-                    if (hasSec) {
+                    if (needOther) {
                         if (allRes && allRes.ok) {
                             const allRows = await allRes.json();
                             if (!isStale()) {
@@ -3642,6 +3647,8 @@ function radarPage() {
                     }
                 } else {
                     const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
+                    const hasQ = Boolean(q || this.radarFilters.winner.trim());
+                    const needOther = hasSec && hasQ;
                     params.set('page', '1');
                     params.set('sort_by', this.radarFilters.sortBy || 'amount');
                     if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
@@ -3652,7 +3659,7 @@ function radarPage() {
                     const allParams = new URLSearchParams(params.toString());
                     allParams.delete('nature');
                     allParams.delete('main_sector_only');
-                    if (hasSec) this.competitorsAllSectorsLoading = true;
+                    if (needOther) this.competitorsAllSectorsLoading = true;
                     else {
                         this.competitorsAllSectors = [];
                         this.competitorsAllSectorsTotalCount = 0;
@@ -3661,7 +3668,7 @@ function radarPage() {
 
                     const [res, allRes] = await Promise.all([
                         window.BergagAPI.get('/api/analytics/competitors?' + params.toString(), { signal }),
-                        hasSec ? window.BergagAPI.get('/api/analytics/competitors?' + allParams.toString(), { signal }).catch(() => null) : Promise.resolve(null),
+                        needOther ? window.BergagAPI.get('/api/analytics/competitors?' + allParams.toString(), { signal }).catch(() => null) : Promise.resolve(null),
                     ]);
                     if (isStale()) return;
                     if (!res || !res.ok) {
@@ -3673,7 +3680,7 @@ function radarPage() {
                     this.marketRadar.competitors = Array.isArray(rows) ? rows : [];
                     const tc = parseInt(res.headers && res.headers.get ? (res.headers.get('x-total-count') || '') : '', 10);
                     this.competitorsTotalCount = Number.isFinite(tc) ? tc : this.marketRadar.competitors.length;
-                    if (hasSec) {
+                    if (needOther) {
                         if (allRes && allRes.ok) {
                             const allRows = await allRes.json();
                             if (!isStale()) {
@@ -3767,6 +3774,39 @@ function radarPage() {
             const target = String(item[nameField] || '').trim().toLowerCase();
             if (!target) return null;
             return list.find((row) => String(row?.[nameField] || '').trim().toLowerCase() === target) || null;
+        },
+
+        hasActiveSearchInSelectedSector(tab = null) {
+            const hasSec = Boolean(this.radarFilters.nature && this.radarFilters.nature !== 'all');
+            if (!hasSec) return false;
+            const activeTab = tab || this.mobileTab;
+            const qLive = String(this.companyQuery || '').trim();
+            if (qLive) return true;
+            if (activeTab === 'buyers' && String(this.radarFilters.buyer || '').trim()) return true;
+            if (activeTab === 'competitors' && String(this.radarFilters.winner || '').trim()) return true;
+            return false;
+        },
+
+        otherSectorsBuyers() {
+            if (!this.hasActiveSearchInSelectedSector('buyers')) return [];
+            const seen = new Set(
+                (this.marketRadar.buyers || []).map((b) => String(b?.buyer_name || '').trim().toLowerCase()).filter(Boolean)
+            );
+            return (this.buyersAllSectors || []).filter((b) => {
+                const k = String(b?.buyer_name || '').trim().toLowerCase();
+                return k && !seen.has(k);
+            });
+        },
+
+        otherSectorsCompetitors() {
+            if (!this.hasActiveSearchInSelectedSector('competitors')) return [];
+            const seen = new Set(
+                (this.marketRadar.competitors || []).map((c) => String(c?.winner_name || '').trim().toLowerCase()).filter(Boolean)
+            );
+            return (this.competitorsAllSectors || []).filter((c) => {
+                const k = String(c?.winner_name || '').trim().toLowerCase();
+                return k && !seen.has(k);
+            });
         },
 
         setBuyerSector(natureId) {
