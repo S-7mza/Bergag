@@ -2428,14 +2428,16 @@
                                           x-text="w.amount_ttc > 0 ? (Math.round(w.amount_ttc).toLocaleString('fr-FR') + ' DH') : (w.estimation_mad > 0 ? ('Est. ' + formatCompactMad(w.estimation_mad)) : 'Montant N/P')"></span>
                                     <a x-show="w.tender_id"
                                        :href="(w.source_type === 'ao' ? '/ao/' : '/avis/') + w.tender_id"
+                                       title="Ouvrir la fiche consultation complète"
                                        class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-[11px] font-semibold whitespace-nowrap">
                                         Ouvrir →
                                     </a>
                                     <button type="button"
                                             x-show="!w.tender_id && w.award_id"
                                             @click="openAwardModal(w.award_id, w)"
-                                            class="select-none px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-[11px] font-semibold whitespace-nowrap">
-                                        Détail →
+                                            title="Résultat publié seul : aucune fiche consultation liée en base (voir détail)"
+                                            class="select-none px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-[11px] font-semibold whitespace-nowrap inline-flex items-center gap-1">
+                                        <span>Résultat seul</span><span aria-hidden="true">→</span>
                                     </button>
                                 </div>
                             </div>
@@ -4294,11 +4296,21 @@
                                  class="text-slate-300 leading-relaxed text-[11px] select-text"
                                  x-text="awardModalData.detail_snippet"></div>
                         </div>
+                        <div x-show="!awardModalData.tender_id"
+                             class="rounded-xl bg-amber-950/20 border border-amber-500/25 px-3 py-2 text-[11px] text-amber-200/90 leading-relaxed">
+                            Résultat publié seul — aucune fiche consultation (<span x-text="(awardModalData.source_type || 'bdc').toUpperCase()"></span>) d’origine n’est liée en base (antérieure à la collecte ou archivée sur le portail).
+                        </div>
                         <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
                             <a x-show="awardModalData.tender_id"
                                :href="(awardModalData.source_type === 'ao' ? '/ao/' : '/avis/') + awardModalData.tender_id"
                                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
                                 Ouvrir Consultation Complète &rarr;
+                            </a>
+                            <a x-show="!awardModalData.tender_id && awardModalData.source_url"
+                               :href="awardModalData.source_url"
+                               target="_blank" rel="noopener noreferrer"
+                               class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-semibold">
+                                Voir source PMMP &nearr;
                             </a>
                             <button type="button" @click="awardModalOpen = false"
                                     class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">
