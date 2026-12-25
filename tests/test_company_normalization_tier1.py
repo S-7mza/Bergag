@@ -68,3 +68,27 @@ def test_bare_city_names_and_brand_names_are_never_stripped():
     assert company_group_key("2SR SERVICES &amp; SUPPLIES RABAT") == company_group_key(
         "2SR SERVICES & SUPPLIES RABAT"
     )
+
+
+def test_single_dot_legal_acronyms_merge_without_touching_domains():
+    assert company_group_key("STE PROMAMEC S.A") == "promamec"
+    assert company_group_key("STE PROMAMEC SA") == "promamec"
+    assert company_group_key("STE PROMAMEC S.A.") == "promamec"
+    assert company_group_key("ACME S.A.S") == "acme"
+    assert company_group_key("ACME S.N.C") == "acme"
+    assert company_group_key("ACME G.I.E") == "acme"
+    # Domain names MUST stay intact
+    assert normalize_company_key("STE TERA.MA SARL") == "tera ma"
+    assert company_group_key("tera.ma") == "terama"
+
+
+def test_groupement_member_order_normalized_and_separate_from_solo():
+    g1 = company_group_key("GROUPEMENT PROMAMEC ET BRONCAMED")
+    g2 = company_group_key("Groupement BRONCAMED et PROMAMEC")
+    g3 = company_group_key("GME STE BRONCAMED SARL & STE PROMAMEC S.A.")
+    g4 = company_group_key("Groupement conjoint PROMAMEC / BRONCAMED")
+    assert g1 == g2 == g3 == g4 == "groupementbroncamedpromamec"
+    # Consortium revenue MUST remain separate from standalone member companies
+    assert g1 != company_group_key("PROMAMEC")
+    assert g1 != company_group_key("BRONCAMED")
+

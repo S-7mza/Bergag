@@ -119,9 +119,14 @@ def normalize_company_key(name: str) -> str:
         c for c in unicodedata.normalize("NFKD", unescaped.lower().strip())
         if not unicodedata.combining(c)
     )
-    # Collapse dotted acronyms ("s.a.r.l." -> "sarl", "a.u." -> "au") while keeping "tera.ma" intact
+    # Collapse dotted acronyms ("s.a.r.l." -> "sarl", "s.a" -> "sa", "a.u." -> "au") while keeping "tera.ma" intact
     plain = re.sub(r"\b(?:[a-z]\.){2,}[a-z]?\b\.?", lambda m: m.group(0).replace(".", ""), plain)
     plain = re.sub(r"\ba\.u\b\.?", "au", plain)
+    plain = re.sub(r"\bs\.a\.r\.l\b\.?", "sarl", plain)
+    plain = re.sub(r"\bs\.a\.s\b\.?", "sas", plain)
+    plain = re.sub(r"\bs\.a\b\.?", "sa", plain)
+    plain = re.sub(r"\bs\.n\.c\b\.?", "snc", plain)
+    plain = re.sub(r"\bg\.i\.e\b\.?", "gie", plain)
     plain = re.sub(r"\bsarl\s*au\b", "sarl au", plain)
     plain = re.sub(r"\s+", " ", plain).strip()
 
@@ -161,8 +166,37 @@ def normalize_company_key(name: str) -> str:
     return fallback
 
 
+_GROUPEMENT_PREFIX_RE = re.compile(
+    r"^(?:groupement(?:\s+(?:d\s*['’]?\s*entreprises|conjoint|solidaire|momentane))?|g\.?m\.?e\.?)\s*[:\-]?\s+",
+    re.IGNORECASE,
+)
+_GROUPEMENT_SPLIT_RE = re.compile(r"\s+(?:et|&)\s+|\s*[/+,]\s*", re.IGNORECASE)
+
+
 def company_group_key(name: str) -> str:
-    """Space-insensitive grouping key (`OMNI DATA` == `OMNIDATA`, `EL AMRANI` == `ELAMRANI`)."""
+    """Space-insensitive grouping key (`OMNI DATA` == `OMNIDATA`, `EL AMRANI` == `ELAMRANI`).
+
+    Also canonicalizes `Groupement` / `GME` consortium member order alphabetically so
+    `GROUPEMENT A ET B` == `Groupement B et A`, while keeping consortia strictly separate
+    from their standalone member companies.
+    """
+    if name:
+        unescaped = html.unescape(str(name)).replace("’", "'").replace("`", "'")
+        plain = "".join(
+            c for c in unicodedata.normalize("NFKD", unescaped.lower().strip())
+            if not unicodedata.combining(c)
+        )
+        plain = re.sub(r"\s+", " ", plain).strip()
+        m = _GROUPEMENT_PREFIX_RE.match(plain)
+        if m:
+            rest = plain[m.end():].strip()
+            parts = [p.strip() for p in _GROUPEMENT_SPLIT_RE.split(rest) if p.strip()]
+            member_keys = sorted({
+                k for p in parts
+                if (k := normalize_company_key(p).replace(" ", ""))
+            })
+            if len(member_keys) >= 2:
+                return f"groupement{''.join(member_keys)}"
     return normalize_company_key(name).replace(" ", "")
 
 
