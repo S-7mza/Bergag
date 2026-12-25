@@ -176,17 +176,17 @@ class UpdateQuotePricingArgs(_StrictArgs):
 
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
-    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "get_dossier_data", "calc"],
+    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "check_tender_document_readiness", "get_dossier_data", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "detect_dce_conflicts", "open_document_at", "build_requirements_matrix"],
     "pricing": ["record_supplier_price", "price_whatif", "find_similar_offers_and_awards", "query_radar_data", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
-    "validator": ["run_validator_review", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
+    "validator": ["run_validator_review", "check_tender_document_readiness", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
     "radar_qa": ["query_radar_data", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_dossier_data", "get_offer_summary", "calc"],
-    "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "get_document_renewal_guide", "navigate_to_page"],
+    "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "check_tender_document_readiness", "get_document_renewal_guide", "list_dossier_reminders", "navigate_to_page"],
     "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "find_similar_offers_and_awards", "calc"],
-    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "start_offer_analysis"],
+    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "list_dossier_reminders", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
 }
@@ -336,7 +336,12 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         linked_rows = (
             await ctx.session.execute(
                 select(Tender.portal_id, Tender.reference, Tender.record_role)
-                .where(Tender.canonical_tender_id == int(canon_id or args.portal_id))
+                .where(
+                    or_(
+                        Tender.portal_id == int(canon_id or args.portal_id),
+                        Tender.canonical_tender_id == int(canon_id or args.portal_id),
+                    )
+                )
                 .limit(6)
             )
         ).all()
@@ -464,6 +469,19 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
             "lots": award_lots_summary[:25],
         }
 
+    # Relaunch chain & withdrawn/cancelled diagnosis (#5)
+    relaunch_chain: Dict[str, List[Dict[str, Any]]] = {"previous": [], "next": []}
+    try:
+        from src.engine.dossier_followup import DossierFollowupService
+        if (tender.source_type or "bdc").lower() == "bdc" and getattr(tender, "buyer_id", None):
+            relaunch_chain = await DossierFollowupService.find_bdc_relaunch_chain(
+                ctx.session,
+                tender,
+                max_days=45,
+            )
+    except Exception:
+        relaunch_chain = {"previous": [], "next": []}
+
     return {
         "found": True,
         "portal_id": tender.portal_id,
@@ -485,6 +503,7 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         "offer_url": f"/{'ao' if (tender.source_type or '').lower() == 'ao' else 'avis'}/{int(tender.portal_id)}",
         "document_inventory": document_inventory,
         "recent_changes": recent_changes,
+        "relaunch_chain": relaunch_chain,
         "active_lot": ctx.lot_num,
         "is_alloti": bool(getattr(ao, "is_alloti", False)) if ao is not None else False,
         "lots_count": int(getattr(ao, "lots_count", 0) or 0) if ao is not None else 0,
@@ -3390,6 +3409,125 @@ TOOL_REGISTRY["update_checklist"] = (
     UpdateChecklistArgs,
     "Propose a Tier 1 update to the dossier checklist in TenderPreparation.",
     _tool_update_checklist,
+)
+class ListRemindersArgs(_StrictArgs):
+    portal_id: Optional[int] = Field(default=None, description="Optional tender portal_id to filter reminders.")
+    include_delivered: bool = Field(default=False, description="Include already delivered or cancelled reminders.")
+    limit: int = Field(default=15, ge=1, le=50)
+
+
+async def _tool_check_tender_document_readiness(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    """Match a specific AO or BDC against the tenant's Documents Hub at its real future stage dates."""
+    pid = int(ctx.portal_id) if (ctx.portal_id and not args.portal_id) else int(args.portal_id)
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+    if tender is None:
+        return {"ok": False, "found": False, "portal_id": pid}
+    t_source = (getattr(tender, "source_type", "bdc") or "bdc").lower()
+    ao_caution = None
+    if t_source == "ao":
+        ao_row = (await ctx.session.execute(select(AoDetail).where(AoDetail.tender_id == pid))).scalar_one_or_none()
+        if ao_row and getattr(ao_row, "caution_provisoire_mad", None) is not None:
+            ao_caution = float(ao_row.caution_provisoire_mad)
+    from src.engine.compliance.tender_matcher import match_tender_against_hub
+    from src.engine.compliance.acquisition_service import get_procedure_guidance
+    res = await match_tender_against_hub(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        portal_id=pid,
+        source_type=t_source,
+        title=tender.title or "",
+        deadline_at=tender.deadline_at,
+        caution_required_mad=ao_caution,
+        persist=False,
+    )
+    rows_compact = []
+    for r in (res.get("rows") or [])[:25]:
+        code = r.get("document_type_code")
+        guide = get_procedure_guidance(code) if code and r.get("compliance_result") not in ("compliant", "not_applicable") else {}
+        rows_compact.append({
+            "requirement": r.get("requirement_label") or r.get("requirement"),
+            "document_type_code": code,
+            "stage": r.get("required_stage"),
+            "mandatory": r.get("mandatory"),
+            "target_date": r.get("target_date"),
+            "result": r.get("compliance_result"),
+            "risk_level": r.get("risk_level"),
+            "matched_doc_title": r.get("matched_document_title"),
+            "matched_doc_expiry": r.get("matched_document_expiry"),
+            "action_mode": guide.get("action_mode"),
+            "required_action": r.get("required_action"),
+        })
+    ref = f"doc_readiness:{pid}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "evidence",
+        "source_ref": ref,
+        "page_or_article": f"Conformité coffre — #{pid}",
+        "excerpt_preview": str(res.get("summary") or "")[:160],
+        "verification_status": "VERIFIED",
+        "verified": True,
+    })
+    return {
+        "ok": True,
+        "portal_id": pid,
+        "source_type": t_source,
+        "summary": res.get("summary") or {},
+        "stage_dates": res.get("stage_dates") or {},
+        "rows": rows_compact,
+        "prepare_url": f"/dossier/{pid}/preparer",
+        "documents_url": "/documents",
+        "note": "« Absent du coffre » signifie non déposé dans Bergag, pas nécessairement inexistant dans l'entreprise.",
+    }
+
+
+async def _tool_list_dossier_reminders(ctx: ToolContext, args: ListRemindersArgs) -> Dict[str, Any]:
+    """List tenant-scoped dossier reminders (scheduled by default) with prorogation sync metadata."""
+    from src.models.agent import DossierReminder
+    stmt = select(DossierReminder).where(DossierReminder.tenant_id == ctx.tenant_id)
+    if args.portal_id is not None:
+        stmt = stmt.where(DossierReminder.portal_id == int(args.portal_id))
+    if not args.include_delivered:
+        stmt = stmt.where(DossierReminder.status == "scheduled")
+    stmt = stmt.order_by(DossierReminder.remind_at.asc()).limit(args.limit)
+    rows = (await ctx.session.execute(stmt)).scalars().all()
+
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        ra = r.remind_at
+        if ra and ra.tzinfo is None:
+            ra = ra.replace(tzinfo=timezone.utc)
+        ld = r.last_deadline_at
+        if ld and ld.tzinfo is None:
+            ld = ld.replace(tzinfo=timezone.utc)
+        items.append({
+            "id": str(r.id),
+            "portal_id": int(r.portal_id),
+            "remind_at_casablanca": ra.astimezone(MOROCCO_TZ).strftime("%Y-%m-%d %H:%M (%Z)") if ra else None,
+            "last_deadline_casablanca": ld.astimezone(MOROCCO_TZ).strftime("%Y-%m-%d %H:%M (%Z)") if ld else None,
+            "offset_days": r.offset_days,
+            "document_type_code": r.document_type_code,
+            "text": r.text,
+            "status": r.status,
+            "channel": r.channel,
+            "auto_sync_prorogation": r.offset_days is not None,
+        })
+    return {
+        "ok": True,
+        "count": len(items),
+        "reminders": items,
+        "pipeline_url": "/pipeline",
+    }
+
+
+TOOL_REGISTRY["check_tender_document_readiness"] = (
+    OfferIdArgs,
+    "Match a specific AO or BDC against the company's Documents Hub at its real future submission/award/execution stage dates. Reports compliant, absent from vault, expired-before-stage, wrong entity, and action_mode to obtain/renew.",
+    _tool_check_tender_document_readiness,
+)
+TOOL_REGISTRY["list_dossier_reminders"] = (
+    ListRemindersArgs,
+    "List scheduled (or delivered) dossier reminders in Casablanca time, including linked Documents Hub piece, offset_days, and prorogation auto-sync status.",
+    _tool_list_dossier_reminders,
 )
 TOOL_REGISTRY["set_reminder"] = (
     SetReminderArgs,
