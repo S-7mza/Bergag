@@ -278,41 +278,90 @@
     <!-- ==================== TAB 3: ACQUISITION & RENEWAL REQUESTS ==================== -->
     <div x-show="activeTab === 'requests'" class="space-y-4">
         <div class="flex items-center justify-between flex-wrap gap-2">
-            <h2 class="text-base font-semibold text-white">Demandes d'obtention &amp; renouvellement</h2>
-            <p class="text-xs text-slate-400">Bergag génère des brouillons de demande — jamais de certificats officiels simulés.</p>
+            <h2 class="text-base font-semibold text-white">Démarches d'obtention &amp; renouvellement</h2>
+            <p class="text-xs text-slate-400">Guides officiels, liens portails et modèles internes adaptés à chaque pièce — jamais de faux certificats.</p>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <template x-if="!requests.length">
                 <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-8 text-center text-sm text-slate-500 hub-span-all">
-                    Aucune demande active. Lancez une préparation depuis le tableau de bord ou la matrice d'un AO/BDC.
+                    Aucune démarche active. Lancez une préparation depuis le tableau de bord ou la matrice d'un AO/BDC.
                 </div>
             </template>
             <template x-for="r in requests" :key="r.id">
-                <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-                    <div class="flex items-start justify-between gap-2">
-                        <div>
-                            <div class="text-sm font-semibold text-white" x-text="r.title"></div>
-                            <div class="text-xs text-slate-400 mt-0.5" x-text="'Autorité : ' + (r.authority_name || 'À confirmer')"></div>
+                <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 space-y-3 flex flex-col justify-between">
+                    <div class="space-y-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="text-sm font-semibold text-white" x-text="r.title"></div>
+                                <div class="text-xs text-slate-400 mt-0.5" x-text="'Organisme : ' + (r.authority_name || 'À confirmer')"></div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full text-[11px] shrink-0 hub-badge hub-badge--info" x-text="requestStatusLabel(r.status)"></span>
                         </div>
-                        <span class="px-2 py-0.5 rounded-full text-[11px] hub-badge hub-badge--info" x-text="r.status"></span>
+                        <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                            <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 font-medium" x-text="r.action_mode_label || r.workflow_path_label"></span>
+                            <span x-show="r.lead_time_verified && r.estimated_lead_time_days" x-text="'Délai estimé : ' + r.estimated_lead_time_days + ' j'"></span>
+                            <span x-show="!r.lead_time_verified && r.action_mode !== 'online_guide' && r.action_mode !== 'company_draft_docx' && r.action_mode !== 'tender_workspace_link'">Délai officiel non vérifié</span>
+                        </div>
+
+                        <!-- Ordered Procedure Steps (How to obtain / renew) -->
+                        <div x-show="(r.steps || []).length > 0" class="space-y-1.5">
+                            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Comment procéder</div>
+                            <ol class="space-y-1 text-xs text-slate-200">
+                                <template x-for="(st, idx) in (r.steps || [])" :key="idx">
+                                    <li class="flex items-start gap-2">
+                                        <span class="font-mono text-[10px] font-bold text-emerald-400 mt-0.5 shrink-0" x-text="(idx + 1) + '.'"></span>
+                                        <span x-text="st"></span>
+                                    </li>
+                                </template>
+                            </ol>
+                        </div>
+
+                        <!-- Supporting Pieces / Prerequisites -->
+                        <div x-show="(r.supporting_docs || []).length > 0" class="space-y-1">
+                            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Pièces à réunir</div>
+                            <ul class="space-y-1 text-xs text-slate-300">
+                                <template x-for="(docItem, idx) in (r.supporting_docs || [])" :key="idx">
+                                    <li class="flex items-start gap-2">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-slate-500 mt-1.5 shrink-0"></span>
+                                        <span x-text="docItem"></span>
+                                    </li>
+                                </template>
+                            </ul>
+                        </div>
+
+                        <!-- Legal / Rejection Risk Note -->
+                        <div x-show="r.legal_note" class="rounded-xl px-3 py-2 text-[11px] hub-badge hub-badge--warn" x-text="r.legal_note"></div>
                     </div>
-                    <div class="text-[11px] text-slate-400 flex flex-wrap gap-3">
-                        <span x-text="'Voie : ' + r.workflow_path"></span>
-                        <span x-text="r.lead_time_verified ? ('Délai estimé : ' + r.estimated_lead_time_days + ' j') : 'Délai officiel non vérifié'"></span>
-                        <a x-show="r.authority_url" :href="r.authority_url" target="_blank" class="text-emerald-400 hover:underline">Portail officiel ↗</a>
-                    </div>
-                    <ul class="space-y-1 text-xs text-slate-300">
-                        <template x-for="(ck, idx) in (r.checklist || [])" :key="idx">
-                            <li class="flex items-start gap-2"><span class="w-1.5 h-1.5 rounded-full bg-slate-500 mt-1.5 shrink-0"></span><span x-text="ck.label"></span></li>
-                        </template>
-                    </ul>
-                    <div class="flex items-center gap-2 pt-2 border-t border-slate-800 flex-wrap">
-                        <a :href="'/api/documents/requests/' + r.id + '/draft-docx'"
-                           class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-                            Télécharger brouillon (.docx)
+
+                    <!-- Conditional Actions (ZERO false-positive .docx on online/appointment guides) -->
+                    <div class="flex items-center gap-2 pt-2.5 border-t border-slate-800 flex-wrap">
+                        <a x-show="r.authority_url" :href="r.authority_url" target="_blank" rel="noopener"
+                           class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold">
+                            Ouvrir le portail officiel ↗
                         </a>
+                        <a x-show="r.action_mode === 'tender_workspace_link' && r.linked_portal_id"
+                           :href="'/dossier/' + r.linked_portal_id + '/preparer'"
+                           class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold">
+                            Ouvrir la préparation de l'offre →
+                        </a>
+                        <a x-show="r.supports_docx && !r.docx_is_optional"
+                           :href="'/api/documents/requests/' + r.id + '/draft-docx'"
+                           class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold"
+                           x-text="r.docx_label || 'Télécharger modèle (.docx)'">
+                        </a>
+                        <a x-show="r.supports_docx && r.docx_is_optional"
+                           :href="'/api/documents/requests/' + r.id + '/draft-docx'"
+                           class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
+                           x-text="r.docx_label || 'Lettre d\'accompagnement (optionnelle)'">
+                        </a>
+                        <button type="button"
+                                x-show="$store.app?.currentUser?.role !== 'viewer' && r.action_mode !== 'tender_workspace_link'"
+                                @click="openUploadModal(r.document_type_code, r.document_id || '')"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-medium">
+                            Téléverser la pièce
+                        </button>
                         <select x-show="$store.app?.currentUser?.role !== 'viewer'" @change="transitionRequest(r, $event.target.value)" :value="r.status"
-                                class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                                class="ml-auto px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200">
                             <option value="to_prepare">À préparer</option>
                             <option value="ready_for_submission">Prête à déposer</option>
                             <option value="submitted">Déposée</option>

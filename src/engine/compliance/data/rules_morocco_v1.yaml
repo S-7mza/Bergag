@@ -1,804 +1,1335 @@
-# Versioned Moroccan Public Procurement Document Compliance Rulebook (v1.0)
-# Primary references:
-# - Décret n° 2-22-431 relatif aux marchés publics (Arts. 27, 28, 29, 30, 31, 32, 37, 43, 91)
-# - Arrêté n° 1692-23 relatif aux procédures électroniques (BDC électronique Arts. 43-45)
-# - CNCP Opinion No. 56/2025 (Electronic signatures)
-# - Sector-specific decrees/orders cited per rule (no fabricated expiries or unverified lead times)
-
-version: "2026.12.1"
-last_verified_at: "2026-12-25"
-
+version: 2026.12.1
+last_verified_at: '2026-12-25'
 rules:
-  # ==================== AO — INITIAL BID SUBMISSION ====================
-  - rule_code: AO_DECL_HONNEUR
-    procedure_type: ao
-    document_type_code: declaration_honneur
-    title_fr: "Déclaration sur l'honneur (Art. 29)"
-    description_fr: "Déclaration conforme à l'article 29 du Décret 2-22-431 (identité, représentant, RC, TP, CNSS/régime social, RIB, assurances et autorisations légales). Nouvelle déclaration pour chaque AO."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: tender_specific
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 29"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Soumissionnaire (généré en interne)"
-      lead_time_verified: false
-
-  - rule_code: AO_POUVOIRS_SIGNATAIRE
-    procedure_type: ao
-    document_type_code: procuration_pouvoirs
-    title_fr: "Preuve des pouvoirs du signataire (statuts / PV / procuration)"
-    description_fr: "Justifie que la personne signant l'offre est habilitée à engager le concurrent."
-    bidder_types: ["standard", "cooperative", "foreign", "consortium"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: person
-    validity_rule_type: event_driven
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Soumissionnaire (PV / procuration interne)"
-      lead_time_verified: false
-
-  - rule_code: AO_CAUTION_PROVISOIRE
-    procedure_type: ao
-    document_type_code: cautionnement_provisoire
-    title_fr: "Cautionnement provisoire (si exigé par le RC)"
-    description_fr: "Garantie bancaire ou récépissé de consignation conforme au montant, libellé et bénéficiaire fixés par le RC."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: lot
-    validity_rule_type: tender_specific
-    reference_event: submission_date
-    source_category: tender_specific
-    source_reference: "Décret n° 2-22-431, Art. 24 & RC"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Banque / CDG"
-      supporting_docs: ["Avis d'appel d'offres", "RC / montant par lot", "Demande signée"]
-      lead_time_verified: false
-
-  - rule_code: AO_CONVENTION_GROUPEMENT
-    procedure_type: ao
-    document_type_code: convention_groupement
-    title_fr: "Convention constitutive du groupement"
-    description_fr: "Obligatoire en cas de soumission en groupement, précisant le mandataire, les membres et les parts respectives."
-    bidder_types: ["consortium"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: tender_specific
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28 & 150"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Membres du groupement"
-      lead_time_verified: false
-
-  - rule_code: AO_AUTO_ENTREPRENEUR_REG
-    procedure_type: ao
-    document_type_code: auto_entrepreneur_reg
-    title_fr: "Attestation d'immatriculation au registre national de l'auto-entrepreneur"
-    description_fr: "Exigée au dépôt pour les auto-entrepreneurs, délivrée depuis moins d'un an à la date de soumission."
-    bidder_types: ["auto_entrepreneur"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: max_age_from_event
-    max_age_days: 365
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Registre National de l'Auto-Entrepreneur (RNAE / Barid Bank)"
-      portal_url: "https://ae.gov.ma"
-      lead_time_verified: false
-
-  - rule_code: AO_COOPERATIVE_REG
-    procedure_type: ao
-    document_type_code: cooperative_reg
-    title_fr: "Attestation d'immatriculation au registre local des coopératives"
-    description_fr: "Exigée au dépôt pour les coopératives et unions de coopératives."
-    bidder_types: ["cooperative"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: no_fixed_expiry_status_check
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "ODCO / Registre local des coopératives"
-      lead_time_verified: false
-
-  - rule_code: AO_PUBLIC_EST_TEXT
-    procedure_type: ao
-    document_type_code: public_est_auth_text
-    title_fr: "Texte légal habilitant l'établissement public"
-    description_fr: "Texte créant/habilitant l'établissement public à exercer les prestations objet du marché."
-    bidder_types: ["public_establishment"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: event_driven
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Bulletin Officiel / Tutelle administrative"
-      lead_time_verified: false
-
-  - rule_code: AO_ESIGN_CERT
-    procedure_type: both
-    document_type_code: esign_certificate_meta
-    title_fr: "Certificat de signature électronique valide (tout prestataire agréé)"
-    description_fr: "Doit être valide au moment de la signature sur le portail par une personne habilitée. Non limité à Barid Al-Maghrib (Avis CNCP n° 56/2025). Aucune clé privée/PIN stockée."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: person
-    validity_rule_type: fixed_expiry
-    reference_event: submission_date
-    source_category: authority_requirement
-    source_reference: "Avis CNCP n° 56/2025 & Arrêté n° 1692-23"
-    source_url: "https://www.sgg.gov.ma/Portals/0/commissions-marches/Avis_56.25_Fr.pdf#page=5"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Autorité de certification conforme (ex. Barid eSign ou autre prestataire qualifié)"
-      lead_time_verified: false
-
-  - rule_code: AO_RIB
-    procedure_type: both
-    document_type_code: rib
-    title_fr: "Relevé d'identité bancaire (RIB)"
-    description_fr: "Doit correspondre exactement à la personne morale ou physique soumissionnaire."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: event_driven
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 29 & Art. 91"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Banque du soumissionnaire"
-      lead_time_verified: false
-
-  - rule_code: AO_ACTE_ENGAGEMENT
-    procedure_type: ao
-    document_type_code: acte_engagement
-    title_fr: "Acte d'engagement signé"
-    description_fr: "Pièce maîtresse de l'offre financière, concordante avec le BPDE."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: lot
-    validity_rule_type: tender_specific
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 30"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Soumissionnaire"
-      lead_time_verified: false
-
-  - rule_code: AO_BPDE
-    procedure_type: ao
-    document_type_code: bpde
-    title_fr: "Bordereau des prix — Détail estimatif (BPDE)"
-    description_fr: "Offre financière détaillée par article/lot (HT, TVA, TTC en chiffres et en lettres)."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: lot
-    validity_rule_type: tender_specific
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 30"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Soumissionnaire"
-      lead_time_verified: false
-
-  - rule_code: AO_TECH_REFERENCES
-    procedure_type: ao
-    document_type_code: technical_reference
-    title_fr: "Attestations de références techniques (si exigées par RC)"
-    description_fr: "Prestations similaires. Art. 28 : les exigences pour prestations non courantes ne doivent pas être disproportionnées."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: company
-    validity_rule_type: no_fixed_expiry_status_check
-    reference_event: submission_date
-    source_category: tender_specific
-    source_reference: "Décret n° 2-22-431, Art. 28 & RC"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Maîtres d'ouvrage / clients antérieurs"
-      lead_time_verified: false
-
-  # ==================== AO — PROVISIONAL AWARD (ART. 28 & 43) ====================
-  - rule_code: AO_ATTESTATION_FISCALE
-    procedure_type: ao
-    document_type_code: attestation_fiscale
-    title_fr: "Attestation de régularité fiscale (< 1 an à la remise)"
-    description_fr: "Délivrée depuis moins d'un an à la date de remise à l'acheteur (Art. 28/43). La régularité fiscale est due en continu (Art. 27)."
-    bidder_types: ["standard", "auto_entrepreneur", "cooperative", "public_establishment", "consortium"]
-    sectors: ["*"]
-    required_stage: provisional_award
-    mandatory_by_default: true
-    scope_type: activity
-    validity_rule_type: max_age_from_event
-    max_age_days: 365
-    reference_event: award_delivery_date
-    default_lead_time_days: 5
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 27, 28 & 43"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Direction Générale des Impôts (DGI / SIMPL)"
-      portal_url: "https://www.tax.gov.ma"
-      supporting_docs: ["Situation fiscale régulière", "Déclarations & paiements à jour", "Activité fiscale correspondant au marché"]
-      lead_time_verified: false
-
-  - rule_code: AO_ATTESTATION_CNSS
-    procedure_type: ao
-    document_type_code: attestation_cnss
-    title_fr: "Attestation CNSS (< 1 an à la remise)"
-    description_fr: "Délivrée depuis moins d'un an à la date de remise à l'acheteur. Ne s'applique pas comme exigence standard aux auto-entrepreneurs (Art. 28)."
-    bidder_types: ["standard", "cooperative", "public_establishment", "consortium"]
-    sectors: ["*"]
-    required_stage: provisional_award
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: max_age_from_event
-    max_age_days: 365
-    reference_event: award_delivery_date
-    default_lead_time_days: 5
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 27, 28 & 43"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Caisse Nationale de Sécurité Sociale (CNSS / Damancom)"
-      portal_url: "https://www.damancom.ma"
-      supporting_docs: ["Cotisations CNSS à jour", "Déclarations salariales à jour"]
-      lead_time_verified: false
-
-  - rule_code: AO_RC_MODELE_9
-    procedure_type: ao
-    document_type_code: rc_modele_9
-    title_fr: "Registre de commerce — Modèle 9"
-    description_fr: "Aucune limite d'âge universelle dans l'Art. 28 : vérifier que les données (dénomination, adresse, gérant, activité) sont à jour."
-    bidder_types: ["standard", "cooperative", "consortium"]
-    sectors: ["*"]
-    required_stage: provisional_award
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: no_fixed_expiry_status_check
-    reference_event: award_delivery_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Tribunal de Commerce / OMPIC (Portail e-RC)"
-      supporting_docs: ["Numéro RC & tribunal compétent"]
-      lead_time_verified: false
-
-  - rule_code: AO_FOREIGN_EQUIV
-    procedure_type: ao
-    document_type_code: foreign_origin_equiv
-    title_fr: "Attestations équivalentes du pays d'origine (ou certificat de non-délivrance)"
-    description_fr: "Concurrents étrangers non établis au Maroc : documents fiscaux, sociaux et d'immatriculation équivalents."
-    bidder_types: ["foreign"]
-    sectors: ["*"]
-    required_stage: provisional_award
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: issuer_dependent
-    reference_event: award_delivery_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431, Art. 28"
-    source_url: "https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Autorité compétente du pays d'origine"
-      lead_time_verified: false
-
-  # ==================== BDC (ART. 91 & ARRÊTÉ 1692-23) ====================
-  - rule_code: BDC_DEVIS_CHIFFRE
-    procedure_type: bdc
-    document_type_code: devis_bdc
-    title_fr: "Devis électronique chiffré article par article (≤ 500 000 DH TTC)"
-    description_fr: "Identification, adresse, taxe professionnelle, RIB, CNSS (si applicable) et prix unitaires TTC par article. Délai de confirmation électronique selon Arrêté 1692-23 (ne pas appliquer le délai AO de 7 jours)."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: lot
-    validity_rule_type: tender_specific
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431 Art. 91 & Arrêté n° 1692-23 Arts. 43–45"
-    source_url: "https://www.tgr.gov.ma"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Soumissionnaire (via marchespublics.gov.ma)"
-      lead_time_verified: false
-
-  - rule_code: BDC_TAXE_PRO
-    procedure_type: bdc
-    document_type_code: taxe_professionnelle
-    title_fr: "Numéro / attestation d'inscription à la taxe professionnelle"
-    description_fr: "Information obligatoire du devis BDC électronique (Art. 91 / Arrêté 1692-23). Pas de limite d'âge universelle d'un an."
-    bidder_types: ["standard", "cooperative", "consortium"]
-    sectors: ["*"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: company
-    validity_rule_type: event_driven
-    reference_event: submission_date
-    source_category: legal_rule
-    source_reference: "Décret n° 2-22-431 Art. 91 & Arrêté n° 1692-23"
-    source_url: "https://www.tgr.gov.ma"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "DGI (Direction Générale des Impôts)"
-      lead_time_verified: false
-
-  - rule_code: BDC_CONFIRMATION_24H
-    procedure_type: bdc
-    document_type_code: devis_bdc
-    title_fr: "Confirmation électronique du devis retenu (délai BDC spécifique)"
-    description_fr: "Pour un BDC électronique, le concurrent classé 1er confirme son offre dans le délai prévu par l'Arrêté 1692-23 (24h). Distinct du délai AO Art. 43 (min. 7 jours)."
-    bidder_types: ["*"]
-    sectors: ["*"]
-    required_stage: provisional_award
-    mandatory_by_default: true
-    scope_type: lot
-    validity_rule_type: tender_specific
-    reference_event: bdc_confirmation_date
-    source_category: legal_rule
-    source_reference: "Arrêté n° 1692-23 Art. 45"
-    source_url: "https://www.tgr.gov.ma"
-    authority_procedure_json:
-      workflow_path: A_generate
-      issuer: "Soumissionnaire (portail)"
-      lead_time_verified: false
-
-  # ==================== SECTOR-SPECIFIC RULES ====================
-  - rule_code: SEC_BTP_QUALIF
-    procedure_type: both
-    document_type_code: btp_qualification
-    title_fr: "Certificat de qualification et de classification BTP"
-    description_fr: "Validité 5 ans, soumise à vérification biennale (tous les 2 ans) des critères d'encadrement et masse salariale. Vérifier activité, catégorie et classe."
-    bidder_types: ["*"]
-    sectors: ["btp"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: activity
-    validity_rule_type: periodic_review
-    periodic_review_months: 24
-    default_lead_time_days: 45
-    source_category: legal_rule
-    source_reference: "Système de qualification & classification BTP"
-    source_url: "https://www.men.gov.ma/sites/default/files/2025-12/FR%20-%20loi%20cadre.pdf#page=24"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Ministère de l'Équipement et de l'Eau"
-      supporting_docs: ["Attestation CNSS & masse salariale", "Encadrement technique", "Références travaux"]
-      lead_time_verified: false
-
-  - rule_code: SEC_BTP_LAB_QUALIF
-    procedure_type: both
-    document_type_code: lab_btp_qualification
-    title_fr: "Qualification laboratoire BTP"
-    description_fr: "Exemple officiel : validité 3 ans sous réserve du maintien annuel des conditions salariales et d'encadrement (distinct de l'accréditation SEMAC)."
-    bidder_types: ["*"]
-    sectors: ["bet_lab_architecture"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: activity
-    validity_rule_type: periodic_review
-    periodic_review_months: 12
-    source_category: authority_requirement
-    source_reference: "Commission de qualification des laboratoires BTP"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Ministère de l'Équipement et de l'Eau"
-      lead_time_verified: false
-
-  - rule_code: SEC_SEMAC_17025
-    procedure_type: both
-    document_type_code: semac_iso_17025
-    title_fr: "Accréditation SEMAC ISO/IEC 17025 (essais / étalonnage)"
-    description_fr: "Vérifier le statut actif et la portée exacte des essais ou mesures exigés."
-    bidder_types: ["*"]
-    sectors: ["bet_lab_architecture"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: site
-    validity_rule_type: fixed_expiry
-    source_category: authority_requirement
-    source_reference: "SEMAC — ISO/IEC 17025"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "SEMAC"
-      lead_time_verified: false
-
-  - rule_code: SEC_BET_AGREMENT
-    procedure_type: both
-    document_type_code: bet_agrement
-    title_fr: "Agrément Bureau d'Études Techniques (BET)"
-    description_fr: "Validité 3 ans (1 an provisoire). Le réexamen annuel est facultatif (à la demande du BET), mais la notification de changement est obligatoire. Exclut architectes et IGT."
-    bidder_types: ["*"]
-    sectors: ["bet_lab_architecture"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: activity
-    validity_rule_type: fixed_expiry
-    source_category: legal_rule
-    source_reference: "Décret agrément BET (1999)"
-    source_url: "https://www.fmci.ma/images/pdf/D%C3%A9cret%201999.pdf#page=1"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Ministère de l'Équipement et de l'Eau"
-      lead_time_verified: false
-
-  - rule_code: SEC_ARCHITECT_ORDER
-    procedure_type: ao
-    document_type_code: architect_order_attestation
-    title_fr: "Attestation d'inscription à l'Ordre National des Architectes"
-    description_fr: "Vérifier inscription active de l'architecte et du cabinet. Ne pas coder en dur l'échéance du 31 janvier (issue d'un projet 2023 non confirmé)."
-    bidder_types: ["*"]
-    sectors: ["bet_lab_architecture"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: person
-    validity_rule_type: no_fixed_expiry_status_check
-    source_category: authority_requirement
-    source_reference: "Ordre National des Architectes"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Ordre National des Architectes"
-      lead_time_verified: false
-
-  - rule_code: SEC_GARDIENNAGE_WALI
-    procedure_type: both
-    document_type_code: gardiennage_autorisation
-    title_fr: "Autorisation d'exercice gardiennage (Wali)"
-    description_fr: "Aucune expiration annuelle universelle établie. Modifications du dossier à déclarer sous 7 jours. Distinct des cartes professionnelles des agents."
-    bidder_types: ["*"]
-    sectors: ["cleaning_security"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: company
-    validity_rule_type: event_driven
-    source_category: legal_rule
-    source_reference: "Réglementation gardiennage & surveillance privée"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Wilaya / Wali compétent"
-      lead_time_verified: false
-
-  - rule_code: SEC_AGENT_CARTE_PRO
-    procedure_type: both
-    document_type_code: agent_carte_pro
-    title_fr: "Carte professionnelle d'agent de sécurité"
-    description_fr: "Contrôle individuel pour chaque agent déployé sur le marché (distinct de l'autorisation de la société)."
-    bidder_types: ["*"]
-    sectors: ["cleaning_security"]
-    required_stage: pre_mobilisation
-    mandatory_by_default: false
-    scope_type: person
-    validity_rule_type: scoped_entity
-    source_category: legal_rule
-    source_reference: "Réglementation gardiennage privée"
-    authority_procedure_json:
-      workflow_path: D_internal_prep
-      issuer: "Autorité / Entreprise"
-      lead_time_verified: false
-
-  - rule_code: SEC_CLEANING_BDS_EXEC
-    procedure_type: both
-    document_type_code: bds_cnss
-    title_fr: "BDS CNSS & preuves de paiement (exécution)"
-    description_fr: "Exigence fréquente en exécution pour nettoyage, gardiennage et espaces verts (fréquence définie par le CPS)."
-    bidder_types: ["standard", "cooperative", "consortium"]
-    sectors: ["cleaning_security"]
-    required_stage: execution
-    mandatory_by_default: false
-    scope_type: company
-    validity_rule_type: contract_period
-    reference_event: execution_cycle
-    source_category: observed_practice
-    source_reference: "CPS nettoyage / gardiennage (ex. CNDH / universités)"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "CNSS (Damancom)"
-      portal_url: "https://www.damancom.ma"
-      lead_time_verified: false
-
-  - rule_code: SEC_FOOD_ONSSA
-    procedure_type: both
-    document_type_code: onssa_approval
-    title_fr: "Agrément / autorisation sanitaire ONSSA"
-    description_fr: "Attaché à l'établissement, au lieu, à l'activité et aux produits exacts. Ne pas supposer d'expiration annuelle universelle — vérifier statut actif / suspendu."
-    bidder_types: ["*"]
-    sectors: ["food_catering"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: site
-    validity_rule_type: no_fixed_expiry_status_check
-    source_category: legal_rule
-    source_reference: "ONSSA — Agrément / autorisation sanitaire"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "ONSSA"
-      portal_url: "https://www.onssa.gov.ma"
-      lead_time_verified: false
-
-  - rule_code: SEC_FOOD_MEDICAL_6M
-    procedure_type: both
-    document_type_code: food_handler_medical
-    title_fr: "Surveillance médicale des manipulateurs d'aliments (6 mois)"
-    description_fr: "Examen médical à l'embauche puis tous les 6 mois pour le personnel manipulant des aliments (Arrêté conjoint n° 983-13)."
-    bidder_types: ["*"]
-    sectors: ["food_catering"]
-    required_stage: execution
-    mandatory_by_default: true
-    scope_type: person
-    validity_rule_type: periodic_review
-    periodic_review_months: 6
-    source_category: legal_rule
-    source_reference: "Arrêté conjoint n° 983-13"
-    source_url: "https://www.mpm.gov.ma/wps/wcm/connect/86e24b50-38f3-4585-91d1-9db357bcf510/32_n%C2%B0983-13.pdf#page=1"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Médecin du travail / centre médical agréé"
-      lead_time_verified: false
-
-  - rule_code: SEC_FOOD_VEHICLE_SANITARY
-    procedure_type: both
-    document_type_code: food_vehicle_sanitary
-    title_fr: "Agrément sanitaire véhicule de transport alimentaire"
-    description_fr: "La règle de 2 ans (Décret 2-97-177 Art. 22) ne vise qu'une catégorie spécifique sans isolation thermique. Vérifier le type de véhicule et l'Arrêté 3283-17."
-    bidder_types: ["*"]
-    sectors: ["food_catering", "transport_logistics"]
-    required_stage: pre_mobilisation
-    mandatory_by_default: false
-    scope_type: vehicle
-    validity_rule_type: issuer_dependent
-    source_category: legal_rule
-    source_reference: "Décret n° 2-97-177 Art. 22 & Arrêté n° 3283-17"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "ONSSA / Autorité sanitaire"
-      lead_time_verified: false
-
-  - rule_code: SEC_MEDICAL_ESTAB_DECL
-    procedure_type: both
-    document_type_code: medical_establishment_decl
-    title_fr: "Déclaration d'établissement de dispositifs médicaux"
-    description_fr: "Mise à jour sous 1 mois en cas de changement des éléments constitutifs (Décret 2-14-607). Note AMMPS mai 2026 pour certains établissements pré-2019."
-    bidder_types: ["*"]
-    sectors: ["healthcare_medical"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: site
-    validity_rule_type: event_driven
-    source_category: legal_rule
-    source_reference: "Décret n° 2-14-607 & Note AMMPS Mai 2026"
-    source_url: "https://ammps.gov.ma/note-information/declaration-des-etablissements-des-produits-de-sante"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "AMMPS"
-      portal_url: "https://ammps.gov.ma"
-      lead_time_verified: false
-
-  - rule_code: SEC_MEDICAL_DEVICE_REG
-    procedure_type: both
-    document_type_code: medical_device_reg
-    title_fr: "Certificat d'enregistrement du dispositif médical (5 ans)"
-    description_fr: "Valable 5 ans, renouvelable — attaché au produit / modèle exact."
-    bidder_types: ["*"]
-    sectors: ["healthcare_medical"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: product
-    validity_rule_type: fixed_expiry
-    source_category: legal_rule
-    source_reference: "Loi n° 84-12 / Décret n° 2-14-607"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "AMMPS"
-      portal_url: "https://ammps.gov.ma"
-      lead_time_verified: false
-
-  - rule_code: SEC_WASTE_HAZARDOUS
-    procedure_type: both
-    document_type_code: waste_hazardous_auth
-    title_fr: "Autorisation collecte & transport déchets dangereux (max 5 ans)"
-    description_fr: "Maximum 5 ans, renouvelable (Loi 28-00). Ne pas confondre avec l'autorisation des installations de traitement."
-    bidder_types: ["*"]
-    sectors: ["waste_management"]
-    required_stage: bid_submission
-    mandatory_by_default: true
-    scope_type: activity
-    validity_rule_type: fixed_expiry
-    source_category: legal_rule
-    source_reference: "Loi n° 28-00 consolidée"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Ministère de la Transition Énergétique / Développement Durable"
-      lead_time_verified: false
-
-  - rule_code: SEC_WASTE_MEDICAL
-    procedure_type: both
-    document_type_code: waste_medical_auth
-    title_fr: "Autorisation collecte & transport déchets médicaux (max 5 ans)"
-    description_fr: "Autorisation distincte des déchets dangereux industriels (Loi 28-00)."
-    bidder_types: ["*"]
-    sectors: ["waste_management", "healthcare_medical"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: activity
-    validity_rule_type: fixed_expiry
-    source_category: legal_rule
-    source_reference: "Loi n° 28-00 consolidée"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Autorité chargée de l'environnement / Santé"
-      lead_time_verified: false
-
-  - rule_code: SEC_IT_PASSI_PROVIDER
-    procedure_type: both
-    document_type_code: passi_provider
-    title_fr: "Qualification prestataire PASSI (DGSSI — max 3 ans)"
-    description_fr: "Exigée uniquement pour les audits de systèmes d'information sensibles dans le périmètre réglementé (pas pour la fourniture IT générale)."
-    bidder_types: ["*"]
-    sectors: ["it_telecom"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: activity
-    validity_rule_type: fixed_expiry
-    source_category: authority_requirement
-    source_reference: "DGSSI — Prestations PASSI"
-    source_url: "https://www.dgssi.gov.ma/fr/prestations-et-produits-reglementes/"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "DGSSI"
-      portal_url: "https://www.dgssi.gov.ma"
-      lead_time_verified: false
-
-  - rule_code: SEC_IT_PASSI_AUDITOR
-    procedure_type: both
-    document_type_code: passi_auditor
-    title_fr: "Qualification auditeur individuel PASSI"
-    description_fr: "Validité et périmètre propres à chaque auditeur nommé, distincts de la qualification du prestataire."
-    bidder_types: ["*"]
-    sectors: ["it_telecom"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: person
-    validity_rule_type: fixed_expiry
-    source_category: authority_requirement
-    source_reference: "DGSSI — Auditeurs PASSI"
-    source_url: "https://www.dgssi.gov.ma/fr/prestations-et-produits-reglementes/"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "DGSSI"
-      lead_time_verified: false
-
-  - rule_code: SEC_IT_ANRT
-    procedure_type: both
-    document_type_code: anrt_equipment_approval
-    title_fr: "Agrément équipement télécom / radio (ANRT)"
-    description_fr: "Applicable aux terminaux destinés aux réseaux publics et installations radioélectriques (pas au développement logiciel ni à tout matériel informatique)."
-    bidder_types: ["*"]
-    sectors: ["it_telecom"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: product
-    validity_rule_type: issuer_dependent
-    source_category: legal_rule
-    source_reference: "ANRT — Agrément des équipements"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "ANRT"
-      portal_url: "https://www.anrt.ma"
-      lead_time_verified: false
-
-  - rule_code: SEC_IT_OEM
-    procedure_type: both
-    document_type_code: oem_authorization
-    title_fr: "Lettre d'autorisation constructeur (OEM) / revendeur"
-    description_fr: "Exigée uniquement si le RC/BDC demande une autorisation du fabricant. Vérifier marque, modèle, lot et durée."
-    bidder_types: ["*"]
-    sectors: ["it_telecom"]
-    required_stage: bid_submission
-    mandatory_by_default: false
-    scope_type: product
-    validity_rule_type: tender_specific
-    source_category: tender_specific
-    source_reference: "RC / CPS / Avis BDC"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Constructeur / Éditeur / Grossiste officiel"
-      lead_time_verified: false
-
-  - rule_code: SEC_TRANSPORT_VEH_AUTH
-    procedure_type: both
-    document_type_code: transport_vehicle_auth
-    title_fr: "Carte d'autorisation du véhicule de transport"
-    description_fr: "Validité alignée sur celle du certificat de visite technique du véhicule (Arrêté 664-03 Art. 11). Contrôle par véhicule."
-    bidder_types: ["*"]
-    sectors: ["transport_logistics"]
-    required_stage: pre_mobilisation
-    mandatory_by_default: true
-    scope_type: vehicle
-    validity_rule_type: fixed_expiry
-    source_category: legal_rule
-    source_reference: "Arrêté n° 664-03, Art. 11"
-    source_url: "https://maroctl.com/routier/transport-de-marchandises/lois-et-reglements-transport-de-marchandises/arrete-n-664-03-transport-routier-compte-dautrui-et-compte-propre/"
-    authority_procedure_json:
-      workflow_path: B_authority
-      issuer: "Ministère du Transport et de la Logistique"
-      supporting_docs: ["Carte grise", "Visite technique valide", "Assurance valide"]
-      lead_time_verified: false
-
-  - rule_code: SEC_TRANSPORT_VISITE_TECH
-    procedure_type: both
-    document_type_code: visite_technique
-    title_fr: "Certificat de visite technique véhicule"
-    description_fr: "Conditionne la validité de la carte d'autorisation de transport."
-    bidder_types: ["*"]
-    sectors: ["transport_logistics"]
-    required_stage: pre_mobilisation
-    mandatory_by_default: true
-    scope_type: vehicle
-    validity_rule_type: fixed_expiry
-    source_category: legal_rule
-    source_reference: "Arrêté n° 664-03, Art. 11"
-    authority_procedure_json:
-      workflow_path: C_private_issuer
-      issuer: "Centre de visite technique agréé (NARSA)"
-      lead_time_verified: false
+- rule_code: AO_DECL_HONNEUR
+  procedure_type: ao
+  document_type_code: declaration_honneur
+  title_fr: Déclaration sur l'honneur (Art. 29)
+  description_fr: Déclaration conforme à l'article 29 du Décret 2-22-431 (identité, représentant, RC, TP, CNSS/régime social,
+    RIB, assurances et autorisations légales). Nouvelle déclaration pour chaque AO.
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: tender_specific
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 29
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Soumissionnaire (généré en interne)
+    lead_time_verified: false
+    action_mode: company_draft_docx
+    docx_label: Télécharger brouillon Déclaration (.docx)
+    steps:
+    - Télécharger le brouillon pré-rempli depuis votre profil entreprise (Art. 29 Décret 2-22-431).
+    - 'Vérifier toutes les mentions : raison sociale, RC, ICE, IF, CNSS, RIB, qualité du signataire et engagements.'
+    - Faire relire et signer électroniquement par le représentant légal habilité (jamais de signature scannée).
+    - Joindre la version signée au dossier administratif de chaque consultation (nouvelle déclaration par marché).
+    supporting_docs:
+    - Profil entreprise complet (RC, ICE, IF, CNSS, RIB)
+    - Statuts / PV confirmant les pouvoirs du signataire
+    legal_note: Nouvelle déclaration exigée pour chaque AO (Art. 29) — pas de validité annuelle générique.
+- rule_code: AO_POUVOIRS_SIGNATAIRE
+  procedure_type: ao
+  document_type_code: procuration_pouvoirs
+  title_fr: Preuve des pouvoirs du signataire (statuts / PV / procuration)
+  description_fr: Justifie que la personne signant l'offre est habilitée à engager le concurrent.
+  bidder_types:
+  - standard
+  - cooperative
+  - foreign
+  - consortium
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: person
+  validity_rule_type: event_driven
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Soumissionnaire (PV / procuration interne)
+    lead_time_verified: false
+    action_mode: company_draft_docx
+    docx_label: Télécharger modèle Procuration (.docx)
+    steps:
+    - Télécharger le modèle de délégation de pouvoir / procuration pré-rempli.
+    - Préciser le mandataire (nom, CIN, fonction) et l'étendue exacte des pouvoirs (signature électronique, dépôt d'offres,
+      engagement).
+    - Faire signer par le représentant légal statutaire et faire légaliser la signature (ou annexer le PV de nomination).
+    - Téléverser le scan signé dans le coffre et vérifier la cohérence avec le titulaire du certificat e-signature.
+    supporting_docs:
+    - Statuts à jour de la société
+    - PV de nomination du gérant / DG
+    - CIN du mandataire
+    legal_note: Risque majeur de rejet si la personne qui signe électroniquement l'offre n'a pas de délégation valide et non
+      révoquée.
+- rule_code: AO_CAUTION_PROVISOIRE
+  procedure_type: ao
+  document_type_code: cautionnement_provisoire
+  title_fr: Cautionnement provisoire (si exigé par le RC)
+  description_fr: Garantie bancaire ou récépissé de consignation conforme au montant, libellé et bénéficiaire fixés par le
+    RC.
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: lot
+  validity_rule_type: tender_specific
+  reference_event: submission_date
+  source_category: tender_specific
+  source_reference: Décret n° 2-22-431, Art. 24 & RC
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Banque / CDG
+    supporting_docs:
+    - Extrait du RC mentionnant le montant de la caution
+    - Avis d'appel d'offres
+    - RIB et ligne de caution bancaire
+    lead_time_verified: false
+    action_mode: targeted_request_docx
+    docx_label: Générer demande banque (.docx)
+    steps:
+    - Vérifier dans le RC le montant exact du cautionnement provisoire, le bénéficiaire (Maître d'ouvrage) et le format exigé.
+    - Générer la demande ciblée à votre agence bancaire (ou opter pour le cautionnement électronique via le portail si ouvert).
+    - Transmettre la demande + copie de l'avis d'AO / RC à votre conseiller bancaire au moins 5 jours ouvrés avant la clôture.
+    - Contrôler l'attestation reçue (montant exact, référence AO, libellé bénéficiaire) et la téléverser pour ce marché uniquement.
+    legal_note: 'Pièce strictement spécifique à un marché : ne jamais réutiliser une caution d''un autre AO.'
+- rule_code: AO_CONVENTION_GROUPEMENT
+  procedure_type: ao
+  document_type_code: convention_groupement
+  title_fr: Convention constitutive du groupement
+  description_fr: Obligatoire en cas de soumission en groupement, précisant le mandataire, les membres et les parts respectives.
+  bidder_types:
+  - consortium
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: tender_specific
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28 & 150
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Membres du groupement
+    lead_time_verified: false
+    action_mode: company_draft_docx
+    docx_label: Télécharger brouillon Convention (.docx)
+    steps:
+    - Renseigner tous les membres du groupement dans l'onglet « Entités & périmètre ».
+    - Télécharger le brouillon de convention constitutive (groupement conjoint ou solidaire, Art. 157 Décret 2-22-431).
+    - Compléter la répartition exacte des prestations, la désignation du mandataire commun et les modalités de paiement.
+    - Faire parapher, signer et légaliser par les représentants habilités de chaque membre avant le dépôt.
+    supporting_docs:
+    - Identité complète (RC, ICE, IF) de chaque membre
+    - Pouvoirs des signataires de chaque membre
+    - Répartition des lots / prestations
+    legal_note: Doit être jointe dès le dépôt de l'offre et cohérente avec les qualifications de chaque membre.
+- rule_code: AO_AUTO_ENTREPRENEUR_REG
+  procedure_type: ao
+  document_type_code: auto_entrepreneur_reg
+  title_fr: Attestation d'immatriculation au registre national de l'auto-entrepreneur
+  description_fr: Exigée au dépôt pour les auto-entrepreneurs, délivrée depuis moins d'un an à la date de soumission.
+  bidder_types:
+  - auto_entrepreneur
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: max_age_from_event
+  max_age_days: 365
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Registre National de l'Auto-Entrepreneur (RNAE / Barid Bank)
+    portal_url: https://rn.ae.gov.ma
+    lead_time_verified: false
+    action_mode: online_guide
+    steps:
+    - Se connecter à votre espace sur le Registre National de l'Auto-Entrepreneur (rn.ae.gov.ma).
+    - Télécharger l'attestation d'immatriculation au Registre National de l'Auto-Entrepreneur (format PDF).
+    - Vérifier que la date de délivrance a moins d'un an à la date de dépôt de l'offre (Art. 28 Décret 2-22-431).
+    - Téléverser le PDF dans le coffre Bergag.
+    supporting_docs:
+    - Identifiants d'accès au portail rn.ae.gov.ma
+    - Déclarations trimestrielles de chiffre d'affaires à jour
+    legal_note: Pour un auto-entrepreneur, cette attestation est exigée dès le dépôt (moins d'1 an) ; l'attestation CNSS ordinaire
+      n'est pas imposée.
+- rule_code: AO_COOPERATIVE_REG
+  procedure_type: ao
+  document_type_code: cooperative_reg
+  title_fr: Attestation d'immatriculation au registre local des coopératives
+  description_fr: Exigée au dépôt pour les coopératives et unions de coopératives.
+  bidder_types:
+  - cooperative
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: no_fixed_expiry_status_check
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: ODCO / Registre local des coopératives
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.odco.gov.ma
+    steps:
+    - Contacter le secrétariat-greffe du Tribunal de première instance tenant le registre local des coopératives (ou la délégation
+      ODCO).
+    - Demander un extrait / attestation d'immatriculation à jour au registre local des coopératives.
+    - Vérifier que les dirigeants et l'objet social correspondent aux derniers statuts déposés.
+    - Téléverser l'attestation obtenue dans le coffre Bergag.
+    supporting_docs:
+    - Numéro d'immatriculation au registre local
+    - Statuts de la coopérative
+    - PV de la dernière assemblée générale
+    legal_note: Exigée dès le dépôt de l'offre pour les coopératives et unions de coopératives (Art. 28).
+- rule_code: AO_PUBLIC_EST_TEXT
+  procedure_type: ao
+  document_type_code: public_est_auth_text
+  title_fr: Texte légal habilitant l'établissement public
+  description_fr: Texte créant/habilitant l'établissement public à exercer les prestations objet du marché.
+  bidder_types:
+  - public_establishment
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: event_driven
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Bulletin Officiel / Tutelle administrative
+    lead_time_verified: false
+    action_mode: online_guide
+    portal_url: https://www.sgg.gov.ma
+    steps:
+    - Récupérer le texte législatif ou réglementaire (Loi, Décret ou Arrêté publié au Bulletin Officiel) habilitant l'établissement
+      à exercer l'activité objet du marché.
+    - Vérifier que l'objet du marché entre dans les missions statutaires autorisées.
+    - Téléverser l'extrait du Bulletin Officiel ou le texte consolidé dans le coffre Bergag.
+    supporting_docs:
+    - Référence de publication au Bulletin Officiel (SGG)
+    legal_note: Spécifique aux établissements publics soumissionnaires (Art. 28).
+- rule_code: AO_ESIGN_CERT
+  procedure_type: both
+  document_type_code: esign_certificate_meta
+  title_fr: Certificat de signature électronique valide (tout prestataire agréé)
+  description_fr: Doit être valide au moment de la signature sur le portail par une personne habilitée. Non limité à Barid
+    Al-Maghrib (Avis CNCP n° 56/2025). Aucune clé privée/PIN stockée.
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: person
+  validity_rule_type: fixed_expiry
+  reference_event: submission_date
+  source_category: authority_requirement
+  source_reference: Avis CNCP n° 56/2025 & Arrêté n° 1692-23
+  source_url: https://www.sgg.gov.ma/Portals/0/commissions-marches/Avis_56.25_Fr.pdf#page=5
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Autorité de certification conforme (ex. Barid eSign ou autre prestataire qualifié)
+    lead_time_verified: false
+    action_mode: online_guide
+    portal_url: https://www.baridesign.ma
+    steps:
+    - 'Choisir un prestataire de certification électronique qualifié au Maroc : Barid eSign (Classe 3 Entreprise) ou tout
+      autre prestataire agréé DGSSI (Avis CNCP n° 56/2025).'
+    - Initier la demande ou le renouvellement en ligne sur le portail du prestataire (ex. baridesign.ma), puis retirer/activer
+      le token USB en agence.
+    - Vérifier que le titulaire nommé sur le certificat est bien le représentant légal ou un mandataire muni d'une procuration
+      valide.
+    - Mettre à jour dans Bergag uniquement les métadonnées publiques (titulaire, prestataire, date d'expiration) — ne jamais
+      importer la clé privée ni le code PIN.
+    supporting_docs:
+    - Extrait du Registre de Commerce (Modèle 7 ou 9 récent)
+    - CIN du représentant légal / porteur du certificat
+    - PV de nomination ou procuration si le porteur n'est pas le gérant statutaire
+    - Formulaire d'abonnement / renouvellement signé et cacheté du prestataire
+    legal_note: 'Avis CNCP n° 56/2025 : tout certificat qualifié légalement conforme est recevable (pas exclusivement Barid).
+      Une signature manuscrite scannée est rejetée.'
+- rule_code: AO_RIB
+  procedure_type: both
+  document_type_code: rib
+  title_fr: Relevé d'identité bancaire (RIB)
+  description_fr: Doit correspondre exactement à la personne morale ou physique soumissionnaire.
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: event_driven
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 29 & Art. 91
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Banque du soumissionnaire
+    lead_time_verified: false
+    action_mode: online_guide
+    steps:
+    - Télécharger votre Relevé d'Identité Bancaire (24 chiffres) directement depuis votre espace e-banking professionnel (ou
+      le demander à votre agence).
+    - Vérifier que l'intitulé du compte correspond exactement à la raison sociale soumissionnaire.
+    - Téléverser le RIB dans le coffre et vérifier la cohérence avec votre profil entreprise (utilisé dans la Déclaration
+      sur l'honneur Art. 29).
+    supporting_docs:
+    - Accès e-banking professionnel
+    legal_note: Un RIB au nom d'une autre entité juridique ou incohérent avec la déclaration entraîne un blocage administratif.
+- rule_code: AO_ACTE_ENGAGEMENT
+  procedure_type: ao
+  document_type_code: acte_engagement
+  title_fr: Acte d'engagement signé
+  description_fr: Pièce maîtresse de l'offre financière, concordante avec le BPDE.
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: lot
+  validity_rule_type: tender_specific
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 30
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Soumissionnaire
+    lead_time_verified: false
+    action_mode: tender_workspace_link
+    steps:
+    - L'Acte d'engagement est généré pour chaque AO précis depuis l'espace de préparation de l'offre.
+    - Ouvrir le marché concerné → « Préparer l'offre » pour générer l'Acte d'engagement pré-rempli avec votre montant TTC.
+    - Signer électroniquement l'Acte d'engagement avant le dépôt sur marchespublics.gov.ma.
+    supporting_docs:
+    - Montant total HT / TVA / TTC arrêté dans le chiffrage du marché
+    legal_note: 'Document propre à chaque marché : ne pas stocker comme pièce permanente générique.'
+- rule_code: AO_BPDE
+  procedure_type: ao
+  document_type_code: bpde
+  title_fr: Bordereau des prix — Détail estimatif (BPDE)
+  description_fr: Offre financière détaillée par article/lot (HT, TVA, TTC en chiffres et en lettres).
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: lot
+  validity_rule_type: tender_specific
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 30
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Soumissionnaire
+    lead_time_verified: false
+    action_mode: tender_workspace_link
+    steps:
+    - Le Bordereau des Prix - Détail Estimatif (BPDE) est spécifique à chaque marché.
+    - Ouvrir le marché concerné → « Préparer l'offre » pour chiffrer les lignes et exporter le BPDE.
+    - Contrôler les quantités, unités et totaux avant signature électronique.
+    supporting_docs:
+    - Chiffrage unitaire des articles du CPS / DCE
+    legal_note: Document financier spécifique à chaque consultation.
+- rule_code: AO_TECH_REFERENCES
+  procedure_type: ao
+  document_type_code: technical_reference
+  title_fr: Attestations de références techniques (si exigées par RC)
+  description_fr: 'Prestations similaires. Art. 28 : les exigences pour prestations non courantes ne doivent pas être disproportionnées.'
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: company
+  validity_rule_type: no_fixed_expiry_status_check
+  reference_event: submission_date
+  source_category: tender_specific
+  source_reference: Décret n° 2-22-431, Art. 28 & RC
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Maîtres d'ouvrage / clients antérieurs
+    lead_time_verified: false
+    action_mode: targeted_request_docx
+    docx_label: Générer demande client / MO (.docx)
+    steps:
+    - Identifier le marché antérieur exécuté correspondant à la nature et au montant demandés par le RC.
+    - Télécharger le modèle de demande d'attestation de bonne exécution / référence technique et renseigner le n° de marché,
+      l'objet, l'année et le montant.
+    - Adresser la demande au Maître d'ouvrage / client concerné (avec copie du PV de réception définitive).
+    - Téléverser l'attestation signée dans le coffre (chaque attestation distincte doit être signée électroniquement séparément
+      lors du dépôt).
+    supporting_docs:
+    - Copie du marché ou BDC antérieur
+    - PV de réception définitive / factures soldées
+    legal_note: 'Art. 28 : les références exigées ne doivent pas être disproportionnées par rapport à la nature et au montant
+      du marché.'
+- rule_code: AO_ATTESTATION_FISCALE
+  procedure_type: ao
+  document_type_code: attestation_fiscale
+  title_fr: Attestation de régularité fiscale (< 1 an à la remise)
+  description_fr: Délivrée depuis moins d'un an à la date de remise à l'acheteur (Art. 28/43). La régularité fiscale est due
+    en continu (Art. 27).
+  bidder_types:
+  - standard
+  - auto_entrepreneur
+  - cooperative
+  - public_establishment
+  - consortium
+  sectors:
+  - '*'
+  required_stage: provisional_award
+  mandatory_by_default: true
+  scope_type: activity
+  validity_rule_type: max_age_from_event
+  max_age_days: 365
+  reference_event: award_delivery_date
+  default_lead_time_days: 5
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 27, 28 & 43
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Direction Générale des Impôts (DGI / SIMPL)
+    portal_url: https://simpl.tax.gov.ma
+    supporting_docs:
+    - Accès SIMPL-DGI
+    - Déclarations IS/IR/TVA et paiements à jour
+    - Activité fiscale alignée avec l'objet du marché
+    lead_time_verified: false
+    action_mode: online_guide
+    steps:
+    - Se connecter à l'espace SIMPL de la DGI (simpl.tax.gov.ma) — rubrique « Attestations ».
+    - Sélectionner « Attestation de régularité fiscale (Soumission aux marchés publics) » et lancer la génération en ligne.
+    - Si un blocage apparaît (déclaration manquante ou reste à recouvrer), régulariser immédiatement auprès du comptable /
+      recette DGI.
+    - Vérifier que l'activité fiscale mentionnée correspond à l'objet du marché, puis téléverser le PDF dans le coffre Bergag.
+    legal_note: Exigée au stade attributaire pressenti (Art. 28) — validité < 1 an calculée à la date de remise au Maître
+      d'ouvrage (pas au dépôt). La régularité fiscale doit toutefois exister dès le dépôt (Art. 27).
+- rule_code: AO_ATTESTATION_CNSS
+  procedure_type: ao
+  document_type_code: attestation_cnss
+  title_fr: Attestation CNSS (< 1 an à la remise)
+  description_fr: Délivrée depuis moins d'un an à la date de remise à l'acheteur. Ne s'applique pas comme exigence standard
+    aux auto-entrepreneurs (Art. 28).
+  bidder_types:
+  - standard
+  - cooperative
+  - public_establishment
+  - consortium
+  sectors:
+  - '*'
+  required_stage: provisional_award
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: max_age_from_event
+  max_age_days: 365
+  reference_event: award_delivery_date
+  default_lead_time_days: 5
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 27, 28 & 43
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Caisse Nationale de Sécurité Sociale (CNSS / Damancom)
+    portal_url: https://www.damancom.ma
+    supporting_docs:
+    - Accès Damancom (n° d'affiliation CNSS)
+    - Déclarations de salaires et paiements CNSS à jour
+    lead_time_verified: false
+    action_mode: online_guide
+    steps:
+    - Se connecter au portail CNSS Damancom (damancom.ma) avec le compte affilié de l'entreprise.
+    - Ouvrir la rubrique « Attestations » → « Attestation pour soumission aux marchés publics » et télécharger le PDF.
+    - En cas de refus en ligne, vérifier les déclarations de salaires (BDS) et cotisations impayées auprès de votre agence
+      CNSS.
+    - Téléverser le PDF dans le coffre Bergag et vérifier la date d'émission.
+    legal_note: Validité < 1 an à la date de remise au Maître d'ouvrage (Art. 28). Ne dispense pas d'être en situation sociale
+      régulière dès la soumission (Art. 27).
+- rule_code: AO_RC_MODELE_9
+  procedure_type: ao
+  document_type_code: rc_modele_9
+  title_fr: Registre de commerce — Modèle 9
+  description_fr: 'Aucune limite d''âge universelle dans l''Art. 28 : vérifier que les données (dénomination, adresse, gérant,
+    activité) sont à jour.'
+  bidder_types:
+  - standard
+  - cooperative
+  - consortium
+  sectors:
+  - '*'
+  required_stage: provisional_award
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: no_fixed_expiry_status_check
+  reference_event: award_delivery_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Tribunal de Commerce / OMPIC (Portail e-RC)
+    supporting_docs:
+    - Numéro de Registre de Commerce et tribunal compétent
+    - Inscriptions modificatives à jour en cas de changement récent
+    lead_time_verified: false
+    action_mode: online_guide
+    portal_url: https://www.directentreprise.ma
+    steps:
+    - Demander l'extrait du Registre de Commerce (Modèle 9) en ligne via DirectEntreprise / portail e-RC (ou au greffe du
+      Tribunal de Commerce compétent).
+    - Vérifier que la raison sociale, l'adresse du siège, le gérant / représentant légal et l'objet social sont strictement
+      à jour.
+    - Téléverser le Modèle 9 dans le coffre Bergag.
+    legal_note: L'Art. 28 ne fixe pas d'âge maximal universel (3 ou 6 mois) pour le Modèle 9, mais les informations doivent
+      refléter la situation juridique actuelle.
+- rule_code: AO_FOREIGN_EQUIV
+  procedure_type: ao
+  document_type_code: foreign_origin_equiv
+  title_fr: Attestations équivalentes du pays d'origine (ou certificat de non-délivrance)
+  description_fr: 'Concurrents étrangers non établis au Maroc : documents fiscaux, sociaux et d''immatriculation équivalents.'
+  bidder_types:
+  - foreign
+  sectors:
+  - '*'
+  required_stage: provisional_award
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: issuer_dependent
+  reference_event: award_delivery_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431, Art. 28
+  source_url: https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?MOD=AJPERES#page=52
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Autorité compétente du pays d'origine
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Solliciter auprès des autorités fiscales, sociales et du registre de commerce du pays d'origine les attestations équivalentes
+      à celles prévues par l'Art. 28.
+    - Si un document n'est pas délivré dans le pays d'origine, obtenir une attestation officielle ou déclaration sous serment
+      auprès d'une autorité judiciaire/administrative ou notaire.
+    - Faire traduire en français ou arabe (traducteur assermenté si exigé par le RC) et téléverser dans le coffre.
+    supporting_docs:
+    - Attestations équivalentes du pays d'origine
+    - Traduction assermentée le cas échéant
+    legal_note: Applicable uniquement aux concurrents non installés au Maroc (Art. 28).
+- rule_code: BDC_DEVIS_CHIFFRE
+  procedure_type: bdc
+  document_type_code: devis_bdc
+  title_fr: Devis électronique chiffré article par article (≤ 500 000 DH TTC)
+  description_fr: Identification, adresse, taxe professionnelle, RIB, CNSS (si applicable) et prix unitaires TTC par article.
+    Délai de confirmation électronique selon Arrêté 1692-23 (ne pas appliquer le délai AO de 7 jours).
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: lot
+  validity_rule_type: tender_specific
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431 Art. 91 & Arrêté n° 1692-23 Arts. 43–45
+  source_url: https://www.tgr.gov.ma
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Soumissionnaire (via marchespublics.gov.ma)
+    lead_time_verified: false
+    action_mode: tender_workspace_link
+    steps:
+    - Le devis BDC est saisi/déposé directement sur marchespublics.gov.ma pour la consultation concernée.
+    - Ouvrir le BDC concerné → « Préparer l'offre » pour chiffrer les prix unitaires HT/TTC et vérifier le plafond Art. 91.
+    - Soumettre et signer électroniquement sur le portail avant la date limite.
+    supporting_docs:
+    - Prix unitaires HT/TTC par article
+    - Certificat de signature électronique actif
+    legal_note: 'Procédure BDC Art. 91 : ne pas confondre avec le dossier administratif complet d''un AO.'
+- rule_code: BDC_TAXE_PRO
+  procedure_type: bdc
+  document_type_code: taxe_professionnelle
+  title_fr: Numéro / attestation d'inscription à la taxe professionnelle
+  description_fr: Information obligatoire du devis BDC électronique (Art. 91 / Arrêté 1692-23). Pas de limite d'âge universelle
+    d'un an.
+  bidder_types:
+  - standard
+  - cooperative
+  - consortium
+  sectors:
+  - '*'
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: company
+  validity_rule_type: event_driven
+  reference_event: submission_date
+  source_category: legal_rule
+  source_reference: Décret n° 2-22-431 Art. 91 & Arrêté n° 1692-23
+  source_url: https://www.tgr.gov.ma
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: DGI (Direction Générale des Impôts)
+    lead_time_verified: false
+    action_mode: online_guide
+    portal_url: https://simpl.tax.gov.ma
+    steps:
+    - Se connecter à SIMPL-DGI (simpl.tax.gov.ma) → « Attestation d'inscription à la taxe professionnelle » (ou retirer à
+      la subdivision DGI).
+    - Vérifier l'exactitude de l'activité inscrite et de l'adresse de l'établissement.
+    - Téléverser le PDF dans le coffre Bergag.
+    supporting_docs:
+    - Accès SIMPL-DGI
+    - Numéro de Taxe Professionnelle (TP)
+    legal_note: Pas de règle universelle d'1 an pour tous les AO ; mettre à jour après tout changement d'activité ou d'adresse.
+- rule_code: BDC_CONFIRMATION_24H
+  procedure_type: bdc
+  document_type_code: devis_bdc
+  title_fr: Confirmation électronique du devis retenu (délai BDC spécifique)
+  description_fr: Pour un BDC électronique, le concurrent classé 1er confirme son offre dans le délai prévu par l'Arrêté 1692-23
+    (24h). Distinct du délai AO Art. 43 (min. 7 jours).
+  bidder_types:
+  - '*'
+  sectors:
+  - '*'
+  required_stage: provisional_award
+  mandatory_by_default: true
+  scope_type: lot
+  validity_rule_type: tender_specific
+  reference_event: bdc_confirmation_date
+  source_category: legal_rule
+  source_reference: Arrêté n° 1692-23 Art. 45
+  source_url: https://www.tgr.gov.ma
+  authority_procedure_json:
+    workflow_path: A_generate
+    issuer: Soumissionnaire (portail)
+    lead_time_verified: false
+    action_mode: tender_workspace_link
+    steps:
+    - Le devis BDC est saisi/déposé directement sur marchespublics.gov.ma pour la consultation concernée.
+    - Ouvrir le BDC concerné → « Préparer l'offre » pour chiffrer les prix unitaires HT/TTC et vérifier le plafond Art. 91.
+    - Soumettre et signer électroniquement sur le portail avant la date limite.
+    supporting_docs:
+    - Prix unitaires HT/TTC par article
+    - Certificat de signature électronique actif
+    legal_note: 'Procédure BDC Art. 91 : ne pas confondre avec le dossier administratif complet d''un AO.'
+- rule_code: SEC_BTP_QUALIF
+  procedure_type: both
+  document_type_code: btp_qualification
+  title_fr: Certificat de qualification et de classification BTP
+  description_fr: Validité 5 ans, soumise à vérification biennale (tous les 2 ans) des critères d'encadrement et masse salariale.
+    Vérifier activité, catégorie et classe.
+  bidder_types:
+  - '*'
+  sectors:
+  - btp
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: activity
+  validity_rule_type: periodic_review
+  periodic_review_months: 24
+  default_lead_time_days: 45
+  source_category: legal_rule
+  source_reference: Système de qualification & classification BTP
+  source_url: https://www.men.gov.ma/sites/default/files/2025-12/FR%20-%20loi%20cadre.pdf#page=24
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Ministère de l'Équipement et de l'Eau
+    supporting_docs:
+    - Attestation CNSS & états d'encadrement technique
+    - Bilans / chiffres d'affaires
+    - Attestations de références BTP
+    - Liste du matériel
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.equipement.gov.ma
+    steps:
+    - Déposer ou renouveler le dossier de qualification et classification BTP auprès du Ministère de l'Équipement et de l'Eau
+      (ou portail e-Qualification).
+    - Vérifier que les secteurs, activités et classes couvrent exactement les lots visés.
+    - Anticiper le contrôle biennal (tous les 2 ans) d'encadrement technique et de masse salariale CNSS pendant la durée de
+      validité de 5 ans.
+    - Téléverser le certificat obtenu et renseigner la date de prochaine révision biennale dans Bergag.
+    legal_note: Validité 5 ans avec révision tous les 2 ans (1 an renouvelable en qualification provisoire). Un certificat
+      non expiré mais hors classe/activité entraîne le rejet.
+- rule_code: SEC_BTP_LAB_QUALIF
+  procedure_type: both
+  document_type_code: lab_btp_qualification
+  title_fr: Qualification laboratoire BTP
+  description_fr: 'Exemple officiel : validité 3 ans sous réserve du maintien annuel des conditions salariales et d''encadrement
+    (distinct de l''accréditation SEMAC).'
+  bidder_types:
+  - '*'
+  sectors:
+  - bet_lab_architecture
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: activity
+  validity_rule_type: periodic_review
+  periodic_review_months: 12
+  source_category: authority_requirement
+  source_reference: Commission de qualification des laboratoires BTP
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Ministère de l'Équipement et de l'Eau
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.equipement.gov.ma
+    steps:
+    - Constituer le dossier auprès du Ministère de l'Équipement et de l'Eau pour la qualification et classification des laboratoires
+      BTP.
+    - Maintenir annuellement les conditions d'encadrement et de masse salariale déclarée exigées par le certificat.
+    - Téléverser le certificat dans le coffre et indiquer la date de révision annuelle.
+    supporting_docs:
+    - Dossier d'encadrement technique du laboratoire
+    - Justificatifs CNSS annuels
+    - Liste des équipements d'essais et étalonnages
+    legal_note: Validité de 3 ans subordonnée au respect annuel des conditions d'encadrement et de masse salariale.
+- rule_code: SEC_SEMAC_17025
+  procedure_type: both
+  document_type_code: semac_iso_17025
+  title_fr: Accréditation SEMAC ISO/IEC 17025 (essais / étalonnage)
+  description_fr: Vérifier le statut actif et la portée exacte des essais ou mesures exigés.
+  bidder_types:
+  - '*'
+  sectors:
+  - bet_lab_architecture
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: site
+  validity_rule_type: fixed_expiry
+  source_category: authority_requirement
+  source_reference: SEMAC — ISO/IEC 17025
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: SEMAC
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.mcinet.gov.ma
+    steps:
+    - Déposer la demande d'accréditation ou de renouvellement auprès du SEMAC (Service Marocain d'Accréditation) selon la
+      norme visée (ISO/IEC 17025, 15189 ou 17020).
+    - Planifier les audits de surveillance et vérifier l'annexe technique (portée exacte des essais/mesures accrédités).
+    - Téléverser le certificat + son annexe de portée dans le coffre Bergag.
+    supporting_docs:
+    - Manuel qualité ISO/IEC 17025
+    - Annexe technique de portée
+    - Rapports d'étalonnage et essais d'aptitude
+    legal_note: Vérifier que la portée d'accréditation active couvre précisément l'essai ou le contrôle exigé par le CPS.
+- rule_code: SEC_BET_AGREMENT
+  procedure_type: both
+  document_type_code: bet_agrement
+  title_fr: Agrément Bureau d'Études Techniques (BET)
+  description_fr: Validité 3 ans (1 an provisoire). Le réexamen annuel est facultatif (à la demande du BET), mais la notification
+    de changement est obligatoire. Exclut architectes et IGT.
+  bidder_types:
+  - '*'
+  sectors:
+  - bet_lab_architecture
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: activity
+  validity_rule_type: fixed_expiry
+  source_category: legal_rule
+  source_reference: Décret agrément BET (1999)
+  source_url: https://www.fmci.ma/images/pdf/D%C3%A9cret%201999.pdf#page=1
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Ministère de l'Équipement et de l'Eau
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.equipement.gov.ma
+    steps:
+    - Déposer le dossier de demande ou renouvellement d'agrément BET (validité 3 ans ; 1 an provisoire) auprès du Ministère
+      compétent.
+    - Notifier tout changement dans les éléments ayant servi à l'agrément (encadrement, statuts) — un réexamen annuel peut
+      être demandé à l'initiative du BET.
+    - Téléverser l'agrément et renseigner les domaines d'activité autorisés dans Bergag.
+    supporting_docs:
+    - CV, diplômes et justificatifs CNSS des ingénieurs/cadres
+    - Références d'études techniques
+    - Statuts et RC
+    legal_note: Validité 3 ans. Exclut les prestations propres aux architectes et ingénieurs géomètres-topographes.
+- rule_code: SEC_ARCHITECT_ORDER
+  procedure_type: ao
+  document_type_code: architect_order_attestation
+  title_fr: Attestation d'inscription à l'Ordre National des Architectes
+  description_fr: Vérifier inscription active de l'architecte et du cabinet. Ne pas coder en dur l'échéance du 31 janvier
+    (issue d'un projet 2023 non confirmé).
+  bidder_types:
+  - '*'
+  sectors:
+  - bet_lab_architecture
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: person
+  validity_rule_type: no_fixed_expiry_status_check
+  source_category: authority_requirement
+  source_reference: Ordre National des Architectes
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Ordre National des Architectes
+    lead_time_verified: false
+    action_mode: online_guide
+    portal_url: https://www.ordrearchitectes.ma
+    steps:
+    - Se connecter à l'espace membre du Conseil National de l'Ordre des Architectes (ordrearchitectes.ma).
+    - Demander en ligne l'attestation d'inscription au tableau de l'Ordre / attestation spécifique de consultation ou concours
+      architectural.
+    - Vérifier que les cotisations ordinales et la forme d'exercice (individuel ou société d'architecture) sont à jour.
+    - Téléverser l'attestation dans le coffre Bergag.
+    supporting_docs:
+    - Compte membre Ordre National des Architectes
+    - Cotisations ordinales à jour
+    legal_note: Obligatoire pour les consultations et concours architecturaux ; vérifier la cohérence des associés et statuts.
+- rule_code: SEC_GARDIENNAGE_WALI
+  procedure_type: both
+  document_type_code: gardiennage_autorisation
+  title_fr: Autorisation d'exercice gardiennage (Wali)
+  description_fr: Aucune expiration annuelle universelle établie. Modifications du dossier à déclarer sous 7 jours. Distinct
+    des cartes professionnelles des agents.
+  bidder_types:
+  - '*'
+  sectors:
+  - cleaning_security
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: company
+  validity_rule_type: event_driven
+  source_category: legal_rule
+  source_reference: Réglementation gardiennage & surveillance privée
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Wilaya / Wali compétent
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Déposer la demande d'autorisation d'exercer l'activité de gardiennage et de transport de fonds auprès de la Wilaya compétente
+      (Loi 27-06).
+    - Notifier impérativement tout changement (dirigeants, adresse, éléments du dossier) dans un délai de 7 jours.
+    - Téléverser l'autorisation du Wali dans le coffre et suivre séparément les cartes professionnelles des agents.
+    supporting_docs:
+    - Dossier juridique & casiers judiciaires des dirigeants (< 3 mois lors de la demande initiale)
+    - Attestation d'assurance RC professionnelle
+    - Statuts conformes Loi 27-06
+    legal_note: Une autorisation entreprise valide ne remplace pas les cartes professionnelles et déclarations individuelles
+      des agents déployés.
+- rule_code: SEC_AGENT_CARTE_PRO
+  procedure_type: both
+  document_type_code: agent_carte_pro
+  title_fr: Carte professionnelle d'agent de sécurité
+  description_fr: Contrôle individuel pour chaque agent déployé sur le marché (distinct de l'autorisation de la société).
+  bidder_types:
+  - '*'
+  sectors:
+  - cleaning_security
+  required_stage: pre_mobilisation
+  mandatory_by_default: false
+  scope_type: person
+  validity_rule_type: scoped_entity
+  source_category: legal_rule
+  source_reference: Réglementation gardiennage privée
+  authority_procedure_json:
+    workflow_path: D_internal_prep
+    issuer: Autorité / Entreprise
+    lead_time_verified: false
+    action_mode: company_draft_docx
+    docx_label: Télécharger fiche liste nominative (.docx)
+    steps:
+    - Vérifier que chaque agent affecté au marché dispose d'une carte professionnelle valide et d'une déclaration CNSS active.
+    - Déclarer chaque salarié dans l'onglet « Entités & périmètre → Salariés / Personnel ».
+    - Télécharger le modèle de liste nominative des agents affectés et joindre les copies des cartes professionnelles.
+    supporting_docs:
+    - Cartes professionnelles individuelles des agents
+    - Numéros d'immatriculation CNSS des agents
+    - Registre du personnel à jour
+    legal_note: 'Exigence par personne (couverture M/N agents) : tout remplacement d''agent impose une mise à jour immédiate.'
+- rule_code: SEC_CLEANING_BDS_EXEC
+  procedure_type: both
+  document_type_code: bds_cnss
+  title_fr: BDS CNSS & preuves de paiement (exécution)
+  description_fr: Exigence fréquente en exécution pour nettoyage, gardiennage et espaces verts (fréquence définie par le CPS).
+  bidder_types:
+  - standard
+  - cooperative
+  - consortium
+  sectors:
+  - cleaning_security
+  required_stage: execution
+  mandatory_by_default: false
+  scope_type: company
+  validity_rule_type: contract_period
+  reference_event: execution_cycle
+  source_category: observed_practice
+  source_reference: CPS nettoyage / gardiennage (ex. CNDH / universités)
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: CNSS (Damancom)
+    portal_url: https://www.damancom.ma
+    lead_time_verified: false
+    action_mode: online_guide
+    steps:
+    - Se connecter à Damancom (damancom.ma) après chaque déclaration mensuelle des salaires.
+    - Télécharger le Bordereau de Déclaration des Salaires (BDS) et le reçu de paiement des cotisations correspondantes.
+    - Vérifier que tous les agents affectés au marché figurent bien sur le BDS, puis téléverser dans le coffre.
+    supporting_docs:
+    - Accès Damancom
+    - Liste nominative des salariés affectés au marché
+    legal_note: Exigence d'exécution périodique (selon CPS) pour les marchés de nettoyage, gardiennage et jardinage — ne pas
+      confondre avec l'attestation CNSS d'attribution.
+- rule_code: SEC_FOOD_ONSSA
+  procedure_type: both
+  document_type_code: onssa_approval
+  title_fr: Agrément / autorisation sanitaire ONSSA
+  description_fr: Attaché à l'établissement, au lieu, à l'activité et aux produits exacts. Ne pas supposer d'expiration annuelle
+    universelle — vérifier statut actif / suspendu.
+  bidder_types:
+  - '*'
+  sectors:
+  - food_catering
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: site
+  validity_rule_type: no_fixed_expiry_status_check
+  source_category: legal_rule
+  source_reference: ONSSA — Agrément / autorisation sanitaire
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: ONSSA
+    portal_url: https://www.onssa.gov.ma
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Déposer la demande d'agrément ou d'autorisation sanitaire auprès du service vétérinaire / direction régionale ONSSA
+      compétent (ou guichet en ligne ONSSA).
+    - Vérifier que l'agrément couvre exactement l'établissement (site), l'activité et la catégorie de produits objet du marché.
+    - Téléverser l'agrément ONSSA dans le coffre et lier au site concerné dans « Entités & périmètre ».
+    supporting_docs:
+    - Plan des locaux et marche en avant
+    - Plan de maîtrise sanitaire (HACCP / bonnes pratiques d'hygiène)
+    - RC et identité de l'établissement
+    legal_note: 'Pas d''expiration calendaire fixe : contrôler que l''agrément est actif, non suspendu et couvre le site et
+      l''activité exacts.'
+- rule_code: SEC_FOOD_MEDICAL_6M
+  procedure_type: both
+  document_type_code: food_handler_medical
+  title_fr: Surveillance médicale des manipulateurs d'aliments (6 mois)
+  description_fr: Examen médical à l'embauche puis tous les 6 mois pour le personnel manipulant des aliments (Arrêté conjoint
+    n° 983-13).
+  bidder_types:
+  - '*'
+  sectors:
+  - food_catering
+  required_stage: execution
+  mandatory_by_default: true
+  scope_type: person
+  validity_rule_type: periodic_review
+  periodic_review_months: 6
+  source_category: legal_rule
+  source_reference: Arrêté conjoint n° 983-13
+  source_url: https://www.mpm.gov.ma/wps/wcm/connect/86e24b50-38f3-4585-91d1-9db357bcf510/32_n%C2%B0983-13.pdf#page=1
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Médecin du travail / centre médical agréé
+    lead_time_verified: false
+    action_mode: appointment_guide
+    steps:
+    - Planifier les visites médicales d'embauche et les visites périodiques (tous les 6 mois) auprès du médecin du travail
+      ou d'un centre médical agréé.
+    - Déclarer chaque salarié manipulant des denrées dans « Entités & périmètre → Salariés ».
+    - Récupérer les certificats médicaux d'aptitude et les téléverser individuellement dans le coffre (renouvellement tous
+      les 6 mois + visite de reprise après absence médicale).
+    supporting_docs:
+    - Liste des personnels manipulant des denrées alimentaires
+    - Carnet / dossier de médecine du travail
+    legal_note: 'Arrêté conjoint n° 983-13 : contrôle médical obligatoire à l''embauche puis tous les 6 mois pour tout personnel
+      manipulant des aliments.'
+- rule_code: SEC_FOOD_VEHICLE_SANITARY
+  procedure_type: both
+  document_type_code: food_vehicle_sanitary
+  title_fr: Agrément sanitaire véhicule de transport alimentaire
+  description_fr: La règle de 2 ans (Décret 2-97-177 Art. 22) ne vise qu'une catégorie spécifique sans isolation thermique.
+    Vérifier le type de véhicule et l'Arrêté 3283-17.
+  bidder_types:
+  - '*'
+  sectors:
+  - food_catering
+  - transport_logistics
+  required_stage: pre_mobilisation
+  mandatory_by_default: false
+  scope_type: vehicle
+  validity_rule_type: issuer_dependent
+  source_category: legal_rule
+  source_reference: Décret n° 2-97-177 Art. 22 & Arrêté n° 3283-17
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: ONSSA / Autorité sanitaire
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.onssa.gov.ma
+    steps:
+    - Vérifier le régime réglementaire applicable au type de véhicule (isotherme / frigorifique sous Arrêté 3283-17 ou agrément
+      sanitaire 2 ans selon Décret 2-97-177 Art. 22).
+    - Prendre rendez-vous auprès des services ONSSA / autorité sanitaire compétente pour l'inspection du véhicule.
+    - Lier le certificat obtenu au véhicule précis dans « Entités & périmètre → Véhicules ».
+    supporting_docs:
+    - Carte grise du véhicule
+    - Certificat d'étalonnage enregistreur de température (si frigorifique)
+    - Registre de nettoyage et désinfection
+    legal_note: La règle des 2 ans (Décret 2-97-177 Art. 22) ne s'applique pas automatiquement à tous les véhicules ; vérifier
+      la catégorie exacte.
+- rule_code: SEC_MEDICAL_ESTAB_DECL
+  procedure_type: both
+  document_type_code: medical_establishment_decl
+  title_fr: Déclaration d'établissement de dispositifs médicaux
+  description_fr: Mise à jour sous 1 mois en cas de changement des éléments constitutifs (Décret 2-14-607). Note AMMPS mai
+    2026 pour certains établissements pré-2019.
+  bidder_types:
+  - '*'
+  sectors:
+  - healthcare_medical
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: site
+  validity_rule_type: event_driven
+  source_category: legal_rule
+  source_reference: Décret n° 2-14-607 & Note AMMPS Mai 2026
+  source_url: https://ammps.gov.ma/note-information/declaration-des-etablissements-des-produits-de-sante
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: AMMPS
+    portal_url: https://ammps.gov.ma
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Consulter la procédure de déclaration des établissements de dispositifs médicaux sur le portail de l'AMMPS (ammps.gov.ma).
+    - Déposer le dossier de déclaration (ou de mise à jour — obligatoire sous 1 mois en cas de changement constitutif, et
+      mise à jour demandée pour les déclarations antérieures à 2019).
+    - Téléverser le récépissé / certificat de déclaration dans le coffre Bergag.
+    supporting_docs:
+    - Statuts et RC
+    - Qualification du responsable technique / pharmacien selon activité
+    - Description des locaux et activités (import, distribution, maintenance)
+    legal_note: 'Décret 2-14-607 & Note AMMPS 22 mai 2026 : notification obligatoire sous 1 mois de toute modification constitutive.'
+- rule_code: SEC_MEDICAL_DEVICE_REG
+  procedure_type: both
+  document_type_code: medical_device_reg
+  title_fr: Certificat d'enregistrement du dispositif médical (5 ans)
+  description_fr: Valable 5 ans, renouvelable — attaché au produit / modèle exact.
+  bidder_types:
+  - '*'
+  sectors:
+  - healthcare_medical
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: product
+  validity_rule_type: fixed_expiry
+  source_category: legal_rule
+  source_reference: Loi n° 84-12 / Décret n° 2-14-607
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: AMMPS
+    portal_url: https://ammps.gov.ma
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Déposer le dossier d'enregistrement (ou renouvellement tous les 5 ans) du dispositif médical précis auprès de l'AMMPS
+      (ammps.gov.ma).
+    - Déclarer le produit/modèle dans « Entités & périmètre → Produits ».
+    - Téléverser le certificat d'enregistrement (CE / AMMPS) et lier au produit exact proposé dans le marché.
+    supporting_docs:
+    - Dossier technique du dispositif médical
+    - Certificat CE / ISO 13485 du fabricant
+    - Notice et étiquetage
+    - Déclaration d'établissement valide
+    legal_note: Validité 5 ans renouvelable, strictement attachée à un produit/modèle précis.
+- rule_code: SEC_WASTE_HAZARDOUS
+  procedure_type: both
+  document_type_code: waste_hazardous_auth
+  title_fr: Autorisation collecte & transport déchets dangereux (max 5 ans)
+  description_fr: Maximum 5 ans, renouvelable (Loi 28-00). Ne pas confondre avec l'autorisation des installations de traitement.
+  bidder_types:
+  - '*'
+  sectors:
+  - waste_management
+  required_stage: bid_submission
+  mandatory_by_default: true
+  scope_type: activity
+  validity_rule_type: fixed_expiry
+  source_category: legal_rule
+  source_reference: Loi n° 28-00 consolidée
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Ministère de la Transition Énergétique / Développement Durable
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Déposer la demande d'autorisation de collecte et transport des déchets dangereux auprès du Ministère chargé de la Transition
+      Énergétique / Développement Durable (Loi 28-00).
+    - Vérifier que les catégories de déchets, la flotte et le personnel couvert correspondent au CPS.
+    - Téléverser l'autorisation (validité max 5 ans) et maintenir l'assurance RC + bordereaux de suivi des déchets.
+    supporting_docs:
+    - Liste des véhicules équipés et visites techniques
+    - Police d'assurance RC spécifique déchets dangereux
+    - Formation / qualification des conducteurs
+    legal_note: 'Loi 28-00 : validité maximale 5 ans renouvelable + obligation de registre annuel et bordereaux de suivi.'
+- rule_code: SEC_WASTE_MEDICAL
+  procedure_type: both
+  document_type_code: waste_medical_auth
+  title_fr: Autorisation collecte & transport déchets médicaux (max 5 ans)
+  description_fr: Autorisation distincte des déchets dangereux industriels (Loi 28-00).
+  bidder_types:
+  - '*'
+  sectors:
+  - waste_management
+  - healthcare_medical
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: activity
+  validity_rule_type: fixed_expiry
+  source_category: legal_rule
+  source_reference: Loi n° 28-00 consolidée
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Autorité chargée de l'environnement / Santé
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Déposer la demande d'autorisation de collecte et transport des déchets médicaux et pharmaceutiques auprès de l'autorité
+      compétente (Loi 28-00).
+    - Vérifier l'agrément de la filière de traitement / élimination partenaire et l'assurance RC couvrant cette activité.
+    - Téléverser l'autorisation (validité max 5 ans) dans le coffre Bergag.
+    supporting_docs:
+    - Véhicules dédiés conformes
+    - Assurance RC professionnelle couvrant les déchets médicaux
+    - Convention avec un centre de traitement agréé
+    legal_note: Distinction stricte entre autorisation de collecte/transport (max 5 ans) et autorisation d'installation de
+      traitement.
+- rule_code: SEC_IT_PASSI_PROVIDER
+  procedure_type: both
+  document_type_code: passi_provider
+  title_fr: Qualification prestataire PASSI (DGSSI — max 3 ans)
+  description_fr: Exigée uniquement pour les audits de systèmes d'information sensibles dans le périmètre réglementé (pas
+    pour la fourniture IT générale).
+  bidder_types:
+  - '*'
+  sectors:
+  - it_telecom
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: activity
+  validity_rule_type: fixed_expiry
+  source_category: authority_requirement
+  source_reference: DGSSI — Prestations PASSI
+  source_url: https://www.dgssi.gov.ma/fr/prestations-et-produits-reglementes/
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: DGSSI
+    portal_url: https://www.dgssi.gov.ma
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Consulter le référentiel de qualification PASSI publié par la DGSSI (dgssi.gov.ma).
+    - Déposer le dossier de qualification / renouvellement (validité max 3 ans) en précisant les portées d'audit visées.
+    - Téléverser l'attestation de qualification prestataire et suivre séparément les qualifications individuelles des auditeurs.
+    supporting_docs:
+    - Dossier méthodologique et organisationnel PASSI
+    - Dossiers des auditeurs qualifiés rattachés au prestataire
+    legal_note: Exigé pour les audits de systèmes d'information sensibles (IINF / entités d'importance vitale) — pas pour
+      tout marché IT.
+- rule_code: SEC_IT_PASSI_AUDITOR
+  procedure_type: both
+  document_type_code: passi_auditor
+  title_fr: Qualification auditeur individuel PASSI
+  description_fr: Validité et périmètre propres à chaque auditeur nommé, distincts de la qualification du prestataire.
+  bidder_types:
+  - '*'
+  sectors:
+  - it_telecom
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: person
+  validity_rule_type: fixed_expiry
+  source_category: authority_requirement
+  source_reference: DGSSI — Auditeurs PASSI
+  source_url: https://www.dgssi.gov.ma/fr/prestations-et-produits-reglementes/
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: DGSSI
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    portal_url: https://www.dgssi.gov.ma
+    steps:
+    - Vérifier la qualification individuelle DGSSI de chaque auditeur nommé dans l'offre technique (date d'expiration et portée
+      d'audit).
+    - Déclarer chaque auditeur dans « Entités & périmètre → Salariés » et lier son attestation individuelle.
+    - Renouveler avant échéance auprès de la DGSSI via le prestataire PASSI de rattachement.
+    supporting_docs:
+    - Attestation individuelle DGSSI
+    - Justificatif de rattachement au prestataire PASSI qualifié
+    legal_note: 'La qualification du prestataire ne suffit pas : l''auditeur nommé doit détenir sa propre qualification valide.'
+- rule_code: SEC_IT_ANRT
+  procedure_type: both
+  document_type_code: anrt_equipment_approval
+  title_fr: Agrément équipement télécom / radio (ANRT)
+  description_fr: Applicable aux terminaux destinés aux réseaux publics et installations radioélectriques (pas au développement
+    logiciel ni à tout matériel informatique).
+  bidder_types:
+  - '*'
+  sectors:
+  - it_telecom
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: product
+  validity_rule_type: issuer_dependent
+  source_category: legal_rule
+  source_reference: ANRT — Agrément des équipements
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: ANRT
+    portal_url: https://www.anrt.ma
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Vérifier sur le portail ANRT (anrt.ma) si la marque et le modèle de l'équipement télécom/radio sont déjà agréés ou dispensés.
+    - Si nécessaire, déposer une demande d'agrément d'équipement terminal / radioélectrique en ligne auprès de l'ANRT.
+    - Lier le certificat d'agrément au produit/modèle exact dans « Entités & périmètre → Produits ».
+    supporting_docs:
+    - Fiche technique et rapports d'essais radio/CEM du constructeur
+    - Déclaration de conformité fabricant
+    legal_note: Applicable uniquement aux équipements terminaux connectés aux réseaux publics et installations radio — pas
+      au développement logiciel ordinaire.
+- rule_code: SEC_IT_OEM
+  procedure_type: both
+  document_type_code: oem_authorization
+  title_fr: Lettre d'autorisation constructeur (OEM) / revendeur
+  description_fr: Exigée uniquement si le RC/BDC demande une autorisation du fabricant. Vérifier marque, modèle, lot et durée.
+  bidder_types:
+  - '*'
+  sectors:
+  - it_telecom
+  required_stage: bid_submission
+  mandatory_by_default: false
+  scope_type: product
+  validity_rule_type: tender_specific
+  source_category: tender_specific
+  source_reference: RC / CPS / Avis BDC
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Constructeur / Éditeur / Grossiste officiel
+    lead_time_verified: false
+    action_mode: targeted_request_docx
+    docx_label: Générer demande OEM (.docx)
+    steps:
+    - Identifier dans le RC/CPS les marques, lots et mentions exactes exigées (autorisation constructeur / revendeur officiel
+      / garantie).
+    - Télécharger le modèle de demande d'autorisation constructeur (OEM) pré-rempli et l'envoyer au constructeur ou distributeur
+      officiel avec la référence de l'AO.
+    - Vérifier que la lettre reçue mentionne bien la référence du marché, les produits exacts et la durée de validité.
+    - Téléverser la lettre OEM signée et la rattacher au marché concerné.
+    supporting_docs:
+    - Référence exacte de l'AO et des lots
+    - Liste des références matériel / licences
+    - Statut partenaire / compte revendeur
+    legal_note: Une lettre OEM générique ou périmée ne couvrant pas l'AO / lot précis est souvent rejetée.
+- rule_code: SEC_TRANSPORT_VEH_AUTH
+  procedure_type: both
+  document_type_code: transport_vehicle_auth
+  title_fr: Carte d'autorisation du véhicule de transport
+  description_fr: Validité alignée sur celle du certificat de visite technique du véhicule (Arrêté 664-03 Art. 11). Contrôle
+    par véhicule.
+  bidder_types:
+  - '*'
+  sectors:
+  - transport_logistics
+  required_stage: pre_mobilisation
+  mandatory_by_default: true
+  scope_type: vehicle
+  validity_rule_type: fixed_expiry
+  source_category: legal_rule
+  source_reference: Arrêté n° 664-03, Art. 11
+  source_url: https://maroctl.com/routier/transport-de-marchandises/lois-et-reglements-transport-de-marchandises/arrete-n-664-03-transport-routier-compte-dautrui-et-compte-propre/
+  authority_procedure_json:
+    workflow_path: B_authority
+    issuer: Ministère du Transport et de la Logistique
+    supporting_docs:
+    - Certificat d'immatriculation (carte grise)
+    - Certificat de visite technique en cours de validité
+    - Attestation d'assurance véhicule en cours
+    lead_time_verified: false
+    action_mode: authority_dossier_guide
+    steps:
+    - Déposer la demande ou le renouvellement de la carte d'autorisation du véhicule auprès de la direction régionale du Ministère
+      du Transport et de la Logistique (Arrêté 664-03 Art. 11).
+    - Vérifier au préalable que la visite technique et l'assurance du véhicule sont en cours de validité.
+    - Lier la carte d'autorisation au véhicule précis dans « Entités & périmètre → Véhicules ».
+    legal_note: 'Arrêté 664-03 Art. 11 : la validité de la carte d''autorisation correspond à celle de la visite technique
+      du véhicule.'
+- rule_code: SEC_TRANSPORT_VISITE_TECH
+  procedure_type: both
+  document_type_code: visite_technique
+  title_fr: Certificat de visite technique véhicule
+  description_fr: Conditionne la validité de la carte d'autorisation de transport.
+  bidder_types:
+  - '*'
+  sectors:
+  - transport_logistics
+  required_stage: pre_mobilisation
+  mandatory_by_default: true
+  scope_type: vehicle
+  validity_rule_type: fixed_expiry
+  source_category: legal_rule
+  source_reference: Arrêté n° 664-03, Art. 11
+  authority_procedure_json:
+    workflow_path: C_private_issuer
+    issuer: Centre de visite technique agréé (NARSA)
+    lead_time_verified: false
+    action_mode: appointment_guide
+    steps:
+    - Prendre rendez-vous dans un centre de visite technique agréé (NARSA) pour le véhicule concerné avant la date d'échéance.
+    - Présenter le véhicule avec sa carte grise originale et son attestation d'assurance en cours.
+    - Téléverser le nouveau certificat de visite technique dans le coffre et le lier au véhicule correspondant (met également
+      à jour la validité de la carte d'autorisation transport).
+    supporting_docs:
+    - Carte grise originale
+    - Attestation d'assurance véhicule valide
+    - Ancien procès-verbal de visite technique
+    legal_note: 'Exigence par véhicule : l''expiration de la visite technique invalide de fait la carte d''autorisation de
+      transport.'

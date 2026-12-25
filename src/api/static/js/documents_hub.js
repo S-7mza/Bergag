@@ -285,13 +285,30 @@ window.documentsHubApp = function (initialTab = "readiness") {
 
     async startRequest(docTypeCode, documentId = null) {
       try {
-        await this._fetchJson("/api/documents/requests", {
+        const res = await this._fetchJson("/api/documents/requests", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_type_code: docTypeCode, document_id: documentId }),
         });
         this.activeTab = "requests";
         await this.refreshAll();
-        this.notify("Demande préparée — vous pouvez télécharger le brouillon.");
+        const r = res?.request;
+        this.notify(
+          r?.supports_docx && !r?.docx_is_optional
+            ? "Préparation lancée — modèle brouillon prêt à télécharger."
+            : "Guide de démarche créé — suivez les étapes et le portail officiel."
+        );
       } catch (e) { this.notify(e.message, "error"); }
+    },
+    requestStatusLabel(st) {
+      return ({
+        to_prepare: "À préparer",
+        ready_for_submission: "Prête à déposer",
+        submitted: "Déposée",
+        awaiting_info: "Complément demandé",
+        under_review: "En cours d'étude",
+        issued: "Délivrée",
+        rejected: "Rejetée",
+        cancelled: "Annulée",
+      })[st] || st;
     },
     async transitionRequest(req, newStatus) {
       try {

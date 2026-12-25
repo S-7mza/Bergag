@@ -17,6 +17,7 @@ from src.database.session import get_db_session
 from src.engine.compliance.acquisition_service import (
     create_acquisition_request,
     generate_acquisition_draft_docx,
+    get_procedure_guidance,
     transition_acquisition_request,
 )
 from src.engine.compliance.audit import record_doc_audit
@@ -206,6 +207,7 @@ def _serialize_document(
 
 
 def _serialize_request(r: DocAcquisitionRequest) -> Dict[str, Any]:
+    guidance = get_procedure_guidance(r.document_type_code, workflow_path=r.workflow_path)
     return {
         "id": str(r.id),
         "document_id": str(r.document_id) if r.document_id else None,
@@ -214,9 +216,18 @@ def _serialize_request(r: DocAcquisitionRequest) -> Dict[str, Any]:
         "title": r.title,
         "linked_portal_id": r.linked_portal_id,
         "workflow_path": r.workflow_path,
+        "workflow_path_label": guidance["workflow_path_label"],
+        "action_mode": guidance["action_mode"],
+        "action_mode_label": guidance["action_mode_label"],
+        "steps": guidance["steps"],
+        "supporting_docs": guidance["supporting_docs"],
+        "legal_note": guidance["legal_note"],
+        "supports_docx": guidance["supports_docx"],
+        "docx_is_optional": guidance["docx_is_optional"],
+        "docx_label": guidance["docx_label"],
         "status": r.status,
-        "authority_name": r.authority_name,
-        "authority_url": r.authority_url,
+        "authority_name": r.authority_name or guidance["issuer"],
+        "authority_url": r.authority_url or guidance["portal_url"],
         "reference_number": r.reference_number,
         "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
         "expected_response_at": r.expected_response_at.isoformat() if r.expected_response_at else None,
@@ -1427,7 +1438,36 @@ async def download_request_draft_docx(
     if not req:
         raise HTTPException(status_code=404, detail="Demande introuvable.")
     entity = await ensure_primary_company_entity(session, current_user.tenant_id)
-    fname, content = generate_acquisition_draft_docx(entity=entity, req=req)
+    members: List[CompanyEntity] = []
+    personnel: List[CompanyPersonnel] = []
+    if req.document_type_code == "convention_groupement":
+        members = list(
+            (
+                await session.execute(
+                    select(CompanyEntity).where(
+                        CompanyEntity.tenant_id == current_user.tenant_id,
+                        CompanyEntity.is_active.is_(True),
+                    )
+                )
+            ).scalars().all()
+        )
+    elif req.document_type_code == "agent_carte_pro":
+        personnel = list(
+            (
+                await session.execute(
+                    select(CompanyPersonnel).where(
+                        CompanyPersonnel.tenant_id == current_user.tenant_id,
+                        CompanyPersonnel.is_active.is_(True),
+                    )
+                )
+            ).scalars().all()
+        )
+    try:
+        fname, content = generate_acquisition_draft_docx(
+            entity=entity, req=req, members=members, personnel=personnel
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return Response(
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
