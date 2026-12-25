@@ -179,14 +179,14 @@ INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "check_tender_document_readiness", "get_dossier_data", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "detect_dce_conflicts", "open_document_at", "build_requirements_matrix"],
     "pricing": ["record_supplier_price", "price_whatif", "find_similar_offers_and_awards", "query_radar_data", "calc"],
-    "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
+    "law_qa": ["search_law", "get_offer_summary", "check_art91_buyer_headroom", "log_knowledge_gap"],
     "validator": ["run_validator_review", "check_tender_document_readiness", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
-    "radar_qa": ["query_radar_data", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
+    "radar_qa": ["query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_dossier_data", "get_offer_summary", "calc"],
     "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "check_tender_document_readiness", "get_document_renewal_guide", "list_dossier_reminders", "navigate_to_page"],
-    "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "find_similar_offers_and_awards", "calc"],
-    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "list_dossier_reminders", "start_offer_analysis"],
+    "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "calc"],
+    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "list_dossier_reminders", "get_ops_health", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
 }
@@ -3528,6 +3528,174 @@ TOOL_REGISTRY["list_dossier_reminders"] = (
     ListRemindersArgs,
     "List scheduled (or delivered) dossier reminders in Casablanca time, including linked Documents Hub piece, offset_days, and prorogation auto-sync status.",
     _tool_list_dossier_reminders,
+)
+class Art91HeadroomArgs(_StrictArgs):
+    buyer_name: str = Field(..., min_length=2, max_length=200, description="Public buyer name (exact or partial).")
+    year: int = Field(default=0, ge=0, le=2030, description="Budget year (e.g. 2026); 0 defaults to current/latest available year.")
+    title_hint: Optional[str] = Field(default=None, max_length=240, description="Optional tender title to locate the matching Art. 91 nature line.")
+
+
+class OpsHealthArgs(_StrictArgs):
+    include_table_sizes: bool = Field(default=True, description="Include top PostgreSQL table sizes/row counts.")
+
+
+async def _tool_check_art91_buyer_headroom(ctx: ToolContext, args: Art91HeadroomArgs) -> Dict[str, Any]:
+    """Read-only Decree 2-22-431 Art. 91 cumulative BDC headroom by verified legal nature (Annex 4)."""
+    from src.engine.buyer_radar import BuyerRadar
+
+    radar = BuyerRadar(ctx.session)
+    dossier = await radar.get_buyer_dossier(
+        buyer_name=args.buyer_name.strip(),
+        year=int(args.year or 0),
+        title_hint=args.title_hint,
+        source_type="bdc",
+    )
+    if not dossier or dossier.get("found") is False:
+        return {"ok": False, "found": False, "buyer_name": args.buyer_name}
+
+    yaml_lines = list(dossier.get("art91_yaml_lines") or [])
+    compact_lines = [
+        {
+            "legal_nature_code": ln.get("legal_nature_code"),
+            "ligne_label": ln.get("ligne_label"),
+            "macro_category": ln.get("macro_category"),
+            "is_unresolved": bool(ln.get("is_unresolved")),
+            "bdc_count": int(ln.get("bdc_count") or 0),
+            "review_count": int(ln.get("review_count") or 0),
+            "confirmed_spent_mad": ln.get("confirmed_spent_mad"),
+            "tentative_spent_mad": ln.get("tentative_spent_mad"),
+            "total_spent_mad": ln.get("total_spent_mad"),
+            "cap_mad": ln.get("cap_mad"),
+            "remaining_mad": ln.get("remaining_mad"),
+            "exhaustion_pct": ln.get("exhaustion_pct"),
+            "cap_status": ln.get("cap_status"),
+        }
+        for ln in yaml_lines[:15]
+    ]
+    hors_champ = list(dossier.get("art91_hors_champ_items") or [])
+    resolved_buyer = dossier.get("buyer_name") or args.buyer_name.strip()
+    active_year = dossier.get("active_year")
+
+    ref = f"art91:{resolved_buyer}:{active_year}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "evidence",
+        "source_ref": ref,
+        "page_or_article": f"Plafond Art. 91 — {resolved_buyer} ({active_year})",
+        "excerpt_preview": f"{len(compact_lines)} lignes nature · {dossier.get('total_bdc_count', 0)} BDC ({dossier.get('priced_ratio_pct', 0)}% chiffrés)",
+        "verification_status": "VERIFIED",
+        "verified": True,
+    })
+
+    return {
+        "ok": True,
+        "buyer_name": resolved_buyer,
+        "active_year": active_year,
+        "years_available": dossier.get("years_available") or [],
+        "total_bdc_count": dossier.get("total_bdc_count", 0),
+        "total_bdc_mad": dossier.get("total_bdc_mad", 0.0),
+        "data_trust": {
+            "priced_count": dossier.get("priced_count", 0),
+            "unpriced_count": dossier.get("unpriced_count", 0),
+            "priced_ratio_pct": dossier.get("priced_ratio_pct", 0.0),
+            "review_count": dossier.get("art91_review_count", 0),
+            "hors_champ_count": len(hors_champ),
+            "caveat": "Les montants sont observés sur le portail par année budgétaire × nature vérifiée (Annexe 4). Les lignes « À mapper » ne sont jamais comptées contre un plafond 500k tant que leur nature juridique n'est pas confirmée.",
+        },
+        "matching_ligne": dossier.get("matching_ligne"),
+        "art91_lines": compact_lines,
+        "art91_summary": dossier.get("art91_summary"),
+        "buyer_radar_url": f"/radar/acheteur/{resolved_buyer}",
+    }
+
+
+async def _tool_get_ops_health(ctx: ToolContext, args: OpsHealthArgs) -> Dict[str, Any]:
+    """Admin-only read-only diagnostics: recent ingestion batches, AO JAL backfill progress & DB sizes."""
+    if not ctx.is_platform_admin:
+        return {
+            "ok": False,
+            "error": "forbidden",
+            "message": "Accès réservé au super-administrateur de la plateforme.",
+        }
+
+    from sqlalchemy import func, text
+    from src.models.batch import IngestionBatch
+    from src.models.tender import AoJalExtraction, Award
+
+    batches_out: List[Dict[str, Any]] = []
+    try:
+        rows = (
+            await ctx.session.execute(
+                select(IngestionBatch).order_by(desc(IngestionBatch.started_at)).limit(10)
+            )
+        ).scalars().all()
+        for b in rows:
+            batches_out.append({
+                "batch_id": getattr(b, "batch_id", None),
+                "domain": getattr(b, "domain", None),
+                "trigger_type": getattr(b, "trigger_type", None),
+                "status": getattr(b, "status", None),
+                "cards_scraped": getattr(b, "cards_scraped", None),
+                "tenders_ingested": getattr(b, "tenders_ingested", None),
+                "errors_count": getattr(b, "errors_count", None),
+                "started_at": b.started_at.isoformat() if getattr(b, "started_at", None) else None,
+                "completed_at": b.completed_at.isoformat() if getattr(b, "completed_at", None) else None,
+            })
+    except Exception:
+        batches_out = []
+
+    jal_stats: Dict[str, Any] = {}
+    try:
+        jal_cnt = int((await ctx.session.execute(select(func.count(AoJalExtraction.id)))).scalar() or 0)
+        jal_ver = int((await ctx.session.execute(select(func.count(AoJalExtraction.id)).where(AoJalExtraction.anchor_verified.is_(True)))).scalar() or 0)
+        jal_last = (await ctx.session.execute(select(func.max(AoJalExtraction.created_at)))).scalar()
+        ao_aw_cnt = int((await ctx.session.execute(select(func.count(Award.id)).where(Award.compound_ref_key.like("AO:%")))).scalar() or 0)
+        jal_stats = {
+            "ao_awards_total": ao_aw_cnt,
+            "jal_extractions_total": jal_cnt,
+            "jal_anchor_verified": jal_ver,
+            "coverage_pct": round((jal_cnt / ao_aw_cnt) * 100.0, 1) if ao_aw_cnt else 0.0,
+            "last_extraction_at": jal_last.isoformat() if jal_last else None,
+        }
+    except Exception:
+        jal_stats = {}
+
+    table_sizes: List[Dict[str, Any]] = []
+    if args.include_table_sizes:
+        try:
+            q = text(
+                "SELECT relname AS tbl, n_live_tup::bigint AS est_rows, "
+                "pg_size_pretty(pg_total_relation_size(relid)) AS total_size "
+                "FROM pg_stat_user_tables "
+                "ORDER BY pg_total_relation_size(relid) DESC LIMIT 10"
+            )
+            for row in (await ctx.session.execute(q)).all():
+                table_sizes.append({
+                    "table": row[0],
+                    "est_rows": int(row[1] or 0),
+                    "total_size": row[2],
+                })
+        except Exception:
+            table_sizes = []
+
+    return {
+        "ok": True,
+        "recent_batches": batches_out,
+        "ao_jal_backfill": jal_stats,
+        "top_tables": table_sizes,
+        "admin_ingestion_url": "/admin/ingestion",
+    }
+
+
+TOOL_REGISTRY["check_art91_buyer_headroom"] = (
+    Art91HeadroomArgs,
+    "Check Decree 2-22-431 Art. 91 cumulative annual BDC spend and remaining headroom per verified legal nature (Annex 4) for a public buyer. Separates confirmed vs tentative spend and flags unresolved 'À mapper' lines.",
+    _tool_check_art91_buyer_headroom,
+)
+TOOL_REGISTRY["get_ops_health"] = (
+    OpsHealthArgs,
+    "Platform super-admin only: read-only operational health (recent ingestion batches, AO JAL backfill coverage & last run, top PostgreSQL table sizes).",
+    _tool_get_ops_health,
 )
 TOOL_REGISTRY["set_reminder"] = (
     SetReminderArgs,
