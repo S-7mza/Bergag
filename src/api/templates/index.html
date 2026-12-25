@@ -4584,11 +4584,18 @@
                                                         <span x-text="aw.published_at"></span>
                                                     </div>
                                                 </div>
-                                                <div class="text-right font-mono shrink-0">
+                                                <div class="text-right font-mono shrink-0 space-y-1">
                                                     <div class="font-bold text-slate-100 tabular-nums" x-text="(aw.amount_ttc || 0).toLocaleString('fr-FR', {maximumFractionDigits: 0}) + ' DH'"></div>
-                                                    <div class="text-[10px] text-slate-500 flex items-center justify-end gap-1">
+                                                    <div class="text-[10px] text-slate-500 flex items-center justify-end gap-1.5">
                                                         <span x-text="aw.is_ao_award ? 'AO Attribué' : (aw.devis_received_count ? aw.devis_received_count + ' devis' : 'Attribué')"></span>
-                                                        <span class="text-slate-600 group-hover:text-emerald-400 transition-colors">→</span>
+                                                        <a x-show="aw.tender_id"
+                                                           @click.stop
+                                                           :href="(aw.is_ao_award ? '/ao/' : '/avis/') + aw.tender_id"
+                                                           target="_blank" rel="noopener"
+                                                           class="font-sans px-1.5 py-0.5 rounded border text-[9px] font-semibold transition-colors whitespace-nowrap"
+                                                           :class="aw.is_ao_award ? 'bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border-cyan-500/30' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'"
+                                                           x-text="aw.is_ao_award ? 'Voir AO ↗' : 'Voir Avis ↗'"></a>
+                                                        <span x-show="!aw.tender_id" class="text-slate-600 group-hover:text-emerald-400 transition-colors">→</span>
                                                     </div>
                                                 </div>
                                             </div>
