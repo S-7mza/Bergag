@@ -34,7 +34,7 @@
                         :class="!competitorDossierYear ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
                         class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold whitespace-nowrap">Tout</button>
                 <button type="button"
-                        x-show="competitorDossier?.winner_name"
+                        x-show="competitorDossier?.winner_name && !competitorDossier?.is_multi_winner"
                         @click="$store.notifications && $store.notifications.toggleWatch('competitor', competitorDossier.winner_name, competitorDossier.winner_name)"
                         :class="$store.notifications?.isFollowing('competitor', competitorDossier?.winner_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'"
                         class="px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap">
@@ -50,7 +50,27 @@
 
         <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
             <div x-show="competitorDossierLoading" class="py-8 text-center text-xs text-slate-400">Chargement de l'historique...</div>
-            <div x-show="!competitorDossierLoading && competitorDossier && !competitorDossier.found" class="py-6 text-center text-xs text-slate-400 space-y-2">
+            <div x-show="!competitorDossierLoading && competitorDossier && !competitorDossier.found && competitorDossier.is_multi_winner" class="py-5 space-y-3">
+                <div class="rounded-xl border border-indigo-500/35 bg-indigo-950/25 p-3.5 text-xs text-indigo-100 space-y-2.5">
+                    <div class="font-bold flex items-center gap-2">
+                        <span>🏢</span>
+                        <span>Marché multi-attributaires (<span x-text="(competitorDossier?.member_winners || []).length"></span> sociétés)</span>
+                    </div>
+                    <p class="text-[11px] text-slate-300 leading-snug">
+                        Cet avis regroupe plusieurs attributaires distincts. Choisissez une société ci-dessous pour ouvrir son dossier concurrent 360° (AO &amp; BDC) :
+                    </p>
+                    <div class="flex flex-wrap gap-2 pt-0.5">
+                        <template x-for="mw in (competitorDossier?.member_winners || [])" :key="'mw-' + mw">
+                            <button type="button" @click="openCompetitorDossier(mw, null)"
+                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-indigo-500/40 hover:border-indigo-400 text-slate-100 text-xs font-semibold transition-colors">
+                                <span x-text="mw"></span>
+                                <span class="text-indigo-300">→</span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+            </div>
+            <div x-show="!competitorDossierLoading && competitorDossier && !competitorDossier.found && !competitorDossier.is_multi_winner" class="py-6 text-center text-xs text-slate-400 space-y-2">
                 <p>Aucun marché attribué enregistré pour cette période.</p>
                 <button x-show="competitorDossierYear" type="button" @click="openCompetitorDossier(competitorDossier?.winner_name, null)"
                         class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Voir tout l'historique</button>

@@ -2093,6 +2093,31 @@ class CompetitorRadar:
             reverse=True,
         ) if isinstance(years_raw, list) else []
 
+        # Multi-lot slash-joined label (e.g. "STE H2SS MED / STERIFIL / ZENITH PHARMA"):
+        # individual wins live under each member company on `ao_award_lots`, so expose clickable
+        # member companies instead of falsely reporting "Aucun marché attribué".
+        if not years_available and re.search(r"\s*/\s*", clean_winner):
+            raw_parts = [p.strip() for p in re.split(r"\s+/\s+", clean_winner) if p.strip()]
+            if len(raw_parts) >= 2:
+                seen_keys: Set[str] = set()
+                member_winners: List[str] = []
+                for part in raw_parts:
+                    if is_non_company_winner(part):
+                        continue
+                    pk = company_group_key(part) or part.lower()
+                    if pk not in seen_keys:
+                        seen_keys.add(pk)
+                        member_winners.append(part)
+                if len(member_winners) >= 2:
+                    return {
+                        "found": False,
+                        "winner_name": clean_winner,
+                        "is_multi_winner": True,
+                        "member_winners": member_winners,
+                        "years_available": [],
+                        "recent_wins": [],
+                    }
+
         is_ao_expr = _is_ao_award_expr()
         st_clean = (source_type or "all").strip().lower()
         nature_expr = build_nature_filter_expr(nature)
