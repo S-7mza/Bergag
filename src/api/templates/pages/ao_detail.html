@@ -28,21 +28,75 @@
             <div class="detail-grid">
             <article class="detail-main space-y-4 print:space-y-0 flex flex-col min-w-0">
 
-                <!-- STAGE 1 CARD: QUALIFICATION & ELIGIBILITY GATE (1st Glance) -->
-                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-cyan-500/70">
+                <!-- STAGE 1 CARD: QUALIFICATION & ELIGIBILITY GATE (1st Glance) OR OFFICIAL AVIS DOCUMENT -->
+                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2"
+                         :class="tender.outcome?.notice_meta?.is_result_notice ? 'border-t-indigo-500/60' : 'border-t-cyan-500/70'">
                     <!-- Print-Only Executive Letterhead -->
                     <div class="print-only px-2 pb-3 mb-3 border-b-2 border-slate-800">
                         <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-600">
-                            <span class="font-bold">MOSTACHAR INTELLIGENCE · FICHE APPEL D'OFFRES (AO)</span>
+                            <span class="font-bold" x-text="tender.outcome?.notice_meta?.is_result_notice ? ('MOSTACHAR INTELLIGENCE · ' + (tender.outcome.notice_meta.doc_type_label || 'AVIS OFFICIEL').toUpperCase()) : 'MOSTACHAR INTELLIGENCE · FICHE APPEL D\'OFFRES (AO)'"></span>
                             <span x-text="(printMode === 'rfq' ? 'DEMANDE DE PRIX FOURNISSEUR' : (printMode === 'exec' ? 'FICHE EXÉCUTIVE' : 'DOSSIER COMPLET')) + ' · ' + (printTimestamp || '')"></span>
                         </div>
                     </div>
 
                     <div class="no-print px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-2">
-                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-400"
-                              x-text="isClosedTender ? '01 · Résultat &amp; Bilan' : '01 · Qualification'"></span>
+                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider"
+                              :class="tender.outcome?.notice_meta?.is_result_notice ? 'text-purple-300' : 'text-cyan-400'"
+                              x-text="tender.outcome?.notice_meta?.is_result_notice ? ('01 · Publication officielle · ' + (tender.outcome.notice_meta.doc_type_label || 'Avis')) : (isClosedTender ? '01 · Résultat &amp; Bilan' : '01 · Qualification')"></span>
                         <span class="text-[10px] font-mono text-slate-500"
-                              x-text="isClosedTender ? 'Archive &amp; issue du marché' : '1er coup d\'œil'"></span>
+                              x-text="tender.outcome?.notice_meta?.is_result_notice ? 'Document officiel (ni BDC, ni dossier AO)' : (isClosedTender ? 'Archive &amp; issue du marché' : '1er coup d\'œil')"></span>
+                    </div>
+
+                    <!-- Official Avis Callout Banner (clearly distinguishes a JAL result notice from an open AO or BDC) -->
+                    <div x-show="tender.outcome?.notice_meta?.is_result_notice" x-cloak
+                         class="mx-4 sm:mx-8 mt-2 rounded-xl border border-indigo-500/40 bg-purple-950/20 px-3.5 py-3 space-y-2.5 text-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="space-y-0.5 min-w-0">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="px-2 py-0.5 rounded-md bg-purple-500/15 border border-indigo-400/40 text-purple-200 font-mono font-black text-[10px] uppercase tracking-wider"
+                                          x-text="'📄 ' + (tender.outcome?.notice_meta?.doc_type_label || 'Avis officiel')"></span>
+                                    <span class="text-[11px] text-purple-100 font-semibold">
+                                        Ni un BDC, ni le dossier de consultation AO
+                                    </span>
+                                </div>
+                                <p class="text-[11px] text-purple-200/80 leading-snug"
+                                   x-text="'Publication officielle rattachée à l\'AO N° ' + (tender.reference || tender.portal_id) + ' — affiche les informations extraites de l\'avis PDF.'"></p>
+                            </div>
+                            <a x-show="tender.outcome?.notice_meta?.parent_ao_portal_id"
+                               :href="'/ao/' + tender.outcome?.notice_meta?.parent_ao_portal_id"
+                               class="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-semibold text-[11px] transition-colors whitespace-nowrap shrink-0"
+                               x-text="'← Voir le dossier AO original (#' + (tender.outcome?.notice_meta?.parent_ao_portal_id || '') + ')'"></a>
+                        </div>
+
+                        <!-- Structured Document Facts extracted from the Avis PDF -->
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[10px]">
+                            <div x-show="tender.outcome?.notice_meta?.opening_date" class="rounded-lg bg-slate-950/65 border border-indigo-500/30 px-2.5 py-1.5">
+                                <span class="block text-[9px] uppercase text-slate-400">Ouverture des plis</span>
+                                <span class="font-bold text-slate-100" x-text="tender.outcome?.notice_meta?.opening_date"></span>
+                            </div>
+                            <div x-show="tender.outcome?.notice_meta?.award_date" class="rounded-lg bg-slate-950/65 border border-indigo-500/30 px-2.5 py-1.5">
+                                <span class="block text-[9px] uppercase text-slate-400">Date de décision</span>
+                                <span class="font-bold text-slate-100" x-text="tender.outcome?.notice_meta?.award_date"></span>
+                            </div>
+                            <div x-show="tender.outcome?.notice_meta?.signatory" class="rounded-lg bg-slate-950/65 border border-indigo-500/30 px-2.5 py-1.5">
+                                <span class="block text-[9px] uppercase text-slate-400">Signataire</span>
+                                <span class="font-bold text-slate-100 truncate block" x-text="tender.outcome?.notice_meta?.signatory"></span>
+                            </div>
+                            <div x-show="tender.outcome?.notice_meta?.declared_lots_count || tender.outcome?.notice_meta?.extracted_lots_count" class="rounded-lg bg-slate-950/65 border border-indigo-500/30 px-2.5 py-1.5">
+                                <span class="block text-[9px] uppercase text-slate-400">Lots publiés</span>
+                                <span class="font-bold text-slate-100"
+                                      x-text="(tender.outcome?.notice_meta?.extracted_lots_count || 0) + (tender.outcome?.notice_meta?.declared_lots_count ? (' / ' + tender.outcome.notice_meta.declared_lots_count + ' annoncés') : ' lot(s)')"></span>
+                            </div>
+                        </div>
+                        <div x-show="(tender.outcome?.notice_meta?.missing_lot_nums || []).length > 0"
+                             class="text-[10px] font-mono text-amber-200 bg-amber-950/35 border border-amber-500/30 rounded-lg px-2.5 py-1.5"
+                             x-text="'⚠️ Lots absents de cet avis PDF : Lot ' + (tender.outcome?.notice_meta?.missing_lot_nums || []).join(', Lot ') + ' (non publiés dans le résultat définitif ou infructueux séparément).'"></div>
+                        <div x-show="tender.outcome?.notice_meta?.cancellation_reason"
+                             class="text-[11px] text-rose-200 bg-rose-950/35 border border-rose-500/30 rounded-lg px-2.5 py-1.5"
+                             x-text="'Motif : ' + (tender.outcome?.notice_meta?.cancellation_reason || '')"></div>
+                        <div x-show="tender.outcome?.notice_meta?.observations"
+                             class="text-[11px] text-slate-200 bg-slate-950/55 border border-slate-800 rounded-lg px-2.5 py-1.5"
+                             x-text="'Observations : ' + (tender.outcome?.notice_meta?.observations || '')"></div>
                     </div>
 
                     <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE APPEL D'OFFRES -->
@@ -100,7 +154,8 @@
                             <span class="text-slate-500">Publié :</span>
                             <span class="font-semibold text-slate-200" x-text="formatShortDate(tender.published_at)"></span>
                         </span>
-                        <span class="px-2.5 py-1 rounded-lg doc-inset flex items-center gap-1.5"
+                        <span x-show="!tender.outcome?.notice_meta?.is_sentinel_deadline"
+                              class="px-2.5 py-1 rounded-lg doc-inset flex items-center gap-1.5"
                               :class="isClosedTender ? 'border-slate-700/80 bg-slate-900/70 text-slate-300' : (!isSyntheticDeadline(tender) && isUrgent48h(tender.deadline_at) ? 'border-amber-500/40 bg-amber-950/20 text-amber-200' : 'text-slate-200')">
                             <span class="text-slate-500" x-text="isClosedTender ? 'Clôturée le :' : 'Limite :'"></span>
                             <span class="font-bold" x-text="isSyntheticDeadline(tender) ? 'Non publiée (archive)' : formatShortDate(tender.deadline_at)"></span>
@@ -112,8 +167,9 @@
                               x-text="'Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH'"></span>
                     </div>
 
-                    <!-- Decree 2-22-431 Contract Typology Strip (no duplicate procedure label) -->
-                    <div class="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <!-- Decree 2-22-431 Contract Typology Strip (hidden on JAL result notices where DCE wasn't archived) -->
+                    <div x-show="!tender.outcome?.notice_meta?.is_result_notice"
+                         class="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <div class="space-y-0.5 min-w-0">
                             <div class="flex flex-wrap items-center gap-1.5">
                                 <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Cadre Décret 2-22-431 :</span>
@@ -145,8 +201,9 @@
                     </div>
                 </section>
 
-                <!-- STAGE 2 CARD: CONTENU À LIVRER & PIÈCES DCE -->
-                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
+                <!-- STAGE 2 CARD: CONTENU À LIVRER & PIÈCES DCE (hidden on result-only Avis notices without DCE/lots) -->
+                <section x-show="!tender.outcome?.notice_meta?.is_result_notice || (tender.ao_detail?.lots?.length > 0) || (tender.line_items?.length > 0) || tender.ao_detail?.dce_status === 'downloaded' || tender.ao_detail?.dce_status === 'parsed'"
+                         class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
                             <div class="doc-section-title text-indigo-300">

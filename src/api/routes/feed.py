@@ -2471,32 +2471,100 @@ async def _build_tender_detail(
                             eff_tb = next(iter(lot_bases))
                             if eff_tb in ("ttc", "ht", "unknown"):
                                 serialized_out["amount_tax_basis"] = eff_tb
-                    if not jal_source_url or not serialized_out.get("amount_tax_basis"):
-                        jal_target_pid = linked_aw_pid if (not lot_rows and linked_aw_pid is not None) else t.portal_id
-                        jal_row = (
+                    jal_full = None
+                    jal_full_pid = None
+                    for _cand_pid in ([t.portal_id] + ([linked_aw_pid] if linked_aw_pid is not None else [])):
+                        jal_full = (
                             await session.execute(
-                                select(AoJalExtraction.source_url, AoJalExtraction.tax_basis)
-                                .where(AoJalExtraction.tender_id == jal_target_pid)
+                                select(
+                                    AoJalExtraction.source_url,
+                                    AoJalExtraction.tax_basis,
+                                    AoJalExtraction.doc_type,
+                                    AoJalExtraction.opening_date,
+                                    AoJalExtraction.award_date,
+                                    AoJalExtraction.anchor_verified,
+                                    AoJalExtraction.raw_json,
+                                )
+                                .where(AoJalExtraction.tender_id == _cand_pid)
                                 .order_by(AoJalExtraction.created_at.desc())
                                 .limit(1)
                             )
                         ).first()
-                        if jal_row is None and linked_aw_pid is not None and jal_target_pid != linked_aw_pid:
-                            jal_row = (
-                                await session.execute(
-                                    select(AoJalExtraction.source_url, AoJalExtraction.tax_basis)
-                                    .where(AoJalExtraction.tender_id == linked_aw_pid)
-                                    .order_by(AoJalExtraction.created_at.desc())
-                                    .limit(1)
-                                )
-                            ).first()
-                        if jal_row is not None:
-                            if not jal_source_url and jal_row[0]:
-                                jal_source_url = jal_row[0]
-                            if not serialized_out.get("amount_tax_basis") and jal_row[1]:
-                                serialized_out["amount_tax_basis"] = str(jal_row[1]).lower()
+                        if jal_full is not None:
+                            jal_full_pid = _cand_pid
+                            break
+                    if jal_full is not None:
+                        if not jal_source_url and jal_full[0]:
+                            jal_source_url = jal_full[0]
+                        if not serialized_out.get("amount_tax_basis") and jal_full[1]:
+                            serialized_out["amount_tax_basis"] = str(jal_full[1]).lower()
                     if jal_source_url:
                         serialized_out["jal_source_url"] = jal_source_url
+
+                    if t_source == "ao":
+                        _dl = t.deadline_at
+                        _pub = t.published_at
+                        _dl_utc = _dl if (_dl is None or _dl.tzinfo) else _dl.replace(tzinfo=timezone.utc)
+                        _pub_utc = _pub if (_pub is None or _pub.tzinfo) else _pub.replace(tzinfo=timezone.utc)
+                        _is_sentinel_dl = bool(
+                            _dl_utc is not None
+                            and (
+                                _dl_utc.year >= 2028
+                                or (_pub_utc is not None and (_dl_utc - _pub_utc).days >= 540)
+                            )
+                        )
+                        _dce_read = bool((ao_info_detail or {}).get("dce_status") in ("downloaded", "parsed"))
+                        _has_own_jal = bool(jal_full is not None and jal_full_pid == t.portal_id)
+                        _is_result_notice = bool(
+                            _is_sentinel_dl
+                            or (
+                                _has_own_jal
+                                and not _dce_read
+                                and str(t.status or "").lower() in ("awarded", "closed", "infructueux", "annule")
+                            )
+                        )
+                        _parent_ao_pid = None
+                        if _is_result_notice and getattr(t, "compound_natural_key", None):
+                            _parent_ao_pid = (
+                                await session.execute(
+                                    select(Tender.portal_id)
+                                    .where(Tender.source_type == "ao")
+                                    .where(Tender.compound_natural_key == t.compound_natural_key)
+                                    .where(Tender.portal_id != t.portal_id)
+                                    .where(Tender.deadline_at < datetime(2028, 1, 1, tzinfo=timezone.utc))
+                                    .order_by(Tender.published_at.asc())
+                                    .limit(1)
+                                )
+                            ).scalar_one_or_none()
+                        _doc_type = str(jal_full[2] or "").lower().strip() if jal_full else ""
+                        _raw_j = jal_full[6] if (jal_full and isinstance(jal_full[6], dict)) else {}
+                        _declared_lots = int((ao_info_detail or {}).get("lots_count") or 0)
+                        _ext_nums = sorted({int(lr.lot_no) for lr in lot_rows if lr.lot_no is not None})
+                        _missing_lots = (
+                            [n for n in range(1, _declared_lots + 1) if n not in _ext_nums]
+                            if (_declared_lots > 1 and _ext_nums and len(_ext_nums) < _declared_lots)
+                            else []
+                        )
+                        serialized_out["notice_meta"] = {
+                            "is_result_notice": _is_result_notice,
+                            "parent_ao_portal_id": int(_parent_ao_pid) if _parent_ao_pid is not None else None,
+                            "doc_type": _doc_type or "resultat_definitif",
+                            "doc_type_label": {
+                                "resultat_definitif": "Avis de résultat définitif",
+                                "extrait_pv": "Extrait de PV de jugement",
+                                "annulation": "Avis d'annulation",
+                            }.get(_doc_type, "Avis officiel"),
+                            "opening_date": jal_full[3].strftime("%d/%m/%Y") if (jal_full and jal_full[3]) else None,
+                            "award_date": jal_full[4].strftime("%d/%m/%Y") if (jal_full and jal_full[4]) else None,
+                            "signatory": (str(_raw_j.get("signatory")).strip() if _raw_j.get("signatory") else None),
+                            "observations": (str(_raw_j.get("observations")).strip() if _raw_j.get("observations") else None),
+                            "cancellation_reason": (str(_raw_j.get("cancellation_reason")).strip() if _raw_j.get("cancellation_reason") else None),
+                            "anchor_verified": bool(jal_full[5]) if jal_full else False,
+                            "declared_lots_count": _declared_lots or None,
+                            "extracted_lots_count": len(lot_rows) if lot_rows else 0,
+                            "missing_lot_nums": _missing_lots,
+                            "is_sentinel_deadline": _is_sentinel_dl,
+                        }
                 except Exception:
                     pass
                 attribution_outcome = serialized_out

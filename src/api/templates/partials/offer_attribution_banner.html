@@ -191,7 +191,7 @@
             </div>
         </div>
 
-        <div x-show="!postMortemAnalysis?.isEstimateReliable" x-cloak
+        <div x-show="!postMortemAnalysis?.isEstimateReliable && !(tender.outcome?.notice_meta?.is_result_notice && !postMortemAnalysis?.myBidTtc)" x-cloak
              class="px-3 py-2 rounded-lg bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <span x-text="postMortemAnalysis?.unreliableReason || 'Chiffrage non fiable — DCE / coûts réels requis avant toute comparaison de marge.'"></span>
             <button type="button" @click="accPricing = true; $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
