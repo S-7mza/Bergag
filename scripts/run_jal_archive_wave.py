@@ -367,22 +367,31 @@ async def _select_wave_rows(
     include_no_pdf: bool = False,
     include_non_pdf: bool = False,
     include_pdf_too_large: bool = False,
+    include_legacy_ocr: bool = False,
 ) -> List[Dict[str, Any]]:
-    conds = [
-        "a.compound_ref_key LIKE 'AO:%'",
-        "a.status = 'Attribué'",
-        "(a.winner_name = 'Attribué (Voir Avis AO)' OR a.amount_ttc <= 0)",
-        # Skip AOs already archived under this exact prompt_version (idempotent resume!)
-        "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
-    ]
-    if include_pdf_too_large:
-        conds.append("a.extraction_method = 'jal_pdf_too_large'")
-    elif include_non_pdf:
-        conds.append("a.extraction_method = 'jal_non_pdf_unsupported'")
-    elif include_no_pdf:
-        conds.append("a.extraction_method = 'jal_no_pdf'")
+    if include_legacy_ocr:
+        conds = [
+            "a.compound_ref_key LIKE 'AO:%'",
+            "a.status = 'Attribué'",
+            "a.extraction_method IN ('ao_result_card', 'jal_ocr')",
+            "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
+        ]
     else:
-        conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported', 'jal_replaced', 'jal_pdf_too_large', 'jal_blank_pdf', 'jal_not_a_result')")
+        conds = [
+            "a.compound_ref_key LIKE 'AO:%'",
+            "a.status = 'Attribué'",
+            "(a.winner_name = 'Attribué (Voir Avis AO)' OR a.amount_ttc <= 0)",
+            # Skip AOs already archived under this exact prompt_version (idempotent resume!)
+            "NOT EXISTS (SELECT 1 FROM ao_jal_extractions e WHERE e.tender_id = a.tender_id AND e.prompt_version = :pv)",
+        ]
+        if include_pdf_too_large:
+            conds.append("a.extraction_method = 'jal_pdf_too_large'")
+        elif include_non_pdf:
+            conds.append("a.extraction_method = 'jal_non_pdf_unsupported'")
+        elif include_no_pdf:
+            conds.append("a.extraction_method = 'jal_no_pdf'")
+        else:
+            conds.append("COALESCE(a.extraction_method, '') NOT IN ('jal_no_pdf', 'jal_non_pdf_unsupported', 'jal_replaced', 'jal_pdf_too_large', 'jal_blank_pdf', 'jal_not_a_result')")
     params: Dict[str, Any] = {"lim": limit, "pv": prompt_version}
     if min_ref is not None:
         conds.append("ad.ref_consultation >= :min_ref")
@@ -676,13 +685,20 @@ async def _persist_micro_batch(
                     stats["date_guard_skipped"] += 1
                     _record_meta_dates(include_award_date=False)
 
+                is_legacy_ocr = (aw_row.extraction_method or "").strip().lower() in ("ao_result_card", "jal_ocr")
                 if ext.outcome == "attribue":
-                    if ext.winner_names and (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
+                    if ext.winner_names and (
+                        is_legacy_ocr or (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)")
+                    ):
                         aw_row.winner_name = " / ".join(ext.winner_names)[:255]
                         stats["awards_updated_winners"] += 1
                         changed = True
-                    if ext.amount_mad and ext.amount_mad > 0 and float(aw_row.amount_ttc or 0) <= 0:
+                    if ext.amount_mad and ext.amount_mad > 0 and (
+                        is_legacy_ocr or float(aw_row.amount_ttc or 0) <= 0
+                    ):
                         if ext.tax_basis == "ht":
+                            if is_legacy_ocr:
+                                aw_row.amount_ttc = Decimal("0.00")
                             aw_row.tax_basis = "ht"
                         else:
                             aw_row.amount_ttc = Decimal(str(round(ext.amount_mad, 2)))
@@ -702,8 +718,10 @@ async def _persist_micro_batch(
                 elif ext.outcome == "infructueux":
                     aw_row.extraction_method = "jal_infructueux"
                     aw_row.verification_status = "verified_source"
-                    if (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
+                    if is_legacy_ocr or (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
                         aw_row.winner_name = "Infructueux (Voir Avis AO)"
+                        if is_legacy_ocr:
+                            aw_row.amount_ttc = Decimal("0.00")
                     if plausible_aw_dt and aw_dt is not None:
                         _record_meta_dates(include_award_date=True)
                         aw_row.published_at = datetime(aw_dt.year, aw_dt.month, aw_dt.day, 12, 0, tzinfo=timezone.utc)
@@ -837,6 +855,7 @@ async def run_wave(
     include_no_pdf: bool = False,
     include_non_pdf: bool = False,
     include_pdf_too_large: bool = False,
+    include_legacy_ocr: bool = False,
 ) -> Dict[str, Any]:
     """Streaming 3-stage pipeline: Fetcher (adaptive polite sem) -> Extractor (overlapped Gemini) -> Micro-batch Writer."""
     t_start = time.monotonic()
@@ -857,6 +876,7 @@ async def run_wave(
         include_no_pdf=include_no_pdf,
         include_non_pdf=include_non_pdf,
         include_pdf_too_large=include_pdf_too_large,
+        include_legacy_ocr=include_legacy_ocr,
     )
     print(
         f"[wave] selected {len(rows)} rows (ORDER BY ref_consultation DESC, apply={apply_db}, "
@@ -1257,6 +1277,7 @@ def main() -> None:
     parser.add_argument("--include-no-pdf", action="store_true", help="Re-scan previously marked jal_no_pdf rows for .doc/.docx/image/zip/rar attachments")
     parser.add_argument("--include-non-pdf", action="store_true", help="Re-scan previously marked jal_non_pdf_unsupported rows (e.g. .rar after installing bsdtar)")
     parser.add_argument("--include-pdf-too-large", action="store_true", help="Re-scan previously marked jal_pdf_too_large rows using pdftoppm/Pillow compression")
+    parser.add_argument("--include-legacy-ocr", action="store_true", help="Re-extract legacy ao_result_card and jal_ocr rows via official PDF + LLM")
     parser.add_argument("--no-save-pdfs", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -1278,6 +1299,7 @@ def main() -> None:
         include_no_pdf=args.include_no_pdf,
         include_non_pdf=args.include_non_pdf,
         include_pdf_too_large=args.include_pdf_too_large,
+        include_legacy_ocr=args.include_legacy_ocr,
     ))
     print("\n=== ARCHIVE WAVE REPORT ===")
     print(json.dumps({k: v for k, v in stats.items() if k != "samples"}, indent=2, ensure_ascii=False))

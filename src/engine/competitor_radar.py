@@ -2508,7 +2508,25 @@ class CompetitorRadar:
             .where(*filters)
         )
 
-        stmt = stmt.order_by(desc(Award.published_at), desc(Award.amount_ttc)).limit(limit)
+        # Prioritize verified named attributions above pending/unverified/placeholder/non-awarded rows
+        # so `/radar/ao/concurrents` never opens with noisy `ao_result_card` OCR or `Attribué (Voir Avis AO)`.
+        is_pg = _is_postgres_session(self.session)
+        if is_pg:
+            verified_named_rank = case(
+                (
+                    and_(
+                        _named_winner_expr(is_pg=True),
+                        func.coalesce(Award.extraction_method, "").in_(["jal_llm_vision", "jal_llm_text", "jal_ocr"]),
+                    ),
+                    0,
+                ),
+                (and_(_named_winner_expr(is_pg=True), Award.amount_ttc > 0), 1),
+                (_named_winner_expr(is_pg=True), 2),
+                else_=3,
+            )
+            stmt = stmt.order_by(verified_named_rank.asc(), desc(Award.published_at), desc(Award.amount_ttc)).limit(limit)
+        else:
+            stmt = stmt.order_by(desc(Award.published_at), desc(Award.amount_ttc)).limit(limit)
         res = await self.session.execute(stmt)
         rows = res.all()
 

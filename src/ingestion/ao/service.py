@@ -295,7 +295,10 @@ class AoIngestionService:
 
         prov_source_url = ao_data.get("portal_detail_url") or getattr(tender, "portal_url", None)
         prov_extraction = ao_data.get("extraction_method") or "ao_result_card"
-        prov_verification = "verified_source" if prov_source_url else None
+        _verified_methods = {"jal_llm_vision", "jal_llm_text", "jal_infructueux", "jal_annule", "manual_pdf_verified"}
+        prov_verification = ao_data.get("verification_status") or (
+            "verified_source" if (prov_source_url and prov_extraction in _verified_methods) else "unverified"
+        )
         prov_tax_basis = ao_data.get("tax_basis") or ("ttc" if ao_amount_status == "published" else "unknown")
         prov_lifecycle = ao_data.get("record_lifecycle_status") or (
             "cancelled" if "annul" in str(ao_data.get("status") or "").lower() else "active"
