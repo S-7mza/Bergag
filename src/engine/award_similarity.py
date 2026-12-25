@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.tender import Award, Tender
 from src.ingestion.utils import normalize_company_key
-from src.engine.competitor_radar import classify_award_nature
+from src.engine.competitor_radar import (
+    AO_ANNULE_WINNER,
+    AO_INFRUCTUEUX_WINNER,
+    AO_PLACEHOLDER_WINNER,
+    classify_award_nature,
+)
 
 _FRENCH_PROCUREMENT_STOPWORDS: Set[str] = {
     "achat", "fourniture", "fournitures", "acquisition", "mise", "place",
@@ -17,13 +22,13 @@ _FRENCH_PROCUREMENT_STOPWORDS: Set[str] = {
     "relatif", "relative", "relatifs", "relatives", "concernant", "cadre",
     "direction", "provinciale", "regionale", "region", "province", "commune",
     "ministere", "academie", "delegation", "etablissement", "centre", "siege",
-    "exercice", "annee", "lot", "unique", "divers", "diverses", "autre",
+    "exercice", "annee", "lot", "lots", "unique", "divers", "diverses", "autre",
     "autres", "pour", "dans", "avec", "sans", "sous", "entre", "vers",
     "chez", "sur", "par", "des", "les", "une", "aux", "est", "sont",
     "qui", "que", "dont", "maroc", "marche", "bdc", "bon", "commande",
     "consultation", "avis", "objet", "etc", "suite", "titre", "annuel",
     "annuelle", "besoins", "realisation", "execution", "equipement",
-    "equipements", "materiel", "materiels", "compte",
+    "equipements", "materiel", "materiels", "compte", "relevant",
     "pose", "installation", "entretien", "reparation", "renovation",
     "amenagement", "dotation", "livraison", "confection", "edition",
     "location", "locations", "evolution", "evolutions", "integree", "integre",
@@ -40,11 +45,13 @@ _FRENCH_PROCUREMENT_STOPWORDS: Set[str] = {
     # Institutional / geographic words that belong to buyer identity, not prestation subject
     "faculte", "universite", "institut", "ecole", "superieure", "nationale",
     "hopital", "hospitalier", "chu", "office", "agence", "conseil",
+    "district", "sanitaire", "sanitaires",
     "economie", "gestion", "sciences", "techniques", "lettres", "droit",
     "generale", "general", "national", "regional", "provincial", "local",
     "rabat", "casablanca", "marrakech", "fes", "tanger", "agadir", "meknes",
     "oujda", "kenitra", "tetouan", "safi", "mohammedia", "settat", "el",
     "kelaa", "sraghna", "nador", "laayoune", "dakhla", "errachidia", "taza",
+    "hoceima",
 }
 
 # Generic cross-domain words that must NEVER trigger a similarity match on their own
@@ -100,8 +107,59 @@ def _stem_fr(tok: str) -> str:
     return tok
 
 _PLACEHOLDER_WINNER_NAMES: Set[str] = {
-    "", "—", "-", "n/a", "attribue (voir avis ao)", "attribué (voir avis ao)",
+    "", "—", "-", "n/a",
+    "attribue (voir avis ao)", "attribué (voir avis ao)",
+    "infructueux (voir avis ao)", "infructueux",
+    "annule (voir avis ao)", "annulé (voir avis ao)", "annule", "annulé",
+    "sans suite", "neant", "néant",
+    AO_PLACEHOLDER_WINNER.lower(),
+    AO_INFRUCTUEUX_WINNER.lower(),
+    AO_ANNULE_WINNER.lower(),
 }
+
+_NON_AWARD_OUTCOME_RE = re.compile(
+    r"\b(?:infructueux|infructueuse|annul[ée]e?|sans\s+suite|n[ée]ant)\b",
+    re.IGNORECASE,
+)
+
+_PHARMA_CONSUMABLE_RE = re.compile(
+    r"\b(?:produits?\s+pharmaceutiques?|pharmaceutiques?|m[ée]dicaments?|consommables?\s+m[ée]dic\w*|fongibles?\s+m[ée]dic\w*|pansements?|r[ée]actifs?)\b",
+    re.IGNORECASE,
+)
+
+_MEDTECH_EQUIP_RE = re.compile(
+    r"\b(?:m[ée]dico[\s-]?technique|biom[ée]dic\w*|[ée]chographe|radiologie|scanner|irm|endoscopie|instrumentation\s+chirurgicale|mat[ée]riel\s+m[ée]dical|autoclave|st[ée]rilisation)\b",
+    re.IGNORECASE,
+)
+
+_MEDICAL_WASTE_RE = re.compile(
+    r"\b(?:dasri|d[ée]chets?\s+(?:m[ée]dic\w*|hospitali\w*|pharmaceut\w*|de\s+soins)|incin[ée]ration|[ée]limination\s+des\s+d[ée]chets)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_placeholder_winner(name: str) -> bool:
+    low = (name or "").strip().lower()
+    if low in _PLACEHOLDER_WINNER_NAMES:
+        return True
+    return bool(low and _NON_AWARD_OUTCOME_RE.search(low) and ("voir avis" in low or len(low) <= 24))
+
+
+def _is_medical_subdomain_conflict(tender_title: str, award_title: str) -> bool:
+    """Prevent pharma/consumable tenders from matching heavy medico-tech equipment or DASRI waste."""
+    t_waste = bool(_MEDICAL_WASTE_RE.search(tender_title or ""))
+    a_waste = bool(_MEDICAL_WASTE_RE.search(award_title or ""))
+    if t_waste != a_waste:
+        return True
+    t_pharma = bool(_PHARMA_CONSUMABLE_RE.search(tender_title or ""))
+    a_pharma = bool(_PHARMA_CONSUMABLE_RE.search(award_title or ""))
+    t_equip = bool(_MEDTECH_EQUIP_RE.search(tender_title or ""))
+    a_equip = bool(_MEDTECH_EQUIP_RE.search(award_title or ""))
+    if (t_pharma and not t_equip and a_equip and not a_pharma) or (
+        t_equip and not t_pharma and a_pharma and not a_equip
+    ):
+        return True
+    return False
 
 
 def normalize_text(text: str) -> str:
@@ -364,11 +422,17 @@ class AwardSimilarityEngine:
             is_ao_award = comp_key.startswith("AO:")
             winner_raw = (award.winner_name or "").strip()
 
+            # Never treat Infructueux / Annulé / Sans suite outcome labels as awarded comparables
+            if amount <= 0 and winner_raw and _NON_AWARD_OUTCOME_RE.search(winner_raw) and _is_placeholder_winner(winner_raw):
+                continue
             # Prevent small BDC micro-orders (< 150k MAD) from distorting AO price benchmarks
             if is_ao_tender and not is_ao_award and amount < 150000.0:
                 continue
             # On BDC benchmarks, drop unpriced 0-DH placeholder AOs ("Attribué (Voir Avis AO)")
-            if not is_ao_tender and is_ao_award and amount <= 0 and winner_raw.lower() in _PLACEHOLDER_WINNER_NAMES:
+            if not is_ao_tender and is_ao_award and amount <= 0 and _is_placeholder_winner(winner_raw):
+                continue
+            # Block pharma vs heavy medico-tech equipment or DASRI waste bleed inside Médical & Pharmacie
+            if _is_medical_subdomain_conflict(tender_title, award.title_raw or ""):
                 continue
 
             lex_sim, same_buyer, matched_terms = cls.score_award_similarity(
@@ -405,9 +469,10 @@ class AwardSimilarityEngine:
                         else:
                             sim_pct = round(min(100.0, max(lex_sim, 0.58 * sem_pct + 0.42 * lex_sim)), 1)
                     match_source = "hybrid"
-                elif float(cos_sim) >= 0.70 and not nature_conflict:
-                    # Pure vector paraphrase match (zero shared words, high semantic cosine)
-                    sim_pct = round(min(92.0, sem_pct), 1)
+                elif float(cos_sim) >= 0.75 and not nature_conflict:
+                    # Pure vector paraphrase match (zero shared words, high semantic cosine).
+                    # Cap at 74% so unverified vector-only hits never outrank strong lexical/hybrid matches.
+                    sim_pct = round(min(74.0, sem_pct), 1)
                     match_source = "vector"
                     # Compute same-buyer flag cleanly for vector-only hits
                     award_buyer_norm = normalize_text(award.buyer_name_raw or "")
@@ -560,7 +625,7 @@ class AwardSimilarityEngine:
             if s["status"] != "Attribué":
                 continue
             winner = (s["winner_name"] or "").strip()
-            if winner.lower() in _PLACEHOLDER_WINNER_NAMES:
+            if _is_placeholder_winner(winner):
                 continue
             if s["amount_ttc"] <= 0 and not s["is_ao_award"]:
                 continue
@@ -733,6 +798,7 @@ class AwardSimilarityEngine:
                                 WHERE t.embedding IS NOT NULL
                                   AND t.portal_id <> :excl_pid
                                   AND a.status = 'Attribué'
+                                  AND (a.winner_name IS NULL OR (a.winner_name NOT ILIKE '%Infructueux%' AND a.winner_name NOT ILIKE '%Annul%' AND a.winner_name NOT ILIKE '%Sans suite%'))
                                   {src_filter}
                                 ORDER BY t.embedding <=> CAST(:qvec AS vector) ASC
                                 LIMIT 80
@@ -786,6 +852,7 @@ class AwardSimilarityEngine:
                                 SELECT id::text
                                 FROM awards
                                 WHERE status = 'Attribué'
+                                  AND (winner_name IS NULL OR (winner_name NOT ILIKE '%Infructueux%' AND winner_name NOT ILIKE '%Annul%' AND winner_name NOT ILIKE '%Sans suite%'))
                                   AND tender_id IS DISTINCT FROM :excl_pid
                                   AND published_at >= :wide_cutoff
                                   AND title_raw % :q_title
@@ -818,6 +885,16 @@ class AwardSimilarityEngine:
             stmt = (
                 select(Award)
                 .where(Award.status == "Attribué")
+                .where(
+                    or_(
+                        Award.winner_name.is_(None),
+                        and_(
+                            ~Award.winner_name.ilike("%Infructueux%"),
+                            ~Award.winner_name.ilike("%Annul%"),
+                            ~Award.winner_name.ilike("%Sans suite%"),
+                        ),
+                    )
+                )
                 .where(or_(Award.tender_id.is_(None), Award.tender_id != int(tender.portal_id)))
                 .where(Award.published_at >= (wide_cutoff if len(candidate_by_id) < 25 else recent_cutoff))
                 .where(or_(*filters))
@@ -970,8 +1047,9 @@ class AwardSimilarityEngine:
                         )
                         if lex_pct > 0 and not nature_conflict:
                             sim_pct = round(min(100.0, max(lex_pct, 0.58 * sem_pct + 0.42 * lex_pct)), 1)
-                        elif lex_pct == 0 and csim >= 0.70 and not nature_conflict:
-                            sim_pct = round(min(92.0, sem_pct), 1)
+                        elif lex_pct == 0 and csim >= 0.75 and not nature_conflict:
+                            if not _is_medical_subdomain_conflict(tender.title or "", ref_t.title or ""):
+                                sim_pct = round(min(74.0, sem_pct), 1)
                     if sim_pct >= max(min_similarity, 30.0):
                         est_scored.append({
                             "portal_id": ref_t.portal_id,

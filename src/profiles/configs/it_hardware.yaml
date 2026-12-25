@@ -235,6 +235,8 @@ radar:
   signals:
     priority:
       - "matériel informatique"
+      - "fourniture informatique"
+      - "fournitures informatiques"
       - "équipement informatique"
       - "équipements informatiques"
       - "parc informatique"

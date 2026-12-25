@@ -458,3 +458,116 @@ def test_single_weak_comparable_labeled_unreliable():
     assert pe["sample_size"] == 1
     assert pe["confidence"] == "Faible"
     assert "non fiable" in pe["reliability_label"].lower() or "insuffisant" in pe["reliability_label"].lower()
+
+
+def test_al_hoceima_pharma_blocks_it_dasri_medtech_and_infructueux():
+    from src.engine.competitor_radar import classify_award_sector
+
+    target_title = (
+        "L'ACHAT DE PRODUITS PHARMACEUTIQUES ET CONSOMMABLES MEDICAUX POUR LES BESOINS "
+        "DES FORMATIONS SANITAIRES RELEVANT DU DISTRICT SANITAIRE AL HOCEIMA EN 07 LOTS."
+    )
+    target_buyer = "ESPACE - DISTRICT SANITAIRE AL HOCEIMA"
+
+    # Sector rules: IT classified as it_hardware, GST pharma as medical_pharma, DASRI excluded
+    it_title = (
+        "Achat des Fourniture informatique pour les besoins du Groupement Sanitaire "
+        "Territorial Tanger Tétouan Al-Hoceima en 2 lots."
+    )
+    chu_pharma_title = (
+        "ACHAT PRODUIT PHARMACEUTIQUE POUR L'HOPITAL UNIVERSITAIRE GENERAL MOHAMMED VI "
+        "TANGER RELEVANT DU GROUPEMENT SANITAIRE TERRITORIAL TANGER – TETOUAN – AL HOCEIMA EN 74 LOTS"
+    )
+    dasri_title = "Traitement et élimination des déchets médicaux et pharmaceutiques (DASRI)"
+
+    assert classify_award_sector(it_title)["slug"] == "it_hardware"
+    assert classify_award_sector(chu_pharma_title)["slug"] == "medical_pharma"
+    assert classify_award_sector(dasri_title)["slug"] != "medical_pharma"
+
+    def _mk_ao(ref: str, title: str, buyer: str, winner: str, amount: float, key: str):
+        aw = _make_award(reference=ref, title=title, buyer=buyer, winner=winner, amount_ttc=amount)
+        aw.compound_ref_key = key
+        return aw
+
+    it_fp = _mk_ao(
+        "AO-IT/2026",
+        it_title,
+        "GROUPEMENT SANITAIRE TERRITORIAL TANGER - TETOUAN - AL HOCEIMA",
+        "STE Crimson Ink",
+        157800.0,
+        "AO:1",
+    )
+    medtech_fp = _mk_ao(
+        "AO-MEDTECH/2026",
+        "Achat de matériel médico-technique pour les besoins du CHP Khouribga réparti en 04 lots.",
+        "DIRECTEUR CENTRE HOSPITALIER PROVINCIAL DE KHOURIBGA",
+        "MAROC LAB",
+        4471704.0,
+        "AO:2",
+    )
+    dasri_fp = _mk_ao(
+        "AO-DASRI/2026",
+        dasri_title,
+        "ESPACE - DISTRICT SANITAIRE TETOUAN",
+        "TOZONE DASRI",
+        315600.0,
+        "AO:3",
+    )
+    infructueux_fp = _mk_ao(
+        "AO-INF/2026",
+        "ACHAT DE PRODUITS PHARMACEUTIQUES ET DE CONSOMMABLES AU PROFIT DES ETABLISSEMENTS HOSPITALIERS RELEVANT DU DISTRICT SANITAIRE DE TETOUAN",
+        "ESPACE - DISTRICT SANITAIRE TETOUAN",
+        "Infructueux (Voir Avis AO)",
+        0.0,
+        "AO:4",
+    )
+    real_tetouan = _mk_ao(
+        "AO-PHARMA-1/2026",
+        "Achat de produits pharmaceutiques et de consommables pour l’Hôpital Civil de Tétouan relevant De l’Espace Sanitaire de Tétouan - District Sanitaire de Tétouan.",
+        "ESPACE - DISTRICT SANITAIRE TETOUAN",
+        "H2SS MED SARL AU",
+        915229.0,
+        "AO:5",
+    )
+    real_tanger = _mk_ao(
+        "AO-PHARMA-2/2026",
+        chu_pharma_title,
+        "GROUPEMENT SANITAIRE TERRITORIAL TANGER - TETOUAN - AL HOCEIMA",
+        "SOMEPHARM",
+        6810462.0,
+        "AO:6",
+    )
+
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title=target_title,
+        buyer_name=target_buyer,
+        line_item_titles=[],
+        candidates=[it_fp, medtech_fp, dasri_fp, infructueux_fp, real_tetouan, real_tanger],
+        min_similarity=28.0,
+        tender_source_type="ao",
+        cosine_sim_by_award_id={
+            str(it_fp.id): 0.89,
+            str(medtech_fp.id): 0.87,
+            str(dasri_fp.id): 0.85,
+            str(infructueux_fp.id): 0.88,
+            str(real_tetouan.id): 0.88,
+            str(real_tanger.id): 0.86,
+        },
+    )
+
+    refs = [a["reference"] for a in res["similar_awards"]]
+    assert refs == ["AO-PHARMA-1/2026", "AO-PHARMA-2/2026"]
+
+    winners = [c["winner_name"] for c in res["top_competitors"]]
+    assert "Infructueux (Voir Avis AO)" not in winners
+    assert "STE Crimson Ink" not in winners
+    assert "TOZONE DASRI" not in winners
+
+    for aw in res["similar_awards"]:
+        assert "relevant" not in aw["matched_terms"]
+        assert "lots" not in aw["matched_terms"]
+        assert "sanitaire" not in aw["matched_terms"]
+        assert "hoceima" not in aw["matched_terms"]
+
+    # Tétouan district & GST Tanger-Tétouan-Al Hoceima must not falsely match Al Hoceima district on generic/city tokens
+    assert all(not aw["same_buyer"] for aw in res["similar_awards"])
