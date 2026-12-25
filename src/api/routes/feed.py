@@ -2437,18 +2437,25 @@ async def _build_tender_detail(
                             for lr in lot_rows
                         ]
                         jal_source_url = next((lr.source_url for lr in lot_rows if lr.source_url), None)
-                    if not jal_source_url:
-                        jal_source_url = (
+                        lot_bases = {(lr.tax_basis or "").lower() for lr in lot_rows if lr.amount_mad is not None and lr.lot_status == "attribue"}
+                        if len(lot_bases) == 1:
+                            eff_tb = next(iter(lot_bases))
+                            if eff_tb in ("ttc", "ht", "unknown"):
+                                serialized_out["amount_tax_basis"] = eff_tb
+                    if not jal_source_url or not serialized_out.get("amount_tax_basis"):
+                        jal_row = (
                             await session.execute(
-                                select(AoJalExtraction.source_url)
-                                .where(
-                                    AoJalExtraction.tender_id == t.portal_id,
-                                    AoJalExtraction.source_url.isnot(None),
-                                )
+                                select(AoJalExtraction.source_url, AoJalExtraction.tax_basis)
+                                .where(AoJalExtraction.tender_id == t.portal_id)
                                 .order_by(AoJalExtraction.created_at.desc())
                                 .limit(1)
                             )
-                        ).scalar_one_or_none()
+                        ).first()
+                        if jal_row is not None:
+                            if not jal_source_url and jal_row[0]:
+                                jal_source_url = jal_row[0]
+                            if not serialized_out.get("amount_tax_basis") and jal_row[1]:
+                                serialized_out["amount_tax_basis"] = str(jal_row[1]).lower()
                     if jal_source_url:
                         serialized_out["jal_source_url"] = jal_source_url
                 except Exception:

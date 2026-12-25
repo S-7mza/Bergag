@@ -38,7 +38,7 @@
                   x-text="postMortemAnalysis?.verdictBadge?.text"></span>
         </div>
         <div class="font-mono font-black text-sm text-emerald-300 tabular-nums shrink-0"
-             x-text="tender.outcome?.awarded_amount_ttc ? (Math.round(tender.outcome.awarded_amount_ttc).toLocaleString('fr-FR') + ' DH TTC') : 'Montant non publié'"></div>
+             x-text="tender.outcome?.awarded_amount_ttc ? (Math.round(tender.outcome.awarded_amount_ttc).toLocaleString('fr-FR') + (tender.outcome?.amount_tax_basis === 'ht' ? ' DH HT' : (tender.outcome?.amount_tax_basis === 'unknown' ? ' DH' : ' DH TTC'))) : 'Montant non publié'"></div>
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">

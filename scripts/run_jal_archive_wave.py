@@ -648,6 +648,13 @@ async def _persist_micro_batch(
                     stats["award_lots_synced"] += synced_lots
                     any_award_update = True
                 det_row = (await s_db.execute(select(AoDetail).where(AoDetail.tender_id == it["tender_id"]))).scalar_one_or_none()
+                if synced_lots and det_row is not None:
+                    det_meta = det_row.ao_type_meta if isinstance(det_row.ao_type_meta, dict) else {}
+                    if (det_meta.get("confidence") or "") != "dce_verified" and (
+                        det_row.is_alloti is None or int(det_row.lots_count or 0) == 0
+                    ):
+                        det_row.is_alloti = synced_lots > 1
+                        det_row.lots_count = int(synced_lots)
                 changed = False
 
                 def _record_meta_dates(*, include_award_date: bool = True) -> None:

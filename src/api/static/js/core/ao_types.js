@@ -51,8 +51,13 @@ window.BergagAoTypes = {
         const meta = ao.ao_type_meta || {};
         const proc = (ao.procedure_type || 'AOO').toUpperCase();
         const cform = ao.contract_form || 'non_determine';
-        const isAlloti = ao.is_alloti;
-        const lotsCount = Number(ao.lots_count || (Array.isArray(ao.lots) ? ao.lots.length : 0) || 0);
+        let isAlloti = ao.is_alloti;
+        let lotsCount = Number(ao.lots_count || (Array.isArray(ao.lots) ? ao.lots.length : 0) || 0);
+        const outcomeLots = Array.isArray(tender?.outcome?.award_lots) ? tender.outcome.award_lots : [];
+        if ((isAlloti === null || isAlloti === undefined) && outcomeLots.length > 0) {
+            isAlloti = outcomeLots.length > 1;
+            if (!lotsCount) lotsCount = outcomeLots.length;
+        }
         const isSpont = Boolean(ao.is_offre_spontanee);
         const conf = meta.confidence || 'unverified';
         const confMap = {
