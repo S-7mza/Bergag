@@ -485,6 +485,9 @@ class DossierReminder(Base, TimestampMixin):
     )
     remind_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
+    document_type_code: Mapped[Optional[str]] = mapped_column(String(96), nullable=True)
+    offset_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     channel: Mapped[str] = mapped_column(String(32), default="in_app_and_digest", nullable=False)
     # scheduled | delivered | cancelled
     status: Mapped[str] = mapped_column(String(24), default="scheduled", nullable=False)

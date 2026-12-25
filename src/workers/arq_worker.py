@@ -10,6 +10,7 @@ from src.workers.tasks import (
     task_backfill_ao_awards,
     task_build_radar_opportunities_snapshot,
     task_check_deadline_countdowns,
+    task_dispatch_due_reminders,
     task_evaluate_document_readiness,
     task_drain_retry_queue,
     task_evaluate_notifications,
@@ -47,6 +48,7 @@ class FastWorkerSettings:
         task_prewarm_secondary_caches,
         task_build_radar_opportunities_snapshot,
         task_evaluate_document_readiness,
+        task_dispatch_due_reminders,
     ]
     on_startup = fast_worker_on_startup
     queue_name = QUEUE_FAST

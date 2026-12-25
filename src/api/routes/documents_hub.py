@@ -1609,6 +1609,68 @@ async def send_test_document_digest(
     return {"success": True, **stats}
 
 
+# ==================== Scheduled Agent Reminders (List / Cancel) ====================
+
+@router.get("/reminders")
+async def list_dossier_reminders(
+    portal_id: Optional[int] = Query(default=None),
+    status: str = Query(default="scheduled"),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Lists scheduled (or all) Agent dossier reminders for the current tenant."""
+    from src.models.agent import DossierReminder
+
+    stmt = select(DossierReminder).where(DossierReminder.tenant_id == current_user.tenant_id)
+    if portal_id is not None:
+        stmt = stmt.where(DossierReminder.portal_id == portal_id)
+    if status and status != "all":
+        stmt = stmt.where(DossierReminder.status == status)
+    rows = (await session.execute(stmt.order_by(DossierReminder.remind_at.asc()).limit(100))).scalars().all()
+    return {
+        "success": True,
+        "reminders": [
+            {
+                "id": str(r.id),
+                "portal_id": r.portal_id,
+                "remind_at": r.remind_at.isoformat() if r.remind_at else None,
+                "text": r.text,
+                "document_type_code": r.document_type_code,
+                "offset_days": r.offset_days,
+                "last_deadline_at": r.last_deadline_at.isoformat() if r.last_deadline_at else None,
+                "status": r.status,
+                "delivered_at": r.delivered_at.isoformat() if r.delivered_at else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.delete("/reminders/{reminder_id}")
+async def cancel_dossier_reminder(
+    reminder_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Cancels a scheduled Agent dossier reminder."""
+    from src.models.agent import DossierReminder
+
+    rid = _parse_uuid(reminder_id, "reminder_id")
+    rem = (
+        await session.execute(
+            select(DossierReminder).where(
+                DossierReminder.id == rid,
+                DossierReminder.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not rem:
+        raise HTTPException(status_code=404, detail="Rappel introuvable.")
+    rem.status = "cancelled"
+    await session.commit()
+    return {"success": True, "cancelled": True, "reminder_id": str(rid)}
+
+
 # ==================== Audit Log ====================
 
 @router.get("/audit")

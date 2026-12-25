@@ -490,6 +490,30 @@ def compute_default_reminder_time(deadline_at: Any = None, now: Optional[datetim
     return _to_casablanca(now or datetime.now(timezone.utc)) + timedelta(hours=24)
 
 
+def compute_reminder_time_from_offset(
+    deadline_at: Any,
+    offset_days: int,
+    *,
+    now: Optional[datetime] = None,
+) -> Tuple[datetime, bool]:
+    """Computes `deadline - offset_days` at 08:30 Africa/Casablanca.
+
+    Returns `(remind_at_casa, clamped_to_now)` where `clamped_to_now` is True if the
+    computed date had already passed (so the reminder fires on the next 15-min cycle).
+    """
+    ref_now = _to_casablanca(now or datetime.now(timezone.utc))
+    dl = _parse_iso_dt(deadline_at)
+    if dl is None:
+        return ref_now + timedelta(hours=1), True
+    dl_local = _to_casablanca(dl)
+    target = (dl_local - timedelta(days=max(0, int(offset_days)))).replace(
+        hour=8, minute=30, second=0, microsecond=0
+    )
+    if target <= ref_now:
+        return ref_now + timedelta(minutes=2), True
+    return target, False
+
+
 async def apply_set_reminder(
     session: AsyncSession,
     *,
@@ -499,13 +523,23 @@ async def apply_set_reminder(
     when: Any,
     text: str,
     deadline_at: Any = None,
+    offset_days: Optional[int] = None,
+    document_type_code: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     tid = _to_uuid(tenant_id)
     uid = _to_uuid(user_id) if user_id is not None else None
-    remind_dt = _parse_iso_dt(when) or compute_default_reminder_time(deadline_at)
+    dl_dt = _parse_iso_dt(deadline_at)
+    clean_doc_type = (document_type_code or "").strip() or None
+    clean_offset = int(offset_days) if offset_days is not None else None
+    if when:
+        remind_dt = _parse_iso_dt(when) or compute_default_reminder_time(deadline_at)
+    elif clean_offset is not None and dl_dt is not None:
+        remind_dt, _ = compute_reminder_time_from_offset(dl_dt, clean_offset)
+    else:
+        remind_dt = compute_default_reminder_time(deadline_at)
     clean_text = (text or f"Rappel dossier #{portal_id}").strip()
     idem_key = hashlib.sha256(
-        f"{tid}|{int(portal_id)}|{remind_dt.isoformat()}|{clean_text.lower()}".encode("utf-8")
+        f"{tid}|{int(portal_id)}|{remind_dt.isoformat()}|{clean_doc_type or ''}|{clean_text.lower()}".encode("utf-8")
     ).hexdigest()
 
     existing = (
@@ -520,6 +554,8 @@ async def apply_set_reminder(
             "remind_at": existing.remind_at.isoformat(),
             "timezone": "Africa/Casablanca",
             "text": existing.text,
+            "document_type_code": existing.document_type_code,
+            "offset_days": existing.offset_days,
             "replayed": True,
         }
 
@@ -530,7 +566,10 @@ async def apply_set_reminder(
         user_id=uid,
         remind_at=remind_dt,
         text=clean_text,
-        channel="in_app_and_digest",
+        document_type_code=clean_doc_type,
+        offset_days=clean_offset,
+        last_deadline_at=dl_dt,
+        channel="in_app_and_email",
         status="scheduled",
         idempotency_key=idem_key,
     )
@@ -542,6 +581,8 @@ async def apply_set_reminder(
         "remind_at": remind_dt.isoformat(),
         "timezone": "Africa/Casablanca",
         "text": clean_text,
+        "document_type_code": clean_doc_type,
+        "offset_days": clean_offset,
         "replayed": False,
     }
 

@@ -2202,3 +2202,17 @@ async def task_evaluate_document_readiness(
                 logger.warning(f"task_evaluate_document_readiness failed for tenant {t.id}: {exc}")
         await session.commit()
     return summary
+
+
+async def task_dispatch_due_reminders(ctx, send_emails: bool = True):
+    """Scheduled every 15 minutes: reschedules prorogated reminders and dispatches due `dossier_reminders`."""
+    from src.database.session import async_session_factory
+    from src.engine.compliance.reminder_dispatcher import dispatch_due_dossier_reminders
+
+    async with async_session_factory() as session:
+        res = await dispatch_due_dossier_reminders(
+            session,
+            send_emails=bool(send_emails and settings.alert_enable_email),
+        )
+        await session.commit()
+    return res

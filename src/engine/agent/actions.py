@@ -362,6 +362,8 @@ async def _apply_set_reminder_handler(session: AsyncSession, action: AgentAction
         when=p.get("when"),
         text=str(p.get("text") or ""),
         deadline_at=p.get("deadline_at"),
+        offset_days=p.get("offset_days"),
+        document_type_code=p.get("document_type_code"),
     )
 
 

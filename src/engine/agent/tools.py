@@ -3034,7 +3034,15 @@ class UpdateChecklistArgs(_StrictArgs):
 
 class SetReminderArgs(_StrictArgs):
     portal_id: int = Field(..., ge=1)
-    when: Optional[str] = Field(default=None, max_length=64)
+    when: Optional[str] = Field(default=None, max_length=64, description="Exact ISO datetime in Casablanca time, optional if offset_days is given.")
+    offset_days: Optional[int] = Field(
+        default=None, ge=0, le=365,
+        description="Days before submission deadline (e.g. 14 for '2 weeks before submission date'). Auto-shifts if deadline is extended.",
+    )
+    document_type_code: Optional[str] = Field(
+        default=None, max_length=96,
+        description="Optional Documents Hub document type code (e.g. attestation_fiscale, attestation_cnss, rc_modele_9, rib, medical_device_reg, cautionnement_provisoire).",
+    )
     text: str = Field(..., min_length=1, max_length=400)
 
 
@@ -3117,14 +3125,32 @@ async def _tool_update_checklist(ctx: ToolContext, args: UpdateChecklistArgs) ->
 
 async def _tool_set_reminder(ctx: ToolContext, args: SetReminderArgs) -> Dict[str, Any]:
     from src.engine.agent.actions import create_proposal, serialize_action
-    from src.engine.agent.submission_audit import compute_default_reminder_time
+    from src.engine.agent.submission_audit import (
+        compute_default_reminder_time,
+        compute_reminder_time_from_offset,
+    )
 
     pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
     tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
     deadline_at = getattr(tender, "deadline_at", None) if tender is not None else None
-    when_iso = args.when or compute_default_reminder_time(deadline_at).isoformat()
+    clamped = False
+    if args.when:
+        when_iso = args.when
+    elif args.offset_days is not None and deadline_at is not None:
+        dt_val, clamped = compute_reminder_time_from_offset(deadline_at, int(args.offset_days))
+        when_iso = dt_val.isoformat()
+    else:
+        when_iso = compute_default_reminder_time(deadline_at).isoformat()
     if ctx.thread_id is None:
         return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
+    clean_doc = (args.document_type_code or "").strip() or None
+    diff_obj: Dict[str, Any] = {"when": when_iso, "text": args.text}
+    if args.offset_days is not None:
+        diff_obj["offset_days"] = int(args.offset_days)
+    if clean_doc:
+        diff_obj["document_type_code"] = clean_doc
+    if clamped:
+        diff_obj["clamped_warning"] = "La date calculée est déjà passée — le rappel sera envoyé dès le prochain cycle (≤ 15 min)."
     action = await create_proposal(
         ctx.session,
         tenant_id=ctx.tenant_id,
@@ -3132,12 +3158,25 @@ async def _tool_set_reminder(ctx: ToolContext, args: SetReminderArgs) -> Dict[st
         user_id=ctx.user_id,
         kind="set_reminder",
         risk_tier=1,
-        payload={"portal_id": pid, "when": when_iso, "text": args.text, "deadline_at": deadline_at.isoformat() if deadline_at else None},
-        diff={"when": when_iso, "text": args.text},
+        payload={
+            "portal_id": pid,
+            "when": when_iso,
+            "text": args.text,
+            "deadline_at": deadline_at.isoformat() if deadline_at else None,
+            "offset_days": int(args.offset_days) if args.offset_days is not None else None,
+            "document_type_code": clean_doc,
+        },
+        diff=diff_obj,
     )
     ser = serialize_action(action)
     ctx.pending_proposals.append(ser)
-    return {"ok": True, "status": "pending_confirmation", "action_id": ser["id"], "spoken_summary": ser["spoken_summary"], "diff": ser["diff"]}
+    return {
+        "ok": True,
+        "status": "pending_confirmation",
+        "action_id": ser["id"],
+        "spoken_summary": ser["spoken_summary"],
+        "diff": ser["diff"],
+    }
 
 
 TOOL_REGISTRY["pre_submission_audit"] = (
@@ -3162,7 +3201,7 @@ TOOL_REGISTRY["update_checklist"] = (
 )
 TOOL_REGISTRY["set_reminder"] = (
     SetReminderArgs,
-    "Propose a Tier 1 Casablanca-time reminder (default: deadline minus 24h), idempotent.",
+    "Propose a Tier 1 Casablanca-time reminder (in-app + email, auto-shifted on deadline extension). Pass offset_days=14 for '2 weeks before submission date' and optional document_type_code to link a Documents Hub piece.",
     _tool_set_reminder,
 )
 

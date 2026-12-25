@@ -1648,6 +1648,13 @@ async def dispatch_unified_arq_tick(
         dispatched_slots.add(doc_weekly_slot)
         dispatched_now.append(doc_weekly_slot)
 
+    # 13. Every 15 minutes (24/7): Dispatch due Agent `dossier_reminders` + prorogation sync
+    rem_slot = f"due_reminders:{today_str}-{now_local.hour:02d}-{now_local.minute // 15}"
+    if rem_slot not in dispatched_slots:
+        await enq("task_dispatch_due_reminders", queue_name=QUEUE_FAST)
+        dispatched_slots.add(rem_slot)
+        dispatched_now.append(rem_slot)
+
     return dispatched_now
 
 
