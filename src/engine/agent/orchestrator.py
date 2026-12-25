@@ -216,16 +216,68 @@ def build_contextual_followups(
     ocr_pending: bool = False,
     missing_docs_count: int = 0,
     degraded: bool = False,
+    source_type: Optional[str] = None,
+    page_kind: Optional[str] = None,
 ) -> List[str]:
-    """Generate 2-3 deterministic, localized follow-up suggestions for the next turn."""
+    """Generate 2-3 deterministic, localized, page- & procedure-aware follow-up suggestions."""
     lang = (language or "fr").lower()
-    if lang == "ar":
+    st = (source_type or "").strip().lower()
+    pk = (page_kind or "").strip().lower()
+    is_ao = st == "ao"
+
+    # Page-specific follow-ups take priority when not inside a specific offer or when asking vault questions
+    if pk == "documents" or intent == "documents_qa":
+        if lang == "en":
+            items = ["Which documents expire soon?", "How do I renew my CNSS certificate?", "Check my overall readiness score"]
+        elif lang == "ar":
+            items = ["ما هي الوثائق التي تقترب من انتهاء صلاحيتها؟", "كيف أجدد شهادة CNSS؟", "ما هو مؤشر جاهزية ملف شركتي؟"]
+        elif lang == "darija":
+            items = ["Chnou houma les documents li ghadi yexpirou?", "Kifach njadded CNSS wla Barid eSign?", "Ch7al score dyal readiness?"]
+        else:
+            items = ["Quels documents expirent bientôt ?", "Comment renouveler CNSS / DGI / e-sign ?", "Quel est mon indice de préparation ?"]
+    elif portal_id is None and pk == "pipeline":
+        if lang == "en":
+            items = ["Which active dossier is most urgent?", "Which dossiers await TGR results?", "Do missing docs block my active bids?"]
+        elif lang == "ar":
+            items = ["أي ملف نشط هو الأكثر استعجالا؟", "ما الملفات التي تنتظر نتائج TGR؟", "هل هناك وثائق ناقصة تعيق ملفاتي؟"]
+        else:
+            items = ["Quel dossier actif est le plus urgent ?", "Quels dossiers attendent un résultat TGR ?", "Mes pièces coffre bloquent-elles un dossier ?"]
+    elif portal_id is None and pk in ("radar_home", "radar_buyer", "radar_competitor"):
+        if lang == "en":
+            items = ["Who wins most often here?", "Show average discount & bids", "Check buyer Art. 91 cap"]
+        elif lang == "ar":
+            items = ["من يفوز غالباً عند هذا المشتري؟", "متوسط التخفيض وعدد العروض", "التحقق من سقف المادة 91"]
+        else:
+            items = ["Qui gagne souvent ici ?", "Rabais moyen & nombre de devis", "Vérifie le plafond Art. 91 acheteur"]
+    elif portal_id is None and pk in ("settings", "profile"):
+        if lang == "en":
+            items = ["Check my Documents Hub readiness", "Update my CNSS certificate", "Show urgent tenders matching my sectors"]
+        else:
+            items = ["État de mon coffre documentaire", "Mettre à jour mon attestation CNSS", "Mes offres urgentes correspondantes"]
+    elif portal_id is None and intent not in ("law_qa", "radar_qa", "pricing"):
+        if lang == "en":
+            items = ["Check my Documents Hub readiness", "Update my CNSS certificate", "Find active tenders for my company"]
+        elif lang == "ar":
+            items = ["تحقق من جاهزية وثائق شركتي", "تحديث شهادة CNSS", "ابحث عن صفقات نشطة تناسبني"]
+        elif lang == "darija":
+            items = ["Chouf readiness dyal les documents dyali", "Bghit n'updater CNSS", "Jib liya des BDC/AO jdad"]
+        else:
+            items = ["État de mon coffre documentaire", "Mettre à jour mon attestation CNSS", "Trouver des BDC/AO pour mon profil"]
+    elif lang == "ar":
         by_intent = {
             "pricing": ["قارن مع الأثمنة المرجعية", "شنو هي التكاليف الخارجية المحتملة؟", "اقترح هامش ربح آمن"],
             "dce_clause": ["شنو هي الشروط الإقصائية؟", "واش كاين تناقض بين الإعلان و CPS؟", "لخص التزامات التسليم والضمان"],
             "doc_generate": ["راجع الوثائق الناقصة", "حضّر رسالة طلب عرض ثمن للمورد", "تحقق من آجال الإيداع"],
-            "validator": ["شنو تقدر ترفض اللجنة؟", "عطيني خطة سريعة لاستكمال الملف", "تحقق من سقف المادة 91"],
-            "law_qa": ["واش هاد المسطرة مطابقة للمرسوم 2-22-431؟", "شنو هي شروط الضمان المؤقت؟", "كيفاش كيتدار الإيداع؟"],
+            "validator": (
+                ["شنو تقدر ترفض اللجنة؟", "تحقق من الضمان المؤقت والمراجع", "عطيني خطة سريعة لاستكمال الملف"]
+                if is_ao else
+                ["شنو تقدر ترفض اللجنة؟", "عطيني خطة سريعة لاستكمال الملف", "تحقق من سقف المادة 91"]
+            ),
+            "law_qa": (
+                ["ما هي معايير التقييم (المادة 43-44)؟", "شنو هي شروط الضمان المؤقت؟", "ما الوثائق المطلوبة بعد الإسناد المؤقت؟"]
+                if is_ao else
+                ["واش هاد المسطرة مطابقة للمرسوم 2-22-431؟", "تحقق من سقف المادة 91", "كيفاش كيتدار الإيداع؟"]
+            ),
         }
         default_items = ["لخص المخاطر الإقصائية", "فحص الوثائق المطلوبة", "ما هو الثمن المتوازن المقترح؟"]
         if ocr_pending:
@@ -233,10 +285,14 @@ def build_contextual_followups(
         items = list(by_intent.get(intent, default_items))
     elif lang == "darija":
         by_intent = {
-            "pricing": ["Bddel la marge l 20% w 3awed 7seb", "Chnou houma les frais externes li khassni nzid?", "Chouf wach kaynin prix web"],
+            "pricing": ["Bddel la marge l 20% w 3awed 7seb", "Chnou houma les frais externes li khassni nzid?", "Chouf prix attribués similaires"],
             "dce_clause": ["Chnou houma les risques li y9edrou yrefdouna?", "Chrah liya delai dyal livraison", "Wach kayna chi clause s3iba?"],
             "doc_generate": ["Chnou houma les pieces li mazal naqssin?", "3tini checklist bach nwajed dossier", "Bghit fichier Excel m3amer"],
-            "validator": ["Chnou tqdar trfed la commission?", "Check l'Art. 91", "Chhal baqi dyal lwaqt?"],
+            "validator": (
+                ["Chnou tqdar trfed la commission?", "Check caution provisoire w références", "Chhal baqi dyal lwaqt?"]
+                if is_ao else
+                ["Chnou tqdar trfed la commission?", "Check l'Art. 91", "Chhal baqi dyal lwaqt?"]
+            ),
         }
         default_items = ["Chnou houma les pieces naqssin?", "Ch7al prix conseille?", "Chnou les risques dyal had l'offre?"]
         if not has_analysis and portal_id is not None:
@@ -244,11 +300,15 @@ def build_contextual_followups(
         items = list(by_intent.get(intent, default_items))
     elif lang == "en":
         by_intent = {
-            "pricing": ["Adjust margin to 20% and recalculate", "What external costs should I add?", "Check web benchmark prices"],
+            "pricing": ["Adjust margin to 20% and recalculate", "What external costs should I add?", "Compare with awarded prices"],
             "dce_clause": ["Summarize disqualifying clauses", "Check delivery and warranty terms", "List missing mandatory documents"],
             "doc_generate": ["List missing fields in draft quote", "Show downloadable deliverables", "Review submission deadlines"],
         }
-        default_items = ["What are the blocking risks?", "Which documents are missing?", "What balanced price do you recommend?"]
+        default_items = (
+            ["Check provisional guarantee & RC rules", "Compare with awarded prices", "Check Documents Hub readiness"]
+            if is_ao else
+            ["Check Art. 91 ceiling (500k MAD)", "Which documents are missing?", "What balanced price do you recommend?"]
+        )
         if not has_analysis and portal_id is not None:
             default_items = ["Should we run the full analysis?", *default_items[:2]]
         items = list(by_intent.get(intent, default_items))
@@ -257,14 +317,33 @@ def build_contextual_followups(
             "pricing": ["Passe la marge à 20% et recalcule", "Quelles charges externes prévoir ?", "Compare avec les prix attribués"],
             "dce_clause": ["Résume les clauses éliminatoires", "Délais de livraison et garantie ?", "Y a-t-il des contradictions dans le DCE ?"],
             "doc_generate": ["Quels champs manquent pour le devis final ?", "Liste tous les fichiers à déposer", "Prépare un plan avant dépôt"],
-            "doc_edit": ["Enregistre et vérifie le plafond Art. 91", "Passe la marge à 25%", "Génère le récapitulatif du chiffrage"],
-            "validator": ["Que pourrait rejeter la commission ?", "Détaille les pièces expirées ou absentes", "Vérifie la conformité Art. 91"],
-            "law_qa": ["Cette offre respecte-t-elle le plafond Art. 91 ?", "Dépôt électronique ou physique ?", "Quelles pièces après attribution ?"],
+            "doc_edit": (
+                ["Vérifie les seuils OAB (-25% / -20%)", "Passe la marge à 25%", "Génère le récapitulatif du chiffrage"]
+                if is_ao else
+                ["Enregistre et vérifie le plafond Art. 91", "Passe la marge à 25%", "Génère le récapitulatif du chiffrage"]
+            ),
+            "validator": (
+                ["Que pourrait rejeter la commission ?", "Vérifie caution provisoire & références", "Détaille les pièces de mon coffre à revoir"]
+                if is_ao else
+                ["Que pourrait rejeter la commission ?", "Détaille les pièces expirées ou absentes", "Vérifie la conformité Art. 91"]
+            ),
+            "law_qa": (
+                ["Quels critères d'évaluation (Art. 43–44) ?", "Quelles pièces après attribution (Art. 28) ?", "Quels seuils d'offre anormalement basse ?"]
+                if is_ao else
+                ["Cette offre respecte-t-elle le plafond Art. 91 ?", "Dépôt électronique ou physique ?", "Quelles pièces après attribution ?"]
+            ),
             "radar_qa": ["Qui gagne souvent chez cet acheteur ?", "Quel est le nombre moyen de devis ?", "Montre les prix attribués similaires"],
         }
-        default_items = ["Détaille les pièces manquantes", "Vérifie le plafond Art. 91", "Quel prix conseiller ?"]
+        if is_ao:
+            default_items = ["Vérifie caution provisoire & RC", "Quels risques OAB / Art. 43–44 ?", "Contrôle mon Coffre Documents"]
+        else:
+            default_items = ["Détaille les pièces manquantes", "Vérifie le plafond Art. 91", "Quel prix conseiller ?"]
         if missing_docs_count > 0 and intent not in ("validator", "doc_generate"):
-            default_items = [f"Liste les {missing_docs_count} pièce(s) manquante(s)", "Quel prix conseiller ?", "Vérifie le plafond Art. 91"]
+            default_items = [
+                f"Liste les {missing_docs_count} pièce(s) manquante(s)",
+                "Quel prix conseiller ?",
+                "Vérifie caution & RC" if is_ao else "Vérifie le plafond Art. 91",
+            ]
         elif not has_analysis and portal_id is not None and intent not in by_intent:
             default_items = ["Résume les lignes du bordereau", "Quels risques à vérifier ?", "Quel prix conseiller ?"]
         if ocr_pending:
@@ -296,6 +375,7 @@ def build_system_prompt(
     radar_ctx: Optional[Dict[str, Any]] = None,
     pinned_buyer_name: Optional[str] = None,
 ) -> str:
+    from src.engine.agent.documents_tools import HOW_TO_TASK_MAP
     from src.engine.agent.radar_context import format_radar_context_for_prompt
 
     style_line = (
@@ -337,6 +417,7 @@ def build_system_prompt(
         "- Whenever ANY offer fact is missing from the summary/metadata, ALWAYS call `search_offer_documents` (attachments/OCR) BEFORE saying you don't know, don't have it, or telling the user to check the documents. For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. When the user writes in Darija or mentions a page/file (e.g. '2eme page', 'fo9Ach nlivrer'), call `search_offer_documents` with French procurement keywords (e.g. 'délai d'exécution livraison', 'garantie', 'fiche technique') or an empty query to read the full pages — NEVER claim you opened a PDF page in the browser if you only navigated to a web page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
         "- Regardless of which page the user is currently on (and without requiring them to mention Radar or the analysis page), whenever a question touches buyers, competitors, awards, Art. 91 ceiling, seasonality, sectors, historical years, or existing AI analysis results, ALWAYS retrieve them first via `get_radar_kpis` / `find_similar_offers_and_awards` / `get_v3_section` / `get_evidence_register` / `get_preparation_state` (whichever are available) BEFORE saying data is unavailable or directing the user to another page.\n"
         "- When the user asks to open/navigate to ANY page in Mostachar, ALWAYS call `navigate_to_page` so the app opens it directly.\n"
+        f"{HOW_TO_TASK_MAP}\n"
         "- When the user asks to launch/start/run the offer analysis (including short follow-ups referring to a previous offer prompt), ALWAYS call `start_offer_analysis`. NEVER claim in prose that you launched the analysis unless that tool returned `status='TRIGGERED'`.\n"
         "- When the user asks to change/update/set prices (unit cost HT, logistics HT, target margin %, or TVA %) on the open offer page, ALWAYS call `update_quote_pricing` immediately. That tool creates a server-side confirmation card (`status='pending_confirmation'`) — NEVER claim the simulation is already saved or updated in Annexe A (and NEVER blame 'cache') until the user clicks Confirm on the card. Ask the user briefly to confirm the card on screen. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
         "- Never invent prices, margins, dates, contractual execution durations, or legal formulas. Use provided tool outputs.\n"
@@ -1031,8 +1112,13 @@ async def run_agent_turn(
         tool_names.append("update_quote_pricing")
     from src.engine.agent.radar_context import parse_radar_page_context
     radar_ctx = parse_radar_page_context(page_ctx)
-    if radar_ctx and "query_radar_data" not in tool_names:
+    _pk = (radar_ctx or {}).get("page_kind")
+    if _pk in ("radar_buyer", "radar_competitor", "radar_home", "feed") and "query_radar_data" not in tool_names:
         tool_names.append("query_radar_data")
+    if _pk == "documents" or gate.intent == "documents_qa":
+        for _dt in ("query_company_documents", "get_documents_readiness_summary", "get_document_renewal_guide"):
+            if _dt not in tool_names:
+                tool_names.append(_dt)
     if thread.portal_id is not None and "search_offer_documents" not in tool_names:
         tool_names.append("search_offer_documents")
     tool_schemas = build_tool_schemas(tool_names)
@@ -1494,6 +1580,11 @@ async def run_agent_turn(
             "tools_executed": tools_executed,
             "degraded": degraded_no_tools,
         }
+        _active_src_type = (
+            str((sum_data or {}).get("source_type") or "").strip().lower()
+            if isinstance(sum_data, dict)
+            else None
+        )
         followups = build_contextual_followups(
             intent=gate.intent,
             language=gate.language,
@@ -1502,6 +1593,8 @@ async def run_agent_turn(
             ocr_pending=ocr_pending,
             missing_docs_count=int((analysis_digest or {}).get("missing_submission_docs") or 0),
             degraded=degraded_no_tools,
+            source_type=_active_src_type,
+            page_kind=(radar_ctx or {}).get("page_kind"),
         )
         usage_payload = {
             "v": 1,

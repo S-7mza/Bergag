@@ -165,8 +165,9 @@ INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "radar_qa": ["query_radar_data", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_dossier_data", "get_offer_summary", "calc"],
+    "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "get_document_renewal_guide", "navigate_to_page"],
     "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "find_similar_offers_and_awards", "calc"],
-    "app_help": ["navigate_to_page", "start_offer_analysis"],
+    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
 }
@@ -2204,10 +2205,15 @@ class NavigateToPageArgs(_StrictArgs):
     page: Literal[
         "offers",
         "pipeline",
+        "documents",
         "radar",
         "buyer_radar",
         "competitor_radar",
         "settings",
+        "company_profile",
+        "profile",
+        "notifications",
+        "pricing",
         "help",
         "offer_detail",
         "analysis",
@@ -2218,6 +2224,10 @@ class NavigateToPageArgs(_StrictArgs):
     portal_id: Optional[int] = None
     buyer_name: Optional[str] = Field(default=None, max_length=200)
     company_name: Optional[str] = Field(default=None, max_length=200)
+    documents_tab: Optional[Literal["readiness", "vault", "requests", "entities", "audit"]] = None
+    folder_code: Optional[str] = Field(default=None, max_length=96)
+    doc_type: Optional[str] = Field(default=None, max_length=80)
+    doc_action: Optional[Literal["upload", "renew", "guide", "open"]] = None
 
 
 async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> Dict[str, Any]:
@@ -2233,10 +2243,36 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
         url, label = "/", "Offres"
     elif page == "pipeline":
         url, label = "/pipeline", "Mes Dossiers"
+    elif page == "documents":
+        from src.engine.agent.documents_tools import build_documents_deep_link, normalize_doc_type_alias
+        from src.engine.compliance.taxonomy import get_folder_code_for_doc_type, get_label_for_doc_type
+
+        norm_doc = normalize_doc_type_alias(args.doc_type) if args.doc_type else None
+        f_code = args.folder_code or (get_folder_code_for_doc_type(norm_doc) if norm_doc else None)
+        tab = args.documents_tab or ("vault" if (f_code or norm_doc or args.doc_action) else "readiness")
+        url = build_documents_deep_link(
+            tab=tab,
+            folder_code=f_code,
+            doc_type_code=norm_doc,
+            action=args.doc_action,
+        )
+        label = (
+            f"Coffre Documents · {get_label_for_doc_type(norm_doc)}"
+            if norm_doc
+            else f"Coffre Documents ({tab})"
+        )
     elif page == "radar":
         url, label = "/radar", "Prix attribués & Concurrence (Radar)"
     elif page == "settings":
         url, label = "/tuner", "Paramètres de mon entreprise"
+    elif page == "company_profile":
+        url, label = "/admin/company-profile", "Profil entreprise (ICE / RC / RIB)"
+    elif page == "profile":
+        url, label = "/profile", "Mon profil utilisateur"
+    elif page == "notifications":
+        url, label = "/notifications", "Notifications & Alertes"
+    elif page == "pricing":
+        url, label = "/pricing", "Tarifs & Abonnement"
     elif page == "help":
         url, label = "/app/aide", "Aide"
     elif page == "admin_ingestion":
@@ -2292,7 +2328,7 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
 
 TOOL_REGISTRY["navigate_to_page"] = (
     NavigateToPageArgs,
-    "Navigate the user directly to ANY allowed page in Mostachar (offers, pipeline, radar, buyer_radar, competitor_radar, settings, help, offer_detail, analysis, preparation, download_dce, admin_ingestion).",
+    "Navigate the user directly to ANY allowed page in Mostachar (offers, pipeline, documents [with optional documents_tab, folder_code, doc_type, doc_action='upload'|'renew'|'guide'], radar, buyer_radar, competitor_radar, settings, company_profile, profile, notifications, pricing, help, offer_detail, analysis, preparation, download_dce, admin_ingestion).",
     _tool_navigate_to_page,
 )
 
@@ -3239,6 +3275,31 @@ def _register_unified_tools() -> None:
         GetDossierDataArgs,
         "Read any BDC/AO dossier data (overview, ai_analysis, preparation/Annexe A, ao_detail lots/caution/visite, deliverables links, search_tenders across active & closed offers).",
         tool_get_dossier_data,
+    )
+
+    from src.engine.agent.documents_tools import (
+        EmptyDocsArgs,
+        QueryCompanyDocumentsArgs,
+        RenewalGuideArgs,
+        tool_get_document_renewal_guide,
+        tool_get_documents_readiness_summary,
+        tool_query_company_documents,
+    )
+
+    TOOL_REGISTRY["query_company_documents"] = (
+        QueryCompanyDocumentsArgs,
+        "Search the tenant's uploaded Company Documents Hub (CNSS, DGI, Modèle 9, Barid eSign, BTP, ONSSA, RIB, etc.) returning real issue/expiry/review dates, days remaining, verification status, folder, and direct update deep-link.",
+        tool_query_company_documents,
+    )
+    TOOL_REGISTRY["get_documents_readiness_summary"] = (
+        EmptyDocsArgs,
+        "Return the company's Documents Hub readiness score, 5 priority queues (critical/urgent/upcoming/review_needed/pending), active renewal requests, and entity sectors/bidder_type.",
+        tool_get_documents_readiness_summary,
+    )
+    TOOL_REGISTRY["get_document_renewal_guide"] = (
+        RenewalGuideArgs,
+        "Return the step-by-step Moroccan procedure guide to obtain or renew any document type (action_mode, steps, supporting_docs, official portal URL, legal note) plus the exact `/documents` upload deep-link.",
+        tool_get_document_renewal_guide,
     )
 
 

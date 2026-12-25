@@ -120,6 +120,50 @@ def parse_radar_page_context(page_ctx: Optional[str]) -> Optional[Dict[str, Any]
                     "discount_band": _safe_str(_q("c_disc"), 48),
                     "raw_path": f"{path}?{parsed.query}"[:300] if parsed.query else path[:300],
                 }
+        elif path.startswith("/documents"):
+            ctx = {
+                "page_kind": "documents",
+                "entity_type": None,
+                "entity_name": None,
+                "default_view": None,
+                "tab": _safe_str(_q("tab"), 32) or "readiness",
+                "folder": _safe_str(_q("folder"), 96),
+                "doc": _safe_str(_q("doc"), 80),
+                "action": _safe_str(_q("action"), 32),
+                "raw_path": f"{path}?{parsed.query}"[:300] if parsed.query else path[:300],
+            }
+        elif path.startswith("/pipeline"):
+            ctx = {
+                "page_kind": "pipeline",
+                "entity_type": None,
+                "entity_name": None,
+                "default_view": None,
+                "raw_path": path[:300],
+            }
+        elif re.match(r"^/dossier/\d+/preparer", path, re.IGNORECASE):
+            ctx = {
+                "page_kind": "preparation",
+                "entity_type": None,
+                "entity_name": None,
+                "default_view": None,
+                "raw_path": path[:300],
+            }
+        elif path.startswith("/tuner") or path.startswith("/admin/company-profile"):
+            ctx = {
+                "page_kind": "settings",
+                "entity_type": None,
+                "entity_name": None,
+                "default_view": None,
+                "raw_path": path[:300],
+            }
+        elif path.startswith("/profile") or path.startswith("/notifications"):
+            ctx = {
+                "page_kind": "profile" if path.startswith("/profile") else "notifications",
+                "entity_type": None,
+                "entity_name": None,
+                "default_view": None,
+                "raw_path": path[:300],
+            }
         elif path.startswith("/radar"):
             ctx = {
                 "page_kind": "radar_home",
@@ -215,6 +259,27 @@ def format_radar_context_for_prompt(
             "For BPDE line items inside a won contract that has `tender_id`, call `get_line_items(portal_id=...)`. All Radar BDC/AO data is PUBLIC — NEVER claim BDCs are private."
         )
         return f"{line}\n{rule}"
+
+    if kind == "documents":
+        parts.append("ACTIVE PAGE: Company Documents Hub (/documents)")
+        for k in ("tab", "folder", "doc", "action"):
+            if radar_ctx.get(k):
+                parts.append(f"{k}={radar_ctx[k]}")
+        return (
+            " | ".join(parts)
+            + "\nThe user is inside their Company Documents Hub. ALWAYS call `query_company_documents` for expiry/status/upload questions, "
+            "`get_documents_readiness_summary` for readiness/queue questions, and `get_document_renewal_guide` for renewal/how-to questions. "
+            "Never invent expiry dates or say a document is missing without querying the vault first."
+        )
+
+    if kind == "pipeline":
+        return "ACTIVE PAGE: Mes Dossiers (/pipeline) — Focus on active tender deadlines, TGR follow-up statuses, and document blockers from the Documents Hub."
+
+    if kind == "preparation":
+        return "ACTIVE PAGE: Tender Preparation Workspace (/dossier/.../preparer) — Focus on BPDE pricing lines, compliance matrix, missing administrative docs, and Pack Administratif AO ZIP."
+
+    if kind == "settings":
+        return "ACTIVE PAGE: Company Settings / Identity — Focus on Art. 29 company profile fields (ICE, RC, IF, CNSS, RIB), scoring preferences, and sector configuration."
 
     if kind == "radar_home":
         parts.append("ACTIVE PAGE: /radar")

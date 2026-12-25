@@ -745,14 +745,128 @@
     }
   }
 
-  const STARTER_CARDS = [
-    { title: "Quantités & bordereau", desc: "Lister les lignes BPDE et totaux", prompt: "Résume les quantités exactes du bordereau ligne par ligne." },
-    { title: "Risques éliminatoires", desc: "Pièces et conditions bloquantes", prompt: "Quels sont les risques éliminatoires et pièces obligatoires ?" },
-    { title: "Prix équilibré", desc: "Estimation & marge cible", prompt: "Quel prix équilibré et quelle marge recommandez-vous ?" },
-    { title: "Délais clés", desc: "Clôture & délai de livraison", prompt: "Quels sont les délais clés et la date limite ?" },
-    { title: "Cadre légal", desc: "Décret 2-22-431 & Art. 91", prompt: "Quelle procédure et règles Art. 91 s'appliquent à cette offre ?" },
-    { title: "Préparer le dossier", desc: "Plan d'action & RFQ", prompt: "Quelles sont les prochaines étapes pour préparer le dossier ?" },
-  ];
+  function getPageContextMeta() {
+    const path = String(location.pathname || "/");
+    const vm = getOfferPageVm();
+    const srcType = String(vm?.tender?.source_type || currentAnalysisCta?.source_type || "").toLowerCase();
+    if (path.startsWith("/documents")) return { kind: "documents", isBdc: false, isAo: false };
+    if (path.startsWith("/pipeline")) return { kind: "pipeline", isBdc: false, isAo: false };
+    if (/^\/dossier\/\d+\/preparer/i.test(path)) return { kind: "preparation", isBdc: srcType === "bdc", isAo: srcType === "ao" };
+    if (path.startsWith("/radar")) return { kind: "radar", isBdc: false, isAo: false };
+    if (path.startsWith("/tuner") || path.startsWith("/admin/company-profile")) return { kind: "settings", isBdc: false, isAo: false };
+    if (portalId) {
+      const isBdc = srcType === "bdc" || path.startsWith("/avis/");
+      const isAo = srcType === "ao" || path.startsWith("/ao/");
+      return { kind: isAo ? "ao" : (isBdc ? "bdc" : "offer"), isBdc, isAo };
+    }
+    return { kind: "home", isBdc: false, isAo: false };
+  }
+
+  function getStarterCardsForContext() {
+    const meta = getPageContextMeta();
+    if (meta.kind === "documents") {
+      return {
+        heading: "Posez une question sur votre Coffre Documents",
+        sub: "Validités réelles, alertes d'expiration, renouvellements officiels et préparation AO/BDC.",
+        cards: [
+          { title: "Expirations à venir", desc: "Pièces expirées ou sous 90j", prompt: "Quels documents dans mon coffre sont expirés ou expirent bientôt ?" },
+          { title: "Date d'expiration CNSS", desc: "Vérifier mon attestation CNSS", prompt: "Quand expire mon attestation CNSS et est-elle vérifiée ?" },
+          { title: "Renouveler Barid eSign", desc: "Étapes & lien officiel", prompt: "Comment renouveler mon certificat de signature électronique (Barid eSign ou autre prestataire agréé) ?" },
+          { title: "Score de préparation", desc: "Synthèse & files prioritaires", prompt: "Quel est mon indice de préparation documentaire et quelles sont les priorités ?" },
+          { title: "Mettre à jour DGI / RC", desc: "Aller au bon dossier", prompt: "Je veux mettre à jour mon attestation fiscale DGI — ouvre le bon dossier." },
+          { title: "Pièces par secteur", desc: "BTP, ONSSA, IT, Santé…", prompt: "Quelles pièces obligatoires manquent pour les secteurs de mon entreprise ?" },
+        ],
+      };
+    }
+    if (meta.kind === "ao") {
+      return {
+        heading: "Posez une question sur cet appel d'offres",
+        sub: "Caution provisoire, RC/CPS, critères Art. 43–44, seuils OAB et Coffre Documents.",
+        cards: [
+          { title: "Caution & exigences RC", desc: "Garantie provisoire & pièces", prompt: "Quel est le montant du cautionnement provisoire et les exigences clés du RC ?" },
+          { title: "Risques éliminatoires", desc: "Clauses & références requises", prompt: "Quels sont les risques éliminatoires et les pièces exigées dans cet AO ?" },
+          { title: "Critères d'évaluation", desc: "Mieux-disante (Art. 43–44)", prompt: "Quels sont les critères d'évaluation et la pondération technique/financière ?" },
+          { title: "Seuils OAB & prix", desc: "-25% / -20% & estimation", prompt: "Analyse l'estimation, le risque OAB et la stratégie de prix pour cet AO." },
+          { title: "Coffre Documents (AO)", desc: "Ma conformité actuelle", prompt: "Mon Coffre Documents est-il prêt pour déposer une offre sur cet AO ?" },
+          { title: "Délais & visite", desc: "Clôture, exécution & lieux", prompt: "Quelles sont les dates clés (clôture, visite des lieux, délai d'exécution) ?" },
+        ],
+      };
+    }
+    if (meta.kind === "bdc") {
+      return {
+        heading: "Posez une question sur ce bon de commande",
+        sub: "Bordereau, plafond Art. 91 (500k MAD TTC/an), prix attribués et devis.",
+        cards: [
+          { title: "Quantités & bordereau", desc: "Lister les lignes et totaux", prompt: "Résume les quantités exactes du bordereau ligne par ligne." },
+          { title: "Plafond Art. 91", desc: "500k DH TTC/an & règles BDC", prompt: "Vérifie le plafond Art. 91 et la conformité réglementaire de ce BDC." },
+          { title: "Prix équilibré", desc: "Comparables & marge cible", prompt: "Quel prix équilibré et quelle marge recommandez-vous ?" },
+          { title: "Pièces & risques", desc: "Exigences & délais courts", prompt: "Quelles pièces et risques bloquants vérifier pour ce BDC ?" },
+          { title: "Concurrence", desc: "Acheteur & prix attribués", prompt: "Qui gagne habituellement ce type de BDC chez cet acheteur ?" },
+          { title: "Mon Coffre Documents", desc: "Vérifier CNSS / DGI / e-sign", prompt: "Mes documents administratifs (CNSS, DGI, e-sign) sont-ils à jour pour ce BDC ?" },
+        ],
+      };
+    }
+    if (meta.kind === "preparation") {
+      return {
+        heading: "Préparez et sécurisez votre dossier",
+        sub: "Matrice documentaire, chiffrage BPDE, Pack Administratif AO et exports.",
+        cards: [
+          { title: "Pièces bloquantes", desc: "Avant dépôt de l'offre", prompt: "Quelles pièces obligatoires manquent ou bloquent encore mon dépôt ?" },
+          { title: "Contrôler mon chiffrage", desc: "Marges, TVA & seuils", prompt: "Vérifie mon chiffrage actuel, les marges et les risques de prix." },
+          { title: "Fichiers à déposer", desc: "Checklist finale & signatures", prompt: "Liste tous les fichiers à déposer et les signatures électroniques requises." },
+          { title: "Déclaration sur l'honneur", desc: "Mentions Art. 29", prompt: "Quelles informations manquent pour finaliser ma Déclaration sur l'honneur ?" },
+        ],
+      };
+    }
+    if (meta.kind === "pipeline") {
+      return {
+        heading: "Pilotez vos dossiers actifs",
+        sub: "Priorités, suivi TGR et alertes du Coffre Documents.",
+        cards: [
+          { title: "Dossier le plus urgent", desc: "Clôtures imminentes", prompt: "Quels dossiers actifs arrivent bientôt à échéance ?" },
+          { title: "Coffre vs dossiers", desc: "Blocages documentaires", prompt: "Quel est l'état de mon coffre documentaire et quelles pièces risquent de bloquer mes offres ?" },
+          { title: "Attentes TGR", desc: "Résultats à suivre", prompt: "Fais le point sur mes dossiers en attente de résultat TGR." },
+          { title: "Mettre à jour CNSS", desc: "Aller au bon dossier", prompt: "Je veux mettre à jour mon attestation CNSS — dirige-moi vers le bon dossier." },
+        ],
+      };
+    }
+    if (meta.kind === "radar") {
+      return {
+        heading: "Analysez les acheteurs & concurrents",
+        sub: "Prix attribués, rabais, concurrence et plafond Art. 91.",
+        cards: [
+          { title: "Qui gagne ici ?", desc: "Parts de marché & rivaux", prompt: "Qui gagne le plus souvent sur cet écran et avec quelle part de marché ?" },
+          { title: "Rabais & intensité", desc: "Nombre moyen de devis", prompt: "Quel est le nombre moyen de devis et le rabais typique observé ?" },
+          { title: "Plafond Art. 91", desc: "Exposition BDC acheteur", prompt: "Vérifie l'exposition au plafond Art. 91 pour cet acheteur." },
+          { title: "Saisonnalité", desc: "Meilleurs mois de publication", prompt: "Quelle est la saisonnalité des publications sur ce segment ou acheteur ?" },
+        ],
+      };
+    }
+    if (meta.kind === "settings") {
+      return {
+        heading: "Paramétrez votre entreprise",
+        sub: "Identité Art. 29, secteurs, dossiers automatiques et alertes.",
+        cards: [
+          { title: "État de mon coffre", desc: "Score & pièces manquantes", prompt: "Quel est le statut de mon coffre documentaire ?" },
+          { title: "Mettre à jour CNSS", desc: "Ouvrir le bon dossier", prompt: "Je veux mettre à jour mon attestation CNSS." },
+          { title: "Profil légal & secteurs", desc: "Configurer mes dossiers", prompt: "Comment configurer la forme juridique et les secteurs de mon entreprise ?" },
+          { title: "Règles Art. 29", desc: "Mentions obligatoires", prompt: "Quelles informations d'entreprise sont obligatoires dans la Déclaration sur l'honneur Art. 29 ?" },
+        ],
+      };
+    }
+    return {
+      heading: "Posez une question sur les marchés publics",
+      sub: "Offres actives, Coffre Documents (CNSS, DGI, e-sign…), Radar ou réglementation marocaine.",
+      cards: [
+        { title: "Mettre à jour mon CNSS", desc: "Accès direct au bon dossier", prompt: "Je veux mettre à jour mon document CNSS — dirige-moi vers le bon dossier." },
+        { title: "Statut de mon coffre", desc: "Expirations & pièces manquantes", prompt: "Quel est l'état de mes documents et quand expire mon CNSS ?" },
+        { title: "Trouver des offres", desc: "BDC & AO pour mon profil", prompt: "Quelles offres BDC ou AO ouvertes correspondent à mon profil ?" },
+        { title: "Mes dossiers urgents", desc: "Accéder à Mes Dossiers", prompt: "Montre-moi mes dossiers urgents dans le pipeline." },
+        { title: "Cadre légal", desc: "Décret 2-22-431 & Art. 91", prompt: "Explique la différence entre AO et BDC (Art. 91) sous le Décret 2-22-431." },
+        { title: "Analyser la concurrence", desc: "Ouvrir le Radar prix", prompt: "Ouvre le Radar des prix attribués et de la concurrence." },
+      ],
+    };
+  }
 
   function renderEmptyState() {
     if (msgContainer.children.length > 0 && !msgContainer.querySelector("#bergag-agent-empty")) return;
@@ -760,18 +874,14 @@
     const wrap = document.createElement("div");
     wrap.id = "bergag-agent-empty";
     wrap.className = "py-6 space-y-4";
-    const vm = getOfferPageVm();
-    const isBdc = (vm?.tender?.source_type || currentAnalysisCta?.source_type || "").toLowerCase() === "bdc" || window.location.pathname.startsWith("/avis/");
-    const emptyHeading = portalId
-      ? (isBdc ? "Posez une question sur ce bon de commande" : "Posez une question sur cet appel d'offres")
-      : "Posez une question sur les marchés publics";
+    const ctxDef = getStarterCardsForContext();
     wrap.innerHTML = `
       <div class="space-y-1">
-        <div class="text-sm font-semibold" style="color: var(--chat-text);">${escapeHtml(emptyHeading)}</div>
-        <div class="text-xs" style="color: var(--chat-muted);">Dossier, quantités BPDE, prix ou réglementation marocaine (FR / AR / Darija).</div>
+        <div class="text-sm font-semibold" style="color: var(--chat-text);">${escapeHtml(ctxDef.heading)}</div>
+        <div class="text-xs" style="color: var(--chat-muted);">${escapeHtml(ctxDef.sub)}</div>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        ${STARTER_CARDS.map((c) => `
+        ${ctxDef.cards.map((c) => `
           <button type="button" class="agent-starter-card" data-prompt="${escapeHtml(c.prompt)}">
             <div class="text-xs font-semibold" style="color: var(--chat-text);">${escapeHtml(c.title)}</div>
             <div class="text-[11px] mt-0.5 leading-snug" style="color: var(--chat-muted);">${escapeHtml(c.desc)}</div>
@@ -1113,13 +1223,21 @@
 
   function renderQuickFollowups(itemsOverride = null) {
     if (!quickChips || messageCount < 2) return;
+    const meta = getPageContextMeta();
+    const fallbackFollowups = meta.kind === "documents"
+      ? ["Quels documents expirent bientôt ?", "Comment renouveler CNSS / DGI / e-sign ?", "Quel est mon indice de préparation ?"]
+      : meta.kind === "ao"
+        ? ["Vérifie caution provisoire & RC", "Quels risques OAB / Art. 43–44 ?", "Contrôle mon Coffre Documents"]
+        : meta.kind === "pipeline"
+          ? ["Quel dossier actif est le plus urgent ?", "Mes pièces coffre bloquent-elles un dossier ?", "Quels dossiers attendent TGR ?"]
+          : meta.kind === "radar"
+            ? ["Qui gagne souvent ici ?", "Rabais moyen & nombre de devis", "Vérifie le plafond Art. 91 acheteur"]
+            : meta.kind === "home"
+              ? ["État de mon coffre documentaire", "Mettre à jour mon attestation CNSS", "Trouver des BDC/AO pour mon profil"]
+              : ["Détaille les pièces manquantes", "Vérifie le plafond Art. 91", "Quel prix conseiller ?"];
     const followups = (Array.isArray(itemsOverride) && itemsOverride.length)
       ? itemsOverride.slice(0, 3)
-      : (lastFollowups.length ? lastFollowups : [
-          "Détaille les pièces manquantes",
-          "Vérifie le plafond Art. 91",
-          "Quel prix conseiller ?",
-        ]);
+      : (lastFollowups.length ? lastFollowups : fallbackFollowups);
     lastFollowups = followups;
     quickChips.innerHTML = followups
       .map((f) => `
@@ -1534,12 +1652,20 @@
       contextLoaded = true;
       const profiles = data.profiles || [];
       if (profiles.length && profileBtn && profileLabel && profilePopover) {
+        const meta = getPageContextMeta();
         const def = data.active_profile_slug || data.default_profile_slug || profiles[0].slug;
         activeProfileSlug = def;
         const cur = profiles.find((p) => p.slug === def) || profiles[0];
-        profileLabel.textContent = cur.name || cur.slug;
-        profileBtn.title = cur.name || cur.slug;
-        profileBtn.classList.remove("hidden");
+        if (meta.kind === "documents" || meta.kind === "settings") {
+          // On multi-sector Vault/Company pages, don't display a single-sector profile label as if the vault were IT-only
+          profileLabel.textContent = "Entreprise (multi-secteurs)";
+          profileBtn.title = "Le Coffre Documents couvre tous les secteurs de votre entité juridique.";
+          profileBtn.classList.remove("hidden");
+        } else {
+          profileLabel.textContent = cur.name || cur.slug;
+          profileBtn.title = `Profil actif : ${cur.name || cur.slug} (cliquez pour changer)`;
+          profileBtn.classList.remove("hidden");
+        }
         profilePopover.innerHTML = profiles.map((p) => `
           <button type="button" data-slug="${escapeHtml(p.slug)}"
                   class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:opacity-90 truncate"
@@ -2442,6 +2568,14 @@
         const nm = mComp[1].length > 26 ? mComp[1].slice(0, 25) + "…" : mComp[1];
         return `Concurrent · ${nm}${yr ? " · " + yr : ""}`;
       }
+      if (p.startsWith("/documents")) {
+        const doc = u.searchParams.get("doc");
+        const tab = u.searchParams.get("tab");
+        return doc ? `Coffre · ${doc}` : (tab ? `Coffre · ${tab}` : "Coffre Documents");
+      }
+      if (p.startsWith("/pipeline")) return "Mes Dossiers";
+      if (/^\/dossier\/\d+\/preparer/i.test(p)) return "Préparation";
+      if (p.startsWith("/tuner") || p.startsWith("/admin/company-profile")) return "Entreprise";
       if (p.startsWith("/radar")) return "Radar";
       return "";
     } catch (_) {

@@ -29,6 +29,7 @@ IntentLabel = Literal[
     "validator",
     "doc_generate",
     "doc_edit",
+    "documents_qa",
     "radar_qa",
     "app_help",
     "smalltalk",
@@ -203,6 +204,17 @@ _SELF_PROFILE_RE = re.compile(
 )
 
 
+_DOCUMENTS_HUB_RE = re.compile(
+    r"\b(cnss|damancom|dgi|simpl|attestation\s+fiscale|mod[èe]le\s*9|modele\s*9|barid|e-?sign|"
+    r"signature\s+[ée]lectronique|onssa|ammps|passi|dgssi|anrt|visite\s+technique|coffre\s+doc|"
+    r"mes\s+documents|my\s+documents|mon\s+coffre|documents?\s+expir|expire\b|expiration|"
+    r"renouvel(?:er|lement)|renew|update\s+(?:my\s+)?(?:cnss|dgi|tax|doc|rc|rib|esign)|"
+    r"mettre\s+[àa]\s+jour\s+(?:mon|ma|mes)\s+(?:cnss|dgi|attestation|doc|rc|rib|certificat|barid)|"
+    r"صلاحية|تنتهي|تحديث|تجديد|وثائق|شهادة\s+CNSS)\b",
+    re.IGNORECASE,
+)
+
+
 def evaluate_tier0(
     message: str,
     *,
@@ -252,6 +264,18 @@ def evaluate_tier0(
             complexity="standard",
             needs_law_search=(ALLOWED_QUICK_ACTIONS[quick_action_id] == "law_qa"),
             confidence=1.0,
+        )
+
+    # Company Documents Hub / expiry / renewal / upload routing (100% real-data vault tools)
+    if _DOCUMENTS_HUB_RE.search(normalized):
+        return GateDecision(
+            tier="tier0_quick_action",
+            scope="in",
+            intent="documents_qa",
+            language=lang,
+            script=script,
+            complexity="standard",
+            confidence=0.92,
         )
 
     # Self / active company profile questions are IN scope (Mostachar knows the active profile)

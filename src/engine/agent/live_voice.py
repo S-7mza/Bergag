@@ -218,10 +218,13 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "get_session_summary",
     "copy_conversation",
     "navigate_to_page",
+    "query_company_documents",
+    "get_documents_readiness_summary",
+    "get_document_renewal_guide",
 )
 
 
-# Lean default tool set sent to Gemini Live for low latency & full BDC/AO/Radar coverage (15 core tools).
+# Lean default tool set sent to Gemini Live for low latency & full BDC/AO/Radar/Documents coverage.
 LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "get_offer_summary",
     "get_line_items",
@@ -238,6 +241,9 @@ LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "get_session_summary",
     "copy_conversation",
     "navigate_to_page",
+    "query_company_documents",
+    "get_documents_readiness_summary",
+    "get_document_renewal_guide",
 )
 
 
@@ -301,7 +307,8 @@ def build_live_voice_system_prompt(
         "Historique = TOTAL TTC indicatif (`sample_count`, ne confonds jamais deux acheteurs). Quantité absente = dis-le. "
         "Similaires → `find_similar_offers_and_awards`. "
         "Acheteur/concurrent/rivaux/BDC/Art. 91/année/secteurs/saisonnalité → `query_radar_data` (`competition_verdict`, `top_winner_share_pct`, `hhi_index`). "
-        "Analyse IA/Annexe A/lots/caution AO/exports → `get_dossier_data`.\n"
+        "Analyse IA/Annexe A/lots/caution AO/exports → `get_dossier_data`. "
+        "Coffre Documents (CNSS, DGI, Modèle 9, Barid eSign, expirations, renouvellements) → `query_company_documents`, `get_documents_readiness_summary`, `get_document_renewal_guide`, puis `navigate_to_page(page='documents', documents_tab='vault', doc_type=..., doc_action='upload')`.\n"
         "3. ACTIONS (LECTURE SEULE / PROPOSE-ONLY) : "
         "Prix/marge/logistique/TVA Annexe A → `propose_quote_update`, lis `spoken_summary`, demande « Je confirme ? » et ARRÊTE-TOI avant `ACTION_APPLIED`. "
         "DCE/Radar/Analyse/Préparation → `open_offer_action` (dis « رابط التحميل واجد على الشاشة »). "
