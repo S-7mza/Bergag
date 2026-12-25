@@ -79,7 +79,8 @@ function aoDetailPage(portalId) {
                     this.bidAmountInput = this.tender.outcome.bid_amount_mad;
                 }
                 if (this.tender?.outcome?.status === 'attribue') {
-                    this.accConcurrence = true;
+                    this.accPricing = false;
+                    this.accConcurrence = false;
                 }
                 this.loading = false;
                 this._stopLoadTimer();

@@ -81,7 +81,8 @@ function avisDetailPage(portalId) {
                     this.bidAmountInput = this.tender.outcome.bid_amount_mad;
                 }
                 if (this.tender?.outcome?.status === 'attribue') {
-                    this.accConcurrence = true;
+                    this.accPricing = false;
+                    this.accConcurrence = false;
                 }
 
                 const pDef = this.tender?.profile_config?.pricing_defaults;
