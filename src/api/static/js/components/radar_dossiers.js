@@ -292,6 +292,31 @@ window.BergagDossierMixin = function () {
         invalidLinesCount: 0,
         baseCostHt: 0,
         logisticsCostMad: 1500,
+        showCostComponents: false,
+        costComponentsHt: {
+            transport_ht: 0,
+            customs_ht: 0,
+            installation_ht: 0,
+            labour_ht: 0,
+            subcontracting_ht: 0,
+            warranty_ht: 0,
+            guarantee_fees_ht: 0,
+            financing_ht: 0,
+            overheads_ht: 0,
+            contingency_ht: 0,
+        },
+        costComponentDefs: [
+            { key: 'transport_ht', label: 'Transport / Livraison' },
+            { key: 'customs_ht', label: 'Douane / Import' },
+            { key: 'installation_ht', label: 'Installation / Mise en service' },
+            { key: 'labour_ht', label: 'Main-d\'œuvre interne' },
+            { key: 'subcontracting_ht', label: 'Sous-traitance' },
+            { key: 'warranty_ht', label: 'Provision garantie / SAV' },
+            { key: 'guarantee_fees_ht', label: 'Frais bancaires / Cautions' },
+            { key: 'financing_ht', label: 'Coût financement / BFR' },
+            { key: 'overheads_ht', label: 'Frais généraux alloués' },
+            { key: 'contingency_ht', label: 'Aléas / Risques' },
+        ],
         marginBasis: 'markup',
         tvaRate: 20,
         calculatedFloorTtc: 0,
@@ -309,6 +334,13 @@ window.BergagDossierMixin = function () {
                 ? data.line_estimates.map((ln) => ({ ...ln }))
                 : [];
             this.logisticsCostMad = Number(data.logistics_cost_mad ?? 1500);
+            if (data.cost_components_ht && typeof data.cost_components_ht === 'object') {
+                const next = {};
+                for (const d of this.costComponentDefs) {
+                    next[d.key] = Number(data.cost_components_ht[d.key] || 0);
+                }
+                this.costComponentsHt = next;
+            }
             this.tvaRate = Number(data.tva_rate ?? 20);
             if (data.margin_basis) {
                 this.marginBasis = data.margin_basis === 'selling_price' ? 'margin' : 'markup';
@@ -387,6 +419,53 @@ window.BergagDossierMixin = function () {
             }
         },
 
+        syncCostComponentsTotal() {
+            let sum = 0;
+            for (const d of this.costComponentDefs) {
+                sum += Math.max(0, Number(this.costComponentsHt?.[d.key] || 0));
+            }
+            this.logisticsCostMad = Math.round(sum * 100) / 100;
+            this.recalculatePricing();
+        },
+
+        confBadgeClass(level) {
+            if (level === 'high') return 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+            if (level === 'medium') return 'bg-amber-500/15 border-amber-500/35 text-amber-300';
+            if (level === 'low') return 'bg-rose-500/15 border-rose-500/35 text-rose-300';
+            return 'bg-slate-800/80 border-slate-700 text-slate-400';
+        },
+
+        confLabel(level) {
+            if (level === 'high') return 'Élevée';
+            if (level === 'medium') return 'Moyenne';
+            if (level === 'low') return 'Faible';
+            return '—';
+        },
+
+        get marketPriceScenarios() {
+            const stats = this.similarAwards?.price_stats;
+            const n = Number(stats?.count || 0);
+            const med = Number(stats?.median_mad || 0);
+            if (!n || !med) return null;
+            const p25 = Number(stats?.p25_mad || 0);
+            const p75 = Number(stats?.p75_mad || 0);
+            const tva = 1 + Math.max(0, Number(this.tvaRate ?? 20)) / 100;
+            const mktConf = (n >= 5 && Number(stats?.avg_similarity_pct || 0) >= 55) ? 'high' : (n >= 3 ? 'medium' : 'low');
+            const scenarios = [];
+            if (this.pricedLinesCount > 0 && (this.baseCostHt + Number(this.logisticsCostMad || 0)) > 0) {
+                const beHt = this.baseCostHt + Number(this.logisticsCostMad || 0);
+                scenarios.push({ key: 'break_even', label: 'Plancher (0% marge)', ttc: Math.round(beHt * tva), ht: Math.round(beHt), tone: 'amber' });
+            }
+            if (p25 > 0) {
+                scenarios.push({ key: 'p25', label: 'Compétitif (P25)', ttc: Math.round(p25), ht: Math.round(p25 / tva), tone: 'cyan' });
+            }
+            scenarios.push({ key: 'median', label: 'Cible (Médiane)', ttc: Math.round(med), ht: Math.round(med / tva), tone: 'emerald' });
+            if (p75 > 0) {
+                scenarios.push({ key: 'p75', label: 'Haut (P75)', ttc: Math.round(p75), ht: Math.round(p75 / tva), tone: 'slate' });
+            }
+            return { count: n, confidence: mktConf, scenarios };
+        },
+
         get marginEquivalenceLabel() {
             const pct = Math.round(Number(this.targetMarginPct || 0) * 10) / 10;
             if (this.marginBasis === 'margin') {
@@ -411,6 +490,7 @@ window.BergagDossierMixin = function () {
                 const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/pricing`, {
                     line_costs_ht: lineCosts,
                     logistics_cost_mad: Math.max(0, Number(this.logisticsCostMad || 0)),
+                    cost_components_ht: this.showCostComponents ? { ...this.costComponentsHt } : null,
                     target_margin_pct: Math.max(0, Math.min(80, Number(this.targetMarginPct ?? 25))),
                     margin_basis: this.marginBasis || 'markup',
                     tva_rate: Math.max(0, Number(this.tvaRate ?? 20)),

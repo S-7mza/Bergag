@@ -382,3 +382,80 @@ def test_p1_art44_etudes_disables_auto_oab():
     assert "cps_principal_unit_prices_check" in z_pure
 
 
+def test_p2_structured_cost_components_evidence_and_4d_confidence():
+    items = [
+        SimpleNamespace(item_order=1, designation="Ordinateur portable pro", technical_specs="", unit="U", quantity=2),
+    ]
+    # Unverified manual override (no supplier_quote ref) stays MANUAL_UNVERIFIED / UNVERIFIED
+    unv = CostEstimator.estimate_tender(
+        portal_id=999010,
+        source_type="bdc",
+        title="PC portables",
+        line_items=items,
+        saved_override={
+            "line_costs_ht": {"1": 8000.0},
+            "cost_components_ht": {
+                "transport_ht": 600.0,
+                "installation_ht": 900.0,
+                "guarantee_fees_ht": 250.0,
+                "warranty_ht": 400.0,
+            },
+        },
+    )
+    assert unv["cost_breakdown_mode"] == "structured_components"
+    assert unv["logistics_cost_mad"] == 2150.0
+    assert unv["cost_components_ht"]["guarantee_fees_ht"] == 250.0
+    assert unv["amount_semantics"] == "MANUAL_LANDED_COST"
+    ln_u = unv["line_estimates"][0]
+    assert ln_u["price_status"] == "MANUAL_UNVERIFIED"
+    assert ln_u["evidence"]["verification_status"] == "UNVERIFIED"
+    assert ln_u["confidence_dimensions"]["price_evidence"] == "low"
+
+    # With supplier_quote reference, line upgrades to VERIFIED and evidence confidence becomes high
+    ver = CostEstimator.estimate_tender(
+        portal_id=999010,
+        source_type="bdc",
+        title="PC portables",
+        line_items=items,
+        saved_override={
+            "line_costs_ht": {"1": 8000.0},
+            "line_evidence": {
+                "1": {
+                    "source_type": "supplier_quote",
+                    "source_reference": "DEV-DISWAY-2026-114",
+                    "observed_at": "2026-12-25",
+                    "valid_until": "2027-01-25",
+                }
+            },
+        },
+    )
+    assert ver["amount_semantics"] == "VERIFIED_LANDED_COST"
+    assert ver["verified_lines_count"] == 1
+    assert ver["line_estimates"][0]["price_status"] == "VERIFIED"
+    assert ver["line_estimates"][0]["evidence"]["source_reference"] == "DEV-DISWAY-2026-114"
+    assert ver["confidence_dimensions"]["price_evidence"] == "high"
+
+
+def test_p3_market_price_scenarios_separate_from_cost():
+    from src.engine.cost_estimator import build_market_price_scenarios
+
+    res = build_market_price_scenarios(
+        price_stats={"count": 6, "p25_mad": 36000.0, "median_mad": 48000.0, "p75_mad": 60000.0, "avg_similarity_pct": 62.0},
+        total_cost_ht=30000.0,
+        tva_rate=20.0,
+    )
+    assert res["reference_type"] == "MARKET_SELL_PRICE_REFERENCE"
+    assert res["available"] is True
+    assert res["confidence"] == "high"
+    keys = [s["key"] for s in res["scenarios"]]
+    assert keys == ["break_even", "competitive_p25", "target_median", "upper_p75"]
+    assert res["scenarios"][0]["price_ttc"] == 36000.0
+    assert res["scenarios"][2]["implied_ht"] == 40000.0
+    assert "non normalis" in res["normalization_warning"].lower()
+
+    empty = build_market_price_scenarios(price_stats={"count": 0, "median_mad": 0.0})
+    assert empty["available"] is False
+    assert empty["confidence"] == "none"
+
+
+

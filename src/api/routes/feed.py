@@ -2559,6 +2559,8 @@ async def get_tender_detail(
 class PricingOverridePayload(BaseModel):
     line_costs_ht: Dict[str, float] = Field(default_factory=dict)
     logistics_cost_mad: Optional[float] = Field(default=None, ge=0.0, le=500000.0)
+    cost_components_ht: Optional[Dict[str, float]] = Field(default=None)
+    line_evidence: Optional[Dict[str, Dict[str, Any]]] = Field(default=None)
     target_margin_pct: Optional[float] = Field(default=None, ge=0.0, le=80.0)
     margin_basis: Optional[str] = Field(default=None)
     tva_rate: Optional[float] = Field(default=None, ge=0.0, le=30.0)
@@ -2921,10 +2923,32 @@ async def save_tender_pricing_override(
 
     override_obj: Optional[Dict[str, Any]] = None
     if not body.reset:
+        from src.engine.cost_estimator import COST_COMPONENT_KEYS
         from src.engine.pricing_math import normalize_margin_basis
+        clean_comps = None
+        if isinstance(body.cost_components_ht, dict):
+            clean_comps = {
+                ck: round(max(0.0, float(body.cost_components_ht[ck])), 2)
+                for ck in COST_COMPONENT_KEYS
+                if body.cost_components_ht.get(ck) is not None
+            }
+        clean_ev = None
+        if isinstance(body.line_evidence, dict):
+            clean_ev = {
+                str(k): {
+                    "source_type": str(v.get("source_type") or "manual_estimate")[:40],
+                    "source_reference": str(v.get("source_reference") or "").strip()[:160] or None,
+                    "observed_at": str(v.get("observed_at") or "").strip()[:40] or None,
+                    "valid_until": str(v.get("valid_until") or "").strip()[:40] or None,
+                }
+                for k, v in body.line_evidence.items()
+                if isinstance(v, dict)
+            }
         override_obj = {
             "line_costs_ht": {str(k): round(float(v), 2) for k, v in (body.line_costs_ht or {}).items() if v is not None and float(v) >= 0},
             "logistics_cost_mad": round(float(body.logistics_cost_mad), 2) if body.logistics_cost_mad is not None else None,
+            "cost_components_ht": clean_comps,
+            "line_evidence": clean_ev,
             "target_margin_pct": round(float(body.target_margin_pct), 2) if body.target_margin_pct is not None else None,
             "margin_basis": normalize_margin_basis(body.margin_basis) if body.margin_basis else None,
             "tva_rate": round(float(body.tva_rate), 2) if body.tva_rate is not None else None,

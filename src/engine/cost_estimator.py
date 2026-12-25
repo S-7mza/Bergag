@@ -544,6 +544,201 @@ def compute_selling_price_ht(
     return float(res["sell_ht"]), float(res["margin_mad"]), float(other_pct)
 
 
+COST_COMPONENT_KEYS: Tuple[str, ...] = (
+    "transport_ht",
+    "customs_ht",
+    "installation_ht",
+    "labour_ht",
+    "subcontracting_ht",
+    "warranty_ht",
+    "guarantee_fees_ht",
+    "financing_ht",
+    "overheads_ht",
+    "contingency_ht",
+)
+
+
+def _build_line_evidence(
+    *,
+    price_status: str,
+    override_evidence: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    ov = override_evidence if isinstance(override_evidence, dict) else {}
+    if price_status == "INVALID_INPUT":
+        return {
+            "price_type": "unknown",
+            "source_type": "unverified",
+            "source_reference": None,
+            "observed_at": None,
+            "valid_until": None,
+            "verification_status": "INVALID_INPUT",
+        }
+    if price_status == "NEEDS_SOURCE":
+        return {
+            "price_type": "unknown",
+            "source_type": "unverified",
+            "source_reference": None,
+            "observed_at": None,
+            "valid_until": None,
+            "verification_status": "NEEDS_SOURCE",
+        }
+    if price_status == "BUDGET_ALLOCATION_SCENARIO":
+        return {
+            "price_type": "buyer_estimated_amount",
+            "source_type": "ao_estimation",
+            "source_reference": ov.get("source_reference") or "EMO officielle AO (allocation proportionnelle)",
+            "observed_at": ov.get("observed_at"),
+            "valid_until": ov.get("valid_until"),
+            "verification_status": "UNVERIFIED",
+        }
+    if price_status == "MANUAL_UNVERIFIED":
+        has_ref = bool(str(ov.get("source_reference") or "").strip())
+        ev_type = str(ov.get("source_type") or ("supplier_quote" if has_ref else "manual_estimate")).strip()
+        verified = has_ref and ev_type in ("supplier_quote", "purchase_invoice", "contracted_price")
+        return {
+            "price_type": "supplier_acquisition_cost",
+            "source_type": ev_type,
+            "source_reference": ov.get("source_reference") or None,
+            "observed_at": ov.get("observed_at"),
+            "valid_until": ov.get("valid_until"),
+            "verification_status": "VERIFIED" if verified else "UNVERIFIED",
+        }
+    return {
+        "price_type": "heuristic_estimate",
+        "source_type": "rule_heuristic",
+        "source_reference": None,
+        "observed_at": None,
+        "valid_until": None,
+        "verification_status": "UNVERIFIED",
+    }
+
+
+def _build_line_confidence_4d(
+    *,
+    match_trace: Optional[Dict[str, Optional[str]]],
+    qty_invalid: bool,
+    unit_raw: Optional[str],
+    price_status: str,
+    evidence: Dict[str, Any],
+) -> Dict[str, str]:
+    field = (match_trace or {}).get("field") or "none"
+    if field == "designation":
+        class_conf = "high"
+    elif field in ("specs", "unit_only"):
+        class_conf = "medium"
+    else:
+        class_conf = "low"
+
+    u_clean = _norm(unit_raw or "")
+    if qty_invalid:
+        qty_conf = "low"
+    elif u_clean and u_clean not in ("u", "un", "unite", ""):
+        qty_conf = "high"
+    else:
+        qty_conf = "medium"
+
+    if evidence.get("verification_status") == "VERIFIED":
+        ev_conf = "high"
+    elif price_status in ("BUDGET_ALLOCATION_SCENARIO", "ESTIMATED"):
+        ev_conf = "medium" if price_status == "BUDGET_ALLOCATION_SCENARIO" else "low"
+    else:
+        ev_conf = "low"
+
+    return {
+        "classification": class_conf,
+        "quantity_unit": qty_conf,
+        "price_evidence": ev_conf,
+        "comparable_market": "none",
+    }
+
+
+def build_market_price_scenarios(
+    *,
+    price_stats: Optional[Dict[str, Any]],
+    total_cost_ht: Optional[float] = None,
+    tva_rate: float = 20.0,
+) -> Dict[str, Any]:
+    """Build market selling-price scenarios from Annexe B historical awards.
+
+    IMPORTANT: Historical awarded prices are *market selling prices*, NEVER
+    supplier acquisition costs. Always include a scope-normalization warning.
+    """
+    stats = price_stats if isinstance(price_stats, dict) else {}
+    n = int(stats.get("count") or 0)
+    median_ttc = float(stats.get("median_mad") or 0.0)
+    p25_ttc = float(stats.get("p25_mad") or 0.0)
+    p75_ttc = float(stats.get("p75_mad") or 0.0)
+    avg_sim = float(stats.get("avg_similarity_pct") or 0.0)
+
+    if n <= 0 or median_ttc <= 0:
+        return {
+            "reference_type": "MARKET_SELL_PRICE_REFERENCE",
+            "available": False,
+            "comparable_count": 0,
+            "confidence": "none",
+            "scenarios": [],
+            "normalization_warning": None,
+        }
+
+    if n >= 5 and avg_sim >= 55.0:
+        mkt_conf = "high"
+    elif n >= 3:
+        mkt_conf = "medium"
+    else:
+        mkt_conf = "low"
+
+    tva_factor = 1.0 + (float(tva_rate) / 100.0)
+    scenarios: List[Dict[str, Any]] = []
+    if total_cost_ht is not None and float(total_cost_ht) > 0:
+        be_ht = round(float(total_cost_ht), 2)
+        be_ttc = round(be_ht * tva_factor, 2)
+        scenarios.append({
+            "key": "break_even",
+            "label": "Plancher (0% marge)",
+            "price_ttc": be_ttc,
+            "implied_ht": be_ht,
+            "note": "Coût complet HT + TVA (seuil de rentabilité interne).",
+        })
+    if p25_ttc > 0:
+        scenarios.append({
+            "key": "competitive_p25",
+            "label": "Compétitif (P25 marché)",
+            "price_ttc": round(p25_ttc, 2),
+            "implied_ht": round(p25_ttc / tva_factor, 2),
+            "note": "Quartile bas des marchés attribués similaires.",
+        })
+    scenarios.append({
+        "key": "target_median",
+        "label": "Cible (Médiane marché)",
+        "price_ttc": round(median_ttc, 2),
+        "implied_ht": round(median_ttc / tva_factor, 2),
+        "note": "Médiane des prix attribués — ne représente pas le coût fournisseur.",
+    })
+    if p75_ttc > 0:
+        scenarios.append({
+            "key": "upper_p75",
+            "label": "Haut (P75 marché)",
+            "price_ttc": round(p75_ttc, 2),
+            "implied_ht": round(p75_ttc / tva_factor, 2),
+            "note": "Quartile haut des marchés attribués similaires.",
+        })
+
+    return {
+        "reference_type": "MARKET_SELL_PRICE_REFERENCE",
+        "available": True,
+        "comparable_count": n,
+        "confidence": mkt_conf,
+        "median_ttc": round(median_ttc, 2),
+        "p25_ttc": round(p25_ttc, 2) if p25_ttc > 0 else None,
+        "p75_ttc": round(p75_ttc, 2) if p75_ttc > 0 else None,
+        "scenarios": scenarios,
+        "normalization_warning": (
+            "Montants attribués globaux non normalisés par surface/quantité/livrables/date — "
+            "à utiliser comme référence de prix de vente marché uniquement, jamais comme coût d'achat."
+        ),
+    }
+
+
 class CostEstimator:
     """Computes realistic, spec-aware cost ranges and interactive margin projections."""
 
@@ -568,6 +763,9 @@ class CostEstimator:
         items = list(line_items or [])
         saved_line_map: Dict[str, float] = {}
         saved_breakdowns: Dict[str, List[Dict[str, Any]]] = {}
+        saved_evidence: Dict[str, Dict[str, Any]] = {}
+        cost_components: Dict[str, float] = {k: 0.0 for k in COST_COMPONENT_KEYS}
+        has_cost_components = False
         custom_logistics: Optional[float] = None
         custom_margin: Optional[float] = None
         custom_tva: Optional[float] = None
@@ -587,6 +785,22 @@ class CostEstimator:
                 for k, v in raw_bds.items():
                     if isinstance(v, list) and v:
                         saved_breakdowns[str(k)] = [b for b in v if isinstance(b, dict)]
+            raw_ev = saved_override.get("line_evidence") or {}
+            if isinstance(raw_ev, dict):
+                for k, v in raw_ev.items():
+                    if isinstance(v, dict):
+                        saved_evidence[str(k)] = v
+            raw_comps = saved_override.get("cost_components_ht") or {}
+            if isinstance(raw_comps, dict):
+                for ck in COST_COMPONENT_KEYS:
+                    if raw_comps.get(ck) is not None:
+                        try:
+                            cv = max(0.0, float(raw_comps[ck]))
+                            cost_components[ck] = round(cv, 2)
+                            if cv > 0:
+                                has_cost_components = True
+                        except (TypeError, ValueError):
+                            pass
             if saved_override.get("logistics_cost_mad") is not None:
                 try:
                     custom_logistics = max(0.0, float(saved_override["logistics_cost_mad"]))
@@ -664,6 +878,16 @@ class CostEstimator:
                 unresolved_lines_count = 1
                 min_conf_rank = 1
 
+            ev_obj = _build_line_evidence(price_status=p_status, override_evidence=saved_evidence.get(key))
+            if ev_obj["verification_status"] == "VERIFIED" and p_status == "MANUAL_UNVERIFIED":
+                p_status = "VERIFIED"
+            conf_4d = _build_line_confidence_4d(
+                match_trace=m_trace,
+                qty_invalid=False,
+                unit_raw="U",
+                price_status=p_status,
+                evidence=ev_obj,
+            )
             line_estimates.append({
                 "key": key,
                 "item_order": 1,
@@ -677,6 +901,8 @@ class CostEstimator:
                 "line_total_ht": round(u_base, 2) if u_base is not None else None,
                 "category": cat,
                 "confidence": conf,
+                "confidence_dimensions": conf_4d,
+                "evidence": ev_obj,
                 "rationale": rat,
                 "pricing_basis": p_basis,
                 "price_status": p_status,
@@ -801,6 +1027,16 @@ class CostEstimator:
                     total_max_ht += (eff_max if eff_max is not None else eff_base) * qty
                     eff_line_total = round(eff_base * qty, 2)
 
+                ev_obj = _build_line_evidence(price_status=eff_status, override_evidence=saved_evidence.get(key))
+                if ev_obj["verification_status"] == "VERIFIED" and eff_status == "MANUAL_UNVERIFIED":
+                    eff_status = "VERIFIED"
+                conf_4d = _build_line_confidence_4d(
+                    match_trace=m_trace,
+                    qty_invalid=qty_invalid,
+                    unit_raw=unit_lbl,
+                    price_status=eff_status,
+                    evidence=ev_obj,
+                )
                 line_estimates.append({
                     "key": key,
                     "item_order": order_num,
@@ -814,6 +1050,8 @@ class CostEstimator:
                     "line_total_ht": eff_line_total,
                     "category": cat,
                     "confidence": eff_conf,
+                    "confidence_dimensions": conf_4d,
+                    "evidence": ev_obj,
                     "rationale": eff_rat,
                     "pricing_basis": p_basis,
                     "price_status": eff_status,
@@ -826,12 +1064,20 @@ class CostEstimator:
         is_complete_estimate = unresolved_lines_count == 0 and invalid_lines_count == 0
         is_priceable = priced_lines_count > 0 and not (has_unquantified_ao_lots and total_base_ht <= 0.0)
 
-        if custom_logistics is not None:
+        if has_cost_components:
+            logistics_cost = round(sum(cost_components.values()), 2)
+            cost_breakdown_mode = "structured_components"
+        elif custom_logistics is not None:
             logistics_cost = custom_logistics
+            cost_components["transport_ht"] = round(custom_logistics, 2)
+            cost_breakdown_mode = "flat_legacy"
         elif not is_priceable or ((has_ao_est or has_unquantified_ao_lots) and not any_user_override):
             logistics_cost = 0.0
+            cost_breakdown_mode = "flat_legacy"
         else:
             logistics_cost = float(default_logistics_mad)
+            cost_components["transport_ht"] = round(float(default_logistics_mad), 2)
+            cost_breakdown_mode = "flat_legacy"
 
         subtotal_ht = total_base_ht + logistics_cost
         tva_factor = 1.0 + (tva_rate / 100.0)
@@ -891,11 +1137,38 @@ class CostEstimator:
                 "(alerte de vraisemblance — vérifier le cumul annuel Art. 91 et l'annexe 4)."
             )
 
+        verified_lines_count = sum(1 for ln in line_estimates if (ln.get("evidence") or {}).get("verification_status") == "VERIFIED")
+        if any_user_override:
+            amount_semantics = "VERIFIED_LANDED_COST" if (is_complete_estimate and verified_lines_count == len(line_estimates) and len(line_estimates) > 0) else "MANUAL_LANDED_COST"
+        elif has_ao_est:
+            amount_semantics = "BUDGET_ALLOCATION_SCENARIO"
+        elif not is_priceable:
+            amount_semantics = "NEEDS_SOURCE"
+        elif not is_complete_estimate:
+            amount_semantics = "PARTIAL_HEURISTIC_COST"
+        else:
+            amount_semantics = "HEURISTIC_COST"
+
+        if is_complete_estimate and verified_lines_count == len(line_estimates) and len(line_estimates) > 0:
+            ev_dim = "high"
+        elif has_ao_est:
+            ev_dim = "medium"
+        else:
+            ev_dim = "low"
+        confidence_dimensions = {
+            "classification": "high" if line_estimates and all((ln.get("confidence_dimensions") or {}).get("classification") == "high" for ln in line_estimates) else ("medium" if line_estimates and any((ln.get("confidence_dimensions") or {}).get("classification") in ("high", "medium") for ln in line_estimates) else "low"),
+            "quantity_unit": "low" if invalid_lines_count > 0 else ("high" if line_estimates and all((ln.get("confidence_dimensions") or {}).get("quantity_unit") == "high" for ln in line_estimates) else "medium"),
+            "price_evidence": ev_dim,
+            "comparable_market": "none",
+        }
+
         return {
             "portal_id": portal_id,
             "source_type": source_type,
+            "amount_semantics": amount_semantics,
             "line_item_count": len(line_estimates),
             "priced_lines_count": priced_lines_count,
+            "verified_lines_count": verified_lines_count,
             "unresolved_lines_count": unresolved_lines_count,
             "invalid_lines_count": invalid_lines_count,
             "is_complete_estimate": is_complete_estimate,
@@ -904,6 +1177,8 @@ class CostEstimator:
             "base_cost_ht": round(total_base_ht, 2),
             "cost_max_ht": round(total_max_ht, 2),
             "logistics_cost_mad": round(logistics_cost, 2),
+            "cost_breakdown_mode": cost_breakdown_mode,
+            "cost_components_ht": cost_components,
             "selling_price_ht": selling_price_ht,
             "tva_rate": round(tva_rate, 2),
             "floor_price_ttc": floor_price_ttc,
@@ -923,6 +1198,7 @@ class CostEstimator:
             },
             "estimation_source": estimation_source,
             "confidence": overall_confidence,
+            "confidence_dimensions": confidence_dimensions,
             "is_sourced": is_sourced,
             "is_priceable": is_priceable,
             "has_unquantified_ao_lots": has_unquantified_ao_lots,
