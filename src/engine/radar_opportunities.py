@@ -1842,6 +1842,32 @@ def _build_decision_brief(
             return f"{base} {extra_driver}"
         return f"{base} Verdict : {n['verdict']}."
 
+    def _make_chips(n: Dict[str, Any]) -> List[Dict[str, str]]:
+        k = n["kpis"]
+        chips: List[Dict[str, str]] = []
+        if mode == "active":
+            asum = n.get("active_summary") or {}
+            cnt = int(asum.get("count") or n.get("active_offers_count") or 0)
+            urg = int(asum.get("urgent_72h_count") or 0)
+            est_str = _fmt_mad_fr(asum.get("estimated_volume_mad"))
+            if cnt > 0:
+                chips.append({"label": f"{cnt} {source_type.upper()} ouvert(s)", "tone": "neutral"})
+            if urg > 0:
+                chips.append({"label": f"{urg} urgent(s) <72h", "tone": "amber"})
+            if est_str != "—":
+                chips.append({"label": f"Vol. est. {est_str}", "tone": "slate"})
+            return chips
+        if k.get("n"):
+            chips.append({"label": f"{int(k['n'])} attrib. {period_txt}", "tone": "neutral"})
+        if k.get("growth_v") is not None:
+            g_pct = round(float(k["growth_v"]) * 100.0, 1)
+            sign = "+" if g_pct >= 0 else ""
+            chips.append({"label": f"{sign}{str(g_pct).replace('.', ',')} % vs N-1", "tone": "emerald" if g_pct >= 0 else "rose"})
+        if k.get("q50") is not None:
+            q_val = int(round(float(k["q50"])))
+            chips.append({"label": f"{q_val} devis typ.", "tone": "rose" if q_val >= 10 else ("amber" if q_val >= 6 else "slate")})
+        return chips
+
     def _cta(n: Dict[str, Any]) -> Dict[str, Any]:
         nav = _build_niche_offer_url(
             n["id"],
@@ -1866,21 +1892,31 @@ def _build_decision_brief(
             open_pct = max(0, round((1.0 - float(k["captive_share"])) * 100))
             pri_drivers.append(f"{open_pct} % acheteurs ouverts")
         if pri.get("top_buyers"):
-            pri_drivers.append(f"acheteur clé : {pri['top_buyers'][0]['name']}")
-        if int(pri.get("active_offers_count") or 0) > 0:
+            buyer_short = str(pri["top_buyers"][0]["name"] or "").strip()
+            if buyer_short == buyer_short.upper() and len(buyer_short) > 6:
+                buyer_short = buyer_short.title()
+            pri_drivers.append(f"Clé : {buyer_short}")
+        # Only append open-offers count in rolling/overall modes (active mode already shows it in chip/lead)
+        if mode != "active" and int(pri.get("active_offers_count") or 0) > 0:
             pri_drivers.append(f"{int(pri['active_offers_count'])} offre(s) ouverte(s)")
         extra_pri = ("Atouts : " + " · ".join(pri_drivers) + ".") if pri_drivers else ""
+        pri_score = int(round(pri["score"] or 0))
+        pri_n_addr = int(k.get("n_addr") or 0)
+        pri_addr_hint = f"Éch. faible (n={pri_n_addr})" if 0 < pri_n_addr < 5 else (f"n={pri_n_addr}" if pri_n_addr >= 5 else "")
         brief.append({
             "kind": "priority",
             "title": "Segment prioritaire" if level == "segment" else "Priorité",
             "niche_id": pri["id"],
             "niche_label": pri["label"],
             "verdict": pri["verdict"],
+            "chips": _make_chips(pri),
+            "insight": " · ".join(pri_drivers),
+            "insight_tone": "emerald",
             "text": _make_text(pri, extra_driver=extra_pri),
             "metrics": [
-                {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"])},
-                {"label": "Ticket typique", "value": _fmt_mad_fr(k["p50_addr"] or k["p50"])},
-                {"label": "Score", "value": f"{int(round(pri['score'] or 0))}/100"},
+                {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"]), "tone": "default", "hint": pri_addr_hint},
+                {"label": "Ticket typ.", "value": _fmt_mad_fr(k["p50_addr"] or k["p50"]), "tone": "default"},
+                {"label": "Score", "value": f"{pri_score}/100", "tone": "emerald" if pri_score >= 65 else ("amber" if pri_score >= 45 else "muted")},
             ],
             "cta": _cta(pri),
         })
@@ -1900,17 +1936,24 @@ def _build_decision_brief(
         used_ids.add(ris["id"])
         k = ris["kpis"]
         g_pct = round(float(k["growth_v"]) * 100.0, 1)
+        fit_pct = round(k["fit"] * 100)
+        ris_n_addr = int(k.get("n_addr") or 0)
+        ris_addr_hint = f"Éch. faible (n={ris_n_addr})" if 0 < ris_n_addr < 5 else (f"n={ris_n_addr}" if ris_n_addr >= 5 else "")
+        ris_insight = f"Dynamique {period_txt} : {'+' if g_pct >= 0 else ''}{str(g_pct).replace('.', ',')} % vs N-1"
         brief.append({
             "kind": "rising",
             "title": "Segment en hausse" if level == "segment" else "En hausse",
             "niche_id": ris["id"],
             "niche_label": ris["label"],
             "verdict": ris["verdict"],
+            "chips": _make_chips(ris),
+            "insight": ris_insight,
+            "insight_tone": "cyan",
             "text": _make_text(ris),
             "metrics": [
-                {"label": "Croissance", "value": f"{'+' if g_pct >= 0 else ''}{str(g_pct).replace('.', ',')} %"},
-                {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"])},
-                {"label": "Compatibilité", "value": f"{round(k['fit'] * 100)} %"},
+                {"label": "Croissance", "value": f"{'+' if g_pct >= 0 else ''}{str(g_pct).replace('.', ',')} %", "tone": "emerald" if g_pct >= 0 else "rose"},
+                {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"]), "tone": "default", "hint": ris_addr_hint},
+                {"label": "Compatibilité", "value": f"{fit_pct} %", "tone": "emerald" if fit_pct >= 70 else ("amber" if fit_pct >= 35 else "muted")},
             ],
             "cta": _cta(ris),
         })
@@ -1965,17 +2008,22 @@ def _build_decision_brief(
         if not reasons and k["fit"] < 0.25:
             reasons.append("faible compatibilité profil")
         why_note = ", ".join(reasons) if reasons else "volume trompeur au vu de la concurrence"
+        q_val = int(round(k["q50"])) if k.get("q50") else 0
+        cap_pct = round(k["captive_share"] * 100) if k.get("captive_share") is not None else round(k["fit"] * 100)
         brief.append({
             "kind": "trap",
             "title": "Segment saturé (Piège)" if level == "segment" else "Piège",
             "niche_id": trp["id"],
             "niche_label": trp["label"],
             "verdict": trp["verdict"],
+            "chips": _make_chips(trp),
+            "insight": f"Risque : {why_note}",
+            "insight_tone": "rose",
             "text": _make_text(trp, extra_driver=f"Risque : {why_note}."),
             "metrics": [
-                {"label": "Volume brut", "value": _fmt_mad_fr(k["v"])},
-                {"label": "Devis", "value": f"{int(round(k['q50']))} devis" if k.get("q50") else "—"},
-                {"label": "Captivité", "value": f"{round(k['captive_share'] * 100)} %" if k.get("captive_share") is not None else f"{round(k['fit'] * 100)} %"},
+                {"label": "Volume brut", "value": _fmt_mad_fr(k["v"]), "tone": "default"},
+                {"label": "Devis", "value": f"{q_val} devis" if q_val else "—", "tone": "rose" if q_val >= 10 else ("amber" if q_val >= 6 else "muted")},
+                {"label": "Captivité" if k.get("captive_share") is not None else "Compatibilité", "value": f"{cap_pct} %", "tone": "rose" if (k.get("captive_share") is not None and cap_pct >= 35) else ("amber" if (k.get("captive_share") is not None and cap_pct >= 20) else "muted")},
             ],
             "cta": _cta(trp),
         })

@@ -550,36 +550,95 @@
             <!-- Up to 3 Deterministic Brief Cards (always interactive, never dimmed/locked during background refresh) -->
             <div x-show="(oppData?.brief || []).length > 0"
                  :aria-busy="oppLoading ? 'true' : 'false'"
-                 class="grid grid-cols-1 md:grid-cols-3 gap-3 transition-opacity duration-150">
+                 class="grid grid-cols-1 md:grid-cols-3 gap-3.5 transition-opacity duration-150">
                 <template x-for="b in (oppData?.brief || [])" :key="b.kind + '-' + b.niche_id">
-                    <article class="bg-slate-900 rounded-2xl border p-4 flex flex-col justify-between gap-3 shadow-md"
-                             :class="b.kind === 'priority' ? 'border-emerald-500/45' : (b.kind === 'trap' ? 'border-rose-500/40' : 'border-cyan-500/40')">
-                        <div class="space-y-2">
-                            <div class="flex items-start justify-between gap-2">
-                                <span class="text-xs font-bold uppercase tracking-wider"
-                                      :class="b.kind === 'priority' ? 'text-emerald-300' : (b.kind === 'trap' ? 'text-rose-300' : 'text-cyan-300')"
-                                      x-text="b.title"></span>
-                                <span class="min-h-[24px] px-2 py-0.5 rounded-full border text-[11px] font-semibold shrink-0"
+                    <article class="bg-slate-900 rounded-2xl border border-t-2 p-4 flex flex-col justify-between gap-3.5 shadow-lg transition-colors"
+                             :class="b.kind === 'priority'
+                                 ? 'border-emerald-500/30'
+                                 : (b.kind === 'trap' ? 'border-rose-500/30' : 'border-cyan-500/30')"
+                             :style="b.kind === 'priority'
+                                 ? 'border-top-color: #34d399; background-image: linear-gradient(to bottom, rgba(16,185,129,0.08), transparent 45%);'
+                                 : (b.kind === 'trap'
+                                     ? 'border-top-color: #fb7185; background-image: linear-gradient(to bottom, rgba(244,63,94,0.08), transparent 45%);'
+                                     : 'border-top-color: #22d3ee; background-image: linear-gradient(to bottom, rgba(6,182,212,0.08), transparent 45%);')">
+                        <div class="space-y-2.5 min-w-0">
+                            <!-- Eyebrow + Verdict Pill -->
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider min-w-0 truncate"
+                                      :class="b.kind === 'priority' ? 'text-emerald-300' : (b.kind === 'trap' ? 'text-rose-300' : 'text-cyan-300')">
+                                    <span class="w-1.5 h-1.5 rounded-full shrink-0"
+                                          :class="b.kind === 'priority' ? 'bg-emerald-400' : (b.kind === 'trap' ? 'bg-rose-400' : 'bg-cyan-400')"></span>
+                                    <span class="truncate" x-text="b.title"></span>
+                                </span>
+                                <span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0"
                                       :class="verdictBadgeCls(b.verdict)"
                                       x-text="b.verdict"></span>
                             </div>
-                            <p class="text-xs sm:text-[13px] text-slate-100 leading-snug" x-text="b.text"></p>
+
+                            <!-- Prominent Sector / Segment Title -->
+                            <h3 x-show="b.niche_label"
+                                :title="b.niche_label"
+                                class="text-sm font-bold text-white leading-snug line-clamp-2"
+                                x-text="b.niche_label"></h3>
+
+                            <!-- Structured Chips (Volume / Urgency / Growth) -->
+                            <div x-show="Array.isArray(b.chips) && b.chips.length > 0"
+                                 class="flex flex-wrap items-center gap-1.5">
+                                <template x-for="(ch, chIdx) in (b.chips || [])" :key="'bc-' + b.niche_id + '-' + chIdx">
+                                    <span class="px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold tabular-nums"
+                                          :class="{
+                                              'bg-amber-500/15 border-amber-500/40 text-amber-300': ch.tone === 'amber',
+                                              'bg-emerald-500/15 border-emerald-500/35 text-emerald-300': ch.tone === 'emerald',
+                                              'bg-rose-500/15 border-rose-500/35 text-rose-300': ch.tone === 'rose',
+                                              'bg-slate-800/80 border-slate-700/80 text-slate-200': ch.tone === 'neutral',
+                                              'bg-slate-950/70 border-slate-800 text-slate-400': ch.tone === 'slate' || !ch.tone
+                                          }"
+                                          x-text="ch.label"></span>
+                                </template>
+                            </div>
+
+                            <!-- Concise 1-Line Insight / Risk (fallback to legacy text for cached snapshots) -->
+                            <p x-show="b.insight"
+                               class="text-[11px] leading-snug line-clamp-2"
+                               :class="b.insight_tone === 'rose' ? 'text-rose-200/90' : (b.insight_tone === 'cyan' ? 'text-cyan-200/90' : 'text-slate-300')"
+                               x-text="b.insight"></p>
+                            <p x-show="!b.insight && b.text"
+                               class="text-xs text-slate-300 leading-snug line-clamp-3"
+                               x-text="b.text"></p>
                         </div>
 
                         <div class="space-y-2.5">
-                            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80">
+                            <!-- Inset KPI Strip with Semantic Colors -->
+                            <div class="grid grid-cols-3 divide-x divide-slate-800/80 rounded-xl bg-slate-950/70 border border-slate-800/80 overflow-hidden">
                                 <template x-for="(m, mIdx) in (b.metrics || [])" :key="'bm-' + b.niche_id + '-' + mIdx">
-                                    <div class="min-w-0">
-                                        <span class="block text-[11px] text-slate-400" x-text="m.label"></span>
-                                        <span class="block text-[13px] sm:text-sm font-bold text-white tabular-nums" x-text="m.value"></span>
+                                    <div class="px-2 py-2 min-w-0">
+                                        <span class="block text-[9px] font-mono uppercase tracking-wider text-slate-500 truncate" x-text="m.label"></span>
+                                        <span class="block text-[13px] font-extrabold tabular-nums truncate mt-0.5"
+                                              :class="{
+                                                  'text-emerald-300': m.tone === 'emerald',
+                                                  'text-amber-300': m.tone === 'amber',
+                                                  'text-rose-300': m.tone === 'rose',
+                                                  'text-slate-300': m.tone === 'muted',
+                                                  'text-white': !m.tone || m.tone === 'default'
+                                              }"
+                                              x-text="m.value"></span>
+                                        <span x-show="m.hint"
+                                              class="block text-[9px] font-mono text-amber-300/80 truncate"
+                                              x-text="m.hint"></span>
                                     </div>
                                 </template>
                             </div>
+
+                            <!-- Intent-Matched CTA -->
                             <a :href="b.cta?.target || '/'"
-                               class="w-full min-h-[44px] px-3 rounded-xl font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
-                               :class="b.kind === 'trap' ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700' : 'bg-emerald-600 hover:bg-emerald-500 text-white'">
+                               class="w-full min-h-[42px] px-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors border"
+                               :class="b.kind === 'priority'
+                                   ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
+                                   : (b.kind === 'rising'
+                                       ? 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border-cyan-500/40'
+                                       : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 border-slate-700')">
                                 <span x-text="b.cta?.label || 'Voir les offres actives'"></span>
-                                <span aria-hidden="true">→</span>
+                                <span aria-hidden="true">&rarr;</span>
                             </a>
                         </div>
                     </article>
