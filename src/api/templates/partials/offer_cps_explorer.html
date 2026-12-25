@@ -1,6 +1,8 @@
 {% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Zone 2B: Direct CPS / RC / DCE Document Explorer (Promoted alongside Bordereau/Lots) -->
-<div class="no-print rounded-xl border border-emerald-500/25 bg-slate-900/60 p-3.5 space-y-2.5">
+<div x-data="{ pdfPreview: null }"
+     @keydown.escape.window="pdfPreview = null"
+     class="no-print rounded-xl border border-emerald-500/25 bg-slate-900/60 p-3.5 space-y-2.5">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0 flex items-center gap-2 flex-wrap">
             <span class="text-xs font-bold text-white">📁 Pièces Officielles (<span x-text="attachmentFiles?.file_count || 0"></span>)</span>
@@ -58,6 +60,7 @@
             <div class="bg-slate-950/85 border border-slate-800 hover:border-slate-700 rounded-xl p-2.5 flex items-center justify-between gap-2 transition-colors">
                 <div class="min-w-0">
                     <a :href="f.click_url" :target="f.is_browser_renderable ? '_blank' : '_self'"
+                       @click="if (f.is_browser_renderable) { $event.preventDefault(); pdfPreview = { url: f.click_url, title: f.filename, size: f.size_formatted, raw_path: f.raw_path }; }"
                        class="font-semibold text-xs text-white hover:text-emerald-400 truncate block" x-text="f.filename"></a>
                     <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
                         <span class="font-mono text-slate-400" x-text="f.size_formatted"></span>
@@ -72,4 +75,45 @@
             </div>
         </template>
     </div>
+
+    <!-- Inline PDF / Browser-Renderable File Preview Modal -->
+    <template x-teleport="body">
+        <div x-show="pdfPreview" x-cloak
+             class="fixed inset-0 z-50 bg-black/75 hub-modal-backdrop flex items-center justify-center p-2 sm:p-5"
+             @click.self="pdfPreview = null">
+            <div class="w-full max-w-5xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl flex flex-col overflow-hidden"
+                 style="height: 86vh; max-height: 92vh;">
+                <div class="shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
+                    <div class="min-w-0 flex items-center gap-2">
+                        <span class="font-semibold text-sm text-white truncate" x-text="pdfPreview?.title || 'Aperçu document'"></span>
+                        <span x-show="pdfPreview?.size" class="font-mono text-[10px] text-slate-400 shrink-0" x-text="pdfPreview?.size"></span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button"
+                                x-show="pdfPreview?.raw_path"
+                                @click="const p = pdfPreview.raw_path; pdfPreview = null; openTextPreview(p);"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold">
+                            OCR
+                        </button>
+                        <a :href="pdfPreview?.url || '#'" target="_blank" rel="noopener noreferrer"
+                           class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+                            <span>Ouvrir dans un nouvel onglet</span>
+                            <span aria-hidden="true">&nearr;</span>
+                        </a>
+                        <button type="button" @click="pdfPreview = null"
+                                aria-label="Fermer l'aperçu"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">
+                            Fermer
+                        </button>
+                    </div>
+                </div>
+                <div class="flex-1 min-h-0 bg-slate-950">
+                    <iframe x-show="pdfPreview"
+                            :src="pdfPreview ? pdfPreview.url : ''"
+                            class="w-full h-full border-0 bg-white"
+                            title="Aperçu PDF"></iframe>
+                </div>
+            </div>
+        </div>
+    </template>
 </div>

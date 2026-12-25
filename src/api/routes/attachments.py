@@ -810,10 +810,15 @@ async def stream_tender_attachment_single_file(
     else:
         disposition_type = "attachment"
 
+    resp_headers = {"Content-Disposition": build_content_disposition(disposition_type, filename)}
+    if disposition_type == "inline" and ext in {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt"}:
+        # Allow same-origin modal iframe preview on /avis and /ao while keeping DENY globally
+        resp_headers["X-Frame-Options"] = "SAMEORIGIN"
+
     return Response(
         content=file_bytes,
         media_type=mime_type,
-        headers={"Content-Disposition": build_content_disposition(disposition_type, filename)}
+        headers=resp_headers,
     )
 
 @router.get("/tenders/{portal_id}/attachment/text-preview")
