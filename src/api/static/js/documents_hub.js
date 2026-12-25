@@ -145,11 +145,11 @@ window.documentsHubApp = function (initialTab = "readiness") {
       }
       const changed = this.activeTab !== target;
       this.activeTab = target;
-      if (target === "audit" && role === "admin") {
-        await this.loadAudit();
-      }
       if (push || replace) {
         this.syncUrl({ replace: replace || !changed });
+      }
+      if (target === "audit" && role === "admin") {
+        await this.loadAudit();
       }
     },
 

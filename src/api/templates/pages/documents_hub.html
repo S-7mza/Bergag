@@ -39,6 +39,7 @@
     <nav aria-label="Sous-pages du coffre documentaire" class="flex items-center gap-1.5 border-b border-white/[0.08] overflow-x-auto pb-2">
         <template x-for="t in visibleTabs()" :key="t.id">
             <a :href="tabHref(t.id)"
+               data-spa-nav
                @click="onTabLinkClick($event, t.id)"
                :aria-current="activeTab === t.id ? 'page' : null"
                class="px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors hub-tab"
@@ -790,5 +791,5 @@
         </div>
     </template>
 </div>
-<script src="/static/js/documents_hub.js?v=20261225i"></script>
+<script src="/static/js/documents_hub.js?v=20261225j"></script>
 {% endblock %}

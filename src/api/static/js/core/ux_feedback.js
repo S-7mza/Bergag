@@ -54,6 +54,7 @@
     }
 
     window.bergagStartNavFeedback = startNavBar;
+    window.bergagResetNavUI = resetNavUI;
 
     window.bergagGoBack = function (fallbackUrl, triggerEl) {
         const target = fallbackUrl || '/';
@@ -100,7 +101,7 @@
         if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:') || href.startsWith('tel:')) {
             return;
         }
-        if (anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self')) {
+        if (anchor.hasAttribute('download') || anchor.hasAttribute('data-spa-nav') || (anchor.target && anchor.target !== '_self')) {
             return;
         }
 
@@ -118,10 +119,15 @@
             return;
         }
 
-        if (anchor.className && (anchor.className.includes('rounded-') || anchor.className.includes('px-'))) {
-            anchor.classList.add('is-navigating');
-        }
-        startNavBar();
+        // Wait until bubble-phase handlers (e.g., Alpine @click SPA pushState links) finish
+        // so `e.defaultPrevented` is accurate and client-side tabs never get stuck in `.is-navigating`.
+        queueMicrotask(() => {
+            if (e.defaultPrevented) return;
+            if (anchor.className && (anchor.className.includes('rounded-') || anchor.className.includes('px-'))) {
+                anchor.classList.add('is-navigating');
+            }
+            startNavBar();
+        });
     }, true);
 
     window.addEventListener('pageshow', resetNavUI);
