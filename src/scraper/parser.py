@@ -326,7 +326,7 @@ def parse_results_page(html: str) -> list[dict[str, Any]]:
         if winner_el:
             raw_winner = clean_text(winner_el.get_text())
             winner_name = re.sub(
-                r"^(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{2}/\d{2}/\d{4}\s+",
+                r"^(?:le\s+)?(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{1,2}[/:]\d{1,2}[/:]\d{2,4}\s+",
                 "",
                 raw_winner,
                 flags=re.IGNORECASE,
