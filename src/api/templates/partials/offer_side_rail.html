@@ -30,20 +30,23 @@
             <div class="space-y-1.5">
                 <button type="button"
                         @click="accPricing = true; $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
-                        class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-bold text-xs transition-colors">
-                    📊 Comparer prix &amp; écart
+                        class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-bold text-xs transition-colors inline-flex items-center justify-center gap-1.5">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>
+                    <span>Comparer prix &amp; écart</span>
                 </button>
                 <button type="button"
                         x-show="postMortemAnalysis?.hasAwardedPrice && postMortemAnalysis?.isEstimateReliable"
                         @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
-                        class="w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-colors">
-                    🎯 Caler marge gagnant
+                        class="w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-colors inline-flex items-center justify-center gap-1.5">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg>
+                    <span>Caler marge gagnant</span>
                 </button>
                 <button type="button"
                         x-show="tender.outcome?.winner_name && tender.outcome?.is_named_winner !== false"
                         @click="openCompetitorDossier(tender.outcome.winner_name)"
-                        class="w-full py-1.5 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 font-semibold text-[11px] transition-colors">
-                    🏢 Voir fiche concurrent
+                        class="w-full py-1.5 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 font-semibold text-[11px] transition-colors inline-flex items-center justify-center gap-1.5">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span>Voir fiche concurrent</span>
                 </button>
             </div>
         </template>

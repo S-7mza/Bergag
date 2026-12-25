@@ -20,8 +20,9 @@
      class="mt-2.5 p-3 sm:p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-3 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-            <span class="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold text-[10px] uppercase tracking-wider shrink-0">
-                🏆 Marché Attribué
+            <span class="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold text-[10px] uppercase tracking-wider shrink-0 inline-flex items-center gap-1">
+                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-award"></use></svg>
+                <span>Marché Attribué</span>
             </span>
             <span x-show="tender.outcome?.awarded_at"
                   class="text-[11px] font-mono text-slate-400"
@@ -59,8 +60,9 @@
         <div class="no-print flex flex-wrap items-center gap-2 shrink-0">
             <button type="button" x-show="postMortemAnalysis?.hasAwardedPrice && postMortemAnalysis?.isEstimateReliable"
                     @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
-                    class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors">
-                🎯 Simuler marge gagnante
+                    class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors inline-flex items-center gap-1">
+                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg>
+                <span>Simuler marge gagnante</span>
             </button>
             <a x-show="tender.outcome?.linked_award_portal_id"
                :href="(tender.outcome?.linked_award_source_type === 'ao' ? '/ao/' : '/avis/') + tender.outcome?.linked_award_portal_id"
@@ -213,8 +215,10 @@
             <input type="number" min="0" step="any" x-model="bidAmountInput" placeholder="Ex: 78500"
                    class="w-36 px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/40 font-mono text-xs text-white outline-none">
             <button type="button" @click="recordPostMortemBid()" :disabled="bidAmountSaving"
-                    class="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px] disabled:opacity-50">
-                <span x-text="bidAmountSaving ? '⏳...' : '💾 Enregistrer'"></span>
+                    class="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px] disabled:opacity-50 inline-flex items-center gap-1">
+                <svg x-show="bidAmountSaving" class="w-3 h-3 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg>
+                <svg x-show="!bidAmountSaving" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg>
+                <span x-text="bidAmountSaving ? 'Enregistrement...' : 'Enregistrer'"></span>
             </button>
             <button type="button" @click="editPostMortemBidOpen = false"
                     class="px-2 py-1 rounded-lg bg-slate-900 text-slate-400 hover:text-white text-[11px]">Annuler</button>
@@ -228,9 +232,13 @@
      :class="tender.outcome?.status === 'infructueux' ? 'bg-amber-500/10 border-amber-500/35' : 'bg-rose-500/10 border-rose-500/35'">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-            <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[10px] uppercase tracking-wider border"
-                  :class="tender.outcome?.status === 'infructueux' ? 'bg-amber-500/20 border-amber-500/40 text-amber-200' : 'bg-rose-500/20 border-rose-500/40 text-rose-200'"
-                  x-text="tender.outcome?.status === 'infructueux' ? '⚠️ Marché Infructueux' : (tender.outcome?.status === 'replaced' ? '🔄 Annulé &amp; Remplacé' : '🚫 Consultation Annulée')"></span>
+            <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[10px] uppercase tracking-wider border inline-flex items-center gap-1"
+                  :class="tender.outcome?.status === 'infructueux' ? 'bg-amber-500/20 border-amber-500/40 text-amber-200' : 'bg-rose-500/20 border-rose-500/40 text-rose-200'">
+                <svg x-show="tender.outcome?.status === 'infructueux'" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg>
+                <svg x-show="tender.outcome?.status === 'replaced'" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg>
+                <svg x-show="!['infructueux', 'replaced'].includes(tender.outcome?.status)" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-ban"></use></svg>
+                <span x-text="tender.outcome?.status === 'infructueux' ? 'Marché Infructueux' : (tender.outcome?.status === 'replaced' ? 'Annulé &amp; Remplacé' : 'Consultation Annulée')"></span>
+            </span>
             <span x-show="tender.outcome?.last_checked_at" class="text-[10px] font-mono text-slate-400"
                   x-text="'Vérifié le ' + (tender?.outcome?.last_checked_at || '')"></span>
         </div>
@@ -259,7 +267,10 @@
 <div x-show="isClosedTender && (!tender.outcome || !['attribue', 'annule', 'infructueux', 'replaced'].includes(tender.outcome.status))" x-cloak
      class="mt-2.5 px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-700/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
     <div class="flex items-center gap-2">
-        <span class="px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/35 text-purple-200 font-mono font-bold text-[10px] uppercase">⏳ Clôturé</span>
+        <span class="px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/35 text-purple-200 font-mono font-bold text-[10px] uppercase inline-flex items-center gap-1">
+            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg>
+            <span>Clôturé</span>
+        </span>
         <span>Délai expiré (résultat en attente) — Le chiffrage et l'analyse IA restent utilisables ci-dessous.</span>
     </div>
     <span x-show="tender.outcome?.bid_amount_mad" class="font-mono text-cyan-300 font-semibold"

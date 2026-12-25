@@ -53,7 +53,7 @@
             <div x-show="!competitorDossierLoading && competitorDossier && !competitorDossier.found && competitorDossier.is_multi_winner" class="py-5 space-y-3">
                 <div class="rounded-xl border border-indigo-500/35 bg-indigo-950/25 p-3.5 text-xs text-indigo-100 space-y-2.5">
                     <div class="font-bold flex items-center gap-2">
-                        <span>🏢</span>
+                        <svg class="w-4 h-4 text-indigo-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>
                         <span>Marché multi-attributaires (<span x-text="(competitorDossier?.member_winners || []).length"></span> sociétés)</span>
                     </div>
                     <p class="text-[11px] text-slate-300 leading-snug">

@@ -5,7 +5,7 @@
     <div class="p-3.5 rounded-xl bg-slate-900/60 border border-indigo-500/25 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
             <div class="flex items-center gap-2 flex-wrap min-w-0">
-                <span class="text-xs font-bold text-white">🤖 Trame d'Analyse IA &amp; Synthèse</span>
+                <span class="text-xs font-bold text-white inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 text-violet-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-brain"></use></svg>Trame d'Analyse IA &amp; Synthèse</span>
                 <span x-show="aoPromptText" x-cloak
                       class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-semibold"
                       x-text="'✓ Prêt · ' + (aoPromptMeta?.char_count || aoPromptText.length).toLocaleString('fr-FR') + ' car.'"></span>
@@ -32,7 +32,7 @@
                 <!-- When NOT yet generated: primary Generate CTA -->
                 <button type="button" x-show="!aoPromptText" @click="generateAoPrompt()" :disabled="aoPromptLoading"
                         class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-[11px]">
-                    <span x-text="aoPromptLoading ? '⏳ Génération...' : '✨ Générer l\'Analyse'"></span>
+                    <span class="inline-flex items-center gap-1"><svg x-show="aoPromptLoading" class="w-3 h-3 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg><svg x-show="!aoPromptLoading" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sparkles"></use></svg><span x-text="aoPromptLoading ? 'Génération...' : 'Générer l\'Analyse'"></span></span>
                 </button>
 
                 <!-- When ALREADY generated: Copy + Expand + Regenerate -->
@@ -40,17 +40,17 @@
                     <div class="flex flex-wrap items-center gap-1.5">
                         <button type="button" @click="copyAoPrompt()"
                                 class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px]">
-                            📋 Copier la Trame
+                            <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>Copier la Trame</span>
                         </button>
                         <button type="button" @click="openTextStudio('prompt', 'read')"
                                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-semibold text-[11px]"
                                 title="Ouvrir le prompt en grand format (Lecture & Édition)">
-                            👁️ Voir / Éditer
+                            <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>Voir / Éditer</span>
                         </button>
                         <button type="button" @click="generateAoPrompt()" :disabled="aoPromptLoading"
                                 class="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 font-semibold text-[11px]"
                                 title="Regénérer un nouveau prompt à jour">
-                            <span x-text="aoPromptLoading ? '⏳...' : '🔄 Régénérer'"></span>
+                            <span class="inline-flex items-center gap-1"><svg x-show="aoPromptLoading" class="w-3 h-3 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg><svg x-show="!aoPromptLoading" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg><span x-text="aoPromptLoading ? '...' : 'Régénérer'"></span></span>
                         </button>
                     </div>
                 </template>
@@ -59,14 +59,14 @@
 
         <!-- Quick Prompt Status -->
         <div x-show="aoPromptText" x-cloak class="text-[10px] text-slate-400">
-            <span x-text="aoPromptMeta?.cps_included ? '📄 Contenu CPS inclus' : (aoPromptMeta?.has_zip ? '📦 Pièces jointes incluses' : '📝 Métadonnées & bordereau')"></span>
+            <span x-text="aoPromptMeta?.cps_included ? 'Contenu CPS inclus' : (aoPromptMeta?.has_zip ? 'Pièces jointes incluses' : 'Métadonnées & bordereau')"></span>
         </div>
 
         <!-- Clean Synthesis Block -->
         <div class="border-t border-slate-800/80 pt-3 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-[11px] font-bold text-slate-300">📝 Synthèse &amp; Notes IA</span>
+                    <span class="text-[11px] font-bold text-slate-300 inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>Synthèse &amp; Notes IA</span>
                     <button type="button" x-show="aiProposals?.has_proposals" x-cloak @click="openAiValidationModal()"
                             class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors"
                             :class="aiValidationHistory?.applied_sections?.length
@@ -74,7 +74,7 @@
                                 : 'bg-amber-500/15 border-amber-500/45 text-amber-200 hover:bg-amber-500/25 animate-pulse'"
                             x-text="aiValidationHistory?.applied_sections?.length
                                 ? ('✓ ' + aiValidationHistory.applied_sections.length + ' MàJ validée(s) · Ajuster')
-                                : ('🔍 Valider ' + (aiProposals?.sections?.length || 0) + ' amélioration(s) IA →')"></button>
+                                : ('Valider ' + (aiProposals?.sections?.length || 0) + ' amélioration(s) IA →')"></button>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                     <select x-model="aoBriefDecision"
@@ -86,15 +86,15 @@
                     </select>
                     <button type="button" @click="openTextStudio('synthesis', 'read')"
                             class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-semibold text-[11px]">
-                        ⛶ Agrandir
+                        Agrandir
                     </button>
                     <a :href="'/dossier/' + tender?.portal_id + '/analyse'"
                        class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 font-semibold text-[11px] inline-flex items-center gap-1">
-                        📊 Rapport complet ↗
+                        <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>Rapport complet ↗
                     </a>
                     <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveAoBrief()" :disabled="aoBriefSaving"
                             class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-[11px]">
-                        <span x-text="aoBriefSaving ? 'Sauvegarde...' : '💾 Enregistrer'"></span>
+                        <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg><span x-text="aoBriefSaving ? 'Sauvegarde...' : 'Enregistrer'"></span></span>
                     </button>
                 </div>
             </div>
@@ -112,11 +112,11 @@
                 <button type="button" @click="copyAntigravityPrompt()"
                         title="Copier la trame JSON d'analyse"
                         class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 text-[10px] font-medium">
-                    📋 Copier JSON Rapide
+                    <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>Copier JSON Rapide</span>
                 </button>
                 <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="openAgStudyEditor()"
                         class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 text-[10px] font-medium">
-                    ✏️ Importer JSON (Avancé)
+                    <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg>Importer JSON (Avancé)</span>
                 </button>
             </div>
         </div>
@@ -131,7 +131,7 @@
                       class="w-full p-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-200 focus:border-emerald-500 focus:outline-none"></textarea>
             <div class="flex justify-end gap-2">
                 <button type="button" @click="agStudyEditorOpen = false" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs">Annuler</button>
-                <button type="button" @click="saveAntigravityJson()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">💾 Enregistrer l'étude</button>
+                <button type="button" @click="saveAntigravityJson()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg>Enregistrer l'étude</span></button>
             </div>
         </div>
     </div>
@@ -439,7 +439,7 @@
                                     <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-semibold"
                                           x-text="(aoPromptMeta?.char_count || aoPromptText.length).toLocaleString('fr-FR') + ' car.'"></span>
                                     <span class="text-[10px] text-slate-400 font-mono"
-                                          x-text="aoPromptMeta?.cps_included ? '📄 CPS inclus' : (aoPromptMeta?.has_zip ? '📦 PJ incluses' : '📝 Métadonnées')"></span>
+                                          x-text="aoPromptMeta?.cps_included ? 'CPS inclus' : (aoPromptMeta?.has_zip ? 'PJ incluses' : 'Métadonnées')"></span>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-1.5">
                                     <label class="inline-flex items-center gap-1 text-[10px] text-slate-300 bg-slate-900 px-2 py-1 rounded-lg border border-slate-800 cursor-pointer">
@@ -454,15 +454,15 @@
                                     </select>
                                     <button type="button" @click="generateAoPrompt()" :disabled="aoPromptLoading"
                                             class="px-2 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 text-[10px] font-semibold">
-                                        <span x-text="aoPromptLoading ? '⏳...' : '🔄 Régénérer'"></span>
+                                        <span class="inline-flex items-center gap-1"><svg x-show="aoPromptLoading" class="w-3 h-3 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg><svg x-show="!aoPromptLoading" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg><span x-text="aoPromptLoading ? '...' : 'Régénérer'"></span></span>
                                     </button>
                                     <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[10px]">
                                         <button type="button" @click="textStudioTab = 'read'"
                                                 :class="textStudioTab !== 'edit' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                                                class="px-2 py-0.5 rounded-md">👁️ Aperçu</button>
+                                                class="px-2 py-0.5 rounded-md"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>Aperçu</span></button>
                                         <button type="button" @click="textStudioTab = 'edit'"
                                                 :class="textStudioTab === 'edit' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
-                                                class="px-2 py-0.5 rounded-md">✏️ Éditer</button>
+                                                class="px-2 py-0.5 rounded-md"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg>Éditer</span></button>
                                     </div>
                                 </div>
                             </div>
@@ -485,10 +485,10 @@
                                 <div class="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-[10px]">
                                     <button type="button" @click="briefPreviewMode = false"
                                             :class="!briefPreviewMode ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                                            class="px-2 py-0.5 rounded-md">✏️ Coller / Éditer</button>
+                                            class="px-2 py-0.5 rounded-md"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg>Coller / Éditer</span></button>
                                     <button type="button" @click="briefPreviewMode = true"
                                             :class="briefPreviewMode ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
-                                            class="px-2 py-0.5 rounded-md">👁️ Aperçu</button>
+                                            class="px-2 py-0.5 rounded-md"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>Aperçu</span></button>
                                 </div>
                                 <select x-model="aoBriefDecision"
                                         class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200 outline-none">
@@ -502,7 +502,7 @@
 
                         <div x-show="analysisWizardEchoWarning" x-cloak
                              class="rounded-xl border border-amber-500/45 bg-amber-950/30 px-3.5 py-2 text-[11px] text-amber-200 font-semibold">
-                            ⚠️ Vous avez collé la trame modèle. Collez plutôt la réponse générée par ChatGPT, Claude ou Gemini.
+                            <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 text-amber-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg><span>Vous avez collé la trame modèle. Collez plutôt la réponse générée par ChatGPT, Claude ou Gemini.</span></span>
                         </div>
 
                         <div x-show="analysisWizardNoProposalsNotice" x-cloak
@@ -530,7 +530,7 @@
                                 <button type="button" @click="triageAiProposals('all')"
                                         class="px-2 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold">✓ Tout cocher</button>
                                 <button type="button" @click="triageAiProposals('pricing')"
-                                        class="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold">💰 Prix seuls</button>
+                                        class="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg>Prix seuls</span></button>
                                 <button type="button" @click="triageAiProposals('none')"
                                         class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold">✕ Tout décocher</button>
                             </div>
@@ -559,7 +559,7 @@
                                                 <div class="flex items-center gap-1.5 min-w-0">
                                                     <span class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></span>
                                                     <span class="px-1.5 py-0.5 rounded bg-slate-800/90 text-[9px] text-cyan-300 font-mono shrink-0"
-                                                          title="Survoler (bureau) ou toucher (mobile) pour voir le détail">ℹ️ Détail</span>
+                                                          title="Survoler (bureau) ou toucher (mobile) pour voir le détail">Détail</span>
                                                 </div>
                                                 <div class="text-[10px] text-slate-400"
                                                      x-text="'Qté: ' + lr.quantity + (lr.unit ? (' ' + lr.unit) : '') + ' · Actuel : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
@@ -751,7 +751,7 @@
                                         class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold">Passer à l'étape 3 →</button>
                                 <button type="button" @click="copyPromptAndAdvance()" :disabled="!aoPromptText"
                                         class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
-                                    📋 Copier la Trame →
+                                    <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>Copier la Trame →</span>
                                 </button>
                             </div>
                         </div>
@@ -764,7 +764,7 @@
                                     class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Revoir la Trame</button>
                             <button type="button" @click="saveAoBrief()" :disabled="aoBriefSaving || !(aoBriefSummary || '').trim()"
                                     class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
-                                <span x-text="aoBriefSaving ? '⏳ Analyse en cours...' : '💾 Enregistrer & Analyser les Actions →'"></span>
+                                <span class="inline-flex items-center gap-1"><svg x-show="aoBriefSaving" class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg><svg x-show="!aoBriefSaving" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg><span x-text="aoBriefSaving ? 'Analyse en cours...' : 'Enregistrer & Analyser les Actions →'"></span></span>
                             </button>
                         </div>
                     </template>
@@ -794,7 +794,7 @@
                                         class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Modifier</button>
                                 <button type="button" @click="applyAiProposals()" :disabled="aiValidationApplying || selectedAiProposalCount() === 0"
                                         class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
-                                    <span x-text="aiValidationApplying ? '⏳ Mise à jour...' : ('🚀 Valider (' + selectedAiProposalCount() + ' action(s))')"></span>
+                                    <span class="inline-flex items-center gap-1"><svg x-show="aiValidationApplying" class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg><svg x-show="!aiValidationApplying" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-send"></use></svg><span x-text="aiValidationApplying ? 'Mise à jour...' : ('Valider (' + selectedAiProposalCount() + ' action(s))')"></span></span>
                                 </button>
                             </div>
                         </div>
@@ -813,7 +813,7 @@
                  class="w-full max-w-5xl h-full max-h-full flex flex-col overflow-hidden rounded-2xl bg-[#0d111a] border border-slate-700/85 shadow-2xl">
                 <div style="flex-shrink:0;" class="px-3.5 sm:px-5 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-base shrink-0" x-text="textStudioMode === 'prompt' ? '🤖' : '📝'"></span>
+                        <svg x-show="textStudioMode === 'prompt'" class="w-4 h-4 text-violet-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-brain"></use></svg><svg x-show="textStudioMode !== 'prompt'" class="w-4 h-4 text-cyan-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>
                         <div class="min-w-0">
                             <div class="text-xs sm:text-sm font-bold text-white truncate"
                                  x-text="textStudioMode === 'prompt' ? 'Trame d\'Analyse IA Structurée' : 'Synthèse Stratégique IA'"></div>
@@ -825,15 +825,15 @@
                         <button type="button" x-show="textStudioMode === 'synthesis'"
                                 @click="textStudioModalOpen = false; runFullOfferAnalysis()"
                                 class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-[11px] font-black shrink-0">
-                            ⚡ Ré-analyser
+                            <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg>Ré-analyser</span>
                         </button>
                         <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[11px]">
                             <button type="button" @click="switchTextStudioTab('read')"
                                     :class="textStudioTab === 'read' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                                    class="px-2 py-1 rounded-md transition-colors">👁️ MD</button>
+                                    class="px-2 py-1 rounded-md transition-colors"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>MD</span></button>
                             <button type="button" @click="switchTextStudioTab('edit')"
                                     :class="textStudioTab === 'edit' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
-                                    class="px-2 py-1 rounded-md transition-colors">✏️ Éditer</button>
+                                    class="px-2 py-1 rounded-md transition-colors"><span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg>Éditer</span></button>
                         </div>
                         <button type="button" @click="textStudioModalOpen = false"
                                 class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold shrink-0"
@@ -863,17 +863,17 @@
                     <div class="flex items-center gap-2">
                         <button type="button" @click="copyTextStudioContent()"
                                 class="px-3 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-500/40 text-xs font-bold">
-                            📋 Copier
+                            <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>Copier</span>
                         </button>
                         <button type="button" x-show="textStudioMode === 'synthesis'"
                                 @click="textStudioModalOpen = false; runFullOfferAnalysis()"
                                 class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/35 text-xs font-bold">
-                            ⚡ Relancer l'étude IA
+                            <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg>Relancer l'étude IA</span>
                         </button>
                         <a x-show="textStudioMode === 'synthesis'"
                            :href="'/dossier/' + tender?.portal_id + '/analyse'"
                            class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-xs font-bold">
-                            📊 Ouvrir la page Rapport IA ↗
+                            <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>Ouvrir la page Rapport IA ↗</span>
                         </a>
                     </div>
                     <div class="flex items-center gap-2">
@@ -898,7 +898,7 @@
                 <div style="flex-shrink:0;" class="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
                     <div class="min-w-0">
                         <div class="text-xs sm:text-sm font-black text-white flex items-center gap-2">
-                            <span>🔍 Validation Pré-Vente · Améliorations IA</span>
+                            <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 text-indigo-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-search"></use></svg>Validation Pré-Vente · Améliorations IA</span>
                             <span x-show="aiDraft?.study?.verdict" x-cloak
                                   class="px-2 py-0.5 rounded-full text-[10px] font-mono border"
                                   :class="aiDraft?.study?.verdict === 'GO' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : (aiDraft?.study?.verdict === 'NO-GO' ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300')"
@@ -915,7 +915,7 @@
                         </button>
                         <button type="button" @click="triageAiProposals('pricing')"
                                 class="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold">
-                            💰 Prix seuls
+                            <span class="inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg>Prix seuls</span>
                         </button>
                         <button type="button" @click="triageAiProposals('none')"
                                 class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold">
@@ -951,7 +951,7 @@
                                             <div class="flex items-center gap-1.5 min-w-0">
                                                 <span class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></span>
                                                 <span class="px-1.5 py-0.5 rounded bg-slate-800/90 text-[9px] text-cyan-300 font-mono shrink-0"
-                                                      title="Survoler (bureau) ou toucher (mobile) pour voir le détail">ℹ️ Détail</span>
+                                                      title="Survoler (bureau) ou toucher (mobile) pour voir le détail">Détail</span>
                                             </div>
                                             <div class="text-[10px] text-slate-400"
                                                  x-text="'Qté: ' + lr.quantity + (lr.unit ? (' ' + lr.unit) : '') + ' · Actuel système : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
@@ -1097,7 +1097,7 @@
                                 class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Plus tard</button>
                         <button type="button" @click="applyAiProposals()" :disabled="aiValidationApplying || selectedAiProposalCount() === 0"
                                 class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
-                            <span x-text="aiValidationApplying ? '⏳ Application...' : ('🚀 Appliquer (' + selectedAiProposalCount() + ' point(s))')"></span>
+                            <span class="inline-flex items-center gap-1"><svg x-show="aiValidationApplying" class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg><svg x-show="!aiValidationApplying" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-send"></use></svg><span x-text="aiValidationApplying ? 'Application...' : ('Appliquer (' + selectedAiProposalCount() + ' point(s))')"></span></span>
                         </button>
                     </div>
                 </div>

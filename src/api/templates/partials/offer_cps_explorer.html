@@ -5,7 +5,10 @@
      class="no-print rounded-xl border border-emerald-500/25 bg-slate-900/60 p-3.5 space-y-2.5">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0 flex items-center gap-2 flex-wrap">
-            <span class="text-xs font-bold text-white">📁 Pièces Officielles (<span x-text="attachmentFiles?.file_count || 0"></span>)</span>
+            <span class="text-xs font-bold text-white inline-flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-emerald-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-folder"></use></svg>
+                <span>Pièces Officielles (<span x-text="attachmentFiles?.file_count || 0"></span>)</span>
+            </span>
             <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border"
                   :class="ocrStatus?.status === 'ready'
                       ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
@@ -15,7 +18,7 @@
                   x-text="formatOcrBadge()"></span>
             {{ info_plus(
                 "Lecture CPS, RC, BPDE & OCR",
-                "Ouvrez chaque PDF directement ou cliquez sur 📖 OCR pour lire le texte extrait. Pour les AO, téléchargez le .ZIP sur Atexo puis importez-le ici pour alimenter automatiquement la Trame IA.",
+                "Ouvrez chaque PDF directement ou cliquez sur OCR pour lire le texte extrait. Pour les AO, téléchargez le .ZIP sur Atexo puis importez-le ici pour alimenter automatiquement la Trame IA.",
                 "DCE",
                 "left"
             ) }}
@@ -25,11 +28,13 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                     <a :href="tender.ao_detail?.dce_url || ('/api/tenders/' + tender.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
                        class="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/45 text-[11px] font-bold inline-flex items-center gap-1">
-                        <span>📥</span> Télécharger DCE ↗
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Télécharger DCE ↗
                     </a>
                     <label x-show="$store.app.user?.role !== 'viewer'"
                            class="px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/45 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
-                        <span x-text="attachmentUploading ? '⏳ Import...' : '📤 Importer ZIP'"></span>
+                        <svg x-show="attachmentUploading" class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg>
+                        <svg x-show="!attachmentUploading" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-upload"></use></svg>
+                        <span x-text="attachmentUploading ? 'Import...' : 'Importer ZIP'"></span>
                         <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
                     </label>
                 </div>
@@ -37,13 +42,15 @@
             <template x-if="tender.source_type !== 'ao'">
                 <div class="flex flex-wrap items-center gap-1.5">
                     <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="fetchSingleTenderOnServer()" :disabled="attachmentFetchingServer"
-                            class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold">
-                        <span x-text="attachmentFetchingServer ? '⏳ Chargement...' : (attachmentFiles?.available ? '🔄 Actualiser PJ' : '🔄 Charger PJ')"></span>
+                            class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold inline-flex items-center gap-1">
+                        <svg x-show="attachmentFetchingServer" class="w-3 h-3 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg>
+                        <svg x-show="!attachmentFetchingServer" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg>
+                        <span x-text="attachmentFetchingServer ? 'Chargement...' : (attachmentFiles?.available ? 'Actualiser PJ' : 'Charger PJ')"></span>
                     </button>
                     <a x-show="tender.attachment_available || tender.cached_zip_available || attachmentFiles?.available"
                        :href="'/api/tenders/' + tender.portal_id + '/attachment/download'" download
                        class="px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 text-[11px] font-bold inline-flex items-center gap-1">
-                        <span>📦</span> .ZIP
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-package"></use></svg> .ZIP
                     </a>
                 </div>
             </template>
@@ -64,13 +71,13 @@
                        class="font-semibold text-xs text-white hover:text-emerald-400 truncate block" x-text="f.filename"></a>
                     <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
                         <span class="font-mono text-slate-400" x-text="f.size_formatted"></span>
-                        <span x-show="f.is_cps" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">⭐ CPS / Clé</span>
+                        <span x-show="f.is_cps" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold inline-flex items-center gap-1"><svg class="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-star"></use></svg>CPS / Clé</span>
                     </div>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                     <button type="button" @click="openTextPreview(f.raw_path)"
-                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-[10px] font-semibold"
-                            title="Lire le texte extrait / OCR">📖 OCR</button>
+                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-[10px] font-semibold inline-flex items-center gap-1"
+                            title="Lire le texte extrait / OCR"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>OCR</button>
                 </div>
             </div>
         </template>

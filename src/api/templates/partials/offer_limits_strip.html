@@ -6,7 +6,8 @@
      x-data="{ limitsExpanded: true }">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="doc-section-title text-slate-200 flex items-center gap-1.5">
-            <span x-text="isClosedTender ? '📋' : '🚦'"></span>
+            <svg x-show="isClosedTender" class="w-3.5 h-3.5 text-slate-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+            <svg x-show="!isClosedTender" class="w-3.5 h-3.5 text-amber-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg>
             <span x-text="isClosedTender ? 'Bilan Post-Mortem &amp; Contexte' : 'Contrôle Limites &amp; Éligibilité'"></span>
             {{ info_plus(
                 "Contrôle Limites & Éligibilité",
@@ -36,14 +37,14 @@
                      : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200')">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
                  x-text="isClosedTender ? '1. Issue &amp; Calendrier' : '1. Délai &amp; Visite'"></div>
-            <div class="font-bold leading-snug"
+            <div class="font-bold leading-snug inline-flex items-center gap-1"
                  x-text="isClosedTender
                      ? (tender.outcome?.status === 'attribue'
-                         ? '🏆 Attribué (' + (tender.outcome?.awarded_at || 'Clôturé') + ')'
-                         : (tender.outcome?.status === 'annule' ? '🚫 Annulé' : (tender.outcome?.status === 'infructueux' ? '⚠️ Infructueux' : '🔒 Clôturé')))
+                         ? 'Attribué (' + (tender.outcome?.awarded_at || 'Clôturé') + ')'
+                         : (tender.outcome?.status === 'annule' ? 'Annulé' : (tender.outcome?.status === 'infructueux' ? 'Infructueux' : 'Clôturé')))
                      : (tender.ao_detail?.visite_obligatoire
-                         ? ('⚠️ Visite obligatoire' + (tender.ao_detail?.visite_date ? ' (' + tender.ao_detail.visite_date + ')' : ''))
-                         : (isSyntheticDeadline(tender) ? 'Date limite non publiée (archive)' : (isUrgent48h(tender.deadline_at) ? ('🔥 Tendu : ' + formatCountdown(tender.deadline_at)) : ('✓ Délai : ' + formatCountdown(tender.deadline_at)))))"></div>
+                         ? ('Visite obligatoire' + (tender.ao_detail?.visite_date ? ' (' + tender.ao_detail.visite_date + ')' : ''))
+                         : (isSyntheticDeadline(tender) ? 'Date limite non publiée (archive)' : (isUrgent48h(tender.deadline_at) ? ('Tendu : ' + formatCountdown(tender.deadline_at)) : ('Délai : ' + formatCountdown(tender.deadline_at)))))"></div>
             <div class="text-[10px] opacity-80 truncate"
                  x-show="!isSyntheticDeadline(tender) || isClosedTender"
                  x-text="isSyntheticDeadline(tender) ? 'Date limite archive non publiée' : ('Fenêtre : ' + formatPublicationWindow(tender))"></div>
@@ -111,7 +112,7 @@
     <!-- Unreadable / Scanned File Warning (if ZIP has scanned PDFs without extracted text) -->
     <div x-show="limitsExpanded && parseDecisionNote(tender).unreadableFiles.length > 0" x-cloak
          class="rounded-lg border border-amber-500/35 bg-amber-950/20 px-2.5 py-1.5 text-[10px] text-amber-200 flex items-center gap-1.5">
-        <span>📄</span>
+        <svg class="w-3.5 h-3.5 shrink-0 text-amber-300" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>
         <span x-text="'Pièce(s) non lue(s) automatiquement (scan) : ' + parseDecisionNote(tender).unreadableFiles.slice(0, 3).join(', ')"></span>
     </div>
 
@@ -121,7 +122,7 @@
         <template x-for="(vig, vidx) in parseDecisionNote(tender).vigilances" :key="'limvig-' + vidx">
             <li class="flex items-start gap-2"
                 :class="vig.tone === 'danger' ? 'text-rose-300 font-medium' : 'text-amber-200/90'">
-                <span class="shrink-0" x-text="vig.tone === 'danger' ? '🚨' : '⚠️'"></span>
+                <svg class="w-3.5 h-3.5 shrink-0 mt-0.5" :class="vig.tone === 'danger' ? 'text-rose-400' : 'text-amber-300'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg>
                 <span x-text="vig.text"></span>
             </li>
         </template>
