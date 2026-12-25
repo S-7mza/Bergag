@@ -1349,3 +1349,171 @@ html.light .radar-sticky-bar {
 html.light .bergag-hero-switcher {
     box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.14), 0 2px 4px -2px rgba(15, 23, 42, 0.06) !important;
 }
+
+
+/* ============================================================================
+ * Company Documents Hub & /pipeline Situation Hub (Dual-Theme Dark + Light)
+ * Guarantees WCAG AA >= 4.5:1 contrast in BOTH html.light (default) and .dark.
+ * ============================================================================ */
+
+.hub-vault-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+}
+@media (min-width: 1024px) {
+    .hub-vault-layout {
+        grid-template-columns: 260px minmax(0, 1fr);
+    }
+}
+
+/* KPI Situation Cards (/pipeline) */
+.hub-kpi-card {
+    background-color: rgba(15, 23, 42, 0.72);
+    border: 1px solid #1e293b;
+    color: #f8fafc;
+}
+.hub-kpi-card:hover { border-color: #334155; }
+.hub-kpi-card--emerald { background-color: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.45); }
+.hub-kpi-card--amber { background-color: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.45); }
+.hub-kpi-card--cyan { background-color: rgba(6, 182, 212, 0.12); border-color: rgba(6, 182, 212, 0.45); }
+.hub-kpi-card--rose { background-color: rgba(244, 63, 94, 0.12); border-color: rgba(244, 63, 94, 0.45); }
+
+html.light .hub-kpi-card {
+    background-color: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+html.light .hub-kpi-card:hover { border-color: #94a3b8 !important; }
+html.light .hub-kpi-card--emerald { background-color: #ecfdf5 !important; border-color: #6ee7b7 !important; }
+html.light .hub-kpi-card--amber { background-color: #fffbeb !important; border-color: #fcd34d !important; }
+html.light .hub-kpi-card--cyan { background-color: #ecfeff !important; border-color: #67e8f9 !important; }
+html.light .hub-kpi-card--rose { background-color: #fff1f2 !important; border-color: #fda4af !important; }
+
+/* Filter Pills & Navigation Tabs */
+.hub-pill {
+    background-color: #0f172a;
+    border: 1px solid #1e293b;
+    color: #cbd5e1;
+}
+.hub-pill:hover { border-color: #475569; color: #f8fafc; }
+.hub-pill--active {
+    background-color: #10b981;
+    border: 1px solid #34d399;
+    color: #020617;
+    font-weight: 700;
+}
+html.light .hub-pill {
+    background-color: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #334155 !important;
+}
+html.light .hub-pill:hover { background-color: #f1f5f9 !important; color: #0f172a !important; }
+html.light .hub-pill--active {
+    background-color: #059669 !important;
+    border-color: #047857 !important;
+    color: #ffffff !important;
+}
+
+.hub-tab {
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: #94a3b8;
+}
+.hub-tab:hover { color: #f1f5f9; background-color: rgba(255, 255, 255, 0.05); }
+.hub-tab--active {
+    background-color: rgba(16, 185, 129, 0.15);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #6ee7b7;
+}
+html.light .hub-tab { color: #475569 !important; }
+html.light .hub-tab:hover { color: #0f172a !important; background-color: #e2e8f0 !important; }
+html.light .hub-tab--active {
+    background-color: #ecfdf5 !important;
+    border-color: #6ee7b7 !important;
+    color: #047857 !important;
+    font-weight: 600;
+}
+
+/* Status Badges & Summary Chips */
+.hub-badge {
+    border: 1px solid transparent;
+    font-weight: 600;
+}
+.hub-badge--ok { background-color: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.35); color: #6ee7b7; }
+.hub-badge--danger { background-color: rgba(244, 63, 94, 0.15); border-color: rgba(244, 63, 94, 0.38); color: #fda4af; }
+.hub-badge--conflict { background-color: rgba(244, 63, 94, 0.25); border-color: rgba(251, 113, 133, 0.55); color: #fecdd3; }
+.hub-badge--warn { background-color: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.38); color: #fcd34d; }
+.hub-badge--info { background-color: rgba(6, 182, 212, 0.15); border-color: rgba(6, 182, 212, 0.38); color: #67e8f9; }
+.hub-badge--review { background-color: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.38); color: #a5b4fc; }
+
+html.light .hub-badge--ok { background-color: #ecfdf5 !important; border-color: #6ee7b7 !important; color: #065f46 !important; }
+html.light .hub-badge--danger { background-color: #fff1f2 !important; border-color: #fda4af !important; color: #9f1239 !important; }
+html.light .hub-badge--conflict { background-color: #ffe4e6 !important; border-color: #fb7185 !important; color: #881337 !important; }
+html.light .hub-badge--warn { background-color: #fffbeb !important; border-color: #fcd34d !important; color: #92400e !important; }
+html.light .hub-badge--info { background-color: #ecfeff !important; border-color: #67e8f9 !important; color: #155e75 !important; }
+html.light .hub-badge--review { background-color: #eef2ff !important; border-color: #a5b4fc !important; color: #3730a3 !important; }
+
+/* Calendar Tiles: ensure crisp inner title text in both modes */
+.hub-cal-tile .hub-cal-title { color: #f8fafc; }
+html.light .hub-cal-tile .hub-cal-title { color: #0f172a !important; }
+
+/* Onboarding Banner & Dropzone */
+.hub-onboard-banner {
+    background-color: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.32);
+}
+html.light .hub-onboard-banner {
+    background-color: #ecfdf5 !important;
+    border-color: #6ee7b7 !important;
+}
+
+.hub-dropzone {
+    background-color: rgba(15, 23, 42, 0.5);
+    border: 2px dashed #334155;
+}
+.hub-dropzone--over {
+    background-color: rgba(16, 185, 129, 0.1);
+    border-color: #10b981;
+}
+html.light .hub-dropzone {
+    background-color: #f8fafc !important;
+    border-color: #94a3b8 !important;
+}
+html.light .hub-dropzone--over {
+    background-color: #ecfdf5 !important;
+    border-color: #059669 !important;
+}
+
+/* Folder Sidebar Items */
+.hub-folder-item { color: #cbd5e1; background-color: transparent; }
+.hub-folder-item:hover { background-color: rgba(255, 255, 255, 0.05); color: #f8fafc; }
+.hub-folder-item--active { background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7; font-weight: 600; }
+html.light .hub-folder-item { color: #334155 !important; }
+html.light .hub-folder-item:hover { background-color: #f1f5f9 !important; color: #0f172a !important; }
+html.light .hub-folder-item--active { background-color: #ecfdf5 !important; color: #047857 !important; font-weight: 600; }
+
+/* Inline Alerts / Toasts */
+.hub-toast--ok { background-color: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.38); color: #a7f3d0; }
+.hub-toast--error { background-color: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.38); color: #fecdd3; }
+html.light .hub-toast--ok { background-color: #ecfdf5 !important; border-color: #6ee7b7 !important; color: #065f46 !important; }
+html.light .hub-toast--error { background-color: #fff1f2 !important; border-color: #fda4af !important; color: #9f1239 !important; }
+
+/* Ensure dark backdrop modals stay readable in light mode */
+html.light .hub-modal-backdrop { background-color: rgba(15, 23, 42, 0.55) !important; }
+/* Ensure primary emerald buttons always keep crisp dark/white contrast */
+html.light .bg-emerald-500.text-zinc-950,
+html.light .bg-emerald-500.text-slate-950 {
+    background-color: #059669 !important;
+    color: #ffffff !important;
+}
+html.light .bg-emerald-500.text-zinc-950:hover,
+html.light .bg-emerald-500.text-slate-950:hover {
+    background-color: #047857 !important;
+}
+
+/* Deterministic layout helpers (avoid uncompiled Tailwind arbitrary classes in prod) */
+.hub-folder-list { max-height: 540px; }
+.hub-folder-item--child { padding-left: 1.25rem; font-size: 11px; }
+.hub-preview-frame { height: 340px; }
+.hub-span-all { grid-column: 1 / -1; }

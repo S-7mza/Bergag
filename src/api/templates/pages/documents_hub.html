@@ -30,7 +30,7 @@
 
     <!-- Status Toast -->
     <div x-show="toast.message" x-cloak class="rounded-xl px-4 py-3 text-sm border flex items-center justify-between"
-         :style="toast.kind === 'error' ? 'background:rgba(244,63,94,.12);border-color:rgba(244,63,94,.35);color:#fecdd3' : 'background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);color:#a7f3d0'">
+         :class="toast.kind === 'error' ? 'hub-toast--error' : 'hub-toast--ok'">
         <span x-text="toast.message"></span>
         <button type="button" @click="toast.message = ''" class="text-xs opacity-70 hover:opacity-100">Fermer</button>
     </div>
@@ -39,8 +39,8 @@
     <div class="flex items-center gap-1.5 border-b border-white/[0.08] overflow-x-auto pb-2">
         <template x-for="t in visibleTabs()" :key="t.id">
             <button type="button" @click="activeTab = t.id; if (t.id === 'audit') loadAudit()"
-                    class="px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors border"
-                    :style="activeTab === t.id ? 'background:rgba(16,185,129,.15);color:#6ee7b7;border-color:rgba(16,185,129,.35)' : 'background:transparent;color:#94a3b8;border-color:transparent'">
+                    class="px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors hub-tab"
+                    :class="activeTab === t.id ? 'hub-tab--active' : ''">
                 <span x-text="t.label"></span>
             </button>
         </template>
@@ -49,15 +49,14 @@
     <!-- ==================== TAB 1: READINESS DASHBOARD ==================== -->
     <div x-show="activeTab === 'readiness'" class="space-y-6">
         <!-- 3-Step First-Visit Onboarding Wizard (shown when vault is empty) -->
-        <div x-show="!loading && (readiness.counts?.total_documents ?? 0) === 0 && !localStorage.getItem('bergag_docs_onboard_dismissed')" x-cloak
-             class="rounded-2xl border p-5 space-y-3"
-             style="background:rgba(16,185,129,.07);border-color:rgba(16,185,129,.3)">
+        <div x-show="!loading && (readiness.counts?.total_documents ?? 0) === 0 && !onboardDismissed" x-cloak
+             class="rounded-2xl p-5 space-y-3 hub-onboard-banner">
             <div class="flex items-start justify-between gap-3">
                 <div>
                     <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Démarrage rapide — 3 étapes</div>
                     <h2 class="text-base font-bold text-white mt-0.5">Configurez votre coffre de préparation AO / BDC</h2>
                 </div>
-                <button type="button" @click="localStorage.setItem('bergag_docs_onboard_dismissed', '1'); $el.closest('div.rounded-2xl').remove()"
+                <button type="button" @click="dismissOnboarding()"
                         class="text-xs text-slate-400 hover:text-white">Masquer</button>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
@@ -81,8 +80,8 @@
         <!-- Quick Drag & Drop Bulk Upload Banner when vault is empty or low -->
         <div x-show="$store.app?.currentUser?.role !== 'viewer'"
              @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="handleBulkDrop($event)"
-             class="rounded-2xl border-2 border-dashed p-5 text-center transition-colors"
-             :style="dragOver ? 'border-color:#10b981;background:rgba(16,185,129,.08)' : 'border-color:#334155;background:rgba(15,23,42,.5)'">
+             class="rounded-2xl p-5 text-center transition-colors hub-dropzone"
+             :class="dragOver ? 'hub-dropzone--over' : ''">
             <p class="text-sm font-medium text-slate-200">Glissez-déposez un ou plusieurs documents ici (CNSS, DGI, Modèle 9, BTP, ONSSA, assurances...)</p>
             <p class="text-xs text-slate-500 mt-1">PDF, DOCX, XLSX, PNG, JPG · OCR IA activé pour les scans · Aucune date d'expiration n'est inventée.</p>
             <label class="mt-3 inline-block px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold cursor-pointer">
@@ -127,10 +126,10 @@
             <div class="flex gap-2 overflow-x-auto pb-1">
                 <template x-for="ev in (readiness.calendar_events || []).slice(0, 14)" :key="ev.document_id + ev.date">
                     <button type="button" @click="openDocById(ev.document_id)"
-                            class="shrink-0 w-44 text-left rounded-xl p-2.5 border transition-colors hover:opacity-90"
-                            :style="statusStyle(ev.status)">
+                            class="shrink-0 w-44 text-left rounded-xl p-2.5 transition-colors hover:opacity-90 hub-cal-tile"
+                            :class="statusBadgeClass(ev.status)">
                         <div class="text-[10px] font-mono font-bold" x-text="ev.date + (ev.days_remaining != null ? ' (' + ev.days_remaining + 'j)' : '')"></div>
-                        <div class="text-xs font-medium text-white truncate mt-0.5" x-text="ev.title"></div>
+                        <div class="text-xs font-medium hub-cal-title truncate mt-0.5" x-text="ev.title"></div>
                     </button>
                 </template>
             </div>
@@ -181,24 +180,24 @@
     </div>
 
     <!-- ==================== TAB 2: VAULT & FOLDERS ==================== -->
-    <div x-show="activeTab === 'vault'" class="grid grid-cols-1 gap-5" style="grid-template-columns:minmax(0,1fr);" :style="window.innerWidth >= 1024 ? 'display:grid;grid-template-columns:260px minmax(0,1fr);gap:1.25rem' : ''">
+    <div x-show="activeTab === 'vault'" class="hub-vault-layout">
         <aside class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3 space-y-2 h-fit">
             <div class="flex items-center justify-between px-1.5 pb-1 border-b border-slate-800">
                 <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Dossiers</span>
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openFolderModal(null)" class="text-xs text-emerald-400 hover:text-emerald-300 font-semibold">+ Nouveau</button>
             </div>
             <button type="button" @click="selectedFolderId = null; loadDocuments()"
-                    class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium flex items-center justify-between"
-                    :style="!selectedFolderId ? 'background:rgba(16,185,129,.15);color:#6ee7b7' : 'color:#cbd5e1'">
+                    class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition-colors hub-folder-item"
+                    :class="!selectedFolderId ? 'hub-folder-item--active' : ''">
                 <span>Tous les documents</span>
                 <span class="font-mono opacity-75" x-text="documents.length"></span>
             </button>
-            <div class="space-y-0.5 overflow-y-auto" style="max-height:540px">
+            <div class="space-y-0.5 overflow-y-auto hub-folder-list">
                 <template x-for="f in folders" :key="f.id">
                     <div class="flex items-center gap-1">
                         <button type="button" @click="selectedFolderId = f.id; loadDocuments()"
-                                class="flex-1 text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between min-w-0"
-                                :style="(selectedFolderId === f.id ? 'background:rgba(16,185,129,.15);color:#6ee7b7;' : 'color:#cbd5e1;') + (f.parent_id ? 'padding-left:1.25rem;font-size:11px;' : 'font-weight:500;')">
+                                class="flex-1 text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between min-w-0 transition-colors hub-folder-item"
+                                :class="[selectedFolderId === f.id ? 'hub-folder-item--active' : '', f.parent_id ? 'hub-folder-item--child' : 'font-medium']">
                             <span class="truncate" x-text="f.display_name"></span>
                             <span class="font-mono text-[10px] opacity-70 ml-2 shrink-0" x-text="f.document_count"></span>
                         </button>
@@ -254,8 +253,8 @@
                                 <td class="px-3 py-3 font-mono text-slate-300" x-text="d.issue_date || '—'"></td>
                                 <td class="px-3 py-3 font-mono text-slate-300" x-text="d.expiry_date || d.next_review_date || 'À vérifier'"></td>
                                 <td class="px-3 py-3">
-                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap"
-                                          :style="statusStyle(d.computed?.status)"
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap"
+                                          :class="statusBadgeClass(d.computed?.status)"
                                           x-text="statusLabel(d.computed?.status)"></span>
                                 </td>
                                 <td class="px-3 py-3 text-right whitespace-nowrap space-x-1.5">
@@ -279,7 +278,7 @@
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <template x-if="!requests.length">
-                <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-8 text-center text-sm text-slate-500" style="grid-column:1 / -1">
+                <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-8 text-center text-sm text-slate-500 hub-span-all">
                     Aucune demande active. Lancez une préparation depuis le tableau de bord ou la matrice d'un AO/BDC.
                 </div>
             </template>
@@ -290,7 +289,7 @@
                             <div class="text-sm font-semibold text-white" x-text="r.title"></div>
                             <div class="text-xs text-slate-400 mt-0.5" x-text="'Autorité : ' + (r.authority_name || 'À confirmer')"></div>
                         </div>
-                        <span class="px-2 py-0.5 rounded-full text-[11px] border" style="background:rgba(6,182,212,.15);color:#67e8f9;border-color:rgba(6,182,212,.35)" x-text="r.status"></span>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] hub-badge hub-badge--info" x-text="r.status"></span>
                     </div>
                     <div class="text-[11px] text-slate-400 flex flex-wrap gap-3">
                         <span x-text="'Voie : ' + r.workflow_path"></span>
@@ -417,7 +416,7 @@
 
     <!-- ==================== MODALS ==================== -->
     <!-- Upload Modal -->
-    <div x-show="uploadModalOpen" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="uploadModalOpen = false">
+    <div x-show="uploadModalOpen" x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="uploadModalOpen = false">
         <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div class="flex items-center justify-between">
                 <h3 class="text-base font-bold text-white" x-text="uploadForm.replace_document_id ? 'Nouvelle version (renouvellement)' : 'Téléverser un document'"></h3>
@@ -472,7 +471,7 @@
     </div>
 
     <!-- Document Detail / Versions / Preview / Verify Modal -->
-    <div x-show="selectedDoc" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="selectedDoc = null">
+    <div x-show="selectedDoc" x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="selectedDoc = null">
         <div class="w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div class="flex items-start justify-between gap-2">
                 <div>
@@ -481,13 +480,13 @@
                 </div>
                 <button type="button" @click="selectedDoc = null" class="text-slate-400 hover:text-white text-sm">✕</button>
             </div>
-            <div x-show="selectedDoc?.needs_review_reason" class="rounded-xl p-3 text-xs border" style="background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#fde68a" x-text="selectedDoc?.needs_review_reason"></div>
+            <div x-show="selectedDoc?.needs_review_reason" class="rounded-xl p-3 text-xs hub-badge hub-badge--warn" x-text="selectedDoc?.needs_review_reason"></div>
             <div class="grid grid-cols-2 gap-3 text-xs">
                 <div><label class="text-slate-400">Date d'émission</label><input type="date" x-model="editDocForm.issue_date" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"></div>
                 <div><label class="text-slate-400">Date d'expiration</label><input type="date" x-model="editDocForm.expiry_date" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"></div>
                 <div><label class="text-slate-400">Prochaine révision périodique</label><input type="date" x-model="editDocForm.next_review_date" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"></div>
                 <div><label class="text-slate-400">Délai obtention estimé (jours)</label><input type="number" x-model="editDocForm.estimated_lead_time_days" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"></div>
-                <div style="grid-column:1 / -1"><label class="text-slate-400">Activité / classe / domaine couvert</label><input type="text" x-model="editDocForm.activity_covered" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"></div>
+                <div class="col-span-2"><label class="text-slate-400">Activité / classe / domaine couvert</label><input type="text" x-model="editDocForm.activity_covered" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"></div>
                 <div>
                     <label class="text-slate-400">Lier à un salarié</label>
                     <select x-model="editDocForm.person_id" class="w-full mt-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
@@ -516,23 +515,23 @@
             </div>
 
             <!-- Inline Preview Toggle -->
-            <div x-show="showPreview && selectedDoc" class="rounded-xl overflow-hidden border border-slate-700 bg-slate-950" style="height:340px">
+            <div x-show="showPreview && selectedDoc" class="rounded-xl overflow-hidden border border-slate-700 bg-slate-950 hub-preview-frame">
                 <iframe :src="selectedDoc ? '/api/documents/items/' + selectedDoc.id + '/download' : ''" class="w-full h-full"></iframe>
             </div>
 
             <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800 items-center">
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="saveDocChanges(false)" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium">Enregistrer</button>
                 <button type="button" x-show="$store.app?.currentUser?.role === 'admin'" @click="saveDocChanges(true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold">Confirmer &amp; vérifier</button>
-                <span x-show="$store.app?.currentUser?.role !== 'admin' && selectedDoc?.verification_status !== 'confirmed'" class="px-2.5 py-1 rounded-lg text-[11px] border" style="background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#fcd34d">Validation Admin requise</span>
+                <span x-show="$store.app?.currentUser?.role !== 'admin' && selectedDoc?.verification_status !== 'confirmed'" class="px-2.5 py-1 rounded-lg text-[11px] hub-badge hub-badge--warn">Validation Admin requise</span>
                 <button type="button" @click="showPreview = !showPreview" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs" x-text="showPreview ? 'Masquer aperçu' : 'Aperçu'"></button>
-                <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openReplaceVersion(selectedDoc)" class="px-3 py-1.5 rounded-lg border text-cyan-300 text-xs font-semibold" style="background:rgba(6,182,212,.15);border-color:rgba(6,182,212,.35)">Renouveler (v+1)</button>
-                <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="archiveDoc(selectedDoc.id)" class="ml-auto px-3 py-1.5 rounded-lg border text-rose-300 text-xs" style="background:rgba(244,63,94,.12);border-color:rgba(244,63,94,.35)">Archiver</button>
+                <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openReplaceVersion(selectedDoc)" class="px-3 py-1.5 rounded-lg text-xs hub-badge hub-badge--info">Renouveler (v+1)</button>
+                <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="archiveDoc(selectedDoc.id)" class="ml-auto px-3 py-1.5 rounded-lg text-xs hub-badge hub-badge--danger">Archiver</button>
             </div>
         </div>
     </div>
 
     <!-- Folder Create/Rename Modal -->
-    <div x-show="folderModal.open" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="folderModal.open = false">
+    <div x-show="folderModal.open" x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="folderModal.open = false">
         <div class="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-3 text-xs">
             <h3 class="text-sm font-bold text-white" x-text="folderModal.folderId ? 'Renommer le dossier' : 'Nouveau dossier'"></h3>
             <p class="text-slate-400">Renommer un dossier ne modifie jamais les règles fiscales ou légales associées.</p>
@@ -545,7 +544,7 @@
     </div>
 
     <!-- Scoped Object Modal (Site / Personnel / Vehicle / Product) -->
-    <div x-show="scopeModal.open" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="scopeModal.open = false">
+    <div x-show="scopeModal.open" x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="scopeModal.open = false">
         <div class="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-3 text-xs">
             <h3 class="text-sm font-bold text-white" x-text="'Ajouter : ' + scopeModal.label"></h3>
             <input type="text" x-model="scopeModal.name" placeholder="Nom / désignation" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white">
@@ -561,7 +560,7 @@
     </div>
 
     <!-- Entity Sector Config / New Member Modal -->
-    <div x-show="editEntity" x-cloak class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @click.self="editEntity = null">
+    <div x-show="editEntity" x-cloak class="fixed inset-0 z-50 bg-black/70 hub-modal-backdrop flex items-center justify-center p-4" @click.self="editEntity = null">
         <div class="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4">
             <h3 class="text-base font-bold text-white" x-text="editEntity?.id ? 'Configurer l\'entité & les secteurs' : 'Ajouter un membre / sous-traitant'"></h3>
             <div class="space-y-3 text-xs">
@@ -597,5 +596,5 @@
         </div>
     </div>
 </div>
-<script src="/static/js/documents_hub.js?v=20261225b"></script>
+<script src="/static/js/documents_hub.js?v=20261225c"></script>
 {% endblock %}

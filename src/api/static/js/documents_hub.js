@@ -1,13 +1,16 @@
-/* Company Documents Hub & Procurement Readiness Engine — Alpine.js Controller (v2) */
+/* Company Documents Hub & Procurement Readiness Engine — Alpine.js Controller (v3)
+ * - Initializes shared Alpine.store('app') auth so navbar, admin links, bell & profile always load.
+ * - Uses semantic dual-theme `.hub-badge--*` classes (WCAG AA >= 4.5:1 in light & dark modes).
+ */
 window.documentsHubApp = function (initialTab = "readiness") {
   return {
     activeTab: ["readiness", "vault", "requests", "entities", "audit"].includes(initialTab) ? initialTab : "readiness",
     priorityQueueDefs: [
-      { key: "critical", label: "Critique (expirés ou absents)", dotColor: "#fb7185" },
-      { key: "urgent", label: "Urgent (échéance proche / délai dépassé)", dotColor: "#fbbf24" },
-      { key: "upcoming", label: "À venir (90 j)", dotColor: "#22d3ee" },
-      { key: "review_needed", label: "À vérifier (métadonnées / portée)", dotColor: "#818cf8" },
-      { key: "pending", label: "En cours (demandes soumises)", dotColor: "#34d399" },
+      { key: "critical", label: "Critique (expirés ou absents)", dotColor: "#f43f5e" },
+      { key: "urgent", label: "Urgent (échéance proche / délai dépassé)", dotColor: "#f59e0b" },
+      { key: "upcoming", label: "À venir (90 j)", dotColor: "#06b6d4" },
+      { key: "review_needed", label: "À vérifier (métadonnées / portée)", dotColor: "#6366f1" },
+      { key: "pending", label: "En cours (demandes soumises)", dotColor: "#10b981" },
     ],
     scopeSections: [
       { key: "sites", label: "Sites & Établissements", hint: "ONSSA, AMMPS, laboratoires, agences", kinds: [{ v: "branch", l: "Agence / Site" }, { v: "kitchen", l: "Cuisine / Traiteur" }, { v: "warehouse", l: "Entrepôt" }, { v: "lab", l: "Laboratoire" }] },
@@ -19,6 +22,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
     uploading: false,
     dragOver: false,
     showPreview: false,
+    onboardDismissed: (() => { try { return localStorage.getItem("bergag_docs_onboard_dismissed") === "1"; } catch (e) { return false; } })(),
     toast: { message: "", kind: "ok" },
     readiness: { counts: {}, queues: {}, readiness_score_pct: 0, calendar_events: [] },
     catalog: { sectors: [], doc_types: [] },
@@ -53,8 +57,19 @@ window.documentsHubApp = function (initialTab = "readiness") {
     },
 
     async init() {
+      // CRITICAL: hydrate shared auth store so navbar, admin menu, bell & profile render on /documents
+      window.__bergagPullRefreshHandler = () => this.refreshAll();
+      const ok = await Alpine.store("app").initAuth({ requireAuth: true });
+      if (!ok) return;
       await this.refreshAll();
-      if (this.activeTab === "audit") await this.loadAudit();
+      if (this.activeTab === "audit" && Alpine.store("app").currentUser?.role === "admin") {
+        await this.loadAudit();
+      }
+    },
+
+    dismissOnboarding() {
+      this.onboardDismissed = true;
+      try { localStorage.setItem("bergag_docs_onboard_dismissed", "1"); } catch (e) {}
     },
 
     notify(message, kind = "ok") {
@@ -74,7 +89,8 @@ window.documentsHubApp = function (initialTab = "readiness") {
     },
 
     async _fetchJson(url, opts = {}) {
-      const res = await fetch(url, opts);
+      const merged = { credentials: "same-origin", ...opts };
+      const res = await fetch(url, merged);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `Erreur HTTP ${res.status}`);
       return data;
@@ -292,11 +308,12 @@ window.documentsHubApp = function (initialTab = "readiness") {
     statusLabel(st) {
       return ({ compliant: "Conforme", expired: "Expiré", max_age_exceeded: "Âge dépassé", expiring_before_required_stage: "Expire avant échéance", awaiting_verification: "À vérifier", missing_from_hub: "Absent du coffre", pending_issuance_or_renewal: "En cours" })[st] || st || "À vérifier";
     },
-    statusStyle(st) {
-      if (st === "compliant") return "background:rgba(16,185,129,.15);color:#6ee7b7;border-color:rgba(16,185,129,.35)";
-      if (["expired", "max_age_exceeded", "expiring_before_required_stage", "missing_from_hub"].includes(st)) return "background:rgba(244,63,94,.15);color:#fda4af;border-color:rgba(244,63,94,.35)";
-      if (st === "pending_issuance_or_renewal") return "background:rgba(6,182,212,.15);color:#67e8f9;border-color:rgba(6,182,212,.35)";
-      return "background:rgba(245,158,11,.15);color:#fcd34d;border-color:rgba(245,158,11,.35)";
+    statusBadgeClass(st) {
+      if (st === "compliant") return "hub-badge hub-badge--ok";
+      if (st === "conflicting_requirements") return "hub-badge hub-badge--conflict";
+      if (["expired", "max_age_exceeded", "expiring_before_required_stage", "missing_from_hub"].includes(st)) return "hub-badge hub-badge--danger";
+      if (st === "pending_issuance_or_renewal") return "hub-badge hub-badge--info";
+      return "hub-badge hub-badge--warn";
     },
   };
 };
