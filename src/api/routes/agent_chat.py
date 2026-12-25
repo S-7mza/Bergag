@@ -56,6 +56,7 @@ class MessageCreateRequest(BaseModel):
     active_profile_slug: Optional[str] = Field(default=None, max_length=128)
     lot_num: Optional[int] = None
     page_ctx: Optional[str] = Field(default=None, max_length=512)
+    deepen_message_id: Optional[uuid.UUID] = None
 
 
 class FeedbackCreateRequest(BaseModel):
@@ -512,6 +513,9 @@ async def send_agent_message_sse(
                         kwargs["on_status"] = _on_status
                     if "page_ctx" in _turn_params:
                         kwargs["page_ctx"] = payload.page_ctx
+                    if payload.deepen_message_id is not None and "deepen_target_message_id" in _turn_params:
+                        kwargs["deepen_target_message_id"] = payload.deepen_message_id
+                        kwargs["deepen_mode"] = True
                     return await run_agent_turn(run_session, **kwargs)
             except Exception:
                 logger.exception("Unhandled error in send_agent_message_sse thread_id=%s", thread_id)

@@ -1,0 +1,279 @@
+"""Deterministic Deepen & Re-execute ('Approfondir') engine for Moustachar AI.
+
+Architecture (no LLM self-grading, strictly 1 escalated pass):
+1. `is_deepen_request()` — detects natural-language requests to deepen/rework the last answer.
+2. `detect_material_gaps()` — inspects persisted `AgentCitation` rows (0 tokens) to find
+   primary-source tools that Turn 1 never retrieved (DCE clauses, Radar comparables,
+   Decree 2-22-431 articles, pricing/compliance checks).
+3. `resolve_deepen_model()` — escalates from the lightweight turn model (e.g. `flash-lite`)
+   to a stronger reasoning model (`gemini-2.5-flash` or `agent_deepen_model` config), keeping
+   the base model as fallback.
+4. `build_deepen_instructions()` — tight procurement-specific instructions preserving the
+   original user intent & language while forbidding padding or self-certified claims.
+5. `compute_deepen_delta()` — computes an objective citation & tool diff between Turn 1 and
+   Pass 2 (`materially_improved` | `precision_improved` | `no_new_evidence`).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+# Primary-source citation types that count as real evidence (unlike v3_section summary digest)
+PRIMARY_SOURCE_TYPES: Set[str] = {"dce", "radar", "law", "evidence", "calc"}
+
+SOURCE_LABELS_FR: Dict[str, str] = {
+    "dce": "Pièces DCE / OCR",
+    "radar": "Comparables Radar",
+    "law": "Décret 2-22-431",
+    "evidence": "Registre de preuves",
+    "calc": "Calculs prix / marges",
+    "v3_section": "Synthèse d'analyse",
+}
+
+GAP_LABELS_FR: Dict[str, str] = {
+    "dce_primary_sources": "Pièces originales DCE / OCR non consultées",
+    "radar_comparables": "Comparables & historiques Radar non consultés",
+    "law_decree_2_22_431": "Articles applicables du Décret 2-22-431 non vérifiés",
+    "pricing_calculations": "Calculs de prix / seuils OAB non vérifiés",
+    "compliance_validation": "Contrôle de conformité / contradictions non exécuté",
+}
+
+_DEEPEN_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(approfondis?|approfondir|va\s+plus\s+loin|aller\s+plus\s+loin)\b", re.IGNORECASE),
+    re.compile(r"\b(am[eé]liore(?:r|z)?\s+(?:cette\s+|ta\s+|la\s+)?r[eé]ponse|refai[st]s?\s+(?:l['’]analyse|la\s+r[eé]ponse))\b", re.IGNORECASE),
+    re.compile(r"\b(pas\s+satisfait|insuffisant|incomplet|superficiel|tu\s+as\s+(?:rat[eé]|oubli[eé]))\b", re.IGNORECASE),
+    re.compile(r"\b(plus\s+en\s+d[eé]tail|analyse\s+plus\s+pouss[eé]e|version\s+plus\s+pro(?:fessionnelle)?)\b", re.IGNORECASE),
+    re.compile(r"\b(go\s+deeper|deepen|improve\s+this\s+answer|be\s+more\s+thorough|rework\s+this|you\s+missed)\b", re.IGNORECASE),
+    re.compile(r"\b(bghit\s+tefsil|zid\s+f\s+tefsil|t3am[e9]q|tefsil\s+aktar)\b", re.IGNORECASE),
+    re.compile(r"(تعمق\s+أكثر|فصل\s+أكثر|تحليل\s+أعمق|حسن\s+الإجابة)"),
+)
+
+_LAW_HINT_RE = re.compile(
+    r"\b(l[eé]gal|loi|d[eé]cret|article|caution|d[eé]lai|oab|anormalement|excessive|"
+    r"r[eé]f[eé]rence|conform|rejet|annul|sanction|p[eé]nalit|groupement|mieux[\s-]disant|"
+    r"moins[\s-]disant|art\.?\s*\d+|2-22-431|500\s*000|plafond|rc|cps|ccap|eligib)\b",
+    re.IGNORECASE,
+)
+
+_PRICE_HINT_RE = re.compile(
+    r"\b(prix|co[uû]t|marge|montant|budget|estimation|emo|devis|bpu|bpde|dqe|dh|mad|"
+    r"ttc|ht|tva|rabais|[eé]cart|rentab|financi|chiffr)\b",
+    re.IGNORECASE,
+)
+
+
+def is_deepen_request(text: Optional[str]) -> bool:
+    """Returns True when the user explicitly asks to deepen/improve the previous answer."""
+    clean = (text or "").strip()
+    if not clean or len(clean) > 400:
+        return False
+    return any(p.search(clean) for p in _DEEPEN_PATTERNS)
+
+
+def detect_material_gaps(
+    prev_citations: Sequence[Dict[str, Any]],
+    *,
+    has_portal_id: bool,
+    intent: str,
+    original_request: str,
+    user_feedback: str = "",
+) -> List[Dict[str, Any]]:
+    """Deterministically identifies primary-source gaps missing from the previous turn."""
+    present_types: Set[str] = {
+        str(c.get("source_type") or "").strip().lower()
+        for c in (prev_citations or [])
+        if isinstance(c, dict)
+    }
+    combined = f"{original_request or ''} {user_feedback or ''}"
+    gaps: List[Dict[str, Any]] = []
+
+    if has_portal_id:
+        if "dce" not in present_types:
+            gaps.append({
+                "id": "dce_primary_sources",
+                "label": GAP_LABELS_FR["dce_primary_sources"],
+                "tools": ["search_offer_documents", "get_evidence_register"],
+                "source_type": "dce",
+            })
+        if "radar" not in present_types:
+            gaps.append({
+                "id": "radar_comparables",
+                "label": GAP_LABELS_FR["radar_comparables"],
+                "tools": ["find_similar_offers_and_awards"],
+                "source_type": "radar",
+            })
+        if "law" not in present_types and (
+            intent in ("law_qa", "dce_clause", "validator", "offer_qa", "pricing", "mixed")
+            or bool(_LAW_HINT_RE.search(combined))
+        ):
+            gaps.append({
+                "id": "law_decree_2_22_431",
+                "label": GAP_LABELS_FR["law_decree_2_22_431"],
+                "tools": ["search_law"],
+                "source_type": "law",
+            })
+        if "calc" not in present_types and (
+            intent in ("pricing", "doc_edit", "mixed") or bool(_PRICE_HINT_RE.search(combined))
+        ):
+            gaps.append({
+                "id": "pricing_calculations",
+                "label": GAP_LABELS_FR["pricing_calculations"],
+                "tools": ["compute_pricing_scenarios"],
+                "source_type": "calc",
+            })
+        if intent in ("validator", "dce_clause", "offer_qa"):
+            gaps.append({
+                "id": "compliance_validation",
+                "label": GAP_LABELS_FR["compliance_validation"],
+                "tools": ["run_validator_review", "detect_dce_conflicts"],
+                "source_type": "evidence",
+            })
+    else:
+        if "radar" not in present_types:
+            gaps.append({
+                "id": "radar_comparables",
+                "label": GAP_LABELS_FR["radar_comparables"],
+                "tools": ["find_similar_offers_and_awards", "query_radar_data"],
+                "source_type": "radar",
+            })
+        if "law" not in present_types and (
+            intent == "law_qa" or bool(_LAW_HINT_RE.search(combined))
+        ):
+            gaps.append({
+                "id": "law_decree_2_22_431",
+                "label": GAP_LABELS_FR["law_decree_2_22_431"],
+                "tools": ["search_law"],
+                "source_type": "law",
+            })
+
+    return gaps
+
+
+def resolve_deepen_model(cfg: Dict[str, Any], base_model: str) -> str:
+    """Escalates from flash-lite to a stronger reasoning model for Deepen passes."""
+    explicit = str((cfg or {}).get("agent_deepen_model") or "").strip()
+    if explicit:
+        return explicit
+    low = (base_model or "").lower()
+    if "flash-lite" in low or "lite" in low:
+        return "gemini-2.5-flash"
+    return base_model or "gemini-2.5-flash"
+
+
+def build_deepen_instructions(
+    *,
+    original_request: str,
+    previous_answer: str,
+    user_feedback: str,
+    missing_gaps: Sequence[Dict[str, Any]],
+    language: str,
+) -> str:
+    """Tight (~250-word) procurement-specific deepening prompt — zero fluff."""
+    gap_lines = "\n".join(f"- {g['label']}" for g in missing_gaps) if missing_gaps else "- Vérifier les calculs et la cohérence face aux pièces sources."
+    prev_snippet = (previous_answer or "").strip()[:1400]
+    orig_snippet = (original_request or "").strip()[:600]
+    fb_snippet = (user_feedback or "").strip()[:400]
+    lang_note = {
+        "fr": "français",
+        "en": "English",
+        "ar": "العربية",
+        "darija": "الدارجة المغربية / Darija",
+    }.get(language, "français")
+
+    lines = [
+        "MODE APPROFONDIR (RE-EXÉCUTION CIBLÉE — PAS UNE SIMPLE REFORMULATION) :",
+        "1. Préserve exactement l'objectif initial de l'utilisateur et réponds en " + lang_note + ".",
+        "2. Cherche la profondeur, PAS la longueur : ne répète pas la réponse précédente, apporte de vraies vérifications nouvelles.",
+        "3. Manques détectés dans la passe précédente (à couvrir avec les données brutes récupérées) :",
+        gap_lines,
+        "4. Pour les marchés publics marocains (Décret 2-22-431), vérifie selon la pertinence : texte/article applicable, clauses originales (RC/CPS/BPDE), risques d'élimination, réalisme des prix / seuils OAB (-25% ou -20% travaux) & excessive (+20%), et comparables réels / attributaires.",
+        "5. Distingue strictement ce qui est prouvé par une pièce source récupérée vs ce qui reste indisponible ou hypothétique. Ne t'auto-attribue jamais le label « vérifié » sans source.",
+        "6. Si aucune source supplémentaire n'existe (ex. DCE non téléchargé, aucun comparable), dis-le honnêtement et indique quelle pièce précise manque.",
+        "7. N'utilise jamais de noms techniques internes (outils, prompts, versions de moteur, tables DB).",
+        "",
+        f"Demande initiale : {orig_snippet}",
+    ]
+    if fb_snippet and not is_deepen_request(fb_snippet):
+        lines.append(f"Critique / précision utilisateur : {fb_snippet}")
+    lines.append(f"Réponse précédente (à dépasser, ne pas recopier) :\n{prev_snippet}")
+    return "\n".join(lines)
+
+
+def _citation_ref_key(cit: Dict[str, Any]) -> str:
+    return f"{str(cit.get('source_type') or '').lower()}:{str(cit.get('source_ref') or '').strip()}"
+
+
+def compute_deepen_delta(
+    prev_citations: Sequence[Dict[str, Any]],
+    new_citations: Sequence[Dict[str, Any]],
+    *,
+    missing_gaps: Sequence[Dict[str, Any]],
+    tools_executed: Iterable[str],
+    unavailable_sources: Sequence[str] = (),
+    target_message_id: Optional[str] = None,
+    escalated_model: Optional[str] = None,
+    user_feedback: str = "",
+) -> Dict[str, Any]:
+    """Objective Python diff between Turn 1 and Pass 2 (never LLM self-grading)."""
+    prev_keys = {_citation_ref_key(c) for c in (prev_citations or []) if isinstance(c, dict)}
+    new_primary_types: Set[str] = set()
+    new_primary_count = 0
+    new_total_count = 0
+    new_source_refs: List[str] = []
+
+    seen_new: Set[str] = set()
+    for c in (new_citations or []):
+        if not isinstance(c, dict):
+            continue
+        k = _citation_ref_key(c)
+        if not k or k in seen_new:
+            continue
+        seen_new.add(k)
+        if k not in prev_keys:
+            new_total_count += 1
+            st = str(c.get("source_type") or "").strip().lower()
+            if st in PRIMARY_SOURCE_TYPES:
+                new_primary_count += 1
+                new_primary_types.add(st)
+            if len(new_source_refs) < 6:
+                new_source_refs.append(k)
+
+    exec_list = sorted({str(t) for t in (tools_executed or []) if t})
+    new_source_labels = [SOURCE_LABELS_FR.get(st, st) for st in sorted(new_primary_types)]
+    gap_ids_covered = [
+        g["id"]
+        for g in (missing_gaps or [])
+        if g.get("source_type") in new_primary_types
+        or any(t in exec_list for t in (g.get("tools") or []))
+    ]
+
+    if new_primary_count >= 1 or new_total_count >= 2:
+        outcome = "materially_improved"
+        outcome_label = "Approfondi · Nouvelles sources"
+    elif exec_list or (user_feedback and not is_deepen_request(user_feedback)):
+        outcome = "precision_improved"
+        outcome_label = "Précision renforcée"
+    else:
+        outcome = "no_new_evidence"
+        outcome_label = "Aucune nouvelle source disponible"
+
+    limitations = [str(s) for s in (unavailable_sources or []) if s]
+    if outcome == "no_new_evidence" and not limitations:
+        limitations.append("Aucune source primaire supplémentaire disponible au-delà du contexte initial.")
+
+    return {
+        "v": 1,
+        "outcome": outcome,
+        "outcome_label": outcome_label,
+        "target_message_id": target_message_id,
+        "escalated_model": escalated_model,
+        "new_primary_citations": new_primary_count,
+        "new_total_citations": new_total_count,
+        "new_source_labels": new_source_labels,
+        "new_source_refs": new_source_refs,
+        "gaps_detected": [str(g.get("label") or g.get("id")) for g in (missing_gaps or [])],
+        "gaps_addressed_count": len(gap_ids_covered),
+        "tools_run_count": len(exec_list),
+        "limitations": limitations[:4],
+    }

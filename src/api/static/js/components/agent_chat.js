@@ -1291,8 +1291,42 @@
       const voiceMeta = isVoice && hasGroundedData && tLabel
         ? `<span class="agent-voice-badge" title="Réponse vocale"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/></svg>${escapeHtml(tLabel)}</span>`
         : "";
+      const deepenMeta = msg.deepen_meta && typeof msg.deepen_meta === "object" ? msg.deepen_meta : null;
+      const deepenHtml = deepenMeta
+        ? (() => {
+            const outKey = String(deepenMeta.outcome || "");
+            const toneCls =
+              outKey === "materially_improved"
+                ? "is-improved"
+                : outKey === "precision_improved"
+                ? "is-precision"
+                : "is-none";
+            const srcLabels = Array.isArray(deepenMeta.new_source_labels) ? deepenMeta.new_source_labels : [];
+            const lims = Array.isArray(deepenMeta.limitations) ? deepenMeta.limitations : [];
+            const srcPills = srcLabels
+              .map((lbl) => `<span class="agent-deepen-pill">+ ${escapeHtml(lbl)}</span>`)
+              .join("");
+            const limHtml = lims.length
+              ? `<div class="agent-deepen-limit">${escapeHtml(lims[0])}</div>`
+              : "";
+            return `<div class="agent-deepen-card ${toneCls}">
+              <div class="agent-deepen-head">
+                <span class="agent-deepen-dot" aria-hidden="true"></span>
+                <span class="agent-deepen-label">${escapeHtml(deepenMeta.outcome_label || "Réponse approfondie")}</span>
+                ${deepenMeta.new_primary_citations > 0 ? `<span class="agent-deepen-count">+${Number(deepenMeta.new_primary_citations)} source${Number(deepenMeta.new_primary_citations) > 1 ? "s" : ""}</span>` : ""}
+              </div>
+              ${srcPills ? `<div class="agent-deepen-pills">${srcPills}</div>` : ""}
+              ${limHtml}
+            </div>`;
+          })()
+        : "";
+      const canDeepen = isSubstantive && (!deepenMeta || deepenMeta.outcome !== "no_new_evidence");
       const feedbackHtml = isSubstantive
         ? `<div class="agent-feedback-bar" data-mid="${escapeHtml(msg.id)}">
+             ${canDeepen ? `<button type="button" class="agent-deepen-btn" data-act="deepen" title="Rechercher des sources complémentaires (DCE, Radar, Décret 2-22-431) et approfondir" aria-label="Approfondir cette réponse">
+               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+               <span>Approfondir</span>
+             </button>` : ""}
              <button type="button" class="agent-icon-btn" data-act="copy" title="Copier" aria-label="Copier">
                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
              </button>
@@ -1312,6 +1346,7 @@
         <div class="min-w-0 flex-1 space-y-1">
           <div class="agent-msg-assistant bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto">
             ${formatCurrencyText(renderMarkdown(msg.content))}
+            ${deepenHtml}
             ${citChipsHtml}
           </div>
           ${(isSubstantive || (isVoice && tLabel)) ? `<div class="agent-msg-meta"><span class="inline-flex items-center gap-2">${confBadge}${voiceMeta}</span>${feedbackHtml}</div>` : ""}
@@ -1342,6 +1377,11 @@
       row.querySelectorAll("[data-act]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const act = btn.dataset.act;
+          if (act === "deepen") {
+            if (isStreaming) return;
+            sendMessage("Approfondir cette réponse", { deepenMessageId: msg.id });
+            return;
+          }
           if (act === "copy") {
             await navigator.clipboard?.writeText(msg.content || "");
             window.Alpine?.store?.("app")?.showToast?.("Réponse copiée.", "success");
@@ -2086,8 +2126,9 @@
 
   window.BergagAgentApplyUiAction = applyUiAction;
 
-  async function sendMessage(text) {
+  async function sendMessage(text, opts = {}) {
     const content = String(text || "").trim();
+    const deepenMessageId = opts && opts.deepenMessageId ? String(opts.deepenMessageId) : null;
     if (!content || isStreaming) return;
     if (!navigator.onLine) {
       offlineBar?.classList.remove("hidden");
@@ -2138,6 +2179,7 @@
           active_profile_slug: activeProfileSlug || null,
           lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
           page_ctx: getCurrentPageCtx(),
+          ...(deepenMessageId ? { deepen_message_id: deepenMessageId } : {}),
         }),
       });
       if (!res.ok) {

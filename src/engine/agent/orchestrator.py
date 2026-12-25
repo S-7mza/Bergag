@@ -473,6 +473,8 @@ async def run_agent_turn(
     viewport_hint: Optional[str] = None,
     requested_profile_slug: Optional[str] = None,
     page_ctx: Optional[str] = None,
+    deepen_target_message_id: Optional[uuid.UUID] = None,
+    deepen_mode: bool = False,
     classifier_fn: Optional[Callable[[str, str], Awaitable[Dict[str, Any]]]] = None,
     llm_fn: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
     on_status: Optional[Callable[[str, str], Awaitable[None]]] = None,
@@ -614,6 +616,7 @@ async def run_agent_turn(
     recent_turns = [{"role": r.role, "content": r.content[:400]} for r in hist_rows]
 
     # 4. Run 3-tier gate
+    from src.engine.agent.deepen import is_deepen_request as _is_deepen_req
     gate = await run_gate(
         user_message,
         quick_action_id=quick_action_id,
@@ -622,6 +625,14 @@ async def run_agent_turn(
         classifier_fn=classifier_fn,
         model=gate_model,
     )
+    if (
+        (deepen_mode or deepen_target_message_id is not None or _is_deepen_req(user_message))
+        and gate.scope != "injection"
+        and any(r.role == "assistant" and r.status == "done" for r in hist_rows)
+    ):
+        gate.scope = "in"
+        if gate.intent in ("other", "smalltalk"):
+            gate.intent = "offer_qa" if thread.portal_id is not None else "radar_qa"
     user_row.language = gate.language
     user_row.script = gate.script
     user_row.gate_json = gate.model_dump()
@@ -860,8 +871,97 @@ async def run_agent_turn(
     await session.flush()
 
     # 6. Build intent-routed tool subset (3-5 schemas max!) & preload deterministic offer/law context
+    from src.engine.agent.deepen import (
+        build_deepen_instructions,
+        compute_deepen_delta,
+        detect_material_gaps,
+        is_deepen_request,
+        resolve_deepen_model,
+    )
+    deepen_active = False
+    deepen_target_msg: Optional[AgentMessage] = None
+    deepen_orig_request = ""
+    deepen_prev_citations: List[Dict[str, Any]] = []
+    deepen_missing_gaps: List[Dict[str, Any]] = []
+    deepen_unavailable: List[str] = []
+    deepen_preloaded_tools: List[str] = []
+
+    if deepen_mode or deepen_target_message_id is not None or is_deepen_request(user_message):
+        if deepen_target_message_id is not None:
+            for r in hist_rows:
+                if r.id == deepen_target_message_id and r.role == "assistant":
+                    deepen_target_msg = r
+                    break
+            if deepen_target_msg is None:
+                try:
+                    deepen_target_msg = (
+                        await session.execute(
+                            select(AgentMessage).where(
+                                AgentMessage.id == deepen_target_message_id,
+                                AgentMessage.thread_id == thread.id,
+                                AgentMessage.role == "assistant",
+                            )
+                        )
+                    ).scalar_one_or_none()
+                except Exception:
+                    deepen_target_msg = None
+        if deepen_target_msg is None:
+            for r in reversed(hist_rows):
+                if r.role == "assistant" and r.status == "done" and len((r.content or "").strip()) > 30:
+                    deepen_target_msg = r
+                    break
+        if deepen_target_msg is not None:
+            deepen_active = True
+            # Recover the user request immediately preceding the target assistant message
+            target_idx = next((i for i, r in enumerate(hist_rows) if r.id == deepen_target_msg.id), -1)
+            if target_idx > 0:
+                for i in range(target_idx - 1, -1, -1):
+                    if hist_rows[i].role == "user":
+                        deepen_orig_request = (hist_rows[i].content or "").strip()
+                        break
+            if not deepen_orig_request:
+                deepen_orig_request = user_row.content
+            try:
+                async with _maybe_savepoint(session):
+                    prev_cit_rows = (
+                        await session.execute(
+                            select(AgentCitation).where(AgentCitation.message_id == deepen_target_msg.id)
+                        )
+                    ).scalars().all()
+                    deepen_prev_citations = [
+                        {
+                            "source_type": c.source_type,
+                            "source_ref": c.source_ref,
+                            "page_or_article": c.page_or_article,
+                            "verified": bool(c.verified),
+                        }
+                        for c in prev_cit_rows
+                    ]
+            except Exception as pc_exc:
+                logger.warning("[Agent] request_id=%s deepen prev citations skipped: %s", request_id, pc_exc)
+
+            deepen_missing_gaps = detect_material_gaps(
+                deepen_prev_citations,
+                has_portal_id=(thread.portal_id is not None),
+                intent=gate.intent,
+                original_request=deepen_orig_request,
+                user_feedback=user_message,
+            )
+            # Escalate model (keeping base model as safe fallback)
+            escalated = resolve_deepen_model(cfg, model)
+            if escalated != model:
+                fallback_model = model
+                model = escalated
+                asst_row.model = model
+            await _emit_status("deepen_diag", "Diagnostic des sources manquantes…")
+
     ref_date = await _resolve_offer_ref_date(session, thread.portal_id)
     tool_names = list(get_tool_subset(gate.intent))
+    if deepen_active:
+        for g in deepen_missing_gaps:
+            for tn in (g.get("tools") or []):
+                if tn not in tool_names:
+                    tool_names.append(tn)
     if "navigate_to_page" not in tool_names:
         tool_names.append("navigate_to_page")
     if thread.portal_id is not None and "start_offer_analysis" not in tool_names:
@@ -1025,6 +1125,55 @@ async def run_agent_turn(
                 _r_args["year"] = int(radar_ctx["year"])
             await _safe_preload("query_radar_data", _r_args, "ACTIVE_RADAR_CONTEXT_DATA")
 
+        # Deepen pass: deterministically retrieve any missing primary-source tools in 1 sweep
+        if deepen_active:
+            gap_ids = {g["id"] for g in deepen_missing_gaps}
+            if thread.portal_id is not None and "dce_primary_sources" in gap_ids:
+                await _emit_status("deepen_dce", "Lecture approfondie des pièces originales (DCE / preuves)…")
+                if not doc_data:
+                    doc_data = await _safe_preload(
+                        "search_offer_documents",
+                        {"portal_id": thread.portal_id, "query": deepen_orig_request[:220], "top_k": 7},
+                        "DEEPEN_OFFER_DOCUMENTS_OCR",
+                    )
+                    if doc_data is not None:
+                        deepen_preloaded_tools.append("search_offer_documents")
+                if isinstance(doc_data, dict) and not (doc_data.get("matches") or doc_data.get("chunks")):
+                    if doc_data.get("ocr_pending"):
+                        deepen_unavailable.append("OCR du DCE encore en cours de traitement.")
+                    else:
+                        deepen_unavailable.append("Aucune pièce DCE téléchargée ou lisible pour cette offre.")
+                ev_data = await _safe_preload("get_evidence_register", {"portal_id": thread.portal_id}, "DEEPEN_EVIDENCE_REGISTER")
+                if ev_data is not None:
+                    deepen_preloaded_tools.append("get_evidence_register")
+            if "radar_comparables" in gap_ids:
+                await _emit_status("deepen_radar", "Recherche de comparables et prix attribués…")
+                sim_args_d: Dict[str, Any] = {"scope": "both", "limit": 8}
+                if thread.portal_id is not None:
+                    sim_args_d["portal_id"] = thread.portal_id
+                else:
+                    sim_args_d["query"] = (deepen_orig_request or user_message)[:220]
+                sim_d = await _safe_preload("find_similar_offers_and_awards", sim_args_d, "DEEPEN_SIMILAR_AWARDS")
+                if sim_d is not None:
+                    deepen_preloaded_tools.append("find_similar_offers_and_awards")
+                    if not (sim_d.get("awards") or sim_d.get("similar_awards") or sim_d.get("offers")):
+                        deepen_unavailable.append("Aucun marché comparable attribué trouvé dans l'historique.")
+            if "law_decree_2_22_431" in gap_ids:
+                await _emit_status("deepen_law", "Vérification des articles du Décret 2-22-431…")
+                law_d = await _safe_preload("search_law", {"query": (deepen_orig_request or user_message)[:300], "top_k": 4}, "DEEPEN_LAW_RESULTS")
+                if law_d is not None:
+                    deepen_preloaded_tools.append("search_law")
+            if thread.portal_id is not None and "pricing_calculations" in gap_ids:
+                await _emit_status("deepen_price", "Recalcul des scénarios prix & marges…")
+                pr_d = await _safe_preload("compute_pricing_scenarios", {"portal_id": thread.portal_id}, "DEEPEN_PRICING_SCENARIOS")
+                if pr_d is not None:
+                    deepen_preloaded_tools.append("compute_pricing_scenarios")
+            if thread.portal_id is not None and "compliance_validation" in gap_ids:
+                await _emit_status("deepen_valid", "Contrôle conformité & contradictions…")
+                vr_d = await _safe_preload("run_validator_review", {"portal_id": thread.portal_id}, "DEEPEN_VALIDATOR_REVIEW")
+                if vr_d is not None:
+                    deepen_preloaded_tools.append("run_validator_review")
+
         pinned_buyer_name = (sum_data or {}).get("buyer_name") if isinstance(sum_data, dict) else None
         system_prompt = build_system_prompt(
             profile_card=profile_card,
@@ -1036,6 +1185,18 @@ async def run_agent_turn(
             radar_ctx=radar_ctx,
             pinned_buyer_name=pinned_buyer_name,
         )
+        if deepen_active and deepen_target_msg is not None:
+            system_prompt = (
+                system_prompt
+                + "\n\n"
+                + build_deepen_instructions(
+                    original_request=deepen_orig_request,
+                    previous_answer=deepen_target_msg.content or "",
+                    user_feedback=user_message,
+                    missing_gaps=deepen_missing_gaps,
+                    language=gate.language,
+                )
+            )
         # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).
         try:
             from src.engine.agent.fact_register import (
@@ -1308,11 +1469,24 @@ async def run_agent_turn(
             analysis_cta=analysis_cta,
             portal_id=thread.portal_id,
         )
+        deepen_meta_out: Optional[Dict[str, Any]] = None
+        if deepen_active and deepen_target_msg is not None:
+            deepen_meta_out = compute_deepen_delta(
+                deepen_prev_citations,
+                saved_citations,
+                missing_gaps=deepen_missing_gaps,
+                tools_executed=list(tools_executed) + deepen_preloaded_tools,
+                unavailable_sources=deepen_unavailable,
+                target_message_id=str(deepen_target_msg.id),
+                escalated_model=used_model,
+                user_feedback=user_message,
+            )
+
         credit_receipt = {
             "v": 1,
-            "cost_tier": "standard" if not degraded_no_tools else "light",
+            "cost_tier": "deepen" if deepen_active else ("standard" if not degraded_no_tools else "light"),
             "latency_ms": int(asst_row.latency_ms or 0),
-            "tools_count": len(tools_executed),
+            "tools_count": len(tools_executed) + len(deepen_preloaded_tools),
         }
 
         ui_cards_payload = {
@@ -1322,7 +1496,10 @@ async def run_agent_turn(
             "confirm_actions": confirm_actions,
             "followups": followups,
         }
-        asst_row.gate_json = {**(asst_row.gate_json or {}), "_ui": ui_cards_payload}
+        next_gate_json = {**(asst_row.gate_json or {}), "_ui": ui_cards_payload}
+        if deepen_meta_out is not None:
+            next_gate_json["_deepen"] = deepen_meta_out
+        asst_row.gate_json = next_gate_json
         await session.flush()
         if hasattr(session, "commit"):
             await session.commit()
@@ -1453,6 +1630,8 @@ def _serialize_message(msg: Optional[AgentMessage]) -> Optional[Dict[str, Any]]:
         out["hidden_billing_only"] = True
     if isinstance(g_json.get("ui_cards"), list) and g_json["ui_cards"]:
         out["voice_cards"] = g_json["ui_cards"]
+    if isinstance(g_json.get("_deepen"), dict):
+        out["deepen_meta"] = g_json["_deepen"]
     if g_json.get("original_transcript"):
         out["original_transcript"] = str(g_json["original_transcript"])
     if g_json.get("transcript_correction_reason"):
