@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261225e"></script>
+<script src="/static/js/pages/radar.js?v=20261225f"></script>
 {% endblock %}
 
 {% block shell %}
@@ -230,19 +230,19 @@
                 <!-- Buyer Alert Chips (Filter) -->
                 <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtre profil des acheteurs">
                     <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mr-1">Profil :</span>
-                    <button type="button" @click="radarFilters.buyerAlert = 'all'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                    <button type="button" @click="radarFilters.buyerAlert = 'all'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                             :aria-pressed="radarFilters.buyerAlert === 'all' ? 'true' : 'false'"
                             :class="radarFilters.buyerAlert === 'all' ? 'bg-emerald-600 text-white border-emerald-500 font-semibold' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
                             class="min-h-[28px] px-2.5 rounded-lg border text-[11px] transition-colors">Tous</button>
-                    <button type="button" x-show="radarFilters.sourceType === 'ao'" x-cloak @click="radarFilters.buyerAlert = 'priced'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                    <button type="button" x-show="radarFilters.sourceType === 'ao'" x-cloak @click="radarFilters.buyerAlert = 'priced'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                             :aria-pressed="radarFilters.buyerAlert === 'priced' ? 'true' : 'false'"
                             :class="radarFilters.buyerAlert === 'priced' ? 'bg-cyan-500/25 text-cyan-200 border-cyan-500/50 font-semibold' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
                             class="min-h-[28px] px-2.5 rounded-lg border text-[11px] transition-colors">AO chiffrés</button>
-                    <button type="button" x-show="radarFilters.sourceType === 'ao'" x-cloak @click="radarFilters.buyerAlert = 'open_ao'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                    <button type="button" x-show="radarFilters.sourceType === 'ao'" x-cloak @click="radarFilters.buyerAlert = 'open_ao'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                             :aria-pressed="radarFilters.buyerAlert === 'open_ao' ? 'true' : 'false'"
                             :class="radarFilters.buyerAlert === 'open_ao' ? 'bg-emerald-500/25 text-emerald-200 border-emerald-500/50 font-semibold' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
                             class="min-h-[28px] px-2.5 rounded-lg border text-[11px] transition-colors">AO ouverts</button>
-                    <button type="button" @click="radarFilters.buyerAlert = 'monopoly'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                    <button type="button" @click="radarFilters.buyerAlert = 'monopoly'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                             :aria-pressed="radarFilters.buyerAlert === 'monopoly' ? 'true' : 'false'"
                             :class="radarFilters.buyerAlert === 'monopoly' ? 'bg-rose-500/25 text-rose-300 border-rose-500/50 font-semibold' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
                             class="min-h-[28px] px-2.5 rounded-lg border text-[11px] transition-colors">Captifs</button>
@@ -268,19 +268,19 @@
                             Trier par :
                         </span>
                         <div class="inline-flex flex-nowrap items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 overflow-x-auto no-scrollbar w-full sm:w-auto">
-                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'amount'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'amount'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                                     :aria-pressed="radarFilters.sortBy === 'amount' ? 'true' : 'false'"
                                     :class="radarFilters.sortBy === 'amount' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-100'"
                                     class="flex-1 sm:flex-none min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1">
                                 <span>Volume total</span><span x-show="radarFilters.sortBy === 'amount'" aria-hidden="true">↓</span>
                             </button>
-                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'wins'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'wins'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                                     :aria-pressed="radarFilters.sortBy === 'wins' ? 'true' : 'false'"
                                     :class="radarFilters.sortBy === 'wins' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-100'"
                                     class="flex-1 sm:flex-none min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1">
                                 <span x-text="radarFilters.sourceType === 'ao' ? 'Nb AO' : 'Nb BDC'"></span><span x-show="radarFilters.sortBy === 'wins'" aria-hidden="true">↓</span>
                             </button>
-                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'avg_amount'; fetchMarketRadar({ tabOnly: 'buyers' })"
+                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'avg_amount'; fetchMarketRadar({ activeTabOnly: 'buyers' })"
                                     :aria-pressed="radarFilters.sortBy === 'avg_amount' ? 'true' : 'false'"
                                     :class="radarFilters.sortBy === 'avg_amount' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-100'"
                                     class="flex-1 sm:flex-none min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1">
@@ -372,130 +372,184 @@
             </div>
         </div>
 
-        <!-- SPLIT VIEW (2 panels): Selected Sector vs All Sectors Included -->
-        <div x-show="radarFilters.nature && radarFilters.nature !== 'all'" x-cloak
-             class="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
-            <!-- Panel 1: Selected Sector -->
-            <div class="bg-slate-900 rounded-2xl border border-emerald-500/30 overflow-hidden shadow-lg">
-                <div class="px-4 py-3 border-b border-slate-800 bg-emerald-950/20 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <h3 class="text-xs sm:text-sm font-bold text-white truncate" x-text="getSelectedNatureLabel(false)"></h3>
-                        <p class="text-[11px] text-emerald-300/80"
-                           x-text="buyerMainSectorOnly ? 'Acheteurs dont c’est le cœur d’achat principal' : 'Tous les acheteurs actifs dans ce secteur'"></p>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 tabular-nums shrink-0"
-                          x-text="formatCountFr(buyersTotalCount || marketRadar.buyers.length)"></span>
-                </div>
-                <div class="divide-y divide-slate-800/60" :class="buyersLoadingInline ? 'opacity-60' : ''">
-                    <div x-show="!loadingRadar && !buyersLoadingInline && marketRadar.buyers.length === 0" class="p-6 text-center text-xs text-slate-400">
-                        Aucun acheteur dans ce secteur pour ces filtres.
-                    </div>
-                    <template x-for="(b, bIdx) in (showAllBuyersList ? marketRadar.buyers : marketRadar.buyers.slice(0, 10))" :key="'bsec-' + b.buyer_name">
-                        <button type="button" @click="openBuyerDashboard(b.buyer_name)"
-                                class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-start gap-2 min-w-0 flex-1">
-                                    <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-emerald-500/25 text-[11px] font-bold text-emerald-300 tabular-nums shrink-0"
-                                          x-text="'#' + (b.rank || (bIdx + 1))"></span>
-                                    <div class="min-w-0 flex-1">
-                                        <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="b.buyer_name"></span>
-                                        <span x-show="b.main_sector_label" class="text-[10px] text-slate-400"
-                                              x-text="'Cœur : ' + (b.main_sector_icon || '') + ' ' + (b.main_sector_short_label || b.main_sector_label) + (b.main_sector_share_pct ? (' (' + b.main_sector_share_pct + '%)') : '')"></span>
-                                    </div>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-lg border text-[10px] font-bold tabular-nums shrink-0"
-                                      :class="b.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'"
-                                      x-text="b.source_type === 'ao' ? ((b.ao_count || 0) + ' AO') : ((b.bdc_count || 0) + ' BDC')"></span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
-                                <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Volume secteur</span>
-                                    <span class="font-bold text-emerald-400 tabular-nums"
-                                          x-text="b.source_type === 'ao' ? ((b.ao_total_mad || 0) > 0 ? formatCompactMad(b.ao_total_mad) : 'N/P') : formatCompactMad(b.total_spent_mad)"></span>
-                                </div>
-                                <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500" x-text="b.source_type === 'ao' ? 'AO secteur' : 'BDC secteur'"></span>
-                                    <span class="font-semibold text-slate-100 tabular-nums" x-text="b.source_type === 'ao' ? (b.ao_count || 0) : (b.bdc_count || 0)"></span>
-                                </div>
-                                <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Moy. / marché</span>
-                                    <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(b.source_type === 'ao' ? (b.ao_avg_mad || b.avg_bdc_mad) : b.avg_bdc_mad)"></span>
-                                </div>
-                            </div>
-                        </button>
-                    </template>
-                </div>
-                <div x-show="(buyersTotalCount || marketRadar.buyers.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
-                    <button type="button" @click="toggleShowAllBuyers()"
-                            class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
-                            x-text="showAllBuyersList ? 'Réduire' : ('Voir tout (' + formatCountFr(buyersTotalCount || marketRadar.buyers.length) + ')')"></button>
-                </div>
+        <!-- SPLIT VIEW (2 columns side-by-side on lg+, segmented toggle on mobile): Selected Sector vs All Sectors -->
+        <div x-show="radarFilters.nature && radarFilters.nature !== 'all'" x-cloak class="space-y-2.5">
+            <!-- Mobile / Small tablet column switcher (< lg) -->
+            <div class="flex lg:hidden bg-slate-950 border border-slate-800 rounded-xl p-1 gap-1" role="tablist" aria-label="Choisir la colonne acheteurs">
+                <button type="button" @click="splitMobileCol = 'sector'" role="tab" :aria-selected="splitMobileCol === 'sector'"
+                        :class="splitMobileCol === 'sector' ? 'bg-emerald-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
+                        class="flex-1 min-h-[36px] px-3 rounded-lg text-xs transition-colors inline-flex items-center justify-center gap-1.5">
+                    <span class="truncate" x-text="getSelectedNatureLabel(true)"></span>
+                    <span class="tabular-nums opacity-85" x-text="'(' + formatCountFr(buyersTotalCount || marketRadar.buyers.length) + ')'"></span>
+                </button>
+                <button type="button" @click="splitMobileCol = 'global'" role="tab" :aria-selected="splitMobileCol === 'global'"
+                        :class="splitMobileCol === 'global' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
+                        class="flex-1 min-h-[36px] px-3 rounded-lg text-xs transition-colors inline-flex items-center justify-center gap-1.5">
+                    <span>Tous secteurs</span>
+                    <span class="tabular-nums opacity-85" x-text="'(' + formatCountFr(buyersAllSectorsTotalCount || buyersAllSectors.length) + ')'"></span>
+                </button>
             </div>
 
-            <!-- Panel 2: All Sectors Included -->
-            <div class="bg-slate-900 rounded-2xl border border-slate-700/80 overflow-hidden shadow-lg">
-                <div class="px-4 py-3 border-b border-slate-800 bg-slate-800/40 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <h3 class="text-xs sm:text-sm font-bold text-white truncate">Tous secteurs confondus</h3>
-                        <p class="text-[11px] text-slate-400">Classement global et cœur d’achat de chaque entité</p>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                <!-- Column 1: Selected Sector -->
+                <div :class="splitMobileCol === 'sector' ? 'block' : 'hidden lg:block'"
+                     class="bg-slate-900 rounded-2xl border border-emerald-500/35 overflow-hidden shadow-lg">
+                    <div class="px-4 py-3 border-b border-slate-800 bg-emerald-950/25 flex items-center justify-between gap-2 lg:sticky lg:top-0 lg:z-10 backdrop-blur-sm">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true"></span>
+                                <h3 class="text-xs sm:text-sm font-bold text-white truncate" x-text="getSelectedNatureLabel(false)"></h3>
+                            </div>
+                            <p class="text-[11px] text-emerald-300/80 mt-0.5"
+                               x-text="buyerMainSectorOnly ? 'Cœur d’achat principal uniquement' : 'Tous les acheteurs actifs dans ce secteur'"></p>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" @click="toggleBuyerMainSectorOnly()"
+                                    :title="buyerMainSectorOnly ? 'Inclure aussi les acheteurs multi-secteurs' : 'Filtrer uniquement sur le cœur d’achat'"
+                                    :class="buyerMainSectorOnly ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50' : 'bg-slate-950 text-slate-300 border-slate-700 hover:text-white'"
+                                    class="min-h-[26px] px-2 rounded-md border text-[10px] font-semibold transition-colors">
+                                <span x-text="buyerMainSectorOnly ? 'Cœur ✓' : 'Cœur'"></span>
+                            </button>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 tabular-nums"
+                                  x-text="formatCountFr(buyersTotalCount || marketRadar.buyers.length)"></span>
+                        </div>
                     </div>
-                    <span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 tabular-nums shrink-0"
-                          x-text="formatCountFr(buyersAllSectorsTotalCount || buyersAllSectors.length)"></span>
-                </div>
-                <div class="divide-y divide-slate-800/60" :class="buyersAllSectorsLoading ? 'opacity-60' : ''">
-                    <div x-show="buyersAllSectorsLoading && buyersAllSectors.length === 0" class="p-4 space-y-2">
-                        <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
-                        <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
-                    </div>
-                    <div x-show="!buyersAllSectorsLoading && buyersAllSectors.length === 0" class="p-6 text-center text-xs text-slate-400">
-                        Aucun acheteur global trouvé pour ces filtres.
-                    </div>
-                    <template x-for="(b, bIdx) in (showAllBuyersAllSectorsList ? buyersAllSectors : buyersAllSectors.slice(0, 10))" :key="'bglob-' + b.buyer_name">
-                        <button type="button" @click="openBuyerDashboard(b.buyer_name)"
-                                class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-start gap-2 min-w-0 flex-1">
-                                    <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-300 tabular-nums shrink-0"
-                                          x-text="'#' + (b.rank || (bIdx + 1))"></span>
-                                    <div class="min-w-0 flex-1 space-y-0.5">
-                                        <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="b.buyer_name"></span>
-                                        <div x-show="b.main_sector_label" class="flex flex-wrap items-center gap-1.5">
-                                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 text-[10px] text-slate-300">
-                                                <span x-text="b.main_sector_icon || '📦'"></span>
-                                                <span x-text="b.main_sector_short_label || b.main_sector_label"></span>
-                                                <span x-show="b.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + b.main_sector_share_pct + '%'"></span>
-                                            </span>
-                                            <span x-show="(b.sectors_count || 0) > 1" class="text-[10px] text-slate-500"
-                                                  x-text="'+' + (b.sectors_count - 1)"></span>
+                    <div class="divide-y divide-slate-800/60" :class="buyersLoadingInline || loadingBuyers ? 'opacity-60' : ''">
+                        <div x-show="loadingBuyers && marketRadar.buyers.length === 0" class="p-4 space-y-2">
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        </div>
+                        <div x-show="!loadingRadar && !loadingBuyers && !buyersLoadingInline && marketRadar.buyers.length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun acheteur dans ce secteur pour ces filtres.
+                        </div>
+                        <template x-for="(b, bIdx) in (showAllBuyersList ? marketRadar.buyers : marketRadar.buyers.slice(0, 10))" :key="'bsec-' + b.buyer_name">
+                            <button type="button" @click="openBuyerDashboard(b.buyer_name)"
+                                    class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5 border-l-2"
+                                    :class="isEntityMainSectorSelected(b) ? 'border-l-emerald-500/80' : 'border-l-amber-500/50'">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 tabular-nums shrink-0"
+                                              x-text="'#' + (b.rank || (bIdx + 1))"></span>
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="b.buyer_name"></span>
+                                            <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                                <span x-show="b.main_sector_label"
+                                                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border"
+                                                      :class="isEntityMainSectorSelected(b) ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-amber-500/10 border-amber-500/25 text-amber-200'">
+                                                    <span x-text="isEntityMainSectorSelected(b) ? '●' : '◐'"></span>
+                                                    <span x-text="isEntityMainSectorSelected(b) ? 'Cœur' : ('Cœur : ' + (b.main_sector_short_label || b.main_sector_label))"></span>
+                                                    <span x-show="b.main_sector_share_pct" class="opacity-75 tabular-nums" x-text="b.main_sector_share_pct + '%'"></span>
+                                                </span>
+                                                <template x-if="getCrossColMatch(b, buyersAllSectors, 'buyer_name')">
+                                                    <span class="text-slate-400 tabular-nums"
+                                                          x-text="'Global #' + (getCrossColMatch(b, buyersAllSectors, 'buyer_name')?.rank || '—')"></span>
+                                                </template>
+                                            </div>
                                         </div>
                                     </div>
+                                    <span class="px-2 py-0.5 rounded-lg border text-[10px] font-bold tabular-nums shrink-0"
+                                          :class="b.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'"
+                                          x-text="b.source_type === 'ao' ? ((b.ao_count || 0) + ' AO') : ((b.bdc_count || 0) + ' BDC')"></span>
                                 </div>
-                                <span class="px-2 py-0.5 rounded-lg border text-[10px] font-bold tabular-nums shrink-0"
-                                      :class="b.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'"
-                                      x-text="b.source_type === 'ao' ? ((b.ao_count || 0) + ' AO') : ((b.bdc_count || 0) + ' BDC')"></span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
-                                <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Volume global</span>
-                                    <span class="font-bold text-emerald-400 tabular-nums"
-                                          x-text="b.source_type === 'ao' ? ((b.ao_total_mad || 0) > 0 ? formatCompactMad(b.ao_total_mad) : 'N/P') : formatCompactMad(b.total_spent_mad)"></span>
+                                <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
+                                    <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Volume <span x-show="radarFilters.sortBy === 'amount'">↓</span></span>
+                                        <span class="font-bold text-emerald-400 tabular-nums"
+                                              x-text="b.source_type === 'ao' ? ((b.ao_total_mad || 0) > 0 ? formatCompactMad(b.ao_total_mad) : 'N/P') : formatCompactMad(b.total_spent_mad)"></span>
+                                    </div>
+                                    <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'wins' ? 'text-indigo-300 font-semibold' : 'text-slate-500'"><span x-text="b.source_type === 'ao' ? 'AO sect.' : 'BDC sect.'"></span><span x-show="radarFilters.sortBy === 'wins'"> ↓</span></span>
+                                        <span class="font-semibold text-slate-100 tabular-nums" x-text="b.source_type === 'ao' ? (b.ao_count || 0) : (b.bdc_count || 0)"></span>
+                                    </div>
+                                    <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Moy. / m.<span x-show="radarFilters.sortBy === 'avg_amount'"> ↓</span></span>
+                                        <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(b.source_type === 'ao' ? (b.ao_avg_mad || b.avg_bdc_mad) : b.avg_bdc_mad)"></span>
+                                    </div>
                                 </div>
-                                <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500" x-text="b.source_type === 'ao' ? 'AO globaux' : 'BDC globaux'"></span>
-                                    <span class="font-semibold text-slate-100 tabular-nums" x-text="b.source_type === 'ao' ? (b.ao_count || 0) : (b.bdc_count || 0)"></span>
-                                </div>
-                                <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Moy. / marché</span>
-                                    <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(b.source_type === 'ao' ? (b.ao_avg_mad || b.avg_bdc_mad) : b.avg_bdc_mad)"></span>
-                                </div>
-                            </div>
-                        </button>
-                    </template>
+                            </button>
+                        </template>
+                    </div>
+                    <div x-show="(buyersTotalCount || marketRadar.buyers.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
+                        <button type="button" @click="toggleShowAllBuyers()"
+                                class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
+                                x-text="showAllBuyersList ? 'Réduire' : ('Voir tout (' + formatCountFr(buyersTotalCount || marketRadar.buyers.length) + ')')"></button>
+                    </div>
                 </div>
-                <div x-show="(buyersAllSectorsTotalCount || buyersAllSectors.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
-                    <button type="button" @click="toggleShowAllBuyersAllSectors()"
-                            class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
-                            x-text="showAllBuyersAllSectorsList ? 'Réduire' : ('Voir tout (' + formatCountFr(buyersAllSectorsTotalCount || buyersAllSectors.length) + ')')"></button>
+
+                <!-- Column 2: All Sectors Included -->
+                <div :class="splitMobileCol === 'global' ? 'block' : 'hidden lg:block'"
+                     class="bg-slate-900 rounded-2xl border border-slate-700/80 overflow-hidden shadow-lg">
+                    <div class="px-4 py-3 border-b border-slate-800 bg-slate-800/50 flex items-center justify-between gap-2 lg:sticky lg:top-0 lg:z-10 backdrop-blur-sm">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-indigo-400 shrink-0" aria-hidden="true"></span>
+                                <h3 class="text-xs sm:text-sm font-bold text-white truncate">Tous secteurs confondus</h3>
+                            </div>
+                            <p class="text-[11px] text-slate-400 mt-0.5">Classement global · entités présentes dans le secteur surlignées</p>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 tabular-nums shrink-0"
+                              x-text="formatCountFr(buyersAllSectorsTotalCount || buyersAllSectors.length)"></span>
+                    </div>
+                    <div class="divide-y divide-slate-800/60" :class="buyersAllSectorsLoading ? 'opacity-60' : ''">
+                        <div x-show="buyersAllSectorsLoading && buyersAllSectors.length === 0" class="p-4 space-y-2">
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        </div>
+                        <div x-show="!buyersAllSectorsLoading && buyersAllSectors.length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun acheteur global trouvé pour ces filtres.
+                        </div>
+                        <template x-for="(b, bIdx) in (showAllBuyersAllSectorsList ? buyersAllSectors : buyersAllSectors.slice(0, 10))" :key="'bglob-' + b.buyer_name">
+                            <button type="button" @click="openBuyerDashboard(b.buyer_name)"
+                                    class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5 border-l-2"
+                                    :class="getCrossColMatch(b, marketRadar.buyers, 'buyer_name') ? 'border-l-emerald-500/80 bg-emerald-950/10' : 'border-l-transparent'">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-300 tabular-nums shrink-0"
+                                              x-text="'#' + (b.rank || (bIdx + 1))"></span>
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="b.buyer_name"></span>
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span x-show="b.main_sector_label"
+                                                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 text-[10px] text-slate-300">
+                                                    <span x-text="b.main_sector_icon || '📦'"></span>
+                                                    <span x-text="b.main_sector_short_label || b.main_sector_label"></span>
+                                                    <span x-show="b.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + b.main_sector_share_pct + '%'"></span>
+                                                </span>
+                                                <span x-show="(b.sectors_count || 0) > 1" class="text-[10px] text-slate-500"
+                                                      x-text="'+' + (b.sectors_count - 1)"></span>
+                                                <span x-show="getCrossColMatch(b, marketRadar.buyers, 'buyer_name')"
+                                                      class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold"
+                                                      x-text="'Secteur #' + (getCrossColMatch(b, marketRadar.buyers, 'buyer_name')?.rank || '✓')"></span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <span class="px-2 py-0.5 rounded-lg border text-[10px] font-bold tabular-nums shrink-0"
+                                          :class="b.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'"
+                                          x-text="b.source_type === 'ao' ? ((b.ao_count || 0) + ' AO') : ((b.bdc_count || 0) + ' BDC')"></span>
+                                </div>
+                                <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
+                                    <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Volume <span x-show="radarFilters.sortBy === 'amount'">↓</span></span>
+                                        <span class="font-bold text-emerald-400 tabular-nums"
+                                              x-text="b.source_type === 'ao' ? ((b.ao_total_mad || 0) > 0 ? formatCompactMad(b.ao_total_mad) : 'N/P') : formatCompactMad(b.total_spent_mad)"></span>
+                                    </div>
+                                    <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'wins' ? 'text-indigo-300 font-semibold' : 'text-slate-500'"><span x-text="b.source_type === 'ao' ? 'AO glob.' : 'BDC glob.'"></span><span x-show="radarFilters.sortBy === 'wins'"> ↓</span></span>
+                                        <span class="font-semibold text-slate-100 tabular-nums" x-text="b.source_type === 'ao' ? (b.ao_count || 0) : (b.bdc_count || 0)"></span>
+                                    </div>
+                                    <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Moy. / m.<span x-show="radarFilters.sortBy === 'avg_amount'"> ↓</span></span>
+                                        <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(b.source_type === 'ao' ? (b.ao_avg_mad || b.avg_bdc_mad) : b.avg_bdc_mad)"></span>
+                                    </div>
+                                </div>
+                            </button>
+                        </template>
+                    </div>
+                    <div x-show="(buyersAllSectorsTotalCount || buyersAllSectors.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
+                        <button type="button" @click="toggleShowAllBuyersAllSectors()"
+                                class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
+                                x-text="showAllBuyersAllSectorsList ? 'Réduire' : ('Voir tout (' + formatCountFr(buyersAllSectorsTotalCount || buyersAllSectors.length) + ')')"></button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -572,19 +626,19 @@
                             Trier par :
                         </span>
                         <div class="inline-flex flex-nowrap items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 overflow-x-auto no-scrollbar w-full sm:w-auto">
-                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'amount'; fetchMarketRadar({ tabOnly: 'competitors' })"
+                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'amount'; fetchMarketRadar({ activeTabOnly: 'competitors' })"
                                     :aria-pressed="radarFilters.sortBy === 'amount' ? 'true' : 'false'"
                                     :class="radarFilters.sortBy === 'amount' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-100'"
                                     class="flex-1 sm:flex-none min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1">
                                 <span>Volume total</span><span x-show="radarFilters.sortBy === 'amount'" aria-hidden="true">↓</span>
                             </button>
-                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'wins'; fetchMarketRadar({ tabOnly: 'competitors' })"
+                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'wins'; fetchMarketRadar({ activeTabOnly: 'competitors' })"
                                     :aria-pressed="radarFilters.sortBy === 'wins' ? 'true' : 'false'"
                                     :class="radarFilters.sortBy === 'wins' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-100'"
                                     class="flex-1 sm:flex-none min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1">
                                 <span>Nb attributions</span><span x-show="radarFilters.sortBy === 'wins'" aria-hidden="true">↓</span>
                             </button>
-                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'avg_amount'; fetchMarketRadar({ tabOnly: 'competitors' })"
+                            <button type="button" @click="_userPickedSort = true; radarFilters.sortBy = 'avg_amount'; fetchMarketRadar({ activeTabOnly: 'competitors' })"
                                     :aria-pressed="radarFilters.sortBy === 'avg_amount' ? 'true' : 'false'"
                                     :class="radarFilters.sortBy === 'avg_amount' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-100'"
                                     class="flex-1 sm:flex-none min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1">
@@ -678,132 +732,186 @@
             </div>
         </div>
 
-        <!-- SPLIT VIEW (2 panels): Selected Sector vs All Sectors Included -->
-        <div x-show="radarFilters.nature && radarFilters.nature !== 'all'" x-cloak
-             class="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
-            <!-- Panel 1: Selected Sector -->
-            <div class="bg-slate-900 rounded-2xl border border-emerald-500/30 overflow-hidden shadow-lg">
-                <div class="px-4 py-3 border-b border-slate-800 bg-emerald-950/20 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <h3 class="text-xs sm:text-sm font-bold text-white truncate" x-text="getSelectedNatureLabel(false)"></h3>
-                        <p class="text-[11px] text-emerald-300/80"
-                           x-text="competitorMainSectorOnly ? 'Sociétés dont c’est le cœur de métier' : 'Toutes les sociétés actives dans ce secteur'"></p>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 tabular-nums shrink-0"
-                          x-text="formatCountFr(competitorsTotalCount || marketRadar.competitors.length)"></span>
-                </div>
-                <div class="divide-y divide-slate-800/60" :class="competitorsLoadingInline ? 'opacity-60' : ''">
-                    <div x-show="!loadingRadar && !competitorsLoadingInline && marketRadar.competitors.length === 0" class="p-6 text-center text-xs text-slate-400">
-                        Aucun attributaire dans ce secteur pour ces filtres.
-                    </div>
-                    <template x-for="(c, cIdx) in (showAllCompetitorsList ? marketRadar.competitors : marketRadar.competitors.slice(0, 10))" :key="'sec-' + c.winner_name">
-                        <button type="button" @click="openCompetitorDossier(c.winner_name)"
-                                class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-start gap-2 min-w-0 flex-1">
-                                    <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-emerald-500/25 text-[11px] font-bold text-emerald-300 tabular-nums shrink-0"
-                                          x-text="'#' + (c.rank || (cIdx + 1))"></span>
-                                    <div class="min-w-0 flex-1">
-                                        <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
-                                        <span x-show="c.main_sector_label" class="text-[10px] text-slate-400"
-                                              x-text="'Cœur : ' + (c.main_sector_icon || '') + ' ' + (c.main_sector_short_label || c.main_sector_label) + (c.main_sector_share_pct ? (' (' + c.main_sector_share_pct + '%)') : '')"></span>
-                                    </div>
-                                </div>
-                                <span x-show="competitorLifecycleBadge(c).label"
-                                      class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
-                                      :class="competitorLifecycleBadge(c).cls"
-                                      x-text="competitorLifecycleBadge(c).label"></span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
-                                <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Volume secteur</span>
-                                    <span class="font-bold text-emerald-400 tabular-nums"
-                                          x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
-                                </div>
-                                <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Attr. secteur</span>
-                                    <span class="font-semibold text-slate-100 tabular-nums" x-text="(c.total_wins ?? 0)"></span>
-                                </div>
-                                <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Moy. / marché</span>
-                                    <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(c.avg_contract_mad)"></span>
-                                </div>
-                            </div>
-                        </button>
-                    </template>
-                </div>
-                <div x-show="(competitorsTotalCount || marketRadar.competitors.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
-                    <button type="button" @click="toggleShowAllCompetitors()"
-                            class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
-                            x-text="showAllCompetitorsList ? 'Réduire' : ('Voir tout (' + formatCountFr(competitorsTotalCount || marketRadar.competitors.length) + ')')"></button>
-                </div>
+        <!-- SPLIT VIEW (2 columns side-by-side on lg+, segmented toggle on mobile): Selected Sector vs All Sectors -->
+        <div x-show="radarFilters.nature && radarFilters.nature !== 'all'" x-cloak class="space-y-2.5">
+            <!-- Mobile / Small tablet column switcher (< lg) -->
+            <div class="flex lg:hidden bg-slate-950 border border-slate-800 rounded-xl p-1 gap-1" role="tablist" aria-label="Choisir la colonne concurrents">
+                <button type="button" @click="splitMobileCol = 'sector'" role="tab" :aria-selected="splitMobileCol === 'sector'"
+                        :class="splitMobileCol === 'sector' ? 'bg-emerald-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
+                        class="flex-1 min-h-[36px] px-3 rounded-lg text-xs transition-colors inline-flex items-center justify-center gap-1.5">
+                    <span class="truncate" x-text="getSelectedNatureLabel(true)"></span>
+                    <span class="tabular-nums opacity-85" x-text="'(' + formatCountFr(competitorsTotalCount || marketRadar.competitors.length) + ')'"></span>
+                </button>
+                <button type="button" @click="splitMobileCol = 'global'" role="tab" :aria-selected="splitMobileCol === 'global'"
+                        :class="splitMobileCol === 'global' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-white'"
+                        class="flex-1 min-h-[36px] px-3 rounded-lg text-xs transition-colors inline-flex items-center justify-center gap-1.5">
+                    <span>Tous secteurs</span>
+                    <span class="tabular-nums opacity-85" x-text="'(' + formatCountFr(competitorsAllSectorsTotalCount || competitorsAllSectors.length) + ')'"></span>
+                </button>
             </div>
 
-            <!-- Panel 2: All Sectors Included -->
-            <div class="bg-slate-900 rounded-2xl border border-slate-700/80 overflow-hidden shadow-lg">
-                <div class="px-4 py-3 border-b border-slate-800 bg-slate-800/40 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                        <h3 class="text-xs sm:text-sm font-bold text-white truncate">Tous secteurs confondus</h3>
-                        <p class="text-[11px] text-slate-400">Classement global et cœur de métier de chaque société</p>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                <!-- Column 1: Selected Sector -->
+                <div :class="splitMobileCol === 'sector' ? 'block' : 'hidden lg:block'"
+                     class="bg-slate-900 rounded-2xl border border-emerald-500/35 overflow-hidden shadow-lg">
+                    <div class="px-4 py-3 border-b border-slate-800 bg-emerald-950/25 flex items-center justify-between gap-2 lg:sticky lg:top-0 lg:z-10 backdrop-blur-sm">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true"></span>
+                                <h3 class="text-xs sm:text-sm font-bold text-white truncate" x-text="getSelectedNatureLabel(false)"></h3>
+                            </div>
+                            <p class="text-[11px] text-emerald-300/80 mt-0.5"
+                               x-text="competitorMainSectorOnly ? 'Cœur de métier uniquement' : 'Toutes les sociétés actives dans ce secteur'"></p>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" @click="toggleCompetitorMainSectorOnly()"
+                                    :title="competitorMainSectorOnly ? 'Inclure aussi les sociétés multi-secteurs' : 'Filtrer uniquement sur le cœur de métier'"
+                                    :class="competitorMainSectorOnly ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50' : 'bg-slate-950 text-slate-300 border-slate-700 hover:text-white'"
+                                    class="min-h-[26px] px-2 rounded-md border text-[10px] font-semibold transition-colors">
+                                <span x-text="competitorMainSectorOnly ? 'Cœur ✓' : 'Cœur'"></span>
+                            </button>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 tabular-nums"
+                                  x-text="formatCountFr(competitorsTotalCount || marketRadar.competitors.length)"></span>
+                        </div>
                     </div>
-                    <span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 tabular-nums shrink-0"
-                          x-text="formatCountFr(competitorsAllSectorsTotalCount || competitorsAllSectors.length)"></span>
-                </div>
-                <div class="divide-y divide-slate-800/60" :class="competitorsAllSectorsLoading ? 'opacity-60' : ''">
-                    <div x-show="competitorsAllSectorsLoading && competitorsAllSectors.length === 0" class="p-4 space-y-2">
-                        <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
-                        <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
-                    </div>
-                    <div x-show="!competitorsAllSectorsLoading && competitorsAllSectors.length === 0" class="p-6 text-center text-xs text-slate-400">
-                        Aucun attributaire global trouvé pour ces filtres.
-                    </div>
-                    <template x-for="(c, cIdx) in (showAllCompetitorsAllSectorsList ? competitorsAllSectors : competitorsAllSectors.slice(0, 10))" :key="'glob-' + c.winner_name">
-                        <button type="button" @click="openCompetitorDossier(c.winner_name)"
-                                class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-start gap-2 min-w-0 flex-1">
-                                    <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-300 tabular-nums shrink-0"
-                                          x-text="'#' + (c.rank || (cIdx + 1))"></span>
-                                    <div class="min-w-0 flex-1 space-y-0.5">
-                                        <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
-                                        <div x-show="c.main_sector_label" class="flex flex-wrap items-center gap-1.5">
-                                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 text-[10px] text-slate-300">
-                                                <span x-text="c.main_sector_icon || '📦'"></span>
-                                                <span x-text="c.main_sector_short_label || c.main_sector_label"></span>
-                                                <span x-show="c.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + c.main_sector_share_pct + '%'"></span>
-                                            </span>
-                                            <span x-show="(c.sectors_count || 0) > 1" class="text-[10px] text-slate-500"
-                                                  x-text="'+' + (c.sectors_count - 1)"></span>
+                    <div class="divide-y divide-slate-800/60" :class="competitorsLoadingInline || loadingCompetitors ? 'opacity-60' : ''">
+                        <div x-show="loadingCompetitors && marketRadar.competitors.length === 0" class="p-4 space-y-2">
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        </div>
+                        <div x-show="!loadingRadar && !loadingCompetitors && !competitorsLoadingInline && marketRadar.competitors.length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun attributaire dans ce secteur pour ces filtres.
+                        </div>
+                        <template x-for="(c, cIdx) in (showAllCompetitorsList ? marketRadar.competitors : marketRadar.competitors.slice(0, 10))" :key="'sec-' + c.winner_name">
+                            <button type="button" @click="openCompetitorDossier(c.winner_name)"
+                                    class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5 border-l-2"
+                                    :class="isEntityMainSectorSelected(c) ? 'border-l-emerald-500/80' : 'border-l-amber-500/50'">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 tabular-nums shrink-0"
+                                              x-text="'#' + (c.rank || (cIdx + 1))"></span>
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
+                                            <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                                <span x-show="c.main_sector_label"
+                                                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border"
+                                                      :class="isEntityMainSectorSelected(c) ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-amber-500/10 border-amber-500/25 text-amber-200'">
+                                                    <span x-text="isEntityMainSectorSelected(c) ? '●' : '◐'"></span>
+                                                    <span x-text="isEntityMainSectorSelected(c) ? 'Cœur' : ('Cœur : ' + (c.main_sector_short_label || c.main_sector_label))"></span>
+                                                    <span x-show="c.main_sector_share_pct" class="opacity-75 tabular-nums" x-text="c.main_sector_share_pct + '%'"></span>
+                                                </span>
+                                                <template x-if="getCrossColMatch(c, competitorsAllSectors, 'winner_name')">
+                                                    <span class="text-slate-400 tabular-nums"
+                                                          x-text="'Global #' + (getCrossColMatch(c, competitorsAllSectors, 'winner_name')?.rank || '—')"></span>
+                                                </template>
+                                            </div>
                                         </div>
                                     </div>
+                                    <span x-show="competitorLifecycleBadge(c).label"
+                                          class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
+                                          :class="competitorLifecycleBadge(c).cls"
+                                          x-text="competitorLifecycleBadge(c).label"></span>
                                 </div>
-                                <span x-show="competitorLifecycleBadge(c).label"
-                                      class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
-                                      :class="competitorLifecycleBadge(c).cls"
-                                      x-text="competitorLifecycleBadge(c).label"></span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
-                                <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Volume global</span>
-                                    <span class="font-bold text-emerald-400 tabular-nums"
-                                          x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
+                                <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
+                                    <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Volume <span x-show="radarFilters.sortBy === 'amount'">↓</span></span>
+                                        <span class="font-bold text-emerald-400 tabular-nums"
+                                              x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
+                                    </div>
+                                    <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'wins' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Attr. sect.<span x-show="radarFilters.sortBy === 'wins'"> ↓</span></span>
+                                        <span class="font-semibold text-slate-100 tabular-nums" x-text="(c.total_wins ?? 0)"></span>
+                                    </div>
+                                    <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Moy. / m.<span x-show="radarFilters.sortBy === 'avg_amount'"> ↓</span></span>
+                                        <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(c.avg_contract_mad)"></span>
+                                    </div>
                                 </div>
-                                <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Attr. globales</span>
-                                    <span class="font-semibold text-slate-100 tabular-nums" x-text="(c.total_wins ?? 0)"></span>
-                                </div>
-                                <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
-                                    <span class="block text-[10px] text-slate-500">Moy. / marché</span>
-                                    <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(c.avg_contract_mad)"></span>
-                                </div>
-                            </div>
-                        </button>
-                    </template>
+                            </button>
+                        </template>
+                    </div>
+                    <div x-show="(competitorsTotalCount || marketRadar.competitors.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
+                        <button type="button" @click="toggleShowAllCompetitors()"
+                                class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
+                                x-text="showAllCompetitorsList ? 'Réduire' : ('Voir tout (' + formatCountFr(competitorsTotalCount || marketRadar.competitors.length) + ')')"></button>
+                    </div>
                 </div>
-                <div x-show="(competitorsAllSectorsTotalCount || competitorsAllSectors.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
-                    <button type="button" @click="toggleShowAllCompetitorsAllSectors()"
-                            class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
-                            x-text="showAllCompetitorsAllSectorsList ? 'Réduire' : ('Voir tout (' + formatCountFr(competitorsAllSectorsTotalCount || competitorsAllSectors.length) + ')')"></button>
+
+                <!-- Column 2: All Sectors Included -->
+                <div :class="splitMobileCol === 'global' ? 'block' : 'hidden lg:block'"
+                     class="bg-slate-900 rounded-2xl border border-slate-700/80 overflow-hidden shadow-lg">
+                    <div class="px-4 py-3 border-b border-slate-800 bg-slate-800/50 flex items-center justify-between gap-2 lg:sticky lg:top-0 lg:z-10 backdrop-blur-sm">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-indigo-400 shrink-0" aria-hidden="true"></span>
+                                <h3 class="text-xs sm:text-sm font-bold text-white truncate">Tous secteurs confondus</h3>
+                            </div>
+                            <p class="text-[11px] text-slate-400 mt-0.5">Classement global · sociétés présentes dans le secteur surlignées</p>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 tabular-nums shrink-0"
+                              x-text="formatCountFr(competitorsAllSectorsTotalCount || competitorsAllSectors.length)"></span>
+                    </div>
+                    <div class="divide-y divide-slate-800/60" :class="competitorsAllSectorsLoading ? 'opacity-60' : ''">
+                        <div x-show="competitorsAllSectorsLoading && competitorsAllSectors.length === 0" class="p-4 space-y-2">
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                            <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        </div>
+                        <div x-show="!competitorsAllSectorsLoading && competitorsAllSectors.length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun attributaire global trouvé pour ces filtres.
+                        </div>
+                        <template x-for="(c, cIdx) in (showAllCompetitorsAllSectorsList ? competitorsAllSectors : competitorsAllSectors.slice(0, 10))" :key="'glob-' + c.winner_name">
+                            <button type="button" @click="openCompetitorDossier(c.winner_name)"
+                                    class="w-full text-left px-4 py-3 hover:bg-slate-800/40 transition-colors space-y-1.5 border-l-2"
+                                    :class="getCrossColMatch(c, marketRadar.competitors, 'winner_name') ? 'border-l-emerald-500/80 bg-emerald-950/10' : 'border-l-transparent'">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-300 tabular-nums shrink-0"
+                                              x-text="'#' + (c.rank || (cIdx + 1))"></span>
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <span class="block text-xs sm:text-[13px] font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span x-show="c.main_sector_label"
+                                                      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 text-[10px] text-slate-300">
+                                                    <span x-text="c.main_sector_icon || '📦'"></span>
+                                                    <span x-text="c.main_sector_short_label || c.main_sector_label"></span>
+                                                    <span x-show="c.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + c.main_sector_share_pct + '%'"></span>
+                                                </span>
+                                                <span x-show="(c.sectors_count || 0) > 1" class="text-[10px] text-slate-500"
+                                                      x-text="'+' + (c.sectors_count - 1)"></span>
+                                                <span x-show="getCrossColMatch(c, marketRadar.competitors, 'winner_name')"
+                                                      class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold"
+                                                      x-text="'Secteur #' + (getCrossColMatch(c, marketRadar.competitors, 'winner_name')?.rank || '✓')"></span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <span x-show="competitorLifecycleBadge(c).label"
+                                          class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
+                                          :class="competitorLifecycleBadge(c).cls"
+                                          x-text="competitorLifecycleBadge(c).label"></span>
+                                </div>
+                                <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
+                                    <div :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Volume <span x-show="radarFilters.sortBy === 'amount'">↓</span></span>
+                                        <span class="font-bold text-emerald-400 tabular-nums"
+                                              x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
+                                    </div>
+                                    <div :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'wins' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Attr. glob.<span x-show="radarFilters.sortBy === 'wins'"> ↓</span></span>
+                                        <span class="font-semibold text-slate-100 tabular-nums" x-text="(c.total_wins ?? 0)"></span>
+                                    </div>
+                                    <div class="text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-70'">
+                                        <span class="block text-[10px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-500'">Moy. / m.<span x-show="radarFilters.sortBy === 'avg_amount'"> ↓</span></span>
+                                        <span class="font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(c.avg_contract_mad)"></span>
+                                    </div>
+                                </div>
+                            </button>
+                        </template>
+                    </div>
+                    <div x-show="(competitorsAllSectorsTotalCount || competitorsAllSectors.length) > 10" class="p-2.5 border-t border-slate-800 text-center">
+                        <button type="button" @click="toggleShowAllCompetitorsAllSectors()"
+                                class="min-h-[38px] px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
+                                x-text="showAllCompetitorsAllSectorsList ? 'Réduire' : ('Voir tout (' + formatCountFr(competitorsAllSectorsTotalCount || competitorsAllSectors.length) + ')')"></button>
+                    </div>
                 </div>
             </div>
         </div>
