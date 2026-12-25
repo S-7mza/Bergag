@@ -1,0 +1,39 @@
+<!-- Compact 1-Line Document Readiness Strip for Offer Detail (/avis & /ao Go/No-Go triage).
+     Full interactive compliance matrix lives in /dossier/{id}/preparer. -->
+<div x-data="{
+        summary: null,
+        procType: null,
+        async loadStrip() {
+            if (!this.$store?.app?.isAuthenticated) return;
+            try {
+                const r = await fetch('/api/documents/tender/{{ portal_id }}/matrix?award_offset_days=30', { credentials: 'same-origin' });
+                if (r.ok) {
+                    const j = await r.json();
+                    this.summary = j.summary || null;
+                    this.procType = j.procedure_type || null;
+                }
+            } catch (e) {}
+        }
+     }"
+     x-init="$watch('$store.app.isAuthenticated', v => { if (v && !summary) loadStrip(); }); if ($store.app?.isAuthenticated) loadStrip();"
+     x-show="summary" x-cloak
+     class="rounded-xl bg-slate-900/70 border border-slate-800 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+    <div class="flex items-center gap-2 flex-wrap min-w-0">
+        <span class="font-semibold text-white" x-text="procType === 'bdc' ? 'Coffre BDC' : 'Coffre AO'"></span>
+        <span class="px-2 py-0.5 rounded-full hub-badge hub-badge--ok"
+              x-text="(summary?.compliant ?? 0) + ' conforme(s)'"></span>
+        <span x-show="(summary?.missing_from_hub ?? 0) > 0"
+              class="px-2 py-0.5 rounded-full hub-badge hub-badge--danger"
+              x-text="(summary?.missing_from_hub ?? 0) + ' absent(s)'"></span>
+        <span x-show="(summary?.expired_or_at_risk ?? 0) > 0"
+              class="px-2 py-0.5 rounded-full hub-badge hub-badge--warn"
+              x-text="(summary?.expired_or_at_risk ?? 0) + ' à risque / expiré(s)'"></span>
+        <span x-show="(summary?.conflicts ?? 0) > 0"
+              class="px-2 py-0.5 rounded-full hub-badge hub-badge--conflict"
+              x-text="(summary?.conflicts ?? 0) + ' conflit(s)'"></span>
+    </div>
+    <a href="/dossier/{{ portal_id }}/preparer"
+       class="shrink-0 font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap">
+        Vérifier dans Préparer &rarr;
+    </a>
+</div>

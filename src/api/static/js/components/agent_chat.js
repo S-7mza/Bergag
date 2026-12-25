@@ -2981,7 +2981,21 @@
   sourcesToggle?.addEventListener("click", () => sourcesPanel?.classList.toggle("hidden"));
   sourcesClose?.addEventListener("click", () => sourcesPanel?.classList.add("hidden"));
   citClose?.addEventListener("click", () => citSheet?.classList.add("hidden"));
-  profileBtn?.addEventListener("click", () => profilePopover?.classList.toggle("hidden"));
+  profileBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    profilePopover?.classList.toggle("hidden");
+  });
+  document.addEventListener("click", (e) => {
+    if (!profilePopover || profilePopover.classList.contains("hidden")) return;
+    if (!profilePopover.contains(e.target) && !profileBtn?.contains(e.target)) {
+      profilePopover.classList.add("hidden");
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && profilePopover && !profilePopover.classList.contains("hidden")) {
+      profilePopover.classList.add("hidden");
+    }
+  });
   scrollBtn?.addEventListener("click", () => scrollToBottom(true));
   msgContainer?.addEventListener("touchstart", cancelMsgScrollAnimation, { passive: true });
   msgContainer?.addEventListener("wheel", cancelMsgScrollAnimation, { passive: true });

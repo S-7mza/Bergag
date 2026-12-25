@@ -86,7 +86,7 @@
                 </select>
             </label>
             <a href="/documents" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-medium">Ouvrir le coffre →</a>
-            <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
+            <button type="button" x-show="matrix?.procedure_type === 'ao' && $store.app?.currentUser?.role !== 'viewer'"
                     @click="fetch('/api/documents/tender/{{ portal_id }}/pack-zip?award_offset_days=' + awardOffset, { credentials: 'same-origin' }).then(async r => {
                         if (r.ok) { const b = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'Pack_Admin_Bergag_{{ portal_id }}.zip'; a.click(); return; }
                         if (r.status === 409) {

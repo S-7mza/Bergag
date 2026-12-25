@@ -142,8 +142,8 @@
       </div>
     </header>
 
-    <!-- Single-line 36px Context Bar -->
-    <div id="bergag-agent-context-bar" class="shrink-0 px-3.5 flex items-center gap-2 overflow-hidden">
+    <!-- Single-line 36px Context Bar (overflow-visible so profile dropdown is never clipped!) -->
+    <div id="bergag-agent-context-bar" class="relative z-30 shrink-0 px-3.5 flex items-center gap-2 overflow-visible">
       <span id="bergag-agent-context-chip"
             class="inline-flex items-center gap-1 text-[11.5px] font-mono font-medium px-2 py-0.5 rounded-full shrink-0"
             style="background: var(--chat-elevated); color: var(--chat-accent); border: 1px solid var(--chat-border);">
@@ -429,5 +429,5 @@
 
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261225c" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261225d" defer></script>
 <script src="/static/js/components/agent_live_voice.js?v=20261223a" defer></script>

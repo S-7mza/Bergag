@@ -160,3 +160,29 @@ def test_bidder_type_change_flags_art28_documents():
     assert "Art. 28" in (compute_entity_change_flags("auto_entrepreneur_reg", "max_age_from_event", ["bidder_type"]) or "")
     assert "Art. 28" in (compute_entity_change_flags("declaration_honneur", "tender_specific", ["bidder_type"]) or "")
     assert compute_entity_change_flags("visite_technique", "fixed_expiry", ["bidder_type"]) is None
+
+
+def test_specialist_rules_not_triggered_on_unrelated_bdc():
+    from types import SimpleNamespace
+    from src.engine.compliance.tender_matcher import _is_rule_triggered_by_corpus, detect_tender_sectors
+
+    seo_title = "Publicité et référencement de l’Application Mobile ARTISWAY dédiée aux points d’intérêt en lien avec l’artisanat."
+    assert detect_tender_sectors(seo_title, fallback_sectors=None) == []
+
+    for code in ("anrt_equipment_approval", "passi_provider", "passi_auditor", "oem_authorization"):
+        rule = SimpleNamespace(document_type_code=code, mandatory_by_default=False)
+        assert _is_rule_triggered_by_corpus(rule, seo_title) is False
+
+    # When explicitly mentioned in notice/DCE, specialist rules DO trigger
+    assert _is_rule_triggered_by_corpus(
+        SimpleNamespace(document_type_code="passi_provider", mandatory_by_default=False),
+        "Prestation d'audit de sécurité et pentest (PASSI DGSSI)",
+    ) is True
+    assert _is_rule_triggered_by_corpus(
+        SimpleNamespace(document_type_code="anrt_equipment_approval", mandatory_by_default=False),
+        "Fourniture de routeurs WiFi et terminaux télécom agréés ANRT",
+    ) is True
+    assert _is_rule_triggered_by_corpus(
+        SimpleNamespace(document_type_code="oem_authorization", mandatory_by_default=False),
+        "Fourniture de serveurs avec lettre d'autorisation constructeur (OEM)",
+    ) is True

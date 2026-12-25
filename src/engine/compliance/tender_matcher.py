@@ -64,7 +64,7 @@ _SECTOR_DETECT_MAP = (
     ("it_telecom", re.compile(r"\b(informatique|logiciel|serveur|r[ée]seau|t[eé]l[eé]com|passi|cybers[ée]curit[eé]|site\s+web|portail|cloud|ia|licence)\b", re.I)),
     ("cleaning_security", re.compile(r"\b(gardiennage|surveillance|nettoyage|propret[eé]|jardinage|espaces\s+verts)\b", re.I)),
     ("food_catering", re.compile(r"\b(restauration|traiteur|denr[eé]es?\s+alimentaires?|repas|cantine|onssa)\b", re.I)),
-    ("healthcare_medical", re.compile(r"\b(m[eé]dical|dispositif\s+m[eé]dical|fongible|chirurgical|pharmaceutique|hospitalier|r[ée]actif|laboratoire\s+m[eé]dical)\b", re.I)),
+    ("healthcare_medical", re.compile(r"\b(m[eé]dic(?:al|aux)|dispositifs?\s+m[eé]dic(?:al|aux)|fongibles?|chirurgic(?:al|aux)|pharmaceutiques?|hospitaliers?|r[ée]actifs?|laboratoire\s+m[eé]dical)\b", re.I)),
     ("bet_lab_architecture", re.compile(r"\b(bureau\s+d['’][eé]tudes|\bbet\b|essais?\s+g[eé]otechniques?|laboratoire\s+btp|architecte|topograph|semac)\b", re.I)),
     ("transport_logistics", re.compile(r"\b(transport\s+routier|transport\s+scolaire|transport\s+du\s+personnel|logistique|fret|livraison\s+frigorifique)\b", re.I)),
     ("waste_management", re.compile(r"\b(d[eé]chets?\s+(?:dangereux|m[eé]dicaux|pharmaceutiques|hospitaliers)|dasri|assainissement)\b", re.I)),
@@ -81,6 +81,34 @@ _COVERAGE_TARGET_SPECS: Dict[str, Tuple[str, str]] = {
     "medical_device_reg": ("products", "medical_device"),
     "anrt_equipment_approval": ("products", "telecom_terminal"),
 }
+
+
+# Conditional specialist rules must ONLY appear when explicitly triggered by the tender notice / DCE text
+# (never blindly injected by a generic sector fallback).
+_SPECIALIST_TRIGGER_MAP: Dict[str, re.Pattern[str]] = {
+    "anrt_equipment_approval": re.compile(r"\b(anrt|agr[ée]ment\s+t[ée]l[ée]com|terminal\s+t[ée]l[ée]com|radio[ée]lectriq|wifi\s+industriel|talkie|routeur|modem|switch|gsm|4g|5g|fr[ée]quence\s+radio)\b", re.I),
+    "passi_provider": re.compile(r"\b(passi|dgssi|audit\s+de\s+s[ée]curit[ée]|test\s+d['’]intrusion|pentest|syst[èe]me\s+d['’]information\s+sensible|iinf|cybers[ée]curit[ée])\b", re.I),
+    "passi_auditor": re.compile(r"\b(passi|dgssi|auditeur\s+qualifi|audit\s+de\s+s[ée]curit[ée]|pentest|test\s+d['’]intrusion)\b", re.I),
+    "oem_authorization": re.compile(r"\b(oem|maf|autorisation\s+(?:du\s+)?constructeur|lettre\s+constructeur|revendeur\s+(?:agr[ée][ée]|officiel)|certificat\s+partenaire|manufacturer\s+authorization)\b", re.I),
+    "semac_iso_17025": re.compile(r"\b(semac|17025|15189|17020|accr[ée]ditation)\b", re.I),
+    "lab_btp_qualification": re.compile(r"\b(laboratoire\s+btp|essais?\s+g[ée]otechniq|lpee|qualif.*laboratoire)\b", re.I),
+    "medical_device_reg": re.compile(r"\b(dispositif\s+m[ée]dical|dispositifs\s+m[ée]dicaux|ammps|enregistrement\s+dm|fongibles?\s+m[ée]dicaux?)\b", re.I),
+    "food_vehicle_sanitary": re.compile(r"\b(transport\s+(?:frigorifique|alimentaire|de\s+denr[ée]es)|v[ée]hicule\s+(?:frigorifique|isotherme))\b", re.I),
+    "waste_hazardous_auth": re.compile(r"\b(d[ée]chets?\s+dangereux|d[ée]chets?\s+industriels?\s+sp[ée]ciaux|loi\s*28-00)\b", re.I),
+    "waste_medical_auth": re.compile(r"\b(d[ée]chets?\s+m[ée]dicaux|d[ée]chets?\s+hospitaliers|d[ée]chets?\s+pharmaceutiques|dasri)\b", re.I),
+    "transport_vehicle_auth": re.compile(r"\b(transport\s+routier|transport\s+de\s+marchandises|carte\s+d['’]autorisation)\b", re.I),
+    "visite_technique": re.compile(r"\b(visite\s+technique|v[ée]hicule|camion|bus|autocar|benne|ambulance)\b", re.I),
+    "architect_order_attestation": re.compile(r"\b(architecte|consultation\s+architecturale|concours\s+architectural|ordre\s+des\s+architectes)\b", re.I),
+}
+
+
+def _is_rule_triggered_by_corpus(rule: ComplianceRule, corpus: str) -> bool:
+    if rule.mandatory_by_default:
+        return True
+    pat = _SPECIALIST_TRIGGER_MAP.get(rule.document_type_code)
+    if pat is None:
+        return True
+    return bool(pat.search(corpus or ""))
 
 
 def detect_tender_sectors(corpus: str, fallback_sectors: Optional[List[str]] = None) -> List[str]:
@@ -356,7 +384,8 @@ async def match_tender_against_hub(
         targets_by_entity[ent.id] = await _load_entity_coverage_targets(session, tenant_id, ent.id)
 
     corpus = f"{title or ''}\n{(dce_text or '')[:24000]}"
-    tender_sectors = detect_tender_sectors(corpus, fallback_sectors=list(primary_entity.sectors or []))
+    # Never blindly inherit the company's own sectors onto unrelated tenders (e.g. SEO/marketing BDC)
+    tender_sectors = detect_tender_sectors(corpus, fallback_sectors=None)
 
     # Detect potential legal-vs-RC conflicts
     detected_conflicts: List[str] = []
@@ -376,6 +405,7 @@ async def match_tender_against_hub(
             if r.procedure_type in (proc_type, "both")
             and ("*" in (r.bidder_types or ["*"]) or ent.bidder_type in (r.bidder_types or []))
             and ("*" in (r.sectors or ["*"]) or bool(set(r.sectors or []) & set(tender_sectors)))
+            and _is_rule_triggered_by_corpus(r, corpus)
         ]
         # Avoid duplicating groupement/global tender-only rules for non-primary members
         if ent.id != primary_entity.id:
