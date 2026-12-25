@@ -55,7 +55,10 @@ def _match_any(keywords: Tuple[str, ...], text: str) -> Optional[str]:
         kw_n = _norm(kw)
         if not kw_n:
             continue
-        pat = r"(?<![a-z0-9])" + re.escape(kw_n) + r"(?![a-z0-9])"
+        if kw_n == "pc":
+            pat = r"(?<![a-z0-9])pc(?![a-z0-9-])"
+        else:
+            pat = r"(?<![a-z0-9])" + re.escape(kw_n) + r"(?![a-z0-9])"
         if re.search(pat, text):
             return kw
     return None
@@ -81,6 +84,7 @@ _PRINT_UNITS = {
 _PERSON_UNITS = {
     "repas", "nuit", "nuitee", "nuitees", "personne", "personnes",
     "participant", "participants", "stagiaire", "stagiaires", "agent", "agents",
+    "journee-personne", "journee/personne", "jour-personne", "jour/personne", "j/p", "nuit-personne",
 }
 _PHARMA_UNITS = {
     "amp", "ampoule", "ampoules", "comprime", "comprimes", "gelule", "gelules",
@@ -201,15 +205,17 @@ def _find_in_fields(
     specs_clean: str,
     title_norm: str,
     *,
+    allow_specs: bool = True,
     allow_title: bool = True,
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Designation-first keyword search, then cleaned specs, then optional title fallback."""
+    """Designation-first keyword search, optional cleaned specs fallback, then optional title fallback."""
     hit = _match_any(keywords, desig_norm)
     if hit:
         return hit, "designation"
-    hit = _match_any(keywords, specs_clean)
-    if hit:
-        return hit, "specs"
+    if allow_specs:
+        hit = _match_any(keywords, specs_clean)
+        if hit:
+            return hit, "specs"
     if allow_title and not desig_norm:
         hit = _match_any(keywords, title_norm)
         if hit:
@@ -234,21 +240,32 @@ def _estimate_line_with_trace(
     title_norm = _norm(tender_title)
     unit_kind = _classify_unit(unit_raw)
     basis = _unit_kind_to_pricing_basis(unit_kind, unit_raw)
-    # Use title context only when designation is blank (prevents tender title bleed)
+    # Only fall back to specs when designation is blank/very short or a generic header ("Art 2", "Lot 1").
+    # This stops specs boilerplate/context from turning diplomas into scanners or desks into PCs.
+    is_generic_desig = (
+        not desig_norm
+        or len(desig_norm) < 16
+        or bool(re.match(r"^(?:art|article|lot|poste|item|n)\s*\.?\s*\d+\b", desig_norm))
+    )
     allow_title_for_products = not desig_norm or len(desig_norm) < 12
 
     # 1. Metric / linear items (never apply per-equipment cost to meters!)
     if unit_kind == "metric":
-        hit, field = _find_in_fields(("fibre optique", "foc", "monomode", "multimode"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        hit, field = _find_in_fields(("fibre optique", "foc", "monomode", "multimode"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
         if hit:
             return _estimated_result(25.0, 45.0, 85.0, "Câblage Fibre Optique", "medium", "Base ml fibre optique + tirage/raccordement", pricing_basis=basis, match_trace={"field": field, "rule": "1_metric_fibre", "keyword": hit})
-        hit, field = _find_in_fields(("cable", "rj45", "cat6", "cat7", "ethernet", "goulotte", "chemin de cable", "fourreau", "tube"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        hit, field = _find_in_fields(("cable", "rj45", "cat6", "cat7", "ethernet", "goulotte", "chemin de cable", "fourreau", "tube"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
         if hit:
             return _estimated_result(18.0, 35.0, 75.0, "Câblage & Pose (ml)", "medium", "Base métrique câble/goulotte + pose", pricing_basis=basis, match_trace={"field": field, "rule": "1_metric_cable", "keyword": hit})
-        hit, field = _find_in_fields(("peinture", "enduit", "carrelage", "etancheite", "revetement", "piste", "enrobe"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        hit, field = _find_in_fields(("peinture", "enduit", "carrelage", "etancheite", "revetement", "piste", "enrobe"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
         if hit:
             return _estimated_result(90.0, 180.0, 380.0, "Travaux / Surface", "low", "Base unitaire travaux au m²/ml (à métrer)", pricing_basis=basis, match_trace={"field": field, "rule": "1_metric_travaux", "keyword": hit})
-        return _estimated_result(25.0, 60.0, 150.0, "Fourniture métrique", "low", "Unité métrique/poids — vérifier bordereau", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "1_metric_default", "keyword": unit_raw})
+        return _needs_source_result(
+            category="Fourniture métrique / poids (À sourcer)",
+            rationale="Unité métrique/poids sans catégorie tarifée — saisir un prix unitaire fournisseur (ex. bois, granulats, matières)",
+            pricing_basis=basis,
+            match_trace={"field": "unit_only", "rule": "1_metric_default_needs_source", "keyword": unit_raw},
+        )
 
     # 2. Consumables / office packs
     if unit_kind == "pack":
@@ -288,15 +305,31 @@ def _estimate_line_with_trace(
             match_trace={"field": "unit_only", "rule": f"3b_{unit_kind}", "keyword": unit_raw},
         )
 
+    # 3c. Consumables & Accessories BEFORE parent hardware devices!
+    # Prevents "Toner pour photocopieur" -> 24k, "Câble imprimante USB" -> 4.4k,
+    # "Piles CMOS serveur" -> 42k, "Souris pour ordinateur" -> 9.5k.
+    hit, field = _find_in_fields(
+        ("toner", "cartouche", "encre", "ink", "ruban", "tambour", "drum", "priport master"),
+        desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=False,
+    )
+    if hit:
+        return _estimated_result(350.0, 650.0, 1400.0, "Consommables Impression", "medium", "Consommable impression / toner / encre / master", pricing_basis=basis, match_trace={"field": field, "rule": "3c_print_consumable", "keyword": hit})
+    hit, field = _find_in_fields(
+        ("pile", "piles", "batterie", "chargeur", "cordon", "adaptateur", "cable hdmi", "cable vga", "cable usb", "cable imprimante", "cable reseau", "clavier", "souris", "casque", "webcam", "cle usb"),
+        desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=False,
+    )
+    if hit:
+        return _estimated_result(45.0, 150.0, 480.0, "Accessoire / Consommable IT", "low", "Accessoire / câble / périphérique / pile — confirmer référence", pricing_basis=basis, match_trace={"field": field, "rule": "3c_it_accessory", "keyword": hit})
+
     # 4. High-Performance GPU / AI Workstation (e.g. ENSA #425550)
-    gpu_hit, gpu_field = _find_in_fields(("station de calcul", "workstation", "station graphique", "station ia"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    gpu_hit, gpu_field = _find_in_fields(("station de calcul", "workstation", "station graphique", "station ia"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if not gpu_hit:
-        gpu_tok, g_field = _find_in_fields(("cuda", "tensor", "tops", "gddr7", "gddr6x", "rtx", "quadro", "h100", "a100"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
-        ctx_tok, _ = _find_in_fields(("carte graphique", "processeur", "ram", "ddr5", "ordinateur", "station"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        gpu_tok, g_field = _find_in_fields(("cuda", "tensor", "tops", "gddr7", "gddr6x", "rtx", "quadro", "h100", "a100"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
+        ctx_tok, _ = _find_in_fields(("carte graphique", "processeur", "ram", "ddr5", "ordinateur", "station"), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=allow_title_for_products)
         if gpu_tok and ctx_tok:
             gpu_hit, gpu_field = gpu_tok, g_field
     if gpu_hit:
-        hi_hit, _ = _find_in_fields(("16 go gddr7", "16go gddr7", "gddr6x", "1 300 tops", "1300 tops", "8 900", "8900", "rtx 5090", "rtx 5080", "rtx 4090", "650 w"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        hi_hit, _ = _find_in_fields(("16 go gddr7", "16go gddr7", "gddr6x", "1 300 tops", "1300 tops", "8 900", "8900", "rtx 5090", "rtx 5080", "rtx 4090", "650 w"), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=allow_title_for_products)
         if hi_hit:
             return _estimated_result(
                 48000.0, 65000.0, 95000.0,
@@ -312,83 +345,85 @@ def _estimate_line_with_trace(
         )
 
     # 5. Enterprise Servers / Storage Bays
-    hit, field = _find_in_fields(("serveur", "server", "xeon", "epyc", "baie de stockage", "san", "nas"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("serveur", "server", "xeon", "epyc", "baie de stockage", "san", "nas"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
-        srv_present, _ = _find_in_fields(("serveur", "server"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        srv_present, _ = _find_in_fields(("serveur", "server"), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=allow_title_for_products)
         if hit == "nas" and not srv_present:
             return _estimated_result(5500.0, 11000.0, 22000.0, "Stockage NAS", "medium", "Boîtier NAS + disques entreprise", pricing_basis=basis, match_trace={"field": field, "rule": "5_nas", "keyword": hit})
         return _estimated_result(24000.0, 42000.0, 85000.0, "Serveur / Baie Entreprise", "medium", "Serveur rack/tour + RAM ECC + disques SAS/NVMe", pricing_basis=basis, match_trace={"field": field, "rule": "5_server", "keyword": hit})
 
     # 6. Network & Cybersecurity Appliances
-    hit, field = _find_in_fields(("pare-feu", "firewall", "fortigate", "fortinet", "sophos", "palo alto", "utm"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("pare-feu", "firewall", "fortigate", "fortinet", "sophos", "palo alto", "utm"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(12000.0, 24000.0, 48000.0, "Sécurité / Pare-feu", "medium", "Appliance Firewall + licences sécurité", pricing_basis=basis, match_trace={"field": field, "rule": "6_firewall", "keyword": hit})
-    hit, field = _find_in_fields(("switch", "commutateur", "coeur de reseau", "routeur", "cisco", "aruba"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("switch", "commutateur", "coeur de reseau", "routeur", "cisco", "aruba"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
-        poe_hit, _ = _find_in_fields(("poe", "48 port", "48p", "sfp+", "10g", "layer 3", "l3"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        desktop_sw, _ = _find_in_fields(("5 port", "05 port", "5 ports", "05 ports", "8 port", "8 ports", "non manage"), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=False)
+        if desktop_sw:
+            return _estimated_result(180.0, 350.0, 750.0, "Switch Bureau Non Managé", "medium", "Switch bureau 5/8 ports non managé", pricing_basis=basis, match_trace={"field": field, "rule": "6_switch_desktop", "keyword": hit})
+        poe_hit, _ = _find_in_fields(("poe", "48 port", "48p", "sfp+", "10g", "layer 3", "l3"), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=allow_title_for_products)
         if poe_hit:
             return _estimated_result(6500.0, 12500.0, 24000.0, "Switch PoE / L3 Managé", "medium", "Switch entreprise managé / PoE", pricing_basis=basis, match_trace={"field": field, "rule": "6_switch_poe", "keyword": hit})
         return _estimated_result(2800.0, 5800.0, 12000.0, "Équipement Réseau", "medium", "Switch / Routeur professionnel", pricing_basis=basis, match_trace={"field": field, "rule": "6_network", "keyword": hit})
-    hit, field = _find_in_fields(("borne wifi", "point d'acces", "access point", "controle d'acces", "pointeuse", "biometrie"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("borne wifi", "point d'acces", "access point", "controle d'acces", "pointeuse", "biometrie"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(1800.0, 3400.0, 6500.0, "Wi-Fi / Contrôle d'Accès", "medium", "Borne Pro ou terminal contrôle d'accès", pricing_basis=basis, match_trace={"field": field, "rule": "6_wifi_access", "keyword": hit})
 
     # 7. CCTV / Video Surveillance
-    hit, field = _find_in_fields(("nvr", "enregistreur video", "dvr", "vms"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("nvr", "enregistreur video", "dvr", "vms"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(5500.0, 10500.0, 20000.0, "Enregistreur NVR / VMS", "medium", "NVR multi-canaux + disques surveillance", pricing_basis=basis, match_trace={"field": field, "rule": "7_nvr", "keyword": hit})
-    hit, field = _find_in_fields(("camera", "videosurveillance", "telesurveillance", "ptz", "dome", "bullet"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("camera", "videosurveillance", "telesurveillance", "ptz", "dome", "bullet"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
-        ptz_hit, _ = _find_in_fields(("ptz",), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        ptz_hit, _ = _find_in_fields(("ptz",), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=allow_title_for_products)
         if ptz_hit:
             return _estimated_result(4500.0, 8500.0, 16000.0, "Caméra PTZ", "medium", "Caméra motorisée PTZ professionnelle", pricing_basis=basis, match_trace={"field": field, "rule": "7_cam_ptz", "keyword": hit})
         return _estimated_result(1200.0, 2400.0, 4600.0, "Caméra IP", "medium", "Caméra IP surveillance + support/accessoires", pricing_basis=basis, match_trace={"field": field, "rule": "7_cam_ip", "keyword": hit})
 
     # 8. Office IT, Screens, Copiers, Projectors, UPS
-    hit, field = _find_in_fields(("tableau interactif", "ecran interactif", "tbi", "affichage dynamique"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("tableau interactif", "ecran interactif", "tbi", "affichage dynamique"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(14000.0, 22000.0, 36000.0, "Écran Interactif / TBI", "medium", "Dalle interactive grand format + support", pricing_basis=basis, match_trace={"field": field, "rule": "8_tbi", "keyword": hit})
-    hit, field = _find_in_fields(("photocopieur", "copieur", "traceur", "plotter", "multifonction a3"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("photocopieur", "copieur", "traceur", "plotter", "multifonction a3"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(14000.0, 24000.0, 45000.0, "Copieur / Traceur Pro", "medium", "Équipement impression A3/traceur", pricing_basis=basis, match_trace={"field": field, "rule": "8_copier", "keyword": hit})
-    hit, field = _find_in_fields(("imprimante", "scanner", "videoprojecteur", "projecteur"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("imprimante", "scanner", "videoprojecteur", "projecteur"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(2200.0, 4400.0, 9000.0, "Impression / Projection", "medium", "Imprimante laser / scanner / projecteur", pricing_basis=basis, match_trace={"field": field, "rule": "8_printer", "keyword": hit})
-    hit, field = _find_in_fields(("onduleur", "ups"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("onduleur", "ups"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
-        hi_ups, _ = _find_in_fields(("5 kva", "6 kva", "10 kva", "15 kva", "20 kva", "5kva", "10kva"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+        hi_ups, _ = _find_in_fields(("5 kva", "6 kva", "10 kva", "15 kva", "20 kva", "5kva", "10kva"), desig_norm, specs_clean, title_norm, allow_specs=True, allow_title=allow_title_for_products)
         if hi_ups:
             return _estimated_result(12000.0, 22000.0, 45000.0, "Onduleur Haute Capacité", "medium", "Onduleur On-Line ≥ 5 kVA", pricing_basis=basis, match_trace={"field": field, "rule": "8_ups_hi", "keyword": hit})
         return _estimated_result(1400.0, 3000.0, 6500.0, "Onduleur", "medium", "Onduleur Line-Interactive / Online standard", pricing_basis=basis, match_trace={"field": field, "rule": "8_ups_std", "keyword": hit})
-    hit, field = _find_in_fields(("ordinateur", "pc", "laptop", "portable", "unite centrale", "poste de travail"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("ordinateur", "pc", "laptop", "portable", "unite centrale", "poste de travail", "poste informatique"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(6500.0, 9500.0, 14500.0, "PC / Portable Pro", "medium", "Poste informatique bureautique pro + OS", pricing_basis=basis, match_trace={"field": field, "rule": "8_pc", "keyword": hit})
-    hit, field = _find_in_fields(("tablette", "ipad", "smartphone", "pda"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("tablette", "ipad", "smartphone", "pda"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(1800.0, 3400.0, 6500.0, "Tablette / Mobile Pro", "medium", "Terminal mobile / tablette professionnelle", pricing_basis=basis, match_trace={"field": field, "rule": "8_tablet", "keyword": hit})
-    hit, field = _find_in_fields(("ecran", "moniteur", "televiseur", "tv"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("ecran", "moniteur", "televiseur", "tv"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(1500.0, 2600.0, 4800.0, "Écran / Moniteur", "medium", "Moniteur professionnel", pricing_basis=basis, match_trace={"field": field, "rule": "8_screen", "keyword": hit})
-    hit, field = _find_in_fields(("clavier", "souris", "casque", "webcam", "disque dur", "ssd", "cle usb"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("disque dur", "ssd"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         return _estimated_result(220.0, 480.0, 1200.0, "Accessoire IT", "medium", "Périphérique / stockage unitaire", pricing_basis=basis, match_trace={"field": field, "rule": "8_accessory", "keyword": hit})
 
     # 9a. Software Licenses / SaaS
-    hit, field = _find_in_fields(("licence", "abonnement", "saas", "antivirus", "office 365", "microsoft 365", "autocad", "adobe"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
+    hit, field = _find_in_fields(("licence", "abonnement", "saas", "antivirus", "office 365", "microsoft 365", "autocad", "adobe"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
         if quantity > 5:
             return _estimated_result(450.0, 950.0, 2400.0, "Licence par Poste", "medium", "Souscription unitaire par utilisateur/poste", pricing_basis=basis, match_trace={"field": field, "rule": "9a_lic_unit", "keyword": hit})
         return _estimated_result(8000.0, 18000.0, 45000.0, "Suite Logicielle / Licence", "low", "Pack licences / serveur logiciel", pricing_basis=basis, match_trace={"field": field, "rule": "9a_lic_pack", "keyword": hit})
 
-    # 9b/9c/9d. Lump-sum forfait services — NEVER multiply across quantity > 1!
+    # 9b/9c/9d. Lump-sum forfait services — NEVER multiply across quantity > 1 or bleed from specs/title!
     forfait_rules = (
         ("9b_dev", ("developpement", "plateforme", "application", "site web", "refonte", "portail", "intelligence artificielle", "chatbot", "agent ia", "erp", "crm", "logiciel", "systeme d'information"), 22000.0, 45000.0, 95000.0, "Développement / Intégration IA-IT", "Estimation forfait étude + dev + recette (~30 J/H)"),
         ("9c_consulting", ("formation", "assistance", "audit", "etude", "conseil", "accompagnement"), 10000.0, 22000.0, 48000.0, "Prestation Conseil / Formation", "Forfait prestation intellectuelle / accompagnement"),
         ("9d_maintenance", ("maintenance", "entretien", "reparation", "nettoyage", "gardiennage", "jardinage"), 12000.0, 28000.0, 65000.0, "Maintenance / Service", "Forfait prestation service / entretien"),
     )
     for rcode, kws, umin, ubase, umax, cat, rat in forfait_rules:
-        # Never allow tender_title alone to stamp a forfait rule onto a line item
-        hit, field = _find_in_fields(kws, desig_norm, specs_clean, title_norm, allow_title=False)
+        hit, field = _find_in_fields(kws, desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=False)
         if hit:
             if quantity > 1.0:
                 return _needs_source_result(
@@ -435,9 +470,10 @@ def _estimate_line_unit_cost(
 
 
 # Configurable Decree n° 2-22-431 (Art. 43–44) rejection thresholds relative to MO estimation (EMO).
-DECREE_2_22_431_PRICE_THRESHOLDS: Dict[str, Dict[str, float]] = {
+DECREE_2_22_431_PRICE_THRESHOLDS: Dict[str, Dict[str, Optional[float]]] = {
     "travaux": {"oab_pct": -20.0, "excessive_pct": 20.0},
-    "default": {"oab_pct": -25.0, "excessive_pct": 20.0},  # fournitures, services (études tracked separately in P1)
+    "etudes": {"oab_pct": None, "excessive_pct": 20.0},
+    "default": {"oab_pct": -25.0, "excessive_pct": 20.0},  # fournitures et services hors études
 }
 
 
@@ -445,23 +481,49 @@ def compute_ao_price_zones(
     ao_estimation_mad: Optional[float],
     category_hint: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Computes Decree 2-22-431 Art. 43–44 abnormally low (OAB) and excessive thresholds from MO estimation."""
+    """Computes Decree 2-22-431 Art. 43–44 abnormally low (OAB) and excessive thresholds from MO estimation.
+
+    Per Art. 44:
+    - Travaux: OAB < -20%, excessive > +20%.
+    - Fournitures et services (autres que les études): OAB < -25%, excessive > +20%.
+    - Études: automatic -25% OAB threshold does NOT apply (distinct technical/financial evaluation).
+    """
     if ao_estimation_mad is None or float(ao_estimation_mad) <= 0:
         return None
     emo = float(ao_estimation_mad)
-    low = (category_hint or "").lower()
-    is_travaux = any(k in low for k in ("travaux", "construction", "aménagement", "amenagement", "génie civil", "genie civil", "route", "voirie", "bâtiment", "batiment"))
-    rule_key = "travaux" if is_travaux else "default"
+    low = _norm(category_hint or "")
+    is_travaux = any(k in low for k in ("travaux", "construction", "amenagement", "genie civil", "route", "voirie", "batiment"))
+    is_etudes = (not is_travaux) and any(
+        re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", low)
+        for k in ("etude", "etudes", "maitrise d'oeuvre", "schema directeur", "assistance technique", "expertise", "audit")
+    )
+    if is_travaux:
+        rule_key = "travaux"
+        rule_label = "Travaux"
+        note = "Offres > +20% (excessives) ou < -20% (OAB) écartées d'office par rapport à l'EMO."
+    elif is_etudes:
+        rule_key = "etudes"
+        rule_label = "Études"
+        note = "Art. 44 : le seuil automatique OAB (-25%) vise les fournitures et services autres que les études (évaluation technique/financière spécifique)."
+    else:
+        rule_key = "default"
+        rule_label = "Fournitures / Services (hors études)"
+        note = "Offres > +20% (excessives) ou < -25% (OAB) écartées d'office par rapport à l'EMO."
     cfg = DECREE_2_22_431_PRICE_THRESHOLDS[rule_key]
+    oab_pct = cfg["oab_pct"]
+    exc_pct = cfg["excessive_pct"] or 20.0
     return {
         "rule_key": rule_key,
-        "rule_label": "Travaux" if is_travaux else "Fournitures / Services / Études",
+        "rule_label": rule_label,
         "estimation_mad": round(emo, 2),
-        "oab_pct": cfg["oab_pct"],
-        "excessive_pct": cfg["excessive_pct"],
-        "oab_threshold_mad": round(emo * (1.0 + cfg["oab_pct"] / 100.0), 2),
-        "excessive_threshold_mad": round(emo * (1.0 + cfg["excessive_pct"] / 100.0), 2),
+        "oab_pct": oab_pct,
+        "auto_oab_applicable": oab_pct is not None,
+        "excessive_pct": exc_pct,
+        "oab_threshold_mad": round(emo * (1.0 + oab_pct / 100.0), 2) if oab_pct is not None else None,
+        "excessive_threshold_mad": round(emo * (1.0 + exc_pct / 100.0), 2),
         "legal_basis": "Décret 2-22-431 (Art. 43–44)",
+        "note": note,
+        "cps_principal_unit_prices_check": "Vérifier si le CPS prévoit l'examen des prix unitaires principaux (Art. 44).",
     }
 
 
@@ -854,6 +916,11 @@ class CostEstimator:
             "statutory_cap_mad": statutory_cap,
             "is_within_statutory_cap": True if source_type == "ao" else (recommended_bid_ttc <= 500000.0),
             "pricing_warning_type": pricing_warning_type,
+            "article_91_compliance": None if source_type == "ao" else {
+                "status": "NOT_EVALUATED_HERE",
+                "scope": "cumulative_year_authorising_officer_nature_annex4",
+                "note": "La conformité Art. 91 dépend du cumul annuel par ordonnateur, de la même nature et de l'annexe 4 (voir Radar Acheteur).",
+            },
             "estimation_source": estimation_source,
             "confidence": overall_confidence,
             "is_sourced": is_sourced,

@@ -324,3 +324,61 @@ def test_p0_single_unit_dev_still_estimates_and_strips_boilerplate():
     assert boilerplate_only["line_estimates"][0]["price_status"] == "NEEDS_SOURCE"
     assert boilerplate_only["line_estimates"][0]["unit_cost_ht"] is None
 
+
+def test_p1_consumables_specs_bleed_part_numbers_and_metric_default():
+    """Regressions from the remaining 19 over-500k BDCs after P0."""
+    items = [
+        SimpleNamespace(item_order=1, designation="Toner pour photocopieur Konica Minolta bizhub", technical_specs="", unit="Unité", quantity=10),
+        SimpleNamespace(item_order=2, designation="PILES CMOS CR2032", technical_specs="Compatible serveur HP", unit="Unité", quantity=80),
+        SimpleNamespace(item_order=3, designation="Câble HDMI 5 m (PC-8675-5-2.0) ou équivalent", technical_specs="", unit="U", quantity=45),
+        SimpleNamespace(item_order=4, designation="Logitech M185 Souris Sans Fil pour ordinateur", technical_specs="", unit="Unité", quantity=20),
+        SimpleNamespace(item_order=5, designation="Impression de diplôme en couleur papier spécial", technical_specs="Fournir un scanner ou PDF", unit="U", quantity=4650),
+        SimpleNamespace(item_order=6, designation="Bureau directeur en bois MDF placage bois", technical_specs="Caisson pour unite centrale intégré", unit="U", quantity=40),
+        SimpleNamespace(item_order=7, designation="Fourniture et livraison de bois de chauffage", technical_specs="", unit="KG", quantity=313700),
+        SimpleNamespace(item_order=8, designation="Forfait séminaire", technical_specs="Inclut ecran de projection", unit="journée-personne", quantity=364),
+        SimpleNamespace(item_order=9, designation="Switch réseau de 05 Ports non managé", technical_specs="", unit="U", quantity=30),
+        SimpleNamespace(item_order=10, designation="Réfection des joints d'étanchéité silicone", technical_specs="Application propre sans bavures", unit="ENS", quantity=1),
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=999007,
+        source_type="bdc",
+        title="Divers achats P1",
+        line_items=items,
+    )
+    by_order = {ln["item_order"]: ln for ln in res["line_estimates"]}
+    assert by_order[1]["category"] == "Consommables Impression"
+    assert by_order[1]["unit_cost_ht"] == 650.0
+    assert by_order[2]["category"] == "Accessoire / Consommable IT"
+    assert by_order[2]["unit_cost_ht"] == 150.0
+    assert by_order[3]["category"] == "Accessoire / Consommable IT"
+    assert by_order[3]["unit_cost_ht"] == 150.0
+    assert by_order[4]["category"] == "Accessoire / Consommable IT"
+    assert by_order[4]["unit_cost_ht"] == 150.0
+    assert by_order[5]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[6]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[7]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[8]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[8]["pricing_basis"] == "PER_PERSON"
+    assert by_order[9]["category"] == "Switch Bureau Non Managé"
+    assert by_order[9]["unit_cost_ht"] == 350.0
+    assert by_order[10]["price_status"] == "NEEDS_SOURCE"
+    assert res["article_91_compliance"]["status"] == "NOT_EVALUATED_HERE"
+
+
+def test_p1_art44_etudes_disables_auto_oab():
+    from src.engine.cost_estimator import compute_ao_price_zones
+
+    z_etudes = compute_ao_price_zones(1_000_000.0, "Études techniques et suivi des travaux d'alimentation")
+    assert z_etudes is not None
+    # Contains 'travaux' in follow-up phrase — confirm travaux precedence check doesn't misbehave;
+    # test pure études title below
+    z_pure = compute_ao_price_zones(1_000_000.0, "Étude architecturale et schéma directeur informatique")
+    assert z_pure is not None
+    assert z_pure["rule_key"] == "etudes"
+    assert z_pure["oab_pct"] is None
+    assert z_pure["oab_threshold_mad"] is None
+    assert z_pure["auto_oab_applicable"] is False
+    assert z_pure["excessive_threshold_mad"] == 1_200_000.0
+    assert "cps_principal_unit_prices_check" in z_pure
+
+

@@ -99,6 +99,7 @@ window.BergagDossierMixin = function () {
                 lines,
                 logistics: Math.round((Number(this.logisticsCostMad) || 0) * 100) / 100,
                 margin: Math.round((Number(this.targetMarginPct ?? 25)) * 100) / 100,
+                marginBasis: this.marginBasis || 'markup',
                 tva: Math.round((Number(this.tvaRate ?? 20)) * 100) / 100,
             });
         },
@@ -291,6 +292,7 @@ window.BergagDossierMixin = function () {
         invalidLinesCount: 0,
         baseCostHt: 0,
         logisticsCostMad: 1500,
+        marginBasis: 'markup',
         tvaRate: 20,
         calculatedFloorTtc: 0,
         calculatedQuoteTtc: 0,
@@ -308,6 +310,9 @@ window.BergagDossierMixin = function () {
                 : [];
             this.logisticsCostMad = Number(data.logistics_cost_mad ?? 1500);
             this.tvaRate = Number(data.tva_rate ?? 20);
+            if (data.margin_basis) {
+                this.marginBasis = data.margin_basis === 'selling_price' ? 'margin' : 'markup';
+            }
             if (data.estimation_source === 'user_override' && data.target_margin_pct !== undefined) {
                 this.targetMarginPct = Number(data.target_margin_pct);
             }
@@ -366,12 +371,31 @@ window.BergagDossierMixin = function () {
             if (this.pricing) this.pricing.base_cost_ht = this.baseCostHt;
 
             const log = pricedCount > 0 ? Math.max(0, Number(this.logisticsCostMad || 0)) : 0;
-            const margin = Math.max(-90, Number(this.targetMarginPct ?? 25)) / 100;
+            const rawPct = Number(this.targetMarginPct ?? 25);
             const tva = Math.max(0, Number(this.tvaRate ?? 20)) / 100;
             const subtotalHt = this.baseCostHt + log;
             this.calculatedFloorTtc = subtotalHt * (1 + tva);
-            this.calculatedGrossMargin = subtotalHt * margin;
-            this.calculatedQuoteTtc = (subtotalHt + this.calculatedGrossMargin) * (1 + tva);
+            if (this.marginBasis === 'margin') {
+                const m = Math.max(-0.90, Math.min(0.85, rawPct / 100));
+                const sellHt = subtotalHt > 0 ? subtotalHt / (1 - m) : 0;
+                this.calculatedGrossMargin = sellHt - subtotalHt;
+                this.calculatedQuoteTtc = sellHt * (1 + tva);
+            } else {
+                const m = Math.max(-0.90, rawPct / 100);
+                this.calculatedGrossMargin = subtotalHt * m;
+                this.calculatedQuoteTtc = (subtotalHt + this.calculatedGrossMargin) * (1 + tva);
+            }
+        },
+
+        get marginEquivalenceLabel() {
+            const pct = Math.round(Number(this.targetMarginPct || 0) * 10) / 10;
+            if (this.marginBasis === 'margin') {
+                const clamped = Math.max(-90, Math.min(85, pct));
+                const mk = Math.round(((clamped / (100 - clamped)) * 100) * 10) / 10;
+                return `${pct}% du prix de vente HT = +${mk}% sur coût (markup)`;
+            }
+            const gm = Math.round(((pct / (100 + pct)) * 100) * 10) / 10;
+            return `+${pct}% sur coût (markup) = ${gm}% du prix de vente HT`;
         },
 
         async saveCustomPricing() {
@@ -388,6 +412,7 @@ window.BergagDossierMixin = function () {
                     line_costs_ht: lineCosts,
                     logistics_cost_mad: Math.max(0, Number(this.logisticsCostMad || 0)),
                     target_margin_pct: Math.max(0, Math.min(80, Number(this.targetMarginPct ?? 25))),
+                    margin_basis: this.marginBasis || 'markup',
                     tva_rate: Math.max(0, Number(this.tvaRate ?? 20)),
                 });
                 if (res.ok) {
@@ -701,9 +726,11 @@ window.BergagDossierMixin = function () {
             if (!Number.isFinite(emo) || emo <= 0) return null;
             const titleLow = String(t?.main_category || t?.prestation_type || t?.title || '').toLowerCase();
             const isTravaux = rules ? rules.rule_key === 'travaux' : /travaux|construction|am[ée]nagement|g[ée]nie civil|voirie|b[âa]timent/i.test(titleLow);
-            const oabPct = Number(rules?.oab_pct ?? (isTravaux ? -20 : -25));
+            const isEtudes = rules ? rules.rule_key === 'etudes' : (!isTravaux && /\b([ée]tudes?|ma[îi]trise d['’][œo]uvre|sch[ée]ma directeur|audit|expertise)\b/i.test(titleLow));
+            const autoOab = rules ? (rules.auto_oab_applicable !== false && rules.oab_pct !== null && rules.oab_pct !== undefined) : !isEtudes;
+            const oabPct = autoOab ? Number(rules?.oab_pct ?? (isTravaux ? -20 : -25)) : null;
             const excPct = Number(rules?.excessive_pct ?? 20);
-            const oabMad = Math.round(emo * (1 + oabPct / 100));
+            const oabMad = oabPct !== null ? Math.round(emo * (1 + oabPct / 100)) : null;
             const excMad = Math.round(emo * (1 + excPct / 100));
             const bidTtc = Number(this.calculatedQuoteTtc || 0);
             const gapPct = bidTtc > 0 ? Math.round((((bidTtc - emo) / emo) * 100) * 10) / 10 : null;
@@ -712,7 +739,7 @@ window.BergagDossierMixin = function () {
             let status = 'none';
             let label = 'Saisir une offre';
             if (gapPct !== null) {
-                if (gapPct < oabPct) {
+                if (oabPct !== null && gapPct < oabPct) {
                     status = 'oab';
                     label = `Anormalement basse (${gapPct}%) — rejet d'office`;
                 } else if (gapPct > excPct) {
@@ -720,17 +747,21 @@ window.BergagDossierMixin = function () {
                     label = `Excessive (+${gapPct}%) — rejet d'office`;
                 } else {
                     status = 'ok';
-                    label = `Recevable (${gapPct > 0 ? '+' : ''}${gapPct}% vs EMO)`;
+                    label = isEtudes
+                        ? `Hors excès (${gapPct > 0 ? '+' : ''}${gapPct}% vs EMO · OAB auto n/a)`
+                        : `Recevable (${gapPct > 0 ? '+' : ''}${gapPct}% vs EMO)`;
                 }
             }
             return {
-                ruleLabel: isTravaux ? 'Travaux' : 'Fournitures / Services / Études',
+                ruleLabel: rules?.rule_label || (isTravaux ? 'Travaux' : (isEtudes ? 'Études' : 'Fournitures / Services (hors études)')),
+                autoOab,
+                note: rules?.note || '',
                 emo: Math.round(emo),
                 oabPct,
                 excPct,
                 oabMad,
                 excMad,
-                oabPos: toPos(oabPct),
+                oabPos: oabPct !== null ? toPos(oabPct) : 0,
                 excPos: toPos(excPct),
                 markerPos: gapPct !== null ? toPos(gapPct) : null,
                 gapPct,

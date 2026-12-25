@@ -2560,6 +2560,7 @@ class PricingOverridePayload(BaseModel):
     line_costs_ht: Dict[str, float] = Field(default_factory=dict)
     logistics_cost_mad: Optional[float] = Field(default=None, ge=0.0, le=500000.0)
     target_margin_pct: Optional[float] = Field(default=None, ge=0.0, le=80.0)
+    margin_basis: Optional[str] = Field(default=None)
     tva_rate: Optional[float] = Field(default=None, ge=0.0, le=30.0)
     reset: bool = False
 
@@ -2920,10 +2921,12 @@ async def save_tender_pricing_override(
 
     override_obj: Optional[Dict[str, Any]] = None
     if not body.reset:
+        from src.engine.pricing_math import normalize_margin_basis
         override_obj = {
             "line_costs_ht": {str(k): round(float(v), 2) for k, v in (body.line_costs_ht or {}).items() if v is not None and float(v) >= 0},
             "logistics_cost_mad": round(float(body.logistics_cost_mad), 2) if body.logistics_cost_mad is not None else None,
             "target_margin_pct": round(float(body.target_margin_pct), 2) if body.target_margin_pct is not None else None,
+            "margin_basis": normalize_margin_basis(body.margin_basis) if body.margin_basis else None,
             "tva_rate": round(float(body.tva_rate), 2) if body.tva_rate is not None else None,
             "updated_by": user.email,
         }
