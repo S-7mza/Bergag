@@ -513,7 +513,7 @@ class EmailDispatcher:
             from_name="Mostachar Coffre Documents",
         )
         try:
-            email_history_store.record(
+            await email_history_store.record(
                 email_type=email_type,
                 recipient=to_email,
                 subject=subject,
@@ -526,7 +526,7 @@ class EmailDispatcher:
                 tenant_id=tenant_id,
             )
         except Exception as log_exc:
-            logger.debug(f"email_history_store.record failed for doc email: {log_exc}")
+            logger.warning(f"email_history_store.record failed for doc email: {log_exc}")
         return ok, status_str, err
 
     def _send_sync(
