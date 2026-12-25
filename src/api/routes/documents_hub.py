@@ -464,6 +464,67 @@ async def update_folder(
     return {"success": True, "folder": _serialize_folder(f)}
 
 
+@router.delete("/folders/{folder_id}")
+async def delete_folder(
+    folder_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Removes a folder from the vault sidebar.
+
+    Empty custom folders are deleted permanently; system folders or folders containing
+    documents are soft-archived (`archived_at`) so documents stay safe in "Tous les documents"
+    and taxonomy folders are not re-created automatically on refresh.
+    """
+    fid = _parse_uuid(folder_id, "folder_id")
+    f = (
+        await session.execute(
+            select(DocFolder).where(DocFolder.id == fid, DocFolder.tenant_id == current_user.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if not f:
+        raise HTTPException(status_code=404, detail="Dossier introuvable.")
+
+    links = (
+        await session.execute(
+            select(DocFolderLink).where(
+                DocFolderLink.folder_id == fid,
+                DocFolderLink.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalars().all()
+    children = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.parent_id == fid,
+                DocFolder.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalars().all()
+    for child in children:
+        child.parent_id = f.parent_id
+
+    before = {"display_name": f.display_name, "is_system": bool(f.is_system), "doc_count": len(links)}
+    if not f.is_system and len(links) == 0:
+        await session.delete(f)
+        mode = "deleted"
+    else:
+        f.archived_at = datetime.now(timezone.utc)
+        mode = "archived"
+
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action=f"folder_{mode}",
+        target_type="doc_folder",
+        target_id=str(fid),
+        before_json=before,
+    )
+    await session.commit()
+    return {"success": True, "mode": mode, "folder_id": str(fid)}
+
+
 # ==================== Documents Upload, List, Version, Edit, Download ====================
 
 @router.get("/items")

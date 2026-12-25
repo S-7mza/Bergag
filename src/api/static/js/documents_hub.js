@@ -80,7 +80,10 @@ window.documentsHubApp = function (initialTab = "readiness") {
     async refreshAll() {
       this.loading = true;
       try {
-        await Promise.all([this.loadCatalog(), this.loadReadiness(), this.loadFolders(), this.loadDocuments(), this.loadRequests(), this.loadEntities()]);
+        // Load folders sequentially after readiness so initial bootstrap never races in parallel
+        await this.loadCatalog();
+        await this.loadReadiness();
+        await Promise.all([this.loadFolders(), this.loadDocuments(), this.loadRequests(), this.loadEntities()]);
       } catch (e) {
         this.notify(e.message || "Erreur lors du chargement du coffre.", "error");
       } finally {
@@ -238,6 +241,30 @@ window.documentsHubApp = function (initialTab = "readiness") {
         await this.loadFolders();
         this.notify("Dossier enregistré.");
       } catch (e) { this.notify(e.message, "error"); }
+    },
+    async deleteFolder(folder) {
+      if (!folder || !folder.id) return;
+      const docCount = Number(folder.document_count || 0);
+      const msg = docCount > 0
+        ? `Retirer le dossier « ${folder.display_name} » ? Les ${docCount} document(s) resteront disponibles dans « Tous les documents ».`
+        : `Supprimer le dossier « ${folder.display_name} » ?`;
+      if (typeof window !== "undefined" && !window.confirm(msg)) return;
+      try {
+        const res = await this._fetchJson(`/api/documents/folders/${folder.id}`, { method: "DELETE" });
+        this.folderModal.open = false;
+        if (this.selectedFolderId === folder.id) {
+          this.selectedFolderId = null;
+          await this.loadDocuments();
+        }
+        await this.loadFolders();
+        this.notify(res.mode === "deleted" ? "Dossier supprimé." : "Dossier retiré (documents conservés).");
+      } catch (e) { this.notify(e.message, "error"); }
+    },
+    deleteCurrentModalFolder() {
+      const fid = this.folderModal.folderId;
+      if (!fid) return;
+      const found = this.folders.find((f) => f.id === fid) || { id: fid, display_name: this.folderModal.name, document_count: 0 };
+      return this.deleteFolder(found);
     },
 
     openScopeModal(sc) {

@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.routes.company_profile import load_company_profile
@@ -179,7 +179,21 @@ async def ensure_tenant_folders(
     tenant_id: uuid.UUID,
     sectors: Optional[List[str]] = None,
 ) -> List[DocFolder]:
-    """Creates missing system taxonomy folders + dynamic sector subfolders without overwriting user renames."""
+    """Creates missing system taxonomy folders + dynamic sector subfolders without overwriting user renames.
+
+    Uses a transaction-scoped PostgreSQL advisory lock so concurrent calls (e.g. parallel
+    `/api/documents/readiness` and `/api/documents/folders` on page load) never double-seed.
+    """
+    try:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            await session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+                {"lock_key": f"doc_folders:{tenant_id}"},
+            )
+    except Exception:
+        pass
+
     existing = (
         await session.execute(select(DocFolder).where(DocFolder.tenant_id == tenant_id))
     ).scalars().all()
