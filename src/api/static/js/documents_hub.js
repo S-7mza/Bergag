@@ -1,40 +1,60 @@
-/* Company Documents Hub & Procurement Readiness Engine — Alpine.js Controller */
+/* Company Documents Hub & Procurement Readiness Engine — Alpine.js Controller (v2) */
 window.documentsHubApp = function (initialTab = "readiness") {
   return {
-    activeTab: ["readiness", "vault", "requests", "entities"].includes(initialTab) ? initialTab : "readiness",
-    tabs: [
-      { id: "readiness", label: "Tableau de préparation" },
-      { id: "vault", label: "Coffre & Dossiers" },
-      { id: "requests", label: "Demandes & Renouvellements" },
-      { id: "entities", label: "Entités & Secteurs" },
-    ],
+    activeTab: ["readiness", "vault", "requests", "entities", "audit"].includes(initialTab) ? initialTab : "readiness",
     priorityQueueDefs: [
-      { key: "critical", label: "Critique (expirés ou absents)", dotClass: "bg-rose-400" },
-      { key: "urgent", label: "Urgent (échéance proche / délai dépassé)", dotClass: "bg-amber-400" },
-      { key: "upcoming", label: "À venir (90 j)", dotClass: "bg-cyan-400" },
-      { key: "review_needed", label: "À vérifier (métadonnées / portée)", dotClass: "bg-indigo-400" },
-      { key: "pending", label: "En cours (demandes soumises)", dotClass: "bg-emerald-400" },
+      { key: "critical", label: "Critique (expirés ou absents)", dotColor: "#fb7185" },
+      { key: "urgent", label: "Urgent (échéance proche / délai dépassé)", dotColor: "#fbbf24" },
+      { key: "upcoming", label: "À venir (90 j)", dotColor: "#22d3ee" },
+      { key: "review_needed", label: "À vérifier (métadonnées / portée)", dotColor: "#818cf8" },
+      { key: "pending", label: "En cours (demandes soumises)", dotColor: "#34d399" },
+    ],
+    scopeSections: [
+      { key: "sites", label: "Sites & Établissements", hint: "ONSSA, AMMPS, laboratoires, agences", kinds: [{ v: "branch", l: "Agence / Site" }, { v: "kitchen", l: "Cuisine / Traiteur" }, { v: "warehouse", l: "Entrepôt" }, { v: "lab", l: "Laboratoire" }] },
+      { key: "personnel", label: "Personnel & Experts", hint: "Cartes agents, visites 6 mois, PASSI, signataires", kinds: [{ v: "signatory", l: "Signataire" }, { v: "food_handler", l: "Manipulateur aliments" }, { v: "security_agent", l: "Agent de sécurité" }, { v: "auditor", l: "Auditeur PASSI" }, { v: "driver", l: "Chauffeur" }, { v: "technical_expert", l: "Expert technique" }] },
+      { key: "assets", label: "Véhicules & Équipements", hint: "Cartes transport, visites techniques, engins", kinds: [{ v: "vehicle", l: "Véhicule / Camion" }, { v: "refrigerated_vehicle", l: "Véhicule frigorifique" }, { v: "lifting_equipment", l: "Engin de levage" }, { v: "lab_instrument", l: "Instrument calibré" }] },
+      { key: "products", label: "Produits & Modèles", hint: "DM AMMPS 5 ans, agréments ANRT, OEM", kinds: [{ v: "medical_device", l: "Dispositif médical" }, { v: "pharmaceutical", l: "Produit pharma (AMM)" }, { v: "telecom_terminal", l: "Terminal télécom (ANRT)" }, { v: "it_hardware", l: "Matériel IT / OEM" }] },
     ],
     loading: false,
     uploading: false,
+    dragOver: false,
+    showPreview: false,
     toast: { message: "", kind: "ok" },
     readiness: { counts: {}, queues: {}, readiness_score_pct: 0, calendar_events: [] },
     catalog: { sectors: [], doc_types: [] },
     folders: [],
     documents: [],
     requests: [],
+    auditLogs: [],
     entitiesData: { entities: [], sites: [], personnel: [], assets: [], products: [] },
     selectedFolderId: null,
     searchQuery: "",
     filterSector: "",
     uploadModalOpen: false,
-    uploadForm: { file: null, document_type_code: "", scope_type: "company", issue_date: "", expiry_date: "", issuing_authority: "", replace_document_id: "" },
+    uploadForm: { file: null, document_type_code: "", scope_type: "", issue_date: "", expiry_date: "", issuing_authority: "", activity_covered: "", amount_mad: "", allow_ai_ocr: true, replace_document_id: "" },
     selectedDoc: null,
+    docVersions: [],
     editDocForm: {},
     editEntity: null,
+    folderModal: { open: false, folderId: null, name: "" },
+    scopeModal: { open: false, key: "sites", label: "", name: "", kind: "", identifier: "", kinds: [] },
+
+    visibleTabs() {
+      const base = [
+        { id: "readiness", label: "Tableau de préparation" },
+        { id: "vault", label: "Coffre & Dossiers" },
+        { id: "requests", label: "Demandes & Renouvellements" },
+        { id: "entities", label: "Entités & Périmètre" },
+      ];
+      if (this.$store?.app?.currentUser?.role === "admin") {
+        base.push({ id: "audit", label: "Journal d'audit" });
+      }
+      return base;
+    },
 
     async init() {
       await this.refreshAll();
+      if (this.activeTab === "audit") await this.loadAudit();
     },
 
     notify(message, kind = "ok") {
@@ -45,14 +65,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
     async refreshAll() {
       this.loading = true;
       try {
-        await Promise.all([
-          this.loadCatalog(),
-          this.loadReadiness(),
-          this.loadFolders(),
-          this.loadDocuments(),
-          this.loadRequests(),
-          this.loadEntities(),
-        ]);
+        await Promise.all([this.loadCatalog(), this.loadReadiness(), this.loadFolders(), this.loadDocuments(), this.loadRequests(), this.loadEntities()]);
       } catch (e) {
         this.notify(e.message || "Erreur lors du chargement du coffre.", "error");
       } finally {
@@ -67,70 +80,73 @@ window.documentsHubApp = function (initialTab = "readiness") {
       return data;
     },
 
-    async loadCatalog() {
-      this.catalog = await this._fetchJson("/api/documents/catalog");
-    },
-    async loadReadiness() {
-      this.readiness = await this._fetchJson("/api/documents/readiness");
-    },
-    async loadFolders() {
-      const data = await this._fetchJson("/api/documents/folders");
-      this.folders = data.folders || [];
-    },
+    async loadCatalog() { this.catalog = await this._fetchJson("/api/documents/catalog"); },
+    async loadReadiness() { this.readiness = await this._fetchJson("/api/documents/readiness"); },
+    async loadFolders() { this.folders = (await this._fetchJson("/api/documents/folders")).folders || []; },
     async loadDocuments() {
       const params = new URLSearchParams();
       if (this.selectedFolderId) params.set("folder_id", this.selectedFolderId);
       if (this.filterSector) params.set("sector_code", this.filterSector);
       if (this.searchQuery) params.set("q", this.searchQuery);
-      const data = await this._fetchJson(`/api/documents/items?${params.toString()}`);
-      this.documents = data.documents || [];
+      this.documents = (await this._fetchJson(`/api/documents/items?${params.toString()}`)).documents || [];
     },
-    async loadRequests() {
-      const data = await this._fetchJson("/api/documents/requests");
-      this.requests = data.requests || [];
-    },
-    async loadEntities() {
-      this.entitiesData = await this._fetchJson("/api/documents/entities");
+    async loadRequests() { this.requests = (await this._fetchJson("/api/documents/requests")).requests || []; },
+    async loadEntities() { this.entitiesData = await this._fetchJson("/api/documents/entities"); },
+    async loadAudit() {
+      try { this.auditLogs = (await this._fetchJson("/api/documents/audit")).logs || []; }
+      catch { this.auditLogs = []; }
     },
 
-    openUploadModal() {
-      this.uploadForm = { file: null, document_type_code: "", scope_type: "company", issue_date: "", expiry_date: "", issuing_authority: "", replace_document_id: "" };
+    async handleBulkDrop(ev) {
+      this.dragOver = false;
+      if (ev.dataTransfer?.files?.length) await this.handleBulkFiles(ev.dataTransfer.files);
+    },
+    async handleBulkFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      this.uploading = true;
+      let ok = 0, fail = 0;
+      for (const f of files) {
+        try {
+          const fd = new FormData();
+          fd.append("file", f);
+          fd.append("allow_ai_ocr", "true");
+          await this._fetchJson("/api/documents/upload", { method: "POST", body: fd });
+          ok++;
+        } catch { fail++; }
+      }
+      this.uploading = false;
+      await this.refreshAll();
+      this.activeTab = "vault";
+      this.notify(`${ok} fichier(s) importé(s)${fail ? `, ${fail} refusé(s)` : ""} — vérifiez les dates détectées.`);
+    },
+
+    openUploadModal(presetDocType = "", replaceDocId = "") {
+      this.uploadForm = { file: null, document_type_code: presetDocType, scope_type: "", issue_date: "", expiry_date: "", issuing_authority: "", activity_covered: "", amount_mad: "", allow_ai_ocr: true, replace_document_id: replaceDocId };
       this.uploadModalOpen = true;
     },
     openReplaceVersion(doc) {
       this.selectedDoc = null;
-      this.uploadForm = {
-        file: null,
-        document_type_code: doc.document_type_code || "",
-        scope_type: doc.scope_type || "company",
-        issue_date: "",
-        expiry_date: "",
-        issuing_authority: doc.issuing_authority || "",
-        replace_document_id: doc.id,
-      };
-      this.uploadModalOpen = true;
+      this.openUploadModal(doc.document_type_code || "", doc.id);
+      this.uploadForm.issuing_authority = doc.issuing_authority || "";
     },
 
     async submitUpload() {
-      if (!this.uploadForm.file) {
-        this.notify("Sélectionnez un fichier avant d'envoyer.", "error");
-        return;
-      }
+      if (!this.uploadForm.file) return this.notify("Sélectionnez un fichier.", "error");
       this.uploading = true;
       try {
         const fd = new FormData();
         fd.append("file", this.uploadForm.file);
-        for (const k of ["document_type_code", "scope_type", "issue_date", "expiry_date", "issuing_authority", "replace_document_id"]) {
-          if (this.uploadForm[k]) fd.append(k, this.uploadForm[k]);
+        fd.append("allow_ai_ocr", this.uploadForm.allow_ai_ocr ? "true" : "false");
+        for (const k of ["document_type_code", "scope_type", "issue_date", "expiry_date", "issuing_authority", "activity_covered", "amount_mad", "replace_document_id"]) {
+          if (this.uploadForm[k] !== "" && this.uploadForm[k] != null) fd.append(k, this.uploadForm[k]);
         }
-        if (this.selectedFolderId && !this.uploadForm.replace_document_id) {
-          fd.append("folder_id", this.selectedFolderId);
-        }
+        if (this.selectedFolderId && !this.uploadForm.replace_document_id) fd.append("folder_id", this.selectedFolderId);
         const data = await this._fetchJson("/api/documents/upload", { method: "POST", body: fd });
         this.uploadModalOpen = false;
-        this.notify(data.duplicate_detected ? "Fichier enregistré (doublon SHA-256 détecté)." : "Document enregistré — vérifiez les métadonnées.");
+        this.notify(data.duplicate_detected ? "Enregistré (doublon SHA-256 détecté)." : "Document enregistré — vérifiez les métadonnées.");
         await this.refreshAll();
-        if (data.document) this.openDocDetail(data.document);
+        if (data.document) await this.openDocDetail(data.document);
       } catch (e) {
         this.notify(e.message, "error");
       } finally {
@@ -138,15 +154,22 @@ window.documentsHubApp = function (initialTab = "readiness") {
       }
     },
 
-    openDocDetail(doc) {
+    async openDocDetail(doc) {
       this.selectedDoc = doc;
+      this.showPreview = false;
+      this.docVersions = [];
       this.editDocForm = {
         issue_date: doc.issue_date || "",
         expiry_date: doc.expiry_date || "",
         next_review_date: doc.next_review_date || "",
         estimated_lead_time_days: doc.estimated_lead_time_days ?? "",
         activity_covered: doc.activity_covered || "",
+        person_id: doc.person_id || "",
+        asset_id: doc.asset_id || "",
       };
+      try {
+        this.docVersions = (await this._fetchJson(`/api/documents/items/${doc.id}/versions`)).versions || [];
+      } catch { this.docVersions = []; }
     },
     openDocById(docId) {
       const found = this.documents.find((d) => d.id === docId);
@@ -162,132 +185,118 @@ window.documentsHubApp = function (initialTab = "readiness") {
           next_review_date: this.editDocForm.next_review_date || null,
           estimated_lead_time_days: this.editDocForm.estimated_lead_time_days ? Number(this.editDocForm.estimated_lead_time_days) : null,
           activity_covered: this.editDocForm.activity_covered || "",
+          person_id: this.editDocForm.person_id || "",
+          asset_id: this.editDocForm.asset_id || "",
         };
         if (confirmVerify) body.verification_status = "confirmed";
         await this._fetchJson(`/api/documents/items/${this.selectedDoc.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
         this.selectedDoc = null;
         this.notify(confirmVerify ? "Document confirmé et vérifié." : "Métadonnées mises à jour.");
         await this.refreshAll();
-      } catch (e) {
-        this.notify(e.message, "error");
-      }
+      } catch (e) { this.notify(e.message, "error"); }
+    },
+    async archiveDoc(docId) {
+      try {
+        await this._fetchJson(`/api/documents/items/${docId}`, { method: "DELETE" });
+        this.selectedDoc = null;
+        this.notify("Document archivé (historique conservé).");
+        await this.refreshAll();
+      } catch (e) { this.notify(e.message, "error"); }
     },
 
-    async promptNewFolder() {
-      const name = window.prompt("Nom du nouveau dossier :");
-      if (!name || !name.trim()) return;
-      try {
-        await this._fetchJson("/api/documents/folders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ display_name: name.trim(), parent_id: this.selectedFolderId || null }),
-        });
-        await this.loadFolders();
-        this.notify("Dossier créé.");
-      } catch (e) {
-        this.notify(e.message, "error");
-      }
+    openFolderModal(folder) {
+      this.folderModal = { open: true, folderId: folder?.id || null, name: folder?.display_name || "" };
     },
-    async promptRenameFolder(folder) {
-      const name = window.prompt("Nouveau nom (les règles fiscales/légales restent liées) :", folder.display_name);
-      if (!name || !name.trim()) return;
+    async saveFolderModal() {
+      const name = (this.folderModal.name || "").trim();
+      if (!name) return;
       try {
-        await this._fetchJson(`/api/documents/folders/${folder.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ display_name: name.trim() }),
-        });
+        if (this.folderModal.folderId) {
+          await this._fetchJson(`/api/documents/folders/${this.folderModal.folderId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: name }) });
+        } else {
+          await this._fetchJson("/api/documents/folders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: name, parent_id: this.selectedFolderId || null }) });
+        }
+        this.folderModal.open = false;
         await this.loadFolders();
-        this.notify("Dossier renommé.");
-      } catch (e) {
-        this.notify(e.message, "error");
-      }
+        this.notify("Dossier enregistré.");
+      } catch (e) { this.notify(e.message, "error"); }
+    },
+
+    openScopeModal(sc) {
+      this.scopeModal = { open: true, key: sc.key, label: sc.label, name: "", kind: sc.kinds[0]?.v || "", identifier: "", kinds: sc.kinds };
+    },
+    async saveScopeModal() {
+      if (!this.scopeModal.name.trim()) return;
+      try {
+        await this._fetchJson(`/api/documents/scope/${this.scopeModal.key}`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: this.scopeModal.name.trim(), kind: this.scopeModal.kind, identifier: this.scopeModal.identifier.trim() }),
+        });
+        this.scopeModal.open = false;
+        await this.loadEntities();
+        this.notify("Élément ajouté au périmètre.");
+      } catch (e) { this.notify(e.message, "error"); }
     },
 
     async startRequest(docTypeCode, documentId = null) {
       try {
         await this._fetchJson("/api/documents/requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ document_type_code: docTypeCode, document_id: documentId }),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_type_code: docTypeCode, document_id: documentId }),
         });
         this.activeTab = "requests";
         await this.refreshAll();
         this.notify("Demande préparée — vous pouvez télécharger le brouillon.");
-      } catch (e) {
-        this.notify(e.message, "error");
-      }
+      } catch (e) { this.notify(e.message, "error"); }
     },
-    async transitionRequest(reqId, newStatus) {
+    async transitionRequest(req, newStatus) {
       try {
-        await this._fetchJson(`/api/documents/requests/${reqId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: newStatus }),
+        await this._fetchJson(`/api/documents/requests/${req.id}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: newStatus }),
         });
         await this.refreshAll();
-        this.notify("Statut de la demande mis à jour.");
-      } catch (e) {
-        this.notify(e.message, "error");
-      }
+        if (newStatus === "issued") {
+          this.openUploadModal(req.document_type_code, req.document_id || "");
+          this.notify("Demande délivrée — téléversez la pièce reçue pour fermer la boucle.");
+        } else {
+          this.notify("Statut mis à jour.");
+        }
+      } catch (e) { this.notify(e.message, "error"); }
     },
 
-    openEditEntity(ent) {
-      this.editEntity = { ...ent, sectors: [...(ent.sectors || [])] };
+    openEditEntity(ent) { this.editEntity = { ...ent, sectors: [...(ent.sectors || [])] }; },
+    openNewEntityModal() {
+      this.editEntity = { id: null, entity_role: "consortium_member", legal_name: "", legal_form: "sarl", bidder_type: "standard", sectors: [], is_primary: false };
     },
     async saveEntity() {
-      if (!this.editEntity) return;
+      if (!this.editEntity?.legal_name?.trim()) return;
       try {
-        const res = await this._fetchJson(`/api/documents/entities/${this.editEntity.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(this.editEntity),
-        });
+        if (this.editEntity.id) {
+          const res = await this._fetchJson(`/api/documents/entities/${this.editEntity.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(this.editEntity) });
+          this.notify(`Entité mise à jour (${res.flagged_documents || 0} document(s) signalé(s)).`);
+        } else {
+          await this._fetchJson("/api/documents/entities", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(this.editEntity) });
+          this.notify("Entité ajoutée.");
+        }
         this.editEntity = null;
-        this.notify(`Entité mise à jour (${res.flagged_documents || 0} document(s) signalé(s) à revoir).`);
         await this.refreshAll();
-      } catch (e) {
-        this.notify(e.message, "error");
-      }
+      } catch (e) { this.notify(e.message, "error"); }
     },
 
-    sectorLabel(code) {
-      const m = (this.catalog.sectors || []).find((s) => s.code === code);
-      return m ? m.label : code;
-    },
+    sectorLabel(code) { return (this.catalog.sectors || []).find((s) => s.code === code)?.label || code; },
+    docTypeLabel(code) { return (this.catalog.doc_types || []).find((d) => d.code === code)?.label || code; },
     stageLabel(st) {
-      const map = {
-        bid_submission: "Dépôt de l'offre",
-        provisional_award: "Attribution (Art. 43 / BDC)",
-        pre_mobilisation: "Avant démarrage",
-        execution: "Exécution",
-        renewal: "Renouvellement",
-      };
-      return map[st] || st;
+      return ({ bid_submission: "Dépôt de l'offre", provisional_award: "Attribution (Art. 43 / BDC)", pre_mobilisation: "Avant démarrage", execution: "Exécution", renewal: "Renouvellement" })[st] || st;
     },
     statusLabel(st) {
-      const map = {
-        compliant: "Conforme",
-        expired: "Expiré",
-        max_age_exceeded: "Âge dépassé",
-        expiring_before_required_stage: "Expire avant échéance",
-        awaiting_verification: "À vérifier",
-        missing_from_hub: "Absent du coffre",
-        pending_issuance_or_renewal: "En cours",
-      };
-      return map[st] || st || "À vérifier";
+      return ({ compliant: "Conforme", expired: "Expiré", max_age_exceeded: "Âge dépassé", expiring_before_required_stage: "Expire avant échéance", awaiting_verification: "À vérifier", missing_from_hub: "Absent du coffre", pending_issuance_or_renewal: "En cours" })[st] || st || "À vérifier";
     },
-    statusBadgeClass(st) {
-      if (st === "compliant") return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
-      if (["expired", "max_age_exceeded", "expiring_before_required_stage", "missing_from_hub"].includes(st)) {
-        return "bg-rose-500/15 text-rose-300 border-rose-500/30";
-      }
-      if (st === "pending_issuance_or_renewal") return "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
-      return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+    statusStyle(st) {
+      if (st === "compliant") return "background:rgba(16,185,129,.15);color:#6ee7b7;border-color:rgba(16,185,129,.35)";
+      if (["expired", "max_age_exceeded", "expiring_before_required_stage", "missing_from_hub"].includes(st)) return "background:rgba(244,63,94,.15);color:#fda4af;border-color:rgba(244,63,94,.35)";
+      if (st === "pending_issuance_or_renewal") return "background:rgba(6,182,212,.15);color:#67e8f9;border-color:rgba(6,182,212,.35)";
+      return "background:rgba(245,158,11,.15);color:#fcd34d;border-color:rgba(245,158,11,.35)";
     },
   };
 };

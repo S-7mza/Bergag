@@ -1,10 +1,15 @@
-"""Automatic AO & BDC Tender-to-Vault Compliance Matcher.
+"""Automatic AO & BDC Tender-to-Vault Compliance Matcher (Wave 1 Hardened).
 
 Produces the 14-column compliance matrix linked to each AO/BDC analysis:
 - Separates AO (Art. 27/28/29/43) and BDC (Art. 91 / Arrêté 1692-23) rulebooks.
 - Evaluates document age/expiry against the ACTUAL future event date
-  (submission, Art. 43 award delivery, BDC 24h confirmation, contract mobilisation/execution).
-- Flags legal-vs-RC conflicts as `conflicting_requirements` rather than silently resolving them.
+  (submission, configurable Art. 43 award delivery +30/+60/+90j, BDC 24h confirmation, mobilisation).
+- Allows tender-specific documents (`is_tender_specific=True`) to match ONLY their own `source_portal_id`.
+- Eliminates false `compliant` when `activity_covered` is missing on activity-scoped rules.
+- Verifies multi-subject coverage (M/N active personnel, vehicles, sites, products).
+- Verifies consortium members (`consortium_member`) & subcontractors separately.
+- Compares `cautionnement_provisoire` amount against `AoDetail.caution_provisoire_mad`.
+- Flags legal-vs-RC conflicts as `conflicting_requirements` for qualified human review.
 - Never equates `missing_from_hub` with "company does not own this document".
 - Never marks an unverified document as `compliant`.
 """
@@ -12,7 +17,7 @@ Produces the 14-column compliance matrix linked to each AO/BDC analysis:
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import re
 import uuid
 
@@ -20,18 +25,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.compliance.bootstrap import ensure_primary_company_entity, seed_compliance_rules
-from src.engine.compliance.taxonomy import get_label_for_doc_type, normalize_sector_codes
+from src.engine.compliance.taxonomy import normalize_sector_codes
 from src.engine.compliance.validity_engine import evaluate_document_validity
 from src.models.agent import DossierRequirement
 from src.models.documents_hub import (
+    CompanyAsset,
     CompanyDocument,
     CompanyEntity,
+    CompanyPersonnel,
+    CompanyProduct,
+    CompanySite,
     ComplianceRule,
     DocAcquisitionRequest,
     TenderDocMatch,
 )
 
-# Conservative default offsets when exact future procedural dates are not yet published
 DEFAULT_AO_AWARD_DELIVERY_OFFSET_DAYS = 30
 DEFAULT_BDC_CONFIRM_OFFSET_DAYS = 3
 DEFAULT_MOBILISATION_OFFSET_DAYS = 45
@@ -62,6 +70,18 @@ _SECTOR_DETECT_MAP = (
     ("waste_management", re.compile(r"\b(d[eé]chets?\s+(?:dangereux|m[eé]dicaux|pharmaceutiques|hospitaliers)|dasri|assainissement)\b", re.I)),
 )
 
+# Maps doc_type -> scoped object filter (kind) when verifying M/N operational coverage
+_COVERAGE_TARGET_SPECS: Dict[str, Tuple[str, str]] = {
+    "food_handler_medical": ("personnel", "food_handler"),
+    "agent_carte_pro": ("personnel", "security_agent"),
+    "passi_auditor": ("personnel", "auditor"),
+    "transport_vehicle_auth": ("assets", "vehicle"),
+    "visite_technique": ("assets", "vehicle"),
+    "food_vehicle_sanitary": ("assets", "vehicle"),
+    "medical_device_reg": ("products", "medical_device"),
+    "anrt_equipment_approval": ("products", "telecom_terminal"),
+}
+
 
 def detect_tender_sectors(corpus: str, fallback_sectors: Optional[List[str]] = None) -> List[str]:
     found: List[str] = []
@@ -86,13 +106,20 @@ def _to_date(val: Any) -> Optional[date]:
         return None
 
 
-def _compute_event_date(reference_event: str, submission_date: date, is_bdc: bool) -> date:
+def _compute_event_date(
+    reference_event: str,
+    submission_date: date,
+    is_bdc: bool,
+    award_delivery_offset_days: int = DEFAULT_AO_AWARD_DELIVERY_OFFSET_DAYS,
+) -> date:
     if reference_event == "submission_date":
         return submission_date
     if reference_event == "bdc_confirmation_date":
         return submission_date + timedelta(days=DEFAULT_BDC_CONFIRM_OFFSET_DAYS)
     if reference_event == "award_delivery_date":
-        return submission_date + timedelta(days=DEFAULT_BDC_CONFIRM_OFFSET_DAYS if is_bdc else DEFAULT_AO_AWARD_DELIVERY_OFFSET_DAYS)
+        return submission_date + timedelta(
+            days=DEFAULT_BDC_CONFIRM_OFFSET_DAYS if is_bdc else max(7, int(award_delivery_offset_days or 30))
+        )
     if reference_event in ("contract_start", "execution_cycle"):
         return submission_date + timedelta(days=DEFAULT_MOBILISATION_OFFSET_DAYS)
     return submission_date
@@ -103,19 +130,28 @@ def _pick_best_document(
     doc_type_code: str,
     entity: CompanyEntity,
     required_scope_type: str,
-) -> tuple[Optional[CompanyDocument], Optional[str]]:
-    """Selects best matching non-archived reusable document for (entity, doc_type_code)."""
-    same_type = [d for d in docs if d.document_type_code == doc_type_code and not d.is_tender_specific]
-    if not same_type:
-        return None, None
+    portal_id: int,
+) -> tuple[Optional[CompanyDocument], Optional[str], List[CompanyDocument]]:
+    """Selects best matching document for (entity, doc_type_code).
 
-    same_entity = [d for d in same_type if d.entity_id == entity.id]
+    Allows tender-specific files (`is_tender_specific=True`) ONLY when `source_portal_id == portal_id`.
+    """
+    eligible = [
+        d for d in docs
+        if d.document_type_code == doc_type_code
+        and (not d.is_tender_specific or d.source_portal_id == portal_id)
+    ]
+    if not eligible:
+        return None, None, []
+
+    same_entity = [d for d in eligible if d.entity_id == entity.id]
     if not same_entity:
-        return same_type[0], "wrong_legal_entity"
+        return eligible[0], "wrong_legal_entity", []
 
-    # Prefer confirmed, then latest expiry/issue date
+    # Prefer exact tender-bound version for this portal, then confirmed, then latest expiry/issue
     same_entity.sort(
         key=lambda d: (
+            1 if (d.is_tender_specific and d.source_portal_id == portal_id) else 0,
             1 if d.verification_status == "confirmed" else 0,
             d.expiry_date or date.min,
             d.issue_date or date.min,
@@ -124,8 +160,8 @@ def _pick_best_document(
     )
     chosen = same_entity[0]
     if required_scope_type in ("person", "vehicle", "product", "site") and chosen.scope_type != required_scope_type:
-        return chosen, "wrong_subject_scope"
-    return chosen, None
+        return chosen, "wrong_subject_scope", same_entity
+    return chosen, None, same_entity
 
 
 def _default_workflow_path(rule: Optional[ComplianceRule]) -> str:
@@ -134,6 +170,106 @@ def _default_workflow_path(rule: Optional[ComplianceRule]) -> str:
         if wp in ("A_generate", "B_authority", "C_private_issuer", "D_internal_prep", "E_legal_review"):
             return wp
     return "E_legal_review"
+
+
+async def _load_entity_coverage_targets(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    entity_id: uuid.UUID,
+) -> Dict[str, List[Tuple[uuid.UUID, str, str]]]:
+    """Loads active scoped objects for M/N compliance coverage checks."""
+    personnel = (
+        await session.execute(
+            select(CompanyPersonnel).where(
+                CompanyPersonnel.tenant_id == tenant_id,
+                CompanyPersonnel.entity_id == entity_id,
+                CompanyPersonnel.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    assets = (
+        await session.execute(
+            select(CompanyAsset).where(
+                CompanyAsset.tenant_id == tenant_id,
+                CompanyAsset.entity_id == entity_id,
+                CompanyAsset.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    products = (
+        await session.execute(
+            select(CompanyProduct).where(
+                CompanyProduct.tenant_id == tenant_id,
+                CompanyProduct.entity_id == entity_id,
+                CompanyProduct.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    sites = (
+        await session.execute(
+            select(CompanySite).where(
+                CompanySite.tenant_id == tenant_id,
+                CompanySite.entity_id == entity_id,
+                CompanySite.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    return {
+        "personnel": [(p.id, p.full_name, p.person_category) for p in personnel],
+        "assets": [(a.id, a.name, a.asset_type) for a in assets],
+        "products": [(pr.id, pr.product_name, pr.product_category) for pr in products],
+        "sites": [(s.id, s.site_name, s.site_type) for s in sites],
+    }
+
+
+def _check_multi_subject_coverage(
+    doc_type_code: str,
+    entity_docs: List[CompanyDocument],
+    targets: Dict[str, List[Tuple[uuid.UUID, str, str]]],
+    eval_date: date,
+    ref_today: date,
+    rule: ComplianceRule,
+) -> Optional[Tuple[int, int, List[str]]]:
+    """Returns `(covered, total, missing_labels)` if scoped operational objects exist for this rule."""
+    spec = _COVERAGE_TARGET_SPECS.get(doc_type_code)
+    if not spec:
+        return None
+    bucket_key, kind_prefix = spec
+    items = [it for it in targets.get(bucket_key, []) if kind_prefix in (it[2] or "").lower()]
+    if not items:
+        return None
+
+    fk_attr = {
+        "personnel": "person_id",
+        "assets": "asset_id",
+        "products": "product_id",
+        "sites": "site_id",
+    }[bucket_key]
+
+    covered = 0
+    missing: List[str] = []
+    for obj_id, obj_name, _ in items:
+        matching_obj_docs = [d for d in entity_docs if getattr(d, fk_attr, None) == obj_id]
+        ok = False
+        for d in matching_obj_docs:
+            ev = evaluate_document_validity(
+                verification_status=d.verification_status,
+                validity_rule_type=rule.validity_rule_type or d.validity_rule_type,
+                issue_date=d.issue_date,
+                expiry_date=d.expiry_date,
+                next_review_date=d.next_review_date,
+                max_age_days=rule.max_age_days,
+                target_date=eval_date,
+                today=ref_today,
+            )
+            if ev.status == "compliant":
+                ok = True
+                break
+        if ok:
+            covered += 1
+        else:
+            missing.append(obj_name)
+    return covered, len(items), missing
 
 
 async def match_tender_against_hub(
@@ -145,6 +281,8 @@ async def match_tender_against_hub(
     title: str,
     deadline_at: Any = None,
     dce_text: str = "",
+    caution_required_mad: Optional[float] = None,
+    award_delivery_offset_days: int = DEFAULT_AO_AWARD_DELIVERY_OFFSET_DAYS,
     persist: bool = True,
     today: Optional[date] = None,
 ) -> Dict[str, Any]:
@@ -154,15 +292,33 @@ async def match_tender_against_hub(
     proc_type = "bdc" if is_bdc else "ao"
     submission_date = _to_date(deadline_at) or (ref_today + timedelta(days=7 if is_bdc else 21))
 
-    entity = await ensure_primary_company_entity(session, tenant_id)
+    primary_entity = await ensure_primary_company_entity(session, tenant_id)
+    all_entities = (
+        await session.execute(
+            select(CompanyEntity).where(
+                CompanyEntity.tenant_id == tenant_id,
+                CompanyEntity.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    eval_entities: List[CompanyEntity] = [primary_entity]
+    if primary_entity.bidder_type == "consortium":
+        for ent in all_entities:
+            if ent.id != primary_entity.id and ent.entity_role in ("consortium_member", "subcontractor"):
+                eval_entities.append(ent)
+
     rules = (
         await session.execute(select(ComplianceRule).where(ComplianceRule.is_active.is_(True)))
     ).scalars().all()
     if not rules:
-        await seed_compliance_rules(session)
-        rules = (
-            await session.execute(select(ComplianceRule).where(ComplianceRule.is_active.is_(True)))
-        ).scalars().all()
+        # Read-safe fallback: only seed if running outside tenant RLS or test sqlite
+        try:
+            await seed_compliance_rules(session)
+            rules = (
+                await session.execute(select(ComplianceRule).where(ComplianceRule.is_active.is_(True)))
+            ).scalars().all()
+        except Exception:
+            rules = []
 
     docs = (
         await session.execute(
@@ -183,6 +339,7 @@ async def match_tender_against_hub(
             )
         )
     ).scalars().all()
+    open_req_by_key = {(r.entity_id, r.document_type_code): r for r in open_reqs}
     open_req_by_type = {r.document_type_code: r for r in open_reqs}
 
     dossier_reqs = (
@@ -194,8 +351,12 @@ async def match_tender_against_hub(
         )
     ).scalars().all()
 
-    corpus = f"{title or ''}\n{(dce_text or '')[:16000]}"
-    tender_sectors = detect_tender_sectors(corpus, fallback_sectors=list(entity.sectors or []))
+    targets_by_entity: Dict[uuid.UUID, Dict[str, List[Tuple[uuid.UUID, str, str]]]] = {}
+    for ent in eval_entities:
+        targets_by_entity[ent.id] = await _load_entity_coverage_targets(session, tenant_id, ent.id)
+
+    corpus = f"{title or ''}\n{(dce_text or '')[:24000]}"
+    tender_sectors = detect_tender_sectors(corpus, fallback_sectors=list(primary_entity.sectors or []))
 
     # Detect potential legal-vs-RC conflicts
     detected_conflicts: List[str] = []
@@ -206,134 +367,201 @@ async def match_tender_against_hub(
     matrix_rows: List[Dict[str, Any]] = []
     evidence_overrides: Dict[str, Dict[str, Any]] = {}
 
-    applicable_rules = [
-        r for r in rules
-        if r.procedure_type in (proc_type, "both")
-        and ("*" in (r.bidder_types or ["*"]) or entity.bidder_type in (r.bidder_types or []))
-        and ("*" in (r.sectors or ["*"]) or bool(set(r.sectors or []) & set(tender_sectors)))
-    ]
+    # Track whether caution is explicitly required by AoDetail
+    caution_is_required = bool(caution_required_mad and float(caution_required_mad) > 0)
 
-    for rule in applicable_rules:
-        eval_date = _compute_event_date(rule.reference_event, submission_date, is_bdc)
-        matched_doc, scope_err = _pick_best_document(docs, rule.document_type_code, entity, rule.scope_type)
-        pending_req = open_req_by_type.get(rule.document_type_code)
-        action_type = _default_workflow_path(rule)
-        risk_level = "high" if rule.mandatory_by_default else "medium"
-        required_action = ""
-        compliance_status = "missing_from_hub"
-        ev_snapshot: Dict[str, Any] = {}
+    for ent in eval_entities:
+        applicable_rules = [
+            r for r in rules
+            if r.procedure_type in (proc_type, "both")
+            and ("*" in (r.bidder_types or ["*"]) or ent.bidder_type in (r.bidder_types or []))
+            and ("*" in (r.sectors or ["*"]) or bool(set(r.sectors or []) & set(tender_sectors)))
+        ]
+        # Avoid duplicating groupement/global tender-only rules for non-primary members
+        if ent.id != primary_entity.id:
+            applicable_rules = [
+                r for r in applicable_rules
+                if r.document_type_code not in ("convention_groupement", "acte_engagement", "bpde", "cautionnement_provisoire", "devis_bdc")
+            ]
 
-        if scope_err in ("wrong_legal_entity", "wrong_subject_scope"):
-            compliance_status = scope_err
-            risk_level = "critical" if rule.mandatory_by_default else "high"
-            required_action = (
-                "Fournir une pièce au nom de la bonne entité juridique."
-                if scope_err == "wrong_legal_entity"
-                else f"Lier un document couvrant le bon périmètre ({rule.scope_type})."
+        for rule in applicable_rules:
+            eval_date = _compute_event_date(
+                rule.reference_event, submission_date, is_bdc, award_delivery_offset_days=award_delivery_offset_days
             )
-        elif matched_doc is not None:
-            ev = evaluate_document_validity(
-                verification_status=matched_doc.verification_status,
-                validity_rule_type=rule.validity_rule_type or matched_doc.validity_rule_type,
-                issue_date=matched_doc.issue_date,
-                expiry_date=matched_doc.expiry_date,
-                next_review_date=matched_doc.next_review_date,
-                max_age_days=rule.max_age_days,
-                estimated_lead_time_days=matched_doc.estimated_lead_time_days or rule.default_lead_time_days,
-                needs_review_reason=matched_doc.needs_review_reason,
-                target_date=eval_date,
-                today=ref_today,
+            matched_doc, scope_err, entity_docs = _pick_best_document(
+                docs, rule.document_type_code, ent, rule.scope_type, portal_id
             )
-            compliance_status = ev.status
-            risk_level = ev.risk_level
-            ev_snapshot = {
-                "issue_date": matched_doc.issue_date.isoformat() if matched_doc.issue_date else None,
-                "expiry_date": matched_doc.expiry_date.isoformat() if matched_doc.expiry_date else None,
-                "verification_status": matched_doc.verification_status,
-                "days_remaining": ev.days_remaining,
-                "age_at_event_days": ev.age_at_event_days,
-                "reasons": ev.reasons,
-            }
-            if compliance_status == "compliant":
-                required_action = "Aucune action immédiate — pièce vérifiée."
-            elif compliance_status == "awaiting_verification":
-                required_action = "Vérifier et confirmer les métadonnées/dates du document."
-            elif compliance_status in ("expired", "max_age_exceeded", "expiring_before_required_stage"):
-                required_action = f"Renouveler avant le {eval_date.isoformat()} ({'; '.join(ev.reasons)})"
-            else:
-                required_action = "; ".join(ev.reasons) or "Mettre à jour la pièce."
-        elif pending_req is not None:
-            compliance_status = "pending_issuance_or_renewal"
-            risk_level = "high" if rule.mandatory_by_default else "medium"
-            required_action = f"Demande en cours ({pending_req.status}) — réf. {pending_req.reference_number or 'à compléter'}."
-        else:
+            pending_req = open_req_by_key.get((ent.id, rule.document_type_code)) or (
+                open_req_by_type.get(rule.document_type_code) if ent.id == primary_entity.id else None
+            )
+            action_type = _default_workflow_path(rule)
+            is_mandatory = bool(rule.mandatory_by_default)
+            if rule.document_type_code == "cautionnement_provisoire" and caution_is_required:
+                is_mandatory = True
+
+            risk_level = "high" if is_mandatory else "medium"
+            required_action = ""
             compliance_status = "missing_from_hub"
-            risk_level = "critical" if (rule.mandatory_by_default and rule.required_stage == "bid_submission") else "high"
-            required_action = (
-                "Non présent dans le coffre (vérifier si vous possédez déjà la pièce ou lancer la demande)."
+            ev_snapshot: Dict[str, Any] = {}
+            coverage_note = ""
+
+            # 1. Check multi-subject operational coverage (M/N personnel/vehicles/products)
+            cov = _check_multi_subject_coverage(
+                rule.document_type_code, entity_docs, targets_by_entity.get(ent.id, {}), eval_date, ref_today, rule
             )
 
-        action_deadline = eval_date - timedelta(days=rule.default_lead_time_days or 3)
-        if action_deadline < ref_today:
-            action_deadline = ref_today
+            if scope_err in ("wrong_legal_entity", "wrong_subject_scope"):
+                compliance_status = scope_err
+                risk_level = "critical" if is_mandatory else "high"
+                required_action = (
+                    f"Fournir une pièce au nom de {ent.legal_name}."
+                    if scope_err == "wrong_legal_entity"
+                    else f"Lier un document couvrant le bon périmètre ({rule.scope_type})."
+                )
+            elif cov is not None and cov[0] < cov[1]:
+                covered_cnt, total_cnt, missing_names = cov
+                sample = ", ".join(missing_names[:4]) + ("..." if len(missing_names) > 4 else "")
+                compliance_status = "wrong_subject_scope"
+                risk_level = "critical" if is_mandatory else "high"
+                coverage_note = f"{covered_cnt}/{total_cnt} couvert(s)"
+                required_action = f"Couverture incomplète ({covered_cnt}/{total_cnt}) — manquants/expirés : {sample}."
+                ev_snapshot = {"coverage": f"{covered_cnt}/{total_cnt}", "missing": missing_names[:10]}
+            elif matched_doc is not None:
+                ev = evaluate_document_validity(
+                    verification_status=matched_doc.verification_status,
+                    validity_rule_type=rule.validity_rule_type or matched_doc.validity_rule_type,
+                    issue_date=matched_doc.issue_date,
+                    expiry_date=matched_doc.expiry_date,
+                    next_review_date=matched_doc.next_review_date,
+                    max_age_days=rule.max_age_days,
+                    estimated_lead_time_days=matched_doc.estimated_lead_time_days or rule.default_lead_time_days,
+                    needs_review_reason=matched_doc.needs_review_reason,
+                    target_date=eval_date,
+                    today=ref_today,
+                )
+                compliance_status = ev.status
+                risk_level = ev.risk_level
+                ev_snapshot = {
+                    "issue_date": matched_doc.issue_date.isoformat() if matched_doc.issue_date else None,
+                    "expiry_date": matched_doc.expiry_date.isoformat() if matched_doc.expiry_date else None,
+                    "verification_status": matched_doc.verification_status,
+                    "activity_covered": matched_doc.activity_covered or "",
+                    "days_remaining": ev.days_remaining,
+                    "age_at_event_days": ev.age_at_event_days,
+                    "reasons": list(ev.reasons),
+                }
 
-        row_dict: Dict[str, Any] = {
-            "match_key": f"rule:{rule.rule_code}",
-            "requirement_id": None,
-            "rule_code": rule.rule_code,
-            "document_type_code": rule.document_type_code,
-            "requirement": rule.title_fr,
-            "source_category": rule.source_category,
-            "source_ref": rule.source_reference,
-            "source_page_clause": rule.source_reference,
-            "required_stage": rule.required_stage,
-            "is_mandatory": rule.mandatory_by_default,
-            "entity_scope": f"{entity.legal_name} ({rule.scope_type})",
-            "matched_document_id": str(matched_doc.id) if matched_doc else None,
-            "matched_document_title": matched_doc.title if matched_doc else None,
-            "matched_version_id": str(matched_doc.current_version_id) if (matched_doc and matched_doc.current_version_id) else None,
-            "document_issue_date": matched_doc.issue_date.isoformat() if (matched_doc and matched_doc.issue_date) else None,
-            "document_expiry_condition": (
-                matched_doc.expiry_date.isoformat()
-                if (matched_doc and matched_doc.expiry_date)
-                else (f"< {rule.max_age_days} j ({rule.reference_event})" if rule.max_age_days else rule.validity_rule_type)
-            ),
-            "verification_status": matched_doc.verification_status if matched_doc else "not_found_in_hub",
-            "compliance_status": compliance_status,
-            "risk_level": risk_level,
-            "evaluated_against_date": eval_date.isoformat(),
-            "evaluated_event": rule.reference_event,
-            "action_type": action_type,
-            "required_action": required_action,
-            "action_deadline": action_deadline.isoformat(),
-            "evidence_snapshot": ev_snapshot,
-        }
-        matrix_rows.append(row_dict)
+                # Guardrail: caution amount verification against AoDetail.caution_provisoire_mad
+                if (
+                    compliance_status == "compliant"
+                    and rule.document_type_code == "cautionnement_provisoire"
+                    and caution_is_required
+                ):
+                    doc_amt = (matched_doc.metadata_json or {}).get("amount_mad")
+                    if doc_amt is None:
+                        compliance_status = "awaiting_verification"
+                        risk_level = "high"
+                        required_action = f"Vérifier que le montant de la caution couvre {int(caution_required_mad):,} DH (montant non renseigné)."
+                    elif float(doc_amt) < float(caution_required_mad):
+                        compliance_status = "wrong_activity_or_scope"
+                        risk_level = "critical"
+                        required_action = f"Montant caution insuffisant : {int(float(doc_amt)):,} DH < {int(float(caution_required_mad)):,} DH requis par l'avis/RC."
 
-        # Populate V3 documentation register overrides seamlessly
-        v3_key_map = {
-            "devis_bdc": "DOC-SUB-DEVIS",
-            "esign_certificate_meta": "DOC-SUB-ESIG",
-            "acte_engagement": "DOC-SUB-FIN",
-            "cautionnement_provisoire": "DOC-SUB-CAUTION",
-        }
-        v3_doc_id = v3_key_map.get(rule.document_type_code)
-        if v3_doc_id:
-            if compliance_status == "compliant":
-                ev_st = "PROVIDED_AND_VALID"
-            elif compliance_status in ("expired", "max_age_exceeded", "expiring_before_required_stage"):
-                ev_st = "PROVIDED_BUT_EXPIRED"
-            elif compliance_status in ("wrong_legal_entity", "wrong_subject_scope", "wrong_activity_or_scope"):
-                ev_st = "PROVIDED_BUT_SCOPE_MISMATCH"
+                # Guardrail: activity-scoped certificates with empty activity_covered must not silently read 'compliant'
+                elif (
+                    compliance_status == "compliant"
+                    and rule.scope_type == "activity"
+                    and not (matched_doc.activity_covered or "").strip()
+                ):
+                    compliance_status = "awaiting_verification"
+                    risk_level = "medium"
+                    required_action = "Activité / classe / domaine couvert non renseigné — vérifier la correspondance avec l'objet du marché."
+
+                if not required_action:
+                    if compliance_status == "compliant":
+                        required_action = "Aucune action immédiate — pièce vérifiée."
+                    elif compliance_status == "awaiting_verification":
+                        required_action = "; ".join(ev.reasons) or "Vérifier et confirmer les métadonnées/dates du document."
+                    elif compliance_status in ("expired", "max_age_exceeded", "expiring_before_required_stage"):
+                        required_action = f"Renouveler avant le {eval_date.isoformat()} ({'; '.join(ev.reasons)})"
+                    else:
+                        required_action = "; ".join(ev.reasons) or "Mettre à jour la pièce."
+            elif pending_req is not None:
+                compliance_status = "pending_issuance_or_renewal"
+                risk_level = "high" if is_mandatory else "medium"
+                required_action = f"Demande en cours ({pending_req.status}) — réf. {pending_req.reference_number or 'à compléter'}."
             else:
-                ev_st = "NOT_PROVIDED"
-            evidence_overrides[v3_doc_id] = {
-                "evidence_status": ev_st,
-                "issuer": matched_doc.issuing_authority if matched_doc else None,
-                "notes": required_action,
-            }
+                compliance_status = "missing_from_hub"
+                risk_level = "critical" if (is_mandatory and rule.required_stage == "bid_submission") else "high"
+                required_action = "Non présent dans le coffre (vérifier si vous possédez déjà la pièce ou lancer la demande)."
 
-    # Include any tender-specific `DossierRequirement` clauses extracted from RC/CPS
+            action_deadline = eval_date - timedelta(days=rule.default_lead_time_days or 3)
+            if action_deadline < ref_today:
+                action_deadline = ref_today
+
+            mk = f"rule:{rule.rule_code}" if ent.id == primary_entity.id else f"rule:{rule.rule_code}:{ent.id}"
+            entity_label = f"{ent.legal_name} ({ent.entity_role if not ent.is_primary else rule.scope_type})"
+            if coverage_note:
+                entity_label = f"{entity_label} · {coverage_note}"
+
+            row_dict: Dict[str, Any] = {
+                "match_key": mk,
+                "requirement_id": None,
+                "rule_code": rule.rule_code,
+                "document_type_code": rule.document_type_code,
+                "entity_id": str(ent.id),
+                "requirement": rule.title_fr,
+                "source_category": rule.source_category,
+                "source_ref": rule.source_reference,
+                "source_page_clause": rule.source_reference,
+                "required_stage": rule.required_stage,
+                "is_mandatory": is_mandatory,
+                "entity_scope": entity_label,
+                "matched_document_id": str(matched_doc.id) if matched_doc else None,
+                "matched_document_title": matched_doc.title if matched_doc else None,
+                "matched_version_id": str(matched_doc.current_version_id) if (matched_doc and matched_doc.current_version_id) else None,
+                "document_issue_date": matched_doc.issue_date.isoformat() if (matched_doc and matched_doc.issue_date) else None,
+                "document_expiry_condition": (
+                    matched_doc.expiry_date.isoformat()
+                    if (matched_doc and matched_doc.expiry_date)
+                    else (f"< {rule.max_age_days} j ({rule.reference_event})" if rule.max_age_days else rule.validity_rule_type)
+                ),
+                "verification_status": matched_doc.verification_status if matched_doc else "not_found_in_hub",
+                "compliance_status": compliance_status,
+                "risk_level": risk_level,
+                "evaluated_against_date": eval_date.isoformat(),
+                "evaluated_event": rule.reference_event,
+                "action_type": action_type,
+                "required_action": required_action,
+                "action_deadline": action_deadline.isoformat(),
+                "evidence_snapshot": ev_snapshot,
+            }
+            matrix_rows.append(row_dict)
+
+            if ent.id == primary_entity.id:
+                v3_key_map = {
+                    "devis_bdc": "DOC-SUB-DEVIS",
+                    "esign_certificate_meta": "DOC-SUB-ESIG",
+                    "acte_engagement": "DOC-SUB-FIN",
+                    "cautionnement_provisoire": "DOC-SUB-CAUTION",
+                }
+                v3_doc_id = v3_key_map.get(rule.document_type_code)
+                if v3_doc_id:
+                    if compliance_status == "compliant":
+                        ev_st = "PROVIDED_AND_VALID"
+                    elif compliance_status in ("expired", "max_age_exceeded", "expiring_before_required_stage"):
+                        ev_st = "PROVIDED_BUT_EXPIRED"
+                    elif compliance_status in ("wrong_legal_entity", "wrong_subject_scope", "wrong_activity_or_scope"):
+                        ev_st = "PROVIDED_BUT_SCOPE_MISMATCH"
+                    else:
+                        ev_st = "NOT_PROVIDED"
+                    evidence_overrides[v3_doc_id] = {
+                        "evidence_status": ev_st,
+                        "issuer": matched_doc.issuing_authority if matched_doc else None,
+                        "notes": required_action,
+                    }
+
+    # Include tender-specific DossierRequirement clauses extracted from RC/CPS
     for req in dossier_reqs:
         is_conflict = bool(req.is_conflict)
         matrix_rows.append({
@@ -341,13 +569,14 @@ async def match_tender_against_hub(
             "requirement_id": str(req.id),
             "rule_code": req.rule_code,
             "document_type_code": req.document_type_code,
+            "entity_id": str(primary_entity.id),
             "requirement": req.text,
             "source_category": req.source_category or "tender_specific",
             "source_ref": req.source_file,
             "source_page_clause": f"{req.source_file} p.{req.source_page}" + (f" · {req.source_clause}" if req.source_clause else ""),
             "required_stage": req.required_stage or "bid_submission",
             "is_mandatory": req.req_class in ("eliminatory", "mandatory"),
-            "entity_scope": req.entity_scope or entity.legal_name,
+            "entity_scope": req.entity_scope or primary_entity.legal_name,
             "matched_document_id": None,
             "matched_document_title": None,
             "matched_version_id": None,
@@ -371,13 +600,14 @@ async def match_tender_against_hub(
             "requirement_id": None,
             "rule_code": None,
             "document_type_code": None,
+            "entity_id": str(primary_entity.id),
             "requirement": f"Conflit réglementaire potentiel #{idx}",
             "source_category": "tender_specific",
             "source_ref": "RC / CPS vs Législation",
             "source_page_clause": "À confirmer par revue humaine",
             "required_stage": "bid_submission",
             "is_mandatory": True,
-            "entity_scope": entity.legal_name,
+            "entity_scope": primary_entity.legal_name,
             "matched_document_id": None,
             "matched_document_title": None,
             "matched_version_id": None,
@@ -442,6 +672,9 @@ async def match_tender_against_hub(
             1 for r in matrix_rows if r["compliance_status"] in ("expired", "max_age_exceeded", "expiring_before_required_stage")
         ),
         "awaiting_verification": sum(1 for r in matrix_rows if r["compliance_status"] in ("awaiting_verification", "not_uploaded_unknown")),
+        "scope_issues": sum(
+            1 for r in matrix_rows if r["compliance_status"] in ("wrong_legal_entity", "wrong_activity_or_scope", "wrong_subject_scope")
+        ),
         "conflicts": sum(1 for r in matrix_rows if r["compliance_status"] == "conflicting_requirements"),
         "pending_requests": sum(1 for r in matrix_rows if r["compliance_status"] == "pending_issuance_or_renewal"),
     }
@@ -449,9 +682,13 @@ async def match_tender_against_hub(
     return {
         "portal_id": portal_id,
         "procedure_type": proc_type,
-        "bidder_type": entity.bidder_type,
-        "entity_name": entity.legal_name,
+        "bidder_type": primary_entity.bidder_type,
+        "entity_name": primary_entity.legal_name,
+        "entities_checked": len(eval_entities),
         "detected_sectors": tender_sectors,
+        "dce_text_analyzed": bool((dce_text or "").strip()),
+        "award_delivery_offset_days": int(award_delivery_offset_days or 30),
+        "caution_required_mad": float(caution_required_mad) if caution_is_required else None,
         "submission_reference_date": submission_date.isoformat(),
         "summary": summary,
         "rows": matrix_rows,

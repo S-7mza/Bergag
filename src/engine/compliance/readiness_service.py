@@ -91,17 +91,26 @@ async def compute_company_readiness(
         "pending_requests": len(open_reqs),
     }
 
+    rule_by_doc_type: Dict[str, ComplianceRule] = {}
+    for rl in rules:
+        if rl.document_type_code not in rule_by_doc_type or rl.max_age_days is not None:
+            rule_by_doc_type[rl.document_type_code] = rl
+
     present_doc_types = set()
     for d in docs:
         present_doc_types.add((d.entity_id, d.document_type_code))
+        matched_rule = rule_by_doc_type.get(d.document_type_code)
+        eff_rule_type = d.validity_rule_type
+        if eff_rule_type == "no_fixed_expiry_status_check" and matched_rule and matched_rule.validity_rule_type:
+            eff_rule_type = matched_rule.validity_rule_type
         ev = evaluate_document_validity(
             verification_status=d.verification_status,
-            validity_rule_type=d.validity_rule_type,
+            validity_rule_type=eff_rule_type,
             issue_date=d.issue_date,
             expiry_date=d.expiry_date,
             next_review_date=d.next_review_date,
-            max_age_days=365 if d.document_type_code in ("attestation_fiscale", "attestation_cnss", "auto_entrepreneur_reg") else None,
-            estimated_lead_time_days=d.estimated_lead_time_days,
+            max_age_days=matched_rule.max_age_days if matched_rule else None,
+            estimated_lead_time_days=d.estimated_lead_time_days or (matched_rule.default_lead_time_days if matched_rule else None),
             needs_review_reason=d.needs_review_reason,
             is_tender_specific=d.is_tender_specific,
             today=ref_today,

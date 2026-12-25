@@ -59,6 +59,7 @@ async def test_ao_vs_bdc_separation_and_tenant_isolation(hub_session):
         CompanyDocument(
             tenant_id=t1.id, entity_id=e1.id, document_type_code="attestation_fiscale",
             title="Attestation Fiscale 2026", issue_date=today - timedelta(days=30),
+            activity_covered="Développement logiciel, audit IT",
             validity_rule_type="max_age_from_event", verification_status="confirmed",
         ),
         CompanyDocument(
@@ -173,3 +174,80 @@ def test_legal_morocco_expanded_sector_triggers():
     assert "GARDIENNAGE" in sectors
     assert "WASTE_LAW_28_00" in sectors
     assert "FOOD_ONSSA" in sectors
+
+
+@pytest.mark.asyncio
+async def test_wave1_guardrails_activity_coverage_consortium_caution_and_portal_scope(hub_session):
+    from src.models.documents_hub import CompanyPersonnel
+
+    t = Tenant(id=uuid.uuid4(), slug="delta-group", company_name="Delta Groupement")
+    hub_session.add(t)
+    await hub_session.flush()
+
+    lead = CompanyEntity(
+        tenant_id=t.id, entity_role="primary", legal_name="Delta Lead SARL",
+        legal_form="sarl", bidder_type="consortium", sectors=["food_catering"], is_primary=True,
+    )
+    partner = CompanyEntity(
+        tenant_id=t.id, entity_role="consortium_member", legal_name="Delta Partner SA",
+        legal_form="sa", bidder_type="standard", sectors=["food_catering"], is_primary=False,
+    )
+    hub_session.add_all([lead, partner])
+    await hub_session.flush()
+
+    today = date(2026, 12, 25)
+    # 1. Activity-scoped fiscal cert with EMPTY activity_covered MUST NOT evaluate compliant
+    hub_session.add(CompanyDocument(
+        tenant_id=t.id, entity_id=lead.id, document_type_code="attestation_fiscale",
+        title="DGI Sans Activité", issue_date=today - timedelta(days=20),
+        activity_covered="", validity_rule_type="max_age_from_event", verification_status="confirmed",
+    ))
+    # 2. Tender-specific caution with amount BELOW required caution
+    hub_session.add(CompanyDocument(
+        tenant_id=t.id, entity_id=lead.id, document_type_code="cautionnement_provisoire",
+        title="Caution 50k", issue_date=today, validity_rule_type="tender_specific",
+        verification_status="confirmed", metadata_json={"amount_mad": 50000},
+        is_tender_specific=True, source_portal_id=7777,
+    ))
+    # 3. Multi-subject coverage: 2 food handlers, only 1 with valid 6-month medical exam
+    p1 = CompanyPersonnel(tenant_id=t.id, entity_id=lead.id, full_name="Chef Ali", person_category="food_handler")
+    p2 = CompanyPersonnel(tenant_id=t.id, entity_id=lead.id, full_name="Aide Nadia", person_category="food_handler")
+    hub_session.add_all([p1, p2])
+    await hub_session.flush()
+    hub_session.add(CompanyDocument(
+        tenant_id=t.id, entity_id=lead.id, document_type_code="food_handler_medical",
+        title="Visite Ali", scope_type="person", person_id=p1.id,
+        issue_date=today - timedelta(days=10), next_review_date=today + timedelta(days=170),
+        validity_rule_type="periodic_review", verification_status="confirmed",
+    ))
+    await hub_session.flush()
+
+    res_7777 = await match_tender_against_hub(
+        hub_session, tenant_id=t.id, portal_id=7777, source_type="ao",
+        title="Restauration collective hospitalière",
+        deadline_at=today + timedelta(days=15),
+        caution_required_mad=80000.0,
+        award_delivery_offset_days=60,
+        today=today,
+    )
+    assert res_7777["entities_checked"] == 2
+    by_key = {r["match_key"]: r for r in res_7777["rows"]}
+    # Empty activity_covered => awaiting_verification (no false compliant!)
+    assert by_key["rule:AO_ATTESTATION_FISCALE"]["compliance_status"] == "awaiting_verification"
+    # Partner entity checked separately => detects Lead's cert cannot cover Partner!
+    assert by_key[f"rule:AO_ATTESTATION_FISCALE:{partner.id}"]["compliance_status"] == "wrong_legal_entity"
+    # Caution 50k < 80k => wrong_activity_or_scope
+    assert by_key["rule:AO_CAUTION_PROVISOIRE"]["compliance_status"] == "wrong_activity_or_scope"
+    # Food handler coverage 1/2 => wrong_subject_scope
+    assert by_key["rule:SEC_FOOD_MEDICAL_6M"]["compliance_status"] == "wrong_subject_scope"
+    assert "1/2" in by_key["rule:SEC_FOOD_MEDICAL_6M"]["required_action"]
+
+    # Tender-specific caution for #7777 MUST NOT leak to #8888
+    res_8888 = await match_tender_against_hub(
+        hub_session, tenant_id=t.id, portal_id=8888, source_type="ao",
+        title="Restauration collective autre marché",
+        deadline_at=today + timedelta(days=15),
+        today=today,
+    )
+    by_key_8 = {r["match_key"]: r for r in res_8888["rows"]}
+    assert by_key_8["rule:AO_CAUTION_PROVISOIRE"]["compliance_status"] == "missing_from_hub"

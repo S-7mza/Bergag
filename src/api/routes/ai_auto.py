@@ -561,6 +561,23 @@ async def run_ai_auto_analysis(
 
         if engine_version == "v3":
             evidence_overrides = await _load_evidence_overrides(session, tenant_id, portal_id)
+            hub_matrix = None
+            try:
+                from src.engine.compliance.tender_matcher import match_tender_against_hub
+                _dce_txt = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
+                hub_matrix = await match_tender_against_hub(
+                    session,
+                    tenant_id=tenant_id,
+                    portal_id=portal_id,
+                    source_type=source_type,
+                    title=str(getattr(t, "title", None) or ""),
+                    deadline_at=getattr(t, "deadline_at", None),
+                    dce_text=_dce_txt,
+                    caution_required_mad=float(ao_detail.caution_provisoire_mad) if (ao_detail and getattr(ao_detail, "caution_provisoire_mad", None)) else None,
+                    persist=True,
+                )
+            except Exception as _hub_exc:
+                logger.debug(f"Documents Hub match skipped during V3 run for #{portal_id}: {_hub_exc}")
             try:
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
@@ -573,6 +590,7 @@ async def run_ai_auto_analysis(
                     target_margin_pct=payload.target_margin_pct,
                     config=cfg,
                     evidence_overrides=evidence_overrides,
+                    hub_compliance_matrix=hub_matrix,
                 )
             except Exception as exc:
                 session.add(AiAnalysisRun(

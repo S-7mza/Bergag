@@ -1633,6 +1633,13 @@ async def dispatch_unified_arq_tick(
         dispatched_slots.add(notif_slot)
         dispatched_now.append(notif_slot)
 
+    # 11. Daily 07:30 Casablanca: Evaluate Documents Hub readiness & 90/60/30/7-day expiry reminders
+    doc_ready_slot = f"doc_readiness:{today_str}"
+    if (now_local.hour > 7 or (now_local.hour == 7 and now_local.minute >= 30)) and doc_ready_slot not in dispatched_slots:
+        await enq("task_evaluate_document_readiness", queue_name=QUEUE_FAST)
+        dispatched_slots.add(doc_ready_slot)
+        dispatched_now.append(doc_ready_slot)
+
     return dispatched_now
 
 

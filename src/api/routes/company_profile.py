@@ -145,7 +145,50 @@ async def update_company_profile(
     try:
         async with async_session_factory() as session:
             saved = await save_company_profile_db(session, payload, tid)
-            return {"success": True, "profile": saved, "message": "Profil entreprise enregistré."}
+            flagged_docs = 0
+            try:
+                from sqlalchemy import select
+                from src.engine.compliance.bootstrap import ensure_primary_company_entity, ensure_tenant_folders, _normalize_bidder_type, _normalize_legal_form
+                from src.engine.compliance.validity_engine import compute_entity_change_flags
+                from src.models.documents_hub import CompanyDocument
+                ent = await ensure_primary_company_entity(session, tid)
+                mapping = {
+                    "legal_name": str(saved.get("raison_social") or ent.legal_name),
+                    "legal_form": _normalize_legal_form(str(saved.get("forme_juridique") or "")),
+                    "bidder_type": _normalize_bidder_type(str(saved.get("statut_concurrent") or "standard"), str(saved.get("participation_mode") or "solo")),
+                    "ice": str(saved.get("ice") or ""),
+                    "rc": str(saved.get("rc") or ""),
+                    "rc_ville": str(saved.get("rc_ville") or ""),
+                    "cnss": str(saved.get("cnss") or ""),
+                    "patente": str(saved.get("patente") or ""),
+                    "identifiant_fiscal": str(saved.get("identifiant_fiscal") or ""),
+                    "rib": str(saved.get("rib") or ""),
+                    "address": str(saved.get("adresse") or ""),
+                    "city": str(saved.get("ville") or ""),
+                    "representant_name": f"{saved.get('prenom', '')} {saved.get('nom', '')}".strip(),
+                    "representant_qualite": str(saved.get("representant_qualite") or "Gérant"),
+                    "representant_cin": str(saved.get("representant_cin") or ""),
+                    "banque_nom": str(saved.get("banque_nom") or ""),
+                    "banque_agence": str(saved.get("banque_agence") or ""),
+                }
+                changed = []
+                for attr, val in mapping.items():
+                    if getattr(ent, attr) != val:
+                        setattr(ent, attr, val)
+                        changed.append(attr)
+                if changed:
+                    docs = (await session.execute(select(CompanyDocument).where(CompanyDocument.tenant_id == tid, CompanyDocument.entity_id == ent.id, CompanyDocument.archived_at.is_(None)))).scalars().all()
+                    for d in docs:
+                        reason = compute_entity_change_flags(d.document_type_code, d.validity_rule_type, changed)
+                        if reason:
+                            d.needs_review_reason = reason
+                            if d.verification_status == "confirmed":
+                                d.verification_status = "pending_review"
+                            flagged_docs += 1
+                    await session.commit()
+            except Exception as sync_exc:
+                logger.debug(f"CompanyEntity sync skipped: {sync_exc}")
+            return {"success": True, "profile": saved, "flagged_documents": flagged_docs, "message": "Profil entreprise enregistré."}
     except Exception:
         saved = save_company_profile(payload, tenant_id=tid)
         return {"success": True, "profile": saved, "message": "Profil entreprise enregistré."}

@@ -256,6 +256,10 @@ class DocumentUpdatePayload(BaseModel):
     activity_covered: Optional[str] = None
     geo_scope: Optional[str] = None
     scope_type: Optional[str] = None
+    site_id: Optional[str] = None
+    person_id: Optional[str] = None
+    asset_id: Optional[str] = None
+    product_id: Optional[str] = None
     sector_code: Optional[str] = None
     validity_rule_type: Optional[str] = None
     issue_date: Optional[str] = None
@@ -263,6 +267,7 @@ class DocumentUpdatePayload(BaseModel):
     expiry_date: Optional[str] = None
     next_review_date: Optional[str] = None
     estimated_lead_time_days: Optional[int] = None
+    amount_mad: Optional[float] = None
     verification_status: Optional[str] = None
     sensitivity_level: Optional[str] = None
     notes: Optional[str] = None
@@ -543,7 +548,14 @@ async def upload_document(
     folder_id: Optional[str] = Form(default=None),
     replace_document_id: Optional[str] = Form(default=None),
     sector_code: Optional[str] = Form(default=None),
-    scope_type: str = Form(default="company"),
+    scope_type: str = Form(default=""),
+    site_id: Optional[str] = Form(default=None),
+    person_id: Optional[str] = Form(default=None),
+    asset_id: Optional[str] = Form(default=None),
+    product_id: Optional[str] = Form(default=None),
+    activity_covered: Optional[str] = Form(default=None),
+    amount_mad: Optional[float] = Form(default=None),
+    allow_ai_ocr: bool = Form(default=True),
     issue_date: Optional[str] = Form(default=None),
     expiry_date: Optional[str] = Form(default=None),
     issuing_authority: Optional[str] = Form(default=None),
@@ -570,7 +582,7 @@ async def upload_document(
     ).scalar_one_or_none()
 
     extracted_text, ai_meta = await extract_document_metadata(
-        raw, stored["file_name"], stored["mime_type"], allow_llm=False
+        raw, stored["file_name"], stored["mime_type"], allow_llm=bool(allow_ai_ocr)
     )
 
     if replace_document_id:
@@ -662,6 +674,29 @@ async def upload_document(
     # Strict invariant: NEVER invent expiry_date if absent in form AND extraction
     parsed_expiry = _parse_date_opt(expiry_date) or _parse_date_opt(ai_meta.get("expiry_date"))
 
+    # Auto-inherit validity_rule_type, scope_type, and lead time from ComplianceRule (critical for CNSS/DGI < 1 yr & BTP 2-yr review!)
+    matched_rule = (
+        await session.execute(
+            select(ComplianceRule).where(
+                ComplianceRule.document_type_code == resolved_type,
+                ComplianceRule.is_active.is_(True),
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    eff_validity_rule = (
+        matched_rule.validity_rule_type
+        if matched_rule and matched_rule.validity_rule_type
+        else ("fixed_expiry" if parsed_expiry else "no_fixed_expiry_status_check")
+    )
+    eff_scope_type = (
+        scope_type.strip()
+        if scope_type and scope_type.strip()
+        else (matched_rule.scope_type if matched_rule else "company")
+    )
+    doc_meta_json: Dict[str, Any] = {}
+    if amount_mad is not None and amount_mad > 0:
+        doc_meta_json["amount_mad"] = float(amount_mad)
+
     doc = CompanyDocument(
         tenant_id=current_user.tenant_id,
         entity_id=entity.id,
@@ -670,14 +705,22 @@ async def upload_document(
         issuing_authority=(issuing_authority or ai_meta.get("issuing_authority") or "")[:200],
         certificate_number=(certificate_number or ai_meta.get("certificate_number") or "")[:128],
         sensitivity_level=get_sensitivity_for_doc_type(resolved_type),
-        scope_type=scope_type,
+        scope_type=eff_scope_type,
+        site_id=_parse_uuid(site_id, "site_id") if site_id else None,
+        person_id=_parse_uuid(person_id, "person_id") if person_id else None,
+        asset_id=_parse_uuid(asset_id, "asset_id") if asset_id else None,
+        product_id=_parse_uuid(product_id, "product_id") if product_id else None,
         sector_code=sector_code or "general",
-        validity_rule_type="fixed_expiry" if parsed_expiry else "no_fixed_expiry_status_check",
+        activity_covered=(activity_covered or ai_meta.get("activity_covered") or "")[:255],
+        validity_rule_type=eff_validity_rule,
+        applicable_rule_code=matched_rule.rule_code if matched_rule else None,
+        estimated_lead_time_days=matched_rule.default_lead_time_days if matched_rule else None,
         issue_date=parsed_issue,
         expiry_date=parsed_expiry,
         verification_status="pending_review",  # Always reviewable before becoming confirmed!
         verification_method=ai_meta.get("extraction_method", "heuristic"),
         confidence=ai_meta.get("confidence"),
+        metadata_json=doc_meta_json,
         is_tender_specific=bool(is_tender_specific),
         source_portal_id=source_portal_id,
     )
@@ -779,6 +822,14 @@ async def update_document_metadata(
         doc.expiry_date = _parse_date_opt(payload.expiry_date)
     if payload.next_review_date is not None:
         doc.next_review_date = _parse_date_opt(payload.next_review_date)
+    for fk_attr in ("site_id", "person_id", "asset_id", "product_id"):
+        raw_fk = getattr(payload, fk_attr)
+        if raw_fk is not None:
+            setattr(doc, fk_attr, _parse_uuid(raw_fk, fk_attr) if raw_fk else None)
+    if payload.amount_mad is not None:
+        m = dict(doc.metadata_json or {})
+        m["amount_mad"] = float(payload.amount_mad)
+        doc.metadata_json = m
     if payload.clear_needs_review:
         doc.needs_review_reason = None
     if payload.verification_status is not None:
@@ -816,6 +867,35 @@ async def update_document_metadata(
     ).scalar_one_or_none() if doc.current_version_id else None
     await session.commit()
     return {"success": True, "document": _serialize_document(doc, [str(l.folder_id) for l in links], ver)}
+
+
+@router.delete("/items/{document_id}")
+async def archive_document(
+    document_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Soft-archives a document while preserving immutable version history & audit trail."""
+    did = _parse_uuid(document_id, "document_id")
+    doc = (
+        await session.execute(
+            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == current_user.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document introuvable.")
+    doc.archived_at = datetime.now(timezone.utc)
+    await record_doc_audit(
+        session,
+        tenant_id=current_user.tenant_id,
+        actor_email=current_user.email,
+        action="document_archived",
+        target_type="company_document",
+        target_id=str(doc.id),
+        after_json={"archived_at": doc.archived_at.isoformat()},
+    )
+    await session.commit()
+    return {"success": True, "archived": True}
 
 
 @router.get("/items/{document_id}/versions")
@@ -1065,14 +1145,52 @@ async def create_scoped_object(
 async def get_tender_compliance_matrix(
     portal_id: int,
     refresh: bool = Query(default=True),
+    award_offset_days: int = Query(default=30, ge=7, le=180),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    from src.models.agent import DceChunk
+    from src.models.tender import AoDetail
+
     tender = (
         await session.execute(select(Tender).where(Tender.portal_id == portal_id))
     ).scalar_one_or_none()
     if not tender:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    ao_detail = (
+        await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
+    ).scalar_one_or_none()
+    caution_mad = (
+        float(ao_detail.caution_provisoire_mad)
+        if (ao_detail and getattr(ao_detail, "caution_provisoire_mad", None))
+        else None
+    )
+
+    # Pull real DCE/RC/CPS text from indexed DceChunk rows first, falling back to cached ZIP
+    dce_parts: List[str] = []
+    try:
+        chunks = (
+            await session.execute(
+                select(DceChunk.text)
+                .where(DceChunk.tenant_id == current_user.tenant_id, DceChunk.portal_id == portal_id)
+                .limit(20)
+            )
+        ).scalars().all()
+        if chunks:
+            dce_parts.extend(c for c in chunks if c)
+    except Exception:
+        pass
+
+    if not dce_parts:
+        try:
+            from src.api.routes.preparation import _extract_cached_dce_text_async
+            zip_txt = await _extract_cached_dce_text_async(portal_id, (tender.source_type or "bdc").lower())
+            if zip_txt:
+                dce_parts.append(zip_txt)
+        except Exception:
+            pass
+
     result = await match_tender_against_hub(
         session,
         tenant_id=current_user.tenant_id,
@@ -1080,6 +1198,9 @@ async def get_tender_compliance_matrix(
         source_type=tender.source_type or "bdc",
         title=tender.title or "",
         deadline_at=tender.deadline_at,
+        dce_text="\n".join(dce_parts)[:24000],
+        caution_required_mad=caution_mad,
+        award_delivery_offset_days=award_offset_days,
         persist=refresh,
     )
     if refresh:

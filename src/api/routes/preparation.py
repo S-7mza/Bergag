@@ -476,6 +476,7 @@ async def get_tender_preparation(
         compliance_matrix = None
         try:
             from src.engine.compliance.tender_matcher import match_tender_against_hub
+            dce_txt = await _extract_cached_dce_text_async(portal_id, (tender.source_type or "bdc").lower())
             compliance_matrix = await match_tender_against_hub(
                 session,
                 tenant_id=current_user.tenant_id,
@@ -483,6 +484,8 @@ async def get_tender_preparation(
                 source_type=(tender.source_type or "bdc").lower(),
                 title=tender.title or "",
                 deadline_at=tender.deadline_at,
+                dce_text=dce_txt,
+                caution_required_mad=float(ao.caution_provisoire_mad) if (ao and getattr(ao, "caution_provisoire_mad", None)) else None,
                 persist=False,
             )
         except Exception as exc:
