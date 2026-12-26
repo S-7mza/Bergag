@@ -1331,6 +1331,7 @@ class CompetitorRadar:
         nature: Optional[str] = None,
         source_type: str = "all",
         main_sector_only: bool = False,
+        entity_mode: str = "all",
         meta_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
@@ -1682,6 +1683,18 @@ class CompetitorRadar:
                 )
             if winner_clean:
                 filt_stmt = filt_stmt.where(la_c.winner_name.ilike(f"%{winner_clean}%"))
+            em_clean = (entity_mode or "all").strip().lower()
+            if em_clean in ("companies", "consortia"):
+                from src.models.tender import AwardParticipant
+
+                consortium_exists = exists(
+                    select(1).where(AwardParticipant.consortium_key == la_c.gkey)
+                )
+                if em_clean == "companies":
+                    filt_stmt = filt_stmt.where(~consortium_exists)
+                    base_cte = base_cte  # keep overall base_cte valid; filter below on ranked_source if needed
+                else:
+                    filt_stmt = filt_stmt.where(consortium_exists)
             if dom_filter_cte is not None:
                 filt_stmt = filt_stmt.join(dom_filter_cte, dom_filter_cte.c.gkey == la_c.gkey)
                 base_cte_src = base_cte
@@ -1962,6 +1975,7 @@ class CompetitorRadar:
                 return
 
             agg: Dict[str, Dict[str, Any]] = {}
+            by_comp_consortium: Dict[str, Dict[str, Dict[str, Any]]] = {}
             consortium_keys_seen = set()
             for ck, csk, _aid, _lid, full_mad, share_mad, tax_b, role in rows:
                 consortium_keys_seen.add(csk)
@@ -1969,36 +1983,88 @@ class CompetitorRadar:
                 cur["wins"] += 1
                 if role == "mandataire":
                     cur["mandataire_wins"] += 1
-                if (tax_b or "") != "ht":
-                    if full_mad is not None:
-                        cur["full_mad"] += float(full_mad)
-                    if share_mad is not None:
-                        cur["share_mad"] += float(share_mad)
+                f_val = float(full_mad) if (tax_b or "") != "ht" and full_mad is not None else 0.0
+                s_val = float(share_mad) if (tax_b or "") != "ht" and share_mad is not None else 0.0
+                cur["full_mad"] += f_val
+                cur["share_mad"] += s_val
                 cur["consortia"].add(csk)
 
-            # Resolve frequent partner display names for matched consortia
-            partners_by_key: Dict[str, Dict[str, Any]] = {}
+                cs_map = by_comp_consortium.setdefault(ck, {})
+                cs_cur = cs_map.setdefault(csk, {
+                    "consortium_key": csk,
+                    "consortium_name": csk,
+                    "lots_count": 0,
+                    "mandataire_count": 0,
+                    "member_count": 2,
+                    "full_mad": 0.0,
+                    "share_mad": 0.0,
+                    "partners": [],
+                })
+                cs_cur["lots_count"] += 1
+                if role == "mandataire":
+                    cs_cur["mandataire_count"] += 1
+                cs_cur["full_mad"] += f_val
+                cs_cur["share_mad"] += s_val
+
+            # Fetch clean consortium display names + co-member names + member_count
+            partners_by_key: Dict[str, List[Dict[str, Any]]] = {}
             if consortium_keys_seen:
+                csk_list = list(consortium_keys_seen)
+                csk_names: Dict[str, str] = {}
+                lot_name_rows = (
+                    await self.session.execute(
+                        select(AoAwardLot.winner_key, AoAwardLot.winner_name)
+                        .where(AoAwardLot.winner_key.in_(csk_list), AoAwardLot.lot_status == "attribue")
+                    )
+                ).all()
+                for wk, wn in lot_name_rows:
+                    if wk and wn and (wk not in csk_names or len(wn) < len(csk_names[wk])):
+                        csk_names[wk] = wn
+                missing_csk = [k for k in csk_list if k not in csk_names]
+                if missing_csk:
+                    aw_name_rows = (
+                        await self.session.execute(
+                            select(Award.winner_key, Award.winner_name)
+                            .where(Award.winner_key.in_(missing_csk), Award.status == "Attribué")
+                        )
+                    ).all()
+                    for wk, wn in aw_name_rows:
+                        if wk and wn and (wk not in csk_names or len(wn) < len(csk_names[wk])):
+                            csk_names[wk] = wn
+
                 p_rows = (
                     await self.session.execute(
                         select(
                             AwardParticipant.consortium_key,
                             AwardParticipant.canonical_key,
                             AwardParticipant.raw_member_name,
-                        ).where(AwardParticipant.consortium_key.in_(list(consortium_keys_seen)))
+                            AwardParticipant.member_count,
+                        ).where(AwardParticipant.consortium_key.in_(csk_list))
                     )
                 ).all()
                 by_csk: Dict[str, Dict[str, str]] = {}
-                for csk, p_ck, p_name in p_rows:
+                csk_mc: Dict[str, int] = {}
+                for csk, p_ck, p_name, mc in p_rows:
                     by_csk.setdefault(csk, {})[p_ck] = p_name
+                    if mc and int(mc) > csk_mc.get(csk, 0):
+                        csk_mc[csk] = int(mc)
                 for ck, cur in agg.items():
                     counter: Dict[str, Dict[str, Any]] = {}
                     for csk in cur["consortia"]:
+                        c_partners = []
                         for p_ck, p_name in by_csk.get(csk, {}).items():
                             if p_ck == ck:
                                 continue
+                            c_partners.append(p_name)
                             pc = counter.setdefault(p_ck, {"key": p_ck, "name": p_name, "count": 0})
                             pc["count"] += 1
+                        if ck in by_comp_consortium and csk in by_comp_consortium[ck]:
+                            entry = by_comp_consortium[ck][csk]
+                            entry["consortium_name"] = csk_names.get(csk, csk)
+                            entry["member_count"] = csk_mc.get(csk, max(2, len(c_partners) + 1))
+                            entry["full_mad"] = round(entry["full_mad"], 2)
+                            entry["share_mad"] = round(entry["share_mad"], 2)
+                            entry["partners"] = sorted(c_partners)
                     partners_by_key[ck] = sorted(counter.values(), key=lambda x: (-x["count"], x["name"]))[:3]
 
             for it in items:
@@ -2011,6 +2077,10 @@ class CompetitorRadar:
                 it["consortium_full_mad"] = round(info["full_mad"], 2)
                 it["consortium_share_mad"] = round(info["share_mad"], 2)
                 it["frequent_partners"] = partners_by_key.get(k, [])
+                it["consortium_breakdown"] = sorted(
+                    by_comp_consortium.get(k, {}).values(),
+                    key=lambda x: (-x["full_mad"], -x["lots_count"]),
+                )
         except Exception:
             # Safe fallback before migration 048 or in lightweight SQLite tests
             return
@@ -2686,6 +2756,7 @@ class CompetitorRadar:
                     "consortium_full_mad": float(probe[0].get("consortium_full_mad") or 0.0),
                     "consortium_share_mad": float(probe[0].get("consortium_share_mad") or 0.0),
                     "frequent_partners": probe[0].get("frequent_partners") or [],
+                    "consortium_breakdown": probe[0].get("consortium_breakdown") or [],
                 }
 
         return {

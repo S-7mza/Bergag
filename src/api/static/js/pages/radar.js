@@ -186,6 +186,8 @@ function radarPage() {
         companySuggestLoading: false,
         competitorsTotalCount: 0,
         competitorMainSectorOnly: false,
+        competitorEntityMode: 'companies',
+        expandedGroupementKeys: {},
         competitorsAllSectors: [],
         competitorsAllSectorsTotalCount: 0,
         competitorsAllSectorsLoading: false,
@@ -524,6 +526,7 @@ function radarPage() {
                 if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
                     if (this.mobileTab === 'buyers' && this.buyerMainSectorOnly) params.set('bm', '1');
                     if (this.mobileTab === 'competitors' && this.competitorMainSectorOnly) params.set('cm', '1');
+                    if (this.mobileTab === 'competitors' && this.competitorEntityMode && this.competitorEntityMode !== 'companies') params.set('em', this.competitorEntityMode);
                 }
             }
             if (this.radarFilters.buyerAlert && this.radarFilters.buyerAlert !== 'all') params.set('alert', this.radarFilters.buyerAlert);
@@ -690,6 +693,8 @@ function radarPage() {
             this.radarFilters.nature = this._resolveRadarNature(rawNat);
             this.buyerMainSectorOnly = (this.radarFilters.nature !== 'all') && params.get('bm') === '1';
             this.competitorMainSectorOnly = (this.radarFilters.nature !== 'all') && params.get('cm') === '1';
+            const emParam = String(params.get('em') || '').trim().toLowerCase();
+            this.competitorEntityMode = (emParam === 'all' || emParam === 'consortia' || emParam === 'companies') ? emParam : 'companies';
             this._syncSectorSelects();
             const winRaw = Number(params.get('window') || 0);
             const periodRaw = params.get('period') || '';
@@ -790,6 +795,7 @@ function radarPage() {
                 this.radarFilters.nature || 'all',
                 this.buyerMainSectorOnly ? '1' : '0',
                 this.competitorMainSectorOnly ? '1' : '0',
+                this.competitorEntityMode || 'companies',
                 this.radarFilters.period || 'all',
                 this.radarFilters.buyerAlert || 'all',
                 this.radarFilters.sourceType || 'bdc',
@@ -1334,7 +1340,7 @@ function radarPage() {
 
         _buildMarketLocalCacheKey() {
             const qLive = String(this.companyQuery || '').trim().toLowerCase();
-            return `${this._marketFilterKey()}|${this.seasonalityDateBasis || 'award'}|${this.seasonalityYear || ''}|sort:${this.radarFilters.sortBy || 'amount'}|bm:${this.buyerMainSectorOnly ? 1 : 0}|cm:${this.competitorMainSectorOnly ? 1 : 0}|q:${qLive}`;
+            return `${this._marketFilterKey()}|${this.seasonalityDateBasis || 'award'}|${this.seasonalityYear || ''}|sort:${this.radarFilters.sortBy || 'amount'}|bm:${this.buyerMainSectorOnly ? 1 : 0}|cm:${this.competitorMainSectorOnly ? 1 : 0}|em:${this.competitorEntityMode || 'companies'}|q:${qLive}`;
         },
 
         _getLocalMarketCache(key) {
@@ -2590,6 +2596,7 @@ function radarPage() {
                     page: '1',
                     source_type: sourceType,
                     sort_by: this.radarFilters.sortBy || 'amount',
+                    entity_mode: this.competitorEntityMode || 'companies',
                 });
                 const sectorParams = new URLSearchParams({ source_type: sourceType });
                 const seasonParams = this.buildSeasonalityParams(sourceType);
@@ -3728,6 +3735,7 @@ function radarPage() {
                     if (q) params.set('winner', q);
                     else if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
                     if (hasSec && this.competitorMainSectorOnly) params.set('main_sector_only', 'true');
+                    params.set('entity_mode', this.competitorEntityMode || 'companies');
 
                     const allParams = new URLSearchParams(params.toString());
                     allParams.delete('nature');
@@ -3939,6 +3947,29 @@ function radarPage() {
             this.showAllCompetitorsList = false;
             this.syncUrl('replace');
             this.runLiveListSearch('competitors', { limit: 30, immediate: true });
+        },
+
+        setCompetitorEntityMode(mode) {
+            const next = (mode === 'all' || mode === 'consortia') ? mode : 'companies';
+            if (this.competitorEntityMode === next) return;
+            this.competitorEntityMode = next;
+            this.showAllCompetitorsList = false;
+            this.expandedGroupementKeys = {};
+            this.syncUrl('replace');
+            this.runLiveListSearch('competitors', { limit: 30, immediate: true });
+        },
+
+        toggleGroupementBreakdown(name) {
+            const key = String(name || '').trim();
+            if (!key) return;
+            this.expandedGroupementKeys = {
+                ...this.expandedGroupementKeys,
+                [key]: !this.expandedGroupementKeys[key],
+            };
+        },
+
+        isGroupementExpanded(name) {
+            return Boolean(this.expandedGroupementKeys && this.expandedGroupementKeys[String(name || '').trim()]);
         },
 
         async toggleShowAllCompetitors() {

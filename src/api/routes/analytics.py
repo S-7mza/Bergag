@@ -265,6 +265,7 @@ async def get_top_competitors(
     sort_by: str = Query("amount", description="Sort by: amount, wins, avg_amount, competition"),
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
     main_sector_only: bool = Query(False, description="Keep only suppliers whose overall dominant sector matches nature"),
+    entity_mode: str = Query("all", description="Filter entities: companies (hide multi-member consortia), all, consortia"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
@@ -279,9 +280,12 @@ async def get_top_competitors(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     response.headers["X-Data-Trust-Scope"] = (source_type or "all").strip().lower()
     response.headers["X-Data-Trust-Date-Basis"] = "award"
+    em_norm = (entity_mode or "all").strip().lower()
+    if em_norm not in ("companies", "all", "consortia"):
+        em_norm = "all"
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:comp:v6:{limit}:{offset}:{_norm_key_token(keyword)}:"
-        f"{_norm_key_token(buyer)}:{_norm_key_token(winner)}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{1 if main_sector_only else 0}:{source_type}"
+        f"bergag:radar:e:{radar_epoch}:comp:v7:{limit}:{offset}:{_norm_key_token(keyword)}:"
+        f"{_norm_key_token(buyer)}:{_norm_key_token(winner)}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{1 if main_sector_only else 0}:{em_norm}:{source_type}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -306,6 +310,7 @@ async def get_top_competitors(
         nature=nature,
         source_type=source_type,
         main_sector_only=main_sector_only,
+        entity_mode=em_norm,
         meta_out=meta,
     )
     total_cnt = int(meta.get("total_count", len(res)))

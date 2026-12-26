@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261225h"></script>
+<script src="/static/js/pages/radar.js?v=20261226a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -549,6 +549,20 @@
                                 <span class="sm:hidden">Moy. / marché</span><span class="hidden sm:inline">Moyenne par marché</span><span x-show="radarFilters.sortBy === 'avg_amount'" aria-hidden="true">↓</span>
                             </button>
                         </div>
+                        <div class="inline-flex items-center p-0.5 rounded-lg bg-slate-950 border border-slate-800 shrink-0" role="group" aria-label="Type d'entité">
+                            <button type="button" @click="setCompetitorEntityMode('companies')"
+                                    :aria-pressed="competitorEntityMode === 'companies' ? 'true' : 'false'"
+                                    :class="competitorEntityMode === 'companies' ? 'bg-slate-800 text-white font-semibold' : 'text-slate-400 hover:text-slate-100'"
+                                    class="min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors">Entreprises</button>
+                            <button type="button" @click="setCompetitorEntityMode('all')"
+                                    :aria-pressed="competitorEntityMode === 'all' ? 'true' : 'false'"
+                                    :class="competitorEntityMode === 'all' ? 'bg-slate-800 text-white font-semibold' : 'text-slate-400 hover:text-slate-100'"
+                                    class="min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors">+ Groupements</button>
+                            <button type="button" @click="setCompetitorEntityMode('consortia')"
+                                    :aria-pressed="competitorEntityMode === 'consortia' ? 'true' : 'false'"
+                                    :class="competitorEntityMode === 'consortia' ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-100'"
+                                    class="min-h-[28px] px-2.5 rounded-md text-[11px] whitespace-nowrap transition-colors">Groupements</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -580,73 +594,102 @@
                             : 'Aucun prestataire attributaire trouvé pour ces filtres.'"></span>
                     </div>
                     <template x-for="(c, cIdx) in (showAllCompetitorsList ? marketRadar.competitors : marketRadar.competitors.slice(0, 10))" :key="'all-' + c.winner_name">
-                        <button type="button" @click="openCompetitorDossier(c.winner_name)"
-                                class="w-full min-h-[56px] text-left px-3.5 py-3 sm:px-5 sm:py-3.5 bg-slate-900 hover:bg-slate-800/40 transition-colors space-y-2">
-                            <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-start gap-2 min-w-0 flex-1">
-                                    <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-xs font-bold text-slate-400 tabular-nums shrink-0"
-                                          x-text="'#' + (c.rank || (cIdx + 1))"></span>
-                                    <span x-show="c.rank_delta !== null && c.rank_delta !== undefined && c.rank_delta !== 0"
-                                          class="text-[10px] font-bold tabular-nums shrink-0 mt-0.5"
-                                          :class="c.rank_delta > 0 ? 'text-emerald-400' : 'text-rose-400'"
-                                          x-text="c.rank_delta > 0 ? ('▲' + c.rank_delta) : ('▼' + Math.abs(c.rank_delta))"></span>
-                                    <div class="min-w-0 flex-1 space-y-1">
-                                        <span class="block text-[13px] sm:text-sm font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
-                                        <div x-show="c.main_sector_label" class="flex flex-wrap items-center gap-1.5">
-                                            <span @click.stop="setCompetitorSector(c.main_sector_slug || c.main_sector_label)"
-                                                  role="button" tabindex="0"
-                                                  @keydown.enter.stop="setCompetitorSector(c.main_sector_slug || c.main_sector_label)"
-                                                  title="Filtrer par ce secteur principal"
-                                                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-medium text-slate-300 hover:text-emerald-200 transition-colors">
-                                                <span x-text="c.main_sector_icon || '📦'"></span>
-                                                <span x-text="c.main_sector_short_label || c.main_sector_label"></span>
-                                                <span x-show="c.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + c.main_sector_share_pct + '%'"></span>
-                                            </span>
-                                            <span x-show="(c.sectors_count || 0) > 1" class="text-[10px] text-slate-500"
-                                                  x-text="'+' + (c.sectors_count - 1) + ' autre' + ((c.sectors_count - 1) > 1 ? 's' : '')"></span>
+                        <div class="w-full min-h-[56px] text-left px-3.5 py-3 sm:px-5 sm:py-3.5 bg-slate-900 hover:bg-slate-800/30 transition-colors space-y-2">
+                            <button type="button" @click="openCompetitorDossier(c.winner_name)" class="w-full text-left space-y-2">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-xs font-bold text-slate-400 tabular-nums shrink-0"
+                                              x-text="'#' + (c.rank || (cIdx + 1))"></span>
+                                        <span x-show="c.rank_delta !== null && c.rank_delta !== undefined && c.rank_delta !== 0"
+                                              class="text-[10px] font-bold tabular-nums shrink-0 mt-0.5"
+                                              :class="c.rank_delta > 0 ? 'text-emerald-400' : 'text-rose-400'"
+                                              x-text="c.rank_delta > 0 ? ('▲' + c.rank_delta) : ('▼' + Math.abs(c.rank_delta))"></span>
+                                        <div class="min-w-0 flex-1 space-y-1">
+                                            <span class="block text-[13px] sm:text-sm font-semibold text-white leading-snug break-words" x-text="c.winner_name"></span>
+                                            <div x-show="c.main_sector_label" class="flex flex-wrap items-center gap-1.5">
+                                                <span @click.stop="setCompetitorSector(c.main_sector_slug || c.main_sector_label)"
+                                                      role="button" tabindex="0"
+                                                      @keydown.enter.stop="setCompetitorSector(c.main_sector_slug || c.main_sector_label)"
+                                                      title="Filtrer par ce secteur principal"
+                                                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-medium text-slate-300 hover:text-emerald-200 transition-colors">
+                                                    <span x-text="c.main_sector_icon || '📦'"></span>
+                                                    <span x-text="c.main_sector_short_label || c.main_sector_label"></span>
+                                                    <span x-show="c.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + c.main_sector_share_pct + '%'"></span>
+                                                </span>
+                                                <span x-show="(c.sectors_count || 0) > 1" class="text-[10px] text-slate-500"
+                                                      x-text="'+' + (c.sectors_count - 1) + ' autre' + ((c.sectors_count - 1) > 1 ? 's' : '')"></span>
+                                            </div>
                                         </div>
                                     </div>
+                                    <span x-show="competitorLifecycleBadge(c).label"
+                                          class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
+                                          :class="competitorLifecycleBadge(c).cls"
+                                          x-text="competitorLifecycleBadge(c).label"></span>
                                 </div>
-                                <span x-show="competitorLifecycleBadge(c).label"
-                                      class="px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0"
-                                      :class="competitorLifecycleBadge(c).cls"
-                                      x-text="competitorLifecycleBadge(c).label"></span>
+                                <div class="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-800/50 text-[13px] sm:text-sm">
+                                    <div class="min-w-0" :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-75'">
+                                        <span class="block text-[11px]" :class="radarFilters.sortBy === 'amount' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Volume attribué <span x-show="radarFilters.sortBy === 'amount'">↓</span></span>
+                                        <span class="block font-bold text-emerald-400 tabular-nums"
+                                              x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
+                                        <span x-show="c.yoy_pct !== null && c.yoy_pct !== undefined"
+                                              class="block text-[10px] font-semibold tabular-nums"
+                                              :class="c.yoy_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'"
+                                              x-text="(c.yoy_pct >= 0 ? '+' : '') + c.yoy_pct + '% YoY' + (c.comparison_basis === 'ytd' ? ' (YTD)' : '')"></span>
+                                    </div>
+                                    <div class="min-w-0" :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-75'">
+                                        <span class="block text-[11px]" :class="radarFilters.sortBy === 'wins' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Attributions <span x-show="radarFilters.sortBy === 'wins'">↓</span></span>
+                                        <span class="block font-semibold tabular-nums" :class="radarFilters.sortBy === 'wins' ? 'text-white font-bold' : 'text-slate-200'"
+                                              x-text="(c.total_wins ?? ((c.bdc_wins || 0) + (c.ao_wins || 0)))"></span>
+                                        <span x-show="c.last_award_date"
+                                              class="block text-[10px] text-slate-500 tabular-nums"
+                                              x-text="'Dernier : ' + formatIsoDateFr(c.last_award_date)"></span>
+                                    </div>
+                                    <div class="min-w-0 text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-75'">
+                                        <span class="block text-[11px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Moyenne / marché <span x-show="radarFilters.sortBy === 'avg_amount'">↓</span></span>
+                                        <span class="block tabular-nums" :class="radarFilters.sortBy === 'avg_amount' ? 'text-cyan-200 font-bold' : 'text-cyan-300 font-semibold'"
+                                              x-text="formatCompactMad(c.avg_contract_mad)"></span>
+                                    </div>
+                                </div>
+                            </button>
+                            <div x-show="(c.consortium_wins || 0) > 0" class="pt-1.5 border-t border-slate-800/40 space-y-2">
+                                <button type="button" @click.stop="toggleGroupementBreakdown(c.winner_name)"
+                                        :aria-expanded="isGroupementExpanded(c.winner_name) ? 'true' : 'false'"
+                                        class="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] text-left group">
+                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                                        <span class="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/40 font-semibold text-indigo-200 group-hover:border-indigo-500/70 whitespace-nowrap"
+                                              x-text="'+' + c.consortium_wins + ' en groupement'"></span>
+                                        <span class="tabular-nums text-slate-300"
+                                              x-text="'face ' + formatCompactMad(c.consortium_full_mad) + (c.consortium_share_mad ? ' (part est. ~' + formatCompactMad(c.consortium_share_mad) + ')' : '')"></span>
+                                    </div>
+                                    <span class="text-[10px] font-semibold text-indigo-300 group-hover:text-indigo-200 shrink-0"
+                                          x-text="isGroupementExpanded(c.winner_name) ? 'Masquer ▴' : 'Voir le split ▾'"></span>
+                                </button>
+                                <div x-show="isGroupementExpanded(c.winner_name)" x-cloak
+                                     class="rounded-lg bg-slate-950/85 border border-slate-800 divide-y divide-slate-800/60 overflow-hidden">
+                                    <template x-for="g in (c.consortium_breakdown || [])" :key="c.winner_name + '-' + g.consortium_key">
+                                        <div class="px-3 py-2 flex items-start justify-between gap-3 text-[11px]">
+                                            <div class="min-w-0 flex-1 space-y-0.5">
+                                                <button type="button" @click.stop="openCompetitorDossier(g.consortium_name)"
+                                                        class="text-left font-medium text-slate-200 hover:text-indigo-300 leading-snug break-words"
+                                                        x-text="g.consortium_name"></button>
+                                                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400">
+                                                    <span x-text="g.lots_count + ' marché(s)'"></span>
+                                                    <span x-show="g.mandataire_count > 0"
+                                                          class="px-1.5 py-0 rounded bg-emerald-950/70 border border-emerald-700/40 text-emerald-300 font-semibold">Mandataire</span>
+                                                    <span x-show="g.mandataire_count === 0" class="text-slate-500">Membre (1/<span x-text="g.member_count || 2"></span>)</span>
+                                                    <span x-show="(g.partners || []).length > 0"
+                                                          x-text="'avec ' + (g.partners || []).join(', ')"></span>
+                                                </div>
+                                            </div>
+                                            <div class="text-right shrink-0 tabular-nums">
+                                                <span class="block font-semibold text-slate-200" x-text="formatCompactMad(g.full_mad)"></span>
+                                                <span class="block text-[10px] text-indigo-300" x-text="'part ~' + formatCompactMad(g.share_mad)"></span>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
                             </div>
-                            <div class="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-800/50 text-[13px] sm:text-sm">
-                                <div class="min-w-0" :class="radarFilters.sortBy === 'amount' ? '' : 'opacity-75'">
-                                    <span class="block text-[11px]" :class="radarFilters.sortBy === 'amount' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Volume attribué <span x-show="radarFilters.sortBy === 'amount'">↓</span></span>
-                                    <span class="block font-bold text-emerald-400 tabular-nums"
-                                          x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
-                                    <span x-show="c.yoy_pct !== null && c.yoy_pct !== undefined"
-                                          class="block text-[10px] font-semibold tabular-nums"
-                                          :class="c.yoy_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'"
-                                          x-text="(c.yoy_pct >= 0 ? '+' : '') + c.yoy_pct + '% YoY' + (c.comparison_basis === 'ytd' ? ' (YTD)' : '')"></span>
-                                </div>
-                                <div class="min-w-0" :class="radarFilters.sortBy === 'wins' ? '' : 'opacity-75'">
-                                    <span class="block text-[11px]" :class="radarFilters.sortBy === 'wins' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Attributions <span x-show="radarFilters.sortBy === 'wins'">↓</span></span>
-                                    <span class="block font-semibold tabular-nums" :class="radarFilters.sortBy === 'wins' ? 'text-white font-bold' : 'text-slate-200'"
-                                          x-text="(c.total_wins ?? ((c.bdc_wins || 0) + (c.ao_wins || 0)))"></span>
-                                    <span x-show="c.last_award_date"
-                                          class="block text-[10px] text-slate-500 tabular-nums"
-                                          x-text="'Dernier : ' + formatIsoDateFr(c.last_award_date)"></span>
-                                </div>
-                                <div class="min-w-0 text-right" :class="radarFilters.sortBy === 'avg_amount' ? '' : 'opacity-75'">
-                                    <span class="block text-[11px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Moyenne / marché <span x-show="radarFilters.sortBy === 'avg_amount'">↓</span></span>
-                                    <span class="block tabular-nums" :class="radarFilters.sortBy === 'avg_amount' ? 'text-cyan-200 font-bold' : 'text-cyan-300 font-semibold'"
-                                          x-text="formatCompactMad(c.avg_contract_mad)"></span>
-                                </div>
-                            </div>
-                            <div x-show="(c.consortium_wins || 0) > 0"
-                                 class="mt-1.5 pt-1.5 border-t border-slate-800/40 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-indigo-300/95">
-                                <span class="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/40 font-semibold text-indigo-200 whitespace-nowrap"
-                                      x-text="'+' + c.consortium_wins + ' en groupement'"></span>
-                                <span class="tabular-nums text-slate-300"
-                                      x-text="'face ' + formatCompactMad(c.consortium_full_mad) + (c.consortium_share_mad ? ' (part est. ~' + formatCompactMad(c.consortium_share_mad) + ')' : '')"></span>
-                                <span x-show="(c.frequent_partners || []).length > 0"
-                                      class="text-slate-400 truncate"
-                                      x-text="'avec ' + (c.frequent_partners || []).slice(0, 2).map(p => p.name).join(', ')"></span>
-                            </div>
-                        </button>
+                        </div>
                     </template>
                 </div>
                 <div x-show="(competitorsTotalCount || marketRadar.competitors.length) > 10" class="p-3 border-t border-slate-800 text-center">
@@ -679,8 +722,8 @@
                     <div class="h-16 rounded-xl bg-slate-800/60 animate-pulse"></div>
                 </div>
                 <template x-for="(c, cIdx) in (showAllCompetitorsAllSectorsList ? otherSectorsCompetitors() : otherSectorsCompetitors().slice(0, 10))" :key="'cother-' + c.winner_name">
-                    <button type="button" @click="openCompetitorDossier(c.winner_name)"
-                            class="w-full min-h-[56px] text-left px-3.5 py-3 sm:px-5 sm:py-3.5 bg-slate-900 hover:bg-slate-800/40 transition-colors space-y-2">
+                    <div class="w-full min-h-[56px] text-left px-3.5 py-3 sm:px-5 sm:py-3.5 bg-slate-900 hover:bg-slate-800/30 transition-colors space-y-2">
+                        <button type="button" @click="openCompetitorDossier(c.winner_name)" class="w-full text-left space-y-2">
                         <div class="flex items-start justify-between gap-2">
                             <div class="flex items-start gap-2 min-w-0 flex-1">
                                 <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs font-bold text-slate-400 tabular-nums shrink-0"
@@ -725,14 +768,46 @@
                                 <span class="block font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(c.avg_contract_mad)"></span>
                             </div>
                         </div>
-                        <div x-show="(c.consortium_wins || 0) > 0"
-                             class="mt-1.5 pt-1.5 border-t border-slate-800/40 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-indigo-300/95">
-                            <span class="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/40 font-semibold text-indigo-200 whitespace-nowrap"
-                                  x-text="'+' + c.consortium_wins + ' en groupement'"></span>
-                            <span class="tabular-nums text-slate-300"
-                                  x-text="'face ' + formatCompactMad(c.consortium_full_mad) + (c.consortium_share_mad ? ' (part est. ~' + formatCompactMad(c.consortium_share_mad) + ')' : '')"></span>
+                        </button>
+                        <div x-show="(c.consortium_wins || 0) > 0" class="pt-1.5 border-t border-slate-800/40 space-y-2">
+                            <button type="button" @click.stop="toggleGroupementBreakdown('other-' + c.winner_name)"
+                                    :aria-expanded="isGroupementExpanded('other-' + c.winner_name) ? 'true' : 'false'"
+                                    class="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] text-left group">
+                                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                                    <span class="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/40 font-semibold text-indigo-200 group-hover:border-indigo-500/70 whitespace-nowrap"
+                                          x-text="'+' + c.consortium_wins + ' en groupement'"></span>
+                                    <span class="tabular-nums text-slate-300"
+                                          x-text="'face ' + formatCompactMad(c.consortium_full_mad) + (c.consortium_share_mad ? ' (part est. ~' + formatCompactMad(c.consortium_share_mad) + ')' : '')"></span>
+                                </div>
+                                <span class="text-[10px] font-semibold text-indigo-300 group-hover:text-indigo-200 shrink-0"
+                                      x-text="isGroupementExpanded('other-' + c.winner_name) ? 'Masquer ▴' : 'Voir le split ▾'"></span>
+                            </button>
+                            <div x-show="isGroupementExpanded('other-' + c.winner_name)" x-cloak
+                                 class="rounded-lg bg-slate-950/85 border border-slate-800 divide-y divide-slate-800/60 overflow-hidden">
+                                <template x-for="g in (c.consortium_breakdown || [])" :key="'other-' + c.winner_name + '-' + g.consortium_key">
+                                    <div class="px-3 py-2 flex items-start justify-between gap-3 text-[11px]">
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <button type="button" @click.stop="openCompetitorDossier(g.consortium_name)"
+                                                    class="text-left font-medium text-slate-200 hover:text-indigo-300 leading-snug break-words"
+                                                    x-text="g.consortium_name"></button>
+                                            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400">
+                                                <span x-text="g.lots_count + ' marché(s)'"></span>
+                                                <span x-show="g.mandataire_count > 0"
+                                                      class="px-1.5 py-0 rounded bg-emerald-950/70 border border-emerald-700/40 text-emerald-300 font-semibold">Mandataire</span>
+                                                <span x-show="g.mandataire_count === 0" class="text-slate-500">Membre (1/<span x-text="g.member_count || 2"></span>)</span>
+                                                <span x-show="(g.partners || []).length > 0"
+                                                      x-text="'avec ' + (g.partners || []).join(', ')"></span>
+                                            </div>
+                                        </div>
+                                        <div class="text-right shrink-0 tabular-nums">
+                                            <span class="block font-semibold text-slate-200" x-text="formatCompactMad(g.full_mad)"></span>
+                                            <span class="block text-[10px] text-indigo-300" x-text="'part ~' + formatCompactMad(g.share_mad)"></span>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
                         </div>
-                    </button>
+                    </div>
                 </template>
             </div>
             <div x-show="otherSectorsCompetitors().length > 10" class="p-3 border-t border-slate-800 text-center">
