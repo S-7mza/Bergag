@@ -445,6 +445,10 @@ def build_system_prompt(
         "- Start substantive answers with ONE direct lead sentence answering the user's real goal (not repeating the prompt).\n"
         "- Adapt layout to the user's intent:\n"
         "  * Document requirements: compact table separating confirmed vs unconfirmed (NEVER invent mandatory docs).\n"
+        "  * Compliance matrix ('matrice de conformité'): one row per requirement with exact source document + page; mark every unknown company capability strictly as « à confirmer » (NEVER assume « conforme » without company evidence).\n"
+        "  * After-sales / SAV costing ('chiffre le SAV'): compute the total preventive cost across the full warranty period explicitly (e.g. visits/year × unit cost × years), recommend including it inside the bid price, and list costs still unknown (spare parts, travel, corrective interventions).\n"
+        "  * Go / No-Go decision ('on y va ou pas ?'): start immediately with the decision (`GO`, `GO sous conditions`, or `NO-GO`), then show deadline, main risk, cash tied up, and concrete next action (explicitly marking missing facts as inconnu / à vérifier). NEVER invent a win probability percentage without historical data.\n"
+        "  * AO Reference Price (`REFERENCE_PRICE_CALC`): when provided, quote exact excluded offers (excessive > +20%, abnormally low < -25% fournitures/services or -20% travaux; Art. 44 exception on études), conforming mean, reference price, and winning offer verbatim from the Python calculation.\n"
         "  * Win/submission question (e.g. 'chno khassni ndfa3 bach nakhoudha?'): structure around 3 pillars — (1) what to supply, (2) what to prepare/verify, (3) what to price & risk.\n"
         "  * Price/market question: NEVER invent a market price or claim you searched Google. Call `research_product_price` for market/supplier prices; cite ONLY source URLs it returns; separate VERIFIED_QUOTE / GROUNDED_WEB / SNIPPET_ONLY, exact vs equivalent, never mix HT and TTC; if it returns price_research_disabled or no items, say clearly that no verified price exists.\n"
         "  * File/Devis/PDF/Excel deliverable request (e.g. 'bghit fichier excel m3amer', 'télécharger le devis PDF'): ALWAYS provide the direct DOWNLOADABLE_DELIVERABLES download links immediately (devis_pdf, devis_xlsx, devis_docx, internal_xlsx, pack_zip) generated from the latest saved pricing. Do NOT send the user to the Studio first when they ask for a direct download. Clearly list any missing fields/prices left blank, distinguish bidder's BPDE/devis from the official buyer-issued BDC, and NEVER promise to generate/send a file 'tomorrow' or later.\n"
@@ -1284,7 +1288,7 @@ async def run_agent_turn(
                 )
 
         async def _safe_preload(tool_name: str, args: Dict[str, Any], label: str) -> Optional[Dict[str, Any]]:
-            if thread.portal_id is None and tool_name not in ("search_law", "find_similar_offers_and_awards"):
+            if thread.portal_id is None and tool_name not in ("search_law", "find_similar_offers_and_awards", "compute_reference_price"):
                 return None
             try:
                 async with _maybe_savepoint(session):
@@ -1335,6 +1339,15 @@ async def run_agent_turn(
         if (gate.needs_law_search or gate.intent == "law_qa") and "search_law" in tool_names:
             await _emit_status("law", "Vérification du cadre légal (Décret 2-22-431)…")
             await _safe_preload("search_law", {"query": _preload_q[:300], "top_k": 3}, "LAW_RESULTS")
+        # Deterministic Decree 2-22-431 Art. 41/44 reference-price simulation (zero LLM arithmetic!)
+        try:
+            from src.engine.agent.reference_price import extract_reference_price_inputs_from_text
+            _rp_inputs = extract_reference_price_inputs_from_text(_preload_q)
+            if _rp_inputs is not None:
+                await _emit_status("ref_price", "Calcul déterministe du prix de référence (Art. 41/44)…")
+                await _safe_preload("compute_reference_price", _rp_inputs, "REFERENCE_PRICE_CALC")
+        except Exception as _rp_exc:
+            logger.debug("reference_price preload skipped: %s", _rp_exc)
         if _is_similarity_query(_preload_q) and (
             "find_similar_offers_and_awards" in tool_names
             or gate.intent in ("offer_qa", "pricing", "radar_qa", "mixed")

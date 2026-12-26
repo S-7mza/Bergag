@@ -227,3 +227,71 @@ def test_gm02_legal_retrieval_dp07_no_pad_and_36_flash_pricing():
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_deepen_model"] == "gemini-3.6-flash"
     assert DEFAULT_AI_RUNTIME_CONFIG["price_in_per_1m"]["gemini-3.6-flash"] == 0.75
     assert DEFAULT_AI_RUNTIME_CONFIG["price_out_per_1m"]["gemini-3.6-flash"] == 3.75
+
+
+def test_reference_price_calculator_art41_art44_and_tool_registration():
+    from src.engine.agent.reference_price import (
+        evaluate_reference_price,
+        extract_reference_price_inputs_from_text,
+    )
+    from src.engine.agent.tools import INTENT_TOOL_SUBSETS, TOOL_REGISTRY
+
+    # 1. Tool registration & subsets
+    assert "compute_reference_price" in TOOL_REGISTRY
+    assert "compute_reference_price" in INTENT_TOOL_SUBSETS["pricing"]
+    assert "compute_reference_price" in INTENT_TOOL_SUBSETS["law_qa"]
+
+    # 2. GM-03 exact extraction + evaluation
+    q3 = (
+        "Estimation 1 000 000 DH TTC, fournitures, tous les concurrents installés au Maroc. "
+        "Offres des autres : 720 000, 880 000, 930 000, 1 050 000, 1 230 000. "
+        "Si nous proposons 965 000, qui gagne ?"
+    )
+    inp3 = extract_reference_price_inputs_from_text(q3)
+    assert inp3 is not None
+    assert inp3["estimate_ttc"] == 1000000.0
+    assert inp3["our_offer_ttc"] == 965000.0
+    assert inp3["category"] == "fournitures"
+    res3 = evaluate_reference_price(**inp3)
+    assert res3["ok"] is True
+    assert [o["amount_ttc"] for o in res3["excluded_abnormally_low"]] == [720000.0]
+    assert [o["amount_ttc"] for o in res3["excluded_excessive"]] == [1230000.0]
+    assert res3["conforming_mean_ttc"] == 956250.0
+    assert res3["reference_price_ttc"] == 978125.0
+    assert res3["winner"]["amount_ttc"] == 965000.0
+    assert res3["winner"]["is_ours"] is True
+    assert res3["our_status"] == "GAGNANTE"
+
+    # 3. GM-04 exact extraction + evaluation
+    q4 = (
+        "Estimation 1 000 000 DH TTC, fournitures, concurrents installés au Maroc : 720 000, "
+        "880 000, 930 000, 1 050 000, 1 230 000. Et si nous montons à 990 000 ?"
+    )
+    inp4 = extract_reference_price_inputs_from_text(q4)
+    assert inp4 is not None
+    res4 = evaluate_reference_price(**inp4)
+    assert res4["conforming_mean_ttc"] == 962500.0
+    assert res4["reference_price_ttc"] == 981250.0
+    assert res4["winner"]["amount_ttc"] == 930000.0
+    assert res4["winner"]["is_ours"] is False
+
+    # 4. Travaux uses -20% OAB threshold
+    res_tr = evaluate_reference_price(
+        estimate_ttc=1000000,
+        other_offers_ttc=[790000, 810000, 1000000, 1210000],
+        category="travaux",
+    )
+    assert res_tr["abnormally_low_threshold_ttc"] == 800000.0
+    assert [o["amount_ttc"] for o in res_tr["excluded_abnormally_low"]] == [790000.0]
+    assert [o["amount_ttc"] for o in res_tr["excluded_excessive"]] == [1210000.0]
+
+    # 5. Études does NOT apply automatic -25% OAB exclusion (Art. 44 exception)
+    res_et = evaluate_reference_price(
+        estimate_ttc=1000000,
+        other_offers_ttc=[600000, 900000, 1100000],
+        category="etudes",
+    )
+    assert res_et["etudes_oab_exception"] is True
+    assert res_et["abnormally_low_threshold_ttc"] is None
+    assert res_et["excluded_abnormally_low"] == []
+

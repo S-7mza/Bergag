@@ -178,8 +178,8 @@ class UpdateQuotePricingArgs(_StrictArgs):
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "check_tender_document_readiness", "get_dossier_data", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "detect_dce_conflicts", "open_document_at", "build_requirements_matrix"],
-    "pricing": ["record_supplier_price", "price_whatif", "find_similar_offers_and_awards", "query_radar_data", "calc"],
-    "law_qa": ["search_law", "get_offer_summary", "check_art91_buyer_headroom", "log_knowledge_gap"],
+    "pricing": ["record_supplier_price", "price_whatif", "compute_reference_price", "find_similar_offers_and_awards", "query_radar_data", "calc"],
+    "law_qa": ["search_law", "get_offer_summary", "compute_reference_price", "check_art91_buyer_headroom", "log_knowledge_gap"],
     "validator": ["run_validator_review", "check_tender_document_readiness", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
     "radar_qa": ["query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
@@ -2412,6 +2412,41 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
         "top_competitors": top_competitors_out,
     }
 
+
+class ReferencePriceArgs(_StrictArgs):
+    estimate_ttc: float = Field(..., gt=0)
+    other_offers_ttc: List[float] = Field(..., min_length=1)
+    our_offer_ttc: Optional[float] = Field(default=None, gt=0)
+    category: str = Field(default="fournitures", pattern="^(travaux|fournitures|services|etudes)$")
+
+
+async def _tool_compute_reference_price(ctx: ToolContext, args: ReferencePriceArgs) -> Dict[str, Any]:
+    from src.engine.agent.reference_price import evaluate_reference_price
+
+    res = evaluate_reference_price(
+        estimate_ttc=args.estimate_ttc,
+        other_offers_ttc=args.other_offers_ttc,
+        our_offer_ttc=args.our_offer_ttc,
+        category=args.category,
+    )
+    ref = f"calc:ref_price:{int(args.estimate_ttc)}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "calc",
+        "source_ref": ref,
+        "page_or_article": "Calcul Prix de Référence (Décret 2-22-431)",
+        "excerpt_preview": f"P_ref={res.get('reference_price_ttc')} DH TTC | Gagnant={(res.get('winner') or {}).get('amount_ttc')}",
+        "verification_status": "VERIFIED",
+        "verified": True,
+    })
+    return res
+
+
+TOOL_REGISTRY["compute_reference_price"] = (
+    ReferencePriceArgs,
+    "Deterministic Decree 2-22-431 (Art. 41/44) AO reference price, excessive (+20%) / OAB (-25% or -20%) exclusions, and winning offer calculator.",
+    _tool_compute_reference_price,
+)
 
 TOOL_REGISTRY["find_similar_offers_and_awards"] = (
     SimilarOffersArgs,

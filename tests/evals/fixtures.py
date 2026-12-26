@@ -198,7 +198,8 @@ def build_mock_tool_response(
                     if score > 0:
                         scored.append((score, c))
                 scored.sort(key=lambda x: -x[0])
-                selected = [c for _, c in scored[: int(args.get("top_k") or 5)]] or chunks[: int(args.get("top_k") or 5)]
+                top_k = int(args.get("top_k") or 5)
+                selected = [c for _, c in scored[:top_k]] or chunks[: max(top_k, 8)]
             else:
                 selected = chunks[: int(args.get("top_k") or 5)]
         for c in selected:
@@ -252,6 +253,27 @@ def build_mock_tool_response(
 
     if tool_name == "query_radar_data":
         return {"found": False, "rows": []}
+
+    if tool_name == "compute_reference_price":
+        from src.engine.agent.reference_price import evaluate_reference_price
+
+        res = evaluate_reference_price(
+            estimate_ttc=float(args["estimate_ttc"]),
+            other_offers_ttc=[float(x) for x in (args.get("other_offers_ttc") or [])],
+            our_offer_ttc=float(args["our_offer_ttc"]) if args.get("our_offer_ttc") is not None else None,
+            category=str(args.get("category") or "fournitures"),
+        )
+        ref = f"calc:ref_price:{int(float(args['estimate_ttc']))}"
+        ctx.retrieved_source_refs.add(ref)
+        ctx.collected_citations.append({
+            "source_type": "calc",
+            "source_ref": ref,
+            "page_or_article": "Calcul Prix de Référence (Décret 2-22-431)",
+            "excerpt_preview": f"P_ref={res.get('reference_price_ttc')} DH TTC | Gagnant={(res.get('winner') or {}).get('amount_ttc')}",
+            "verification_status": "VERIFIED",
+            "verified": True,
+        })
+        return res
 
     if tool_name == "calc":
         expr = str(args.get("expression") or "")
