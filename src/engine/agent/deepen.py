@@ -333,7 +333,11 @@ def build_deepen_instructions(
 
 
 def _citation_ref_key(cit: Dict[str, Any]) -> str:
-    return f"{str(cit.get('source_type') or '').lower()}:{str(cit.get('source_ref') or '').strip()}"
+    st = str(cit.get("source_type") or "").strip().lower()
+    ref = str(cit.get("source_ref") or "").strip().lower()
+    # Normalize chunk suffixes so two chunks from the same page deduplicate to one reference
+    ref = re.sub(r"(?::chunk\d+|#c\d+|:c\d+)$", "", ref)
+    return f"{st}:{ref}"
 
 
 def compute_deepen_delta(
@@ -347,8 +351,12 @@ def compute_deepen_delta(
     escalated_model: Optional[str] = None,
     user_feedback: str = "",
 ) -> Dict[str, Any]:
-    """Objective Python diff between Turn 1 and Pass 2 (never LLM self-grading)."""
-    prev_keys = {_citation_ref_key(c) for c in (prev_citations or []) if isinstance(c, dict)}
+    """Objective Python diff between Turn 1 and Pass 2 (never LLM self-grading or tool-run inflation)."""
+    prev_keys = {
+        _citation_ref_key(c)
+        for c in (prev_citations or [])
+        if isinstance(c, dict) and str(c.get("source_type") or "").strip().lower() in PRIMARY_SOURCE_TYPES
+    }
     new_primary_types: Set[str] = set()
     new_primary_count = 0
     new_total_count = 0
@@ -358,16 +366,18 @@ def compute_deepen_delta(
     for c in (new_citations or []):
         if not isinstance(c, dict):
             continue
+        st = str(c.get("source_type") or "").strip().lower()
         k = _citation_ref_key(c)
         if not k or k in seen_new:
             continue
         seen_new.add(k)
+        if st not in PRIMARY_SOURCE_TYPES:
+            # v3_section and non-primary entries never count as new evidence
+            continue
         if k not in prev_keys:
             new_total_count += 1
-            st = str(c.get("source_type") or "").strip().lower()
-            if st in PRIMARY_SOURCE_TYPES:
-                new_primary_count += 1
-                new_primary_types.add(st)
+            new_primary_count += 1
+            new_primary_types.add(st)
             if len(new_source_refs) < 6:
                 new_source_refs.append(k)
 
@@ -377,13 +387,12 @@ def compute_deepen_delta(
         g["id"]
         for g in (missing_gaps or [])
         if g.get("source_type") in new_primary_types
-        or any(t in exec_list for t in (g.get("tools") or []))
     ]
 
-    if new_primary_count >= 1 or new_total_count >= 2:
+    if gap_ids_covered:
         outcome = "materially_improved"
         outcome_label = "Approfondi · Nouvelles sources"
-    elif exec_list or (user_feedback and not is_deepen_request(user_feedback)):
+    elif new_primary_count >= 1:
         outcome = "precision_improved"
         outcome_label = "Précision renforcée"
     else:

@@ -211,8 +211,9 @@ async def run_case(
             thread.message_count = int(thread.message_count or 0) + 2
 
             turn_rec = capture["turns"][-1] if capture["turns"] else {}
-            asst_gate = asst.get("gate_json") if isinstance(asst.get("gate_json"), dict) else {}
-            turn_rec["deepen"] = asst_gate.get("_deepen") or last_res.get("deepen")
+            persisted_asst = next((m for m in reversed(session.messages) if m.role == "assistant"), None)
+            p_gate = (persisted_asst.gate_json if (persisted_asst and isinstance(persisted_asst.gate_json, dict)) else {})
+            turn_rec["deepen"] = p_gate.get("_deepen") or asst.get("deepen") or last_res.get("deepen")
             capture["last_turn"] = turn_rec
 
     latency_ms = round((time.monotonic() - t0) * 1000.0, 1)

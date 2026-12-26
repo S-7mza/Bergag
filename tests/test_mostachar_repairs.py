@@ -86,3 +86,45 @@ def test_r2_model_selection_capability_and_retired_warning(caplog):
     assert model_supports_temperature("gemini-3.5-flash-lite") is False
     assert model_supports_temperature("gemini-3.5-flash") is False
     assert model_supports_temperature("gemini-2.5-pro") is True
+
+
+def test_r3_honest_deepen_badge_outcomes():
+    from src.engine.agent.deepen import compute_deepen_delta
+
+    prev = [{"source_type": "dce", "source_ref": "dce:900101:CPS.pdf:p4"}]
+    gaps = [{"id": "law_decree_2_22_431", "label": "Loi", "source_type": "law", "tools": ["search_law"]}]
+
+    # 1. Closed a listed gap -> materially_improved
+    m = compute_deepen_delta(
+        prev,
+        prev + [{"source_type": "law", "source_ref": "law:decree:art91"}],
+        missing_gaps=gaps,
+        tools_executed=["search_law"],
+    )
+    assert m["outcome"] == "materially_improved"
+    assert m["gaps_addressed_count"] == 1
+
+    # 2. New distinct primary ref, no listed gap closed -> precision_improved
+    p = compute_deepen_delta(
+        prev,
+        prev + [{"source_type": "dce", "source_ref": "dce:900101:CPS.pdf:p15"}],
+        missing_gaps=gaps,
+        tools_executed=["search_offer_documents"],
+    )
+    assert p["outcome"] == "precision_improved"
+
+    # 3. Tool ran, NO new primary refs (even with 2 chunks from same cited page + v3_section) -> no_new_evidence
+    n = compute_deepen_delta(
+        prev,
+        [
+            {"source_type": "dce", "source_ref": "dce:900101:CPS.pdf:p4:c1"},
+            {"source_type": "dce", "source_ref": "dce:900101:CPS.pdf:p4:c2"},
+            {"source_type": "v3_section", "source_ref": "v3:900101:digest"},
+            {"source_type": "v3_section", "source_ref": "v3:900101:risks"},
+        ],
+        missing_gaps=gaps,
+        tools_executed=["search_offer_documents", "search_law"],
+    )
+    assert n["outcome"] == "no_new_evidence"
+    assert n["new_primary_citations"] == 0
+    assert n["gaps_addressed_count"] == 0
