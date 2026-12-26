@@ -10,8 +10,8 @@ import logging
 from typing import Any, AsyncGenerator, Dict, List, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -195,6 +195,94 @@ async def get_agent_health(
         "quota": budget,
         "last_success_at": last_ok_row.isoformat() if last_ok_row else None,
     }
+
+
+@router.post("/api/agent/dictate")
+async def transcribe_agent_dictation(
+    audio: UploadFile = File(...),
+    lang: str = Form("auto"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Any:
+    """Transcribe dictated audio (Darija / French / Arabic / code-switching) into text."""
+    from src.config.settings import settings
+    from src.engine.agent.dictation import (
+        DICTATION_MAX_BYTES,
+        DICTATION_MIN_BYTES,
+        normalize_audio_mime_type,
+        normalize_dictation_lang,
+        transcribe_dictation_audio,
+    )
+
+    tenant_id = _resolve_tenant_uuid(user)
+    await _ensure_agent_enabled(session, user, tenant_id)
+
+    if not (settings.gemini_api_key or "").strip():
+        return JSONResponse(
+            status_code=503,
+            content={
+                "ok": False,
+                "code": "no_key",
+                "detail": "Transcription serveur indisponible (clé API manquante). Bascule vers le navigateur.",
+            },
+        )
+
+    cfg = await load_ai_runtime_config(session)
+    is_super = bool(getattr(user, "is_platform_admin", False))
+    try:
+        budget = await check_agent_daily_budget(
+            session,
+            tenant_id=tenant_id,
+            daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+            is_platform_admin=is_super,
+        )
+    except Exception:
+        budget = {"allowed": True}
+    if not budget.get("allowed", True):
+        return JSONResponse(
+            status_code=429,
+            content={
+                "ok": False,
+                "code": "quota",
+                "detail": "Quota quotidien IA atteint — la dictée utilise la reconnaissance du navigateur.",
+            },
+        )
+
+    mime = normalize_audio_mime_type(audio.content_type, audio.filename)
+    if not mime:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Format audio non supporté ({audio.content_type or 'inconnu'}).",
+        )
+
+    raw = await audio.read(DICTATION_MAX_BYTES + 1)
+    if len(raw) > DICTATION_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Enregistrement trop long (max 10 Mo).",
+        )
+    if len(raw) < DICTATION_MIN_BYTES:
+        return {"ok": True, "text": "", "lang": normalize_dictation_lang(lang), "empty": True}
+
+    try:
+        res = await transcribe_dictation_audio(
+            raw,
+            mime,
+            lang=lang,
+            config=cfg,
+        )
+    except Exception as exc:
+        logger.exception("[Dictation] Transcription failed for tenant=%s: %s", tenant_id, exc)
+        return JSONResponse(
+            status_code=502,
+            content={
+                "ok": False,
+                "code": "provider_error",
+                "detail": "La transcription a échoué momentanément. Réessayez ou parlez à nouveau.",
+            },
+        )
+
+    return res
 
 
 @router.get("/api/agent/context")

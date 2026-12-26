@@ -134,12 +134,76 @@
     };
   }
 
+  const DICTATION_LANG_OPTIONS = [
+    { id: "auto", label: "Auto · Darija/FR", short: "Auto", speechLang: "ar-MA" },
+    { id: "darija", label: "الدارجة (MA)", short: "الدارجة", speechLang: "ar-MA" },
+    { id: "fr", label: "Français", short: "FR", speechLang: "fr-FR" },
+    { id: "ar", label: "العربية", short: "AR", speechLang: "ar-MA" },
+  ];
+
+  function normalizeDictationLang(raw) {
+    const val = String(raw || "auto").trim().toLowerCase();
+    if (val === "fr" || val === "fr-fr") return "fr";
+    if (val === "darija" || val === "ar-ma" || val === "ma") return "darija";
+    if (val === "ar" || val === "ar-sa") return "ar";
+    return "auto";
+  }
+
+  function getDictationLangOption(raw) {
+    const id = normalizeDictationLang(raw);
+    return DICTATION_LANG_OPTIONS.find((o) => o.id === id) || DICTATION_LANG_OPTIONS[0];
+  }
+
+  function mergeDictationTranscript(baseText, committedFinal, interim, maxLen = 2000) {
+    const parts = [];
+    const b = String(baseText || "").replace(/\s+$/, "");
+    const f = String(committedFinal || "").trim();
+    const i = String(interim || "").trim();
+    if (b) parts.push(b);
+    if (f) parts.push(f);
+    if (i) parts.push(i);
+    return parts.join(" ").slice(0, maxLen);
+  }
+
+  function pickSupportedAudioMimeType(isTypeSupportedFn) {
+    const candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4",
+      "audio/ogg;codecs=opus",
+      "audio/ogg",
+    ];
+    if (typeof isTypeSupportedFn !== "function") return "";
+    for (const mime of candidates) {
+      try {
+        if (isTypeSupportedFn(mime)) return mime;
+      } catch (_) {}
+    }
+    return "";
+  }
+
+  function audioExtFromMime(mime) {
+    const base = String(mime || "").split(";")[0].trim().toLowerCase();
+    if (base.includes("mp4") || base.includes("m4a")) return "m4a";
+    if (base.includes("ogg")) return "ogg";
+    if (base.includes("wav")) return "wav";
+    return "webm";
+  }
+
+  function shouldRestartSpeechRecognition({ dictating, errorCode, restartCount = 0, maxRestarts = 20 } = {}) {
+    if (!dictating) return false;
+    if (Number(restartCount) >= Number(maxRestarts)) return false;
+    const fatal = new Set(["not-allowed", "service-not-allowed", "audio-capture", "aborted", "network", "language-not-supported"]);
+    if (errorCode && fatal.has(String(errorCode).toLowerCase())) return false;
+    return true;
+  }
+
   /**
    * Dictation readiness state transition helper.
    * Never promotes to `ready` from `onstart` alone — requires `onaudiostart`
    * (or explicit fallback flag for browsers that omit `onaudiostart`).
    */
-  function evaluateDictationPhase(eventName, { fallbackConfirmed = false } = {}) {
+  function evaluateDictationPhase(eventName, { fallbackConfirmed = false, langLabel = "" } = {}) {
     switch (eventName) {
       case "click":
         return { ready: false, phase: "requesting_mic", label: "Autorisation micro…", detail: "Acceptez l'accès si demandé" };
@@ -150,8 +214,22 @@
         return { ready: false, phase: "arming_audio", label: "Activation audio…", detail: "Préparation du micro" };
       case "audiostart":
         return { ready: true, phase: "ready", label: "Prêt — parlez maintenant", detail: "Dictée active — parlez clairement" };
+      case "recording":
+        return {
+          ready: true,
+          phase: "capturing",
+          label: "Je vous écoute…",
+          detail: langLabel ? `${langLabel} · Appuyez sur Stop pour transcrire` : "Parlez librement · Appuyez sur Stop pour transcrire",
+        };
       case "speechstart":
         return { ready: true, phase: "capturing", label: "Je vous écoute…", detail: "Transcription en direct" };
+      case "transcribing":
+        return {
+          ready: false,
+          phase: "transcribing",
+          label: "Transcription en cours…",
+          detail: langLabel ? `Reconnaissance ${langLabel}` : "Reconnaissance Darija / Français",
+        };
       case "error":
         return { ready: false, phase: "error", label: "Erreur micro", detail: "" };
       default:
@@ -290,6 +368,7 @@
     const iconMic = document.getElementById("ms-voice-stage-icon-mic");
     const iconCheck = document.getElementById("ms-voice-stage-icon-check");
     const iconAlert = document.getElementById("ms-voice-stage-icon-alert");
+    const dictControls = document.getElementById("bergag-agent-dictate-controls");
 
     const o = opts || {};
     if (!o.visible) {
@@ -301,6 +380,7 @@
       if (labelEl) labelEl.textContent = "";
       if (detailEl) detailEl.textContent = "";
       if (timerEl) { timerEl.textContent = ""; timerEl.classList.add("hidden"); }
+      if (dictControls) dictControls.classList.add("hidden");
       return;
     }
     const phase = String(o.phase || "preparing");
@@ -330,10 +410,21 @@
         timerEl.textContent = formatElapsedSec(o.elapsedMs || 0);
       }
     }
+    if (dictControls) {
+      const showDictControls = o.owner === "dictation" && phase !== "error" && phase !== "transcribing";
+      dictControls.classList.toggle("hidden", !showDictControls);
+    }
   }
 
   return {
     MIC_ERROR_MESSAGES,
+    DICTATION_LANG_OPTIONS,
+    normalizeDictationLang,
+    getDictationLangOption,
+    mergeDictationTranscript,
+    pickSupportedAudioMimeType,
+    audioExtFromMime,
+    shouldRestartSpeechRecognition,
     classifyMicError,
     evaluateLiveReadiness,
     evaluateDictationPhase,

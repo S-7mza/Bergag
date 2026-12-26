@@ -671,34 +671,118 @@
     }
   }
 
-  // Browser Speech-to-Text dictation into the input box (review before send)
-  // Drives readiness strictly from `onaudiostart` / `onspeechstart` (not `onstart` alone).
+  // Hybrid Speech-to-Text dictation into the input box (review before send):
+  // - PRIMARY: Continuous MediaRecorder -> POST /api/agent/dictate (Gemini multimodal STT)
+  //   Supports Moroccan Darija (الدارجة), French, Arabic & seamless Darija↔FR code-switching,
+  //   never cuts off after 1 word, and works on Firefox/Safari/Chrome.
+  // - FALLBACK: Hardened Web Speech API (continuous=true, auto-restart loop, isFinal merging,
+  //   ar-MA/fr-FR selection, soft no-speech handling) if MediaRecorder or server STT is unavailable.
+  let stopDictationCtrl = null;
   (function initDictationMic() {
     const dictateBtn = document.getElementById("bergag-agent-dictate-btn");
+    const stopBtn = document.getElementById("bergag-agent-dictate-stop");
+    const cancelBtn = document.getElementById("bergag-agent-dictate-cancel");
+    const meterEl = document.getElementById("bergag-agent-dictate-meter");
+    const langPills = Array.from(document.querySelectorAll("[data-dictate-lang]"));
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!dictateBtn || !SpeechRec || !input) return;
+    const canMediaRecord = Boolean(
+      typeof window.MediaRecorder === "function" &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === "function"
+    );
+    if (!dictateBtn || !input || (!canMediaRecord && !SpeechRec)) return;
     dictateBtn.classList.remove("hidden");
+
     const VR = window.BergagVoiceReadiness || null;
-    let rec = null;
+    const LANG_KEY = "bergag_agent_dictate_lang";
+    const MAX_RECORDING_MS = 120000;
+    const MAX_SPEECH_RESTARTS = 20;
+
+    let dictLang = VR ? VR.normalizeDictationLang(localStorage.getItem(LANG_KEY) || "auto") : (localStorage.getItem(LANG_KEY) || "auto");
+    let engineMode = "idle"; // idle | server | browser
     let dictating = false;
+    let transcribing = false;
+    let sessionSeq = 0;
     let baseText = "";
+    let committedFinal = "";
     let dictTimerId = null;
     let dictFallbackId = null;
     let dictHideId = null;
+    let dictMaxId = null;
+    let dictRestartId = null;
+    let dictMeterRaf = null;
     let dictTracer = null;
     let dictAudioReady = false;
     let dictErrorShown = false;
+
+    // Server (MediaRecorder) state
+    let mediaStream = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let audioMime = "";
+    let audioCtx = null;
+    let analyser = null;
+    let maxRms = 0;
+    let rmsAvailable = false;
+    let cancelPending = false;
+    let uploadAbortCtrl = null;
+
+    // Browser (SpeechRecognition) fallback state
+    let rec = null;
+    let speechRestartCount = 0;
+
+    function getLangOpt() {
+      if (VR && typeof VR.getDictationLangOption === "function") {
+        return VR.getDictationLangOption(dictLang);
+      }
+      return { id: "auto", label: "Auto · Darija/FR", speechLang: "ar-MA" };
+    }
+
+    function syncLangPills() {
+      langPills.forEach((pill) => {
+        const active = pill.getAttribute("data-dictate-lang") === dictLang;
+        pill.setAttribute("aria-checked", active ? "true" : "false");
+      });
+    }
+    syncLangPills();
 
     function clearDictTimers() {
       if (dictTimerId) { clearInterval(dictTimerId); dictTimerId = null; }
       if (dictFallbackId) { clearTimeout(dictFallbackId); dictFallbackId = null; }
       if (dictHideId) { clearTimeout(dictHideId); dictHideId = null; }
+      if (dictMaxId) { clearTimeout(dictMaxId); dictMaxId = null; }
+      if (dictRestartId) { clearTimeout(dictRestartId); dictRestartId = null; }
+      if (dictMeterRaf) { cancelAnimationFrame(dictMeterRaf); dictMeterRaf = null; }
+    }
+
+    function resetMeterBars() {
+      if (!meterEl) return;
+      meterEl.querySelectorAll("span").forEach((bar) => { bar.style.height = "5px"; });
+    }
+
+    function releaseMediaResources() {
+      if (dictMeterRaf) { cancelAnimationFrame(dictMeterRaf); dictMeterRaf = null; }
+      resetMeterBars();
+      if (mediaStream) {
+        try { mediaStream.getTracks().forEach((t) => t.stop()); } catch {}
+        mediaStream = null;
+      }
+      if (audioCtx) {
+        try { audioCtx.close(); } catch {}
+        audioCtx = null;
+      }
+      analyser = null;
+      mediaRecorder = null;
     }
 
     function showDictStage(evName, opts = {}) {
       if (!VR || typeof VR.updateStageUi !== "function") return;
       if (window.BergagLiveVoice && window.BergagLiveVoice.isCallActive && window.BergagLiveVoice.isCallActive()) return;
-      const st = VR.evaluateDictationPhase(evName, { fallbackConfirmed: Boolean(opts.fallbackConfirmed) });
+      const opt = getLangOpt();
+      const st = VR.evaluateDictationPhase(evName, {
+        fallbackConfirmed: Boolean(opts.fallbackConfirmed),
+        langLabel: opt.label,
+      });
       VR.updateStageUi({
         visible: true,
         owner: "dictation",
@@ -713,12 +797,16 @@
     function setDictateState(on) {
       dictating = on;
       dictateBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      dictateBtn.title = on ? "Arrêter la dictée" : "Dictée vocale";
+      dictateBtn.title = on ? "Arrêter et transcrire la dictée" : `Dictée vocale (${getLangOpt().label})`;
     }
+    setDictateState(false);
 
-    function stopDictationUi({ keepErrorMs = 0 } = {}) {
+    function finishDictationUi({ keepErrorMs = 0 } = {}) {
       clearDictTimers();
+      releaseMediaResources();
       setDictateState(false);
+      transcribing = false;
+      engineMode = "idle";
       dictAudioReady = false;
       if (dictTracer) {
         window.__BERGAG_VOICE_WATERFALL__ = dictTracer.snapshot();
@@ -739,7 +827,292 @@
       }
     }
 
-    function markDictationReady(source, fallbackConfirmed = false) {
+    function applyMergedTranscript(finalPart, interimPart = "") {
+      const merged = VR
+        ? VR.mergeDictationTranscript(baseText, finalPart, interimPart, 2000)
+        : [baseText, finalPart, interimPart].filter(Boolean).join(" ").slice(0, 2000);
+      input.value = merged;
+      localStorage.setItem(draftKey, input.value);
+      autoGrowInput();
+    }
+
+    function cancelActiveDictation() {
+      sessionSeq += 1;
+      cancelPending = true;
+      if (uploadAbortCtrl) {
+        try { uploadAbortCtrl.abort(); } catch {}
+        uploadAbortCtrl = null;
+      }
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        try { mediaRecorder.stop(); } catch {}
+      }
+      if (rec) {
+        try { rec.abort(); } catch {}
+        rec = null;
+      }
+      if (engineMode === "browser" && baseText !== null) {
+        input.value = baseText.replace(/\s+$/, "");
+        localStorage.setItem(draftKey, input.value);
+        autoGrowInput();
+      }
+      finishDictationUi();
+    }
+
+    function stopAndFinalize() {
+      if (engineMode === "server" && mediaRecorder && mediaRecorder.state !== "inactive") {
+        cancelPending = false;
+        setDictateState(false);
+        try { mediaRecorder.stop(); } catch { finishDictationUi(); }
+        return;
+      }
+      if (engineMode === "browser" && rec) {
+        sessionSeq += 1;
+        dictating = false;
+        try { rec.stop(); } catch {}
+        rec = null;
+        finishDictationUi();
+        input.focus();
+        return;
+      }
+      if (dictating || transcribing) {
+        cancelActiveDictation();
+      }
+    }
+
+    function startMeterLoop(mySeq) {
+      if (!analyser || !meterEl) return;
+      const buf = new Uint8Array(analyser.fftSize);
+      const bars = Array.from(meterEl.querySelectorAll("span"));
+      function tick() {
+        if (!dictating || mySeq !== sessionSeq || !analyser) return;
+        analyser.getByteTimeDomainData(buf);
+        let sumSq = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const v = (buf[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / buf.length);
+        if (rms > maxRms) maxRms = rms;
+        const level = Math.min(1, rms * 5.2);
+        bars.forEach((bar, idx) => {
+          const scale = idx === 1 ? 1.0 : 0.72;
+          const h = Math.round(5 + level * 11 * scale);
+          bar.style.height = `${h}px`;
+        });
+        dictMeterRaf = requestAnimationFrame(tick);
+      }
+      dictMeterRaf = requestAnimationFrame(tick);
+    }
+
+    async function uploadAndTranscribe(blob, mime, mySeq) {
+      transcribing = true;
+      showDictStage("transcribing");
+      uploadAbortCtrl = new AbortController();
+      const fd = new FormData();
+      const ext = VR ? VR.audioExtFromMime(mime) : "webm";
+      fd.append("audio", blob, `dictation.${ext}`);
+      fd.append("lang", dictLang);
+
+      try {
+        const res = await fetch("/api/agent/dictate", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: authHeaders(false),
+          signal: uploadAbortCtrl.signal,
+          body: fd,
+        });
+        uploadAbortCtrl = null;
+        if (mySeq !== sessionSeq) return;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          const code = data.code || "";
+          if (res.status === 503 || code === "no_key" || code === "quota") {
+            finishDictationUi();
+            if (SpeechRec) {
+              startBrowserFallback(data.detail || "Mode navigateur actif.");
+            } else {
+              showDictStage("error", { label: "Dictée indisponible", detail: data.detail || "Service indisponible.", hideTimer: true });
+              finishDictationUi({ keepErrorMs: 3600 });
+            }
+            return;
+          }
+          showDictStage("error", { label: "Transcription échouée", detail: data.detail || "Réessayez ou parlez plus clairement.", hideTimer: true });
+          finishDictationUi({ keepErrorMs: 3600 });
+          return;
+        }
+        const text = String(data.text || "").trim();
+        if (!text) {
+          showDictStage("error", {
+            label: "Aucune parole détectée",
+            detail: "Parlez un peu plus près du micro puis appuyez sur Stop.",
+            hideTimer: true,
+          });
+          finishDictationUi({ keepErrorMs: 2800 });
+          return;
+        }
+        if (dictTracer) dictTracer.mark("first_transcript");
+        applyMergedTranscript(text, "");
+        if (!isStreaming) setMoustasharState("is-listening");
+        finishDictationUi();
+        input.focus();
+      } catch (err) {
+        uploadAbortCtrl = null;
+        if (mySeq !== sessionSeq || (err && err.name === "AbortError")) return;
+        showDictStage("error", {
+          label: "Connexion interrompue",
+          detail: "Vérifiez votre réseau et réessayez.",
+          hideTimer: true,
+        });
+        finishDictationUi({ keepErrorMs: 3600 });
+      }
+    }
+
+    async function startServerDictation() {
+      const mySeq = ++sessionSeq;
+      clearDictTimers();
+      releaseMediaResources();
+      engineMode = "server";
+      cancelPending = false;
+      dictAudioReady = false;
+      dictErrorShown = false;
+      audioChunks = [];
+      maxRms = 0;
+      rmsAvailable = false;
+      dictTracer = VR ? VR.createWaterfallTracer("dictation") : null;
+      baseText = input.value ? input.value.replace(/\s+$/, "") : "";
+
+      setDictateState(true);
+      showDictStage("click");
+
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch (err) {
+        if (mySeq !== sessionSeq) return;
+        const info = VR ? VR.classifyMicError(err) : { message: "Accès au microphone refusé." };
+        showDictStage("error", { label: "Dictée indisponible", detail: info.message, hideTimer: true });
+        finishDictationUi({ keepErrorMs: 3800 });
+        return;
+      }
+
+      if (mySeq !== sessionSeq || !dictating) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+        return;
+      }
+      mediaStream = stream;
+
+      try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtor) {
+          audioCtx = new AudioCtor();
+          const src = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          rmsAvailable = true;
+          if (audioCtx.state === "suspended") {
+            audioCtx.resume().catch(() => {});
+          }
+        }
+      } catch {
+        rmsAvailable = false;
+      }
+
+      audioMime = VR ? VR.pickSupportedAudioMimeType((m) => MediaRecorder.isTypeSupported(m)) : "";
+      let mr;
+      try {
+        mr = audioMime ? new MediaRecorder(stream, { mimeType: audioMime }) : new MediaRecorder(stream);
+      } catch {
+        try {
+          mr = new MediaRecorder(stream);
+          audioMime = mr.mimeType || "";
+        } catch (err2) {
+          releaseMediaResources();
+          if (SpeechRec) {
+            startBrowserFallback();
+            return;
+          }
+          const info = VR ? VR.classifyMicError(err2) : { message: "Enregistrement audio non supporté." };
+          showDictStage("error", { label: "Dictée indisponible", detail: info.message, hideTimer: true });
+          finishDictationUi({ keepErrorMs: 3800 });
+          return;
+        }
+      }
+
+      mediaRecorder = mr;
+      mr.ondataavailable = (ev) => {
+        if (mySeq !== sessionSeq) return;
+        if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
+      };
+      mr.onerror = () => {
+        if (mySeq !== sessionSeq) return;
+        dictErrorShown = true;
+        showDictStage("error", { label: "Erreur micro", detail: "Impossible de continuer l'enregistrement.", hideTimer: true });
+        finishDictationUi({ keepErrorMs: 3600 });
+      };
+      mr.onstop = () => {
+        const wasCancelled = cancelPending || mySeq !== sessionSeq;
+        const chunks = audioChunks.slice();
+        const usedMime = mr.mimeType || audioMime || "audio/webm";
+        const peak = maxRms;
+        const hadRms = rmsAvailable;
+        clearDictTimers();
+        releaseMediaResources();
+        if (wasCancelled || dictErrorShown) return;
+
+        const blob = new Blob(chunks, { type: usedMime });
+        if (!blob.size || blob.size < 256) {
+          showDictStage("error", { label: "Enregistrement trop court", detail: "Maintenez un peu plus longtemps avant d'arrêter.", hideTimer: true });
+          finishDictationUi({ keepErrorMs: 2600 });
+          return;
+        }
+        if (hadRms && peak < 0.004) {
+          showDictStage("error", { label: "Aucun son capté", detail: "Vérifiez que votre micro n'est pas muet.", hideTimer: true });
+          finishDictationUi({ keepErrorMs: 3000 });
+          return;
+        }
+        uploadAndTranscribe(blob, usedMime, mySeq);
+      };
+
+      try {
+        mr.start(250);
+      } catch (err) {
+        releaseMediaResources();
+        if (SpeechRec) {
+          startBrowserFallback();
+          return;
+        }
+        const info = VR ? VR.classifyMicError(err) : { message: "Impossible de démarrer la dictée." };
+        showDictStage("error", { label: "Dictée indisponible", detail: info.message, hideTimer: true });
+        finishDictationUi({ keepErrorMs: 3600 });
+        return;
+      }
+
+      dictAudioReady = true;
+      if (dictTracer) {
+        dictTracer.mark("audiostart");
+        window.__BERGAG_VOICE_WATERFALL__ = dictTracer.snapshot();
+      }
+      showDictStage("recording");
+      startMeterLoop(mySeq);
+
+      dictTimerId = setInterval(() => {
+        if (!dictating || mySeq !== sessionSeq) return;
+        showDictStage("recording");
+      }, 250);
+
+      dictMaxId = setTimeout(() => {
+        if (dictating && mySeq === sessionSeq) stopAndFinalize();
+      }, MAX_RECORDING_MS);
+    }
+
+    function markBrowserReady(source, fallbackConfirmed = false) {
       if (dictAudioReady || !dictating) return;
       dictAudioReady = true;
       if (dictFallbackId) { clearTimeout(dictFallbackId); dictFallbackId = null; }
@@ -747,78 +1120,184 @@
         dictTracer.mark(fallbackConfirmed ? "audiostart_fallback" : source);
         window.__BERGAG_VOICE_WATERFALL__ = dictTracer.snapshot();
       }
-      showDictStage(fallbackConfirmed ? "start" : "audiostart", { fallbackConfirmed });
+      showDictStage(fallbackConfirmed ? "start" : "audiostart", {
+        fallbackConfirmed,
+        detail: `${getLangOpt().label} · Continu (mode navigateur)`,
+      });
     }
 
-    dictateBtn.addEventListener("click", () => {
-      if (dictating && rec) {
-        try { rec.stop(); } catch {}
-        return;
-      }
-      clearDictTimers();
-      dictAudioReady = false;
-      dictErrorShown = false;
-      dictTracer = VR ? VR.createWaterfallTracer("dictation") : null;
-      baseText = input.value ? (input.value.replace(/\s+$/, "") + " ") : "";
-      rec = new SpeechRec();
-      rec.lang = "fr-FR";
-      rec.interimResults = true;
-      rec.continuous = false;
+    function spawnSpeechInstance(mySeq) {
+      if (!SpeechRec || !dictating || mySeq !== sessionSeq) return;
+      const instance = new SpeechRec();
+      rec = instance;
+      instance.lang = getLangOpt().speechLang;
+      instance.interimResults = true;
+      instance.continuous = true;
+      instance.maxAlternatives = 1;
+      let instanceHadFatal = false;
+      let instanceLastError = "";
 
-      setDictateState(true);
-      showDictStage("click");
-      dictTimerId = setInterval(() => {
-        if (!dictating || dictAudioReady) return;
-        const slow = dictTracer && dictTracer.elapsedMs() >= 4000;
-        showDictStage(rec && dictTracer && dictTracer.snapshot().marks.onstart !== undefined ? "start" : "click", {
-          detail: slow ? "Activation plus lente que prévu…" : undefined,
-        });
-      }, 150);
-
-      rec.onstart = () => {
+      instance.onstart = () => {
+        if (mySeq !== sessionSeq) return;
         if (dictTracer) dictTracer.mark("onstart");
-        showDictStage("start");
-        // Safari/some WebViews never fire `onaudiostart`; bounded fallback promotes after 850 ms
-        // and records `audiostart_fallback` transparently in the waterfall.
-        dictFallbackId = setTimeout(() => {
-          markDictationReady("audiostart_fallback", true);
-        }, 850);
-      };
-      rec.onaudiostart = () => {
-        markDictationReady("onaudiostart", false);
-      };
-      rec.onspeechstart = () => {
-        if (!dictAudioReady) markDictationReady("onspeechstart", false);
-        if (dictTracer) dictTracer.mark("speechstart");
-        showDictStage("speechstart");
-      };
-      rec.onresult = (ev) => {
-        if (dictTracer) dictTracer.mark("first_transcript");
-        let transcript = "";
-        for (let i = 0; i < ev.results.length; i++) {
-          transcript += ev.results[i][0].transcript;
+        if (!dictAudioReady) {
+          showDictStage("start");
+          dictFallbackId = setTimeout(() => {
+            if (mySeq === sessionSeq) markBrowserReady("audiostart_fallback", true);
+          }, 850);
         }
-        input.value = (baseText + transcript).slice(0, 2000);
-        autoGrowInput();
       };
-      rec.onerror = (ev) => {
+      instance.onaudiostart = () => {
+        if (mySeq === sessionSeq) markBrowserReady("onaudiostart", false);
+      };
+      instance.onspeechstart = () => {
+        if (mySeq !== sessionSeq) return;
+        if (!dictAudioReady) markBrowserReady("onspeechstart", false);
+        if (dictTracer) dictTracer.mark("speechstart");
+        showDictStage("speechstart", { detail: `${getLangOpt().label} · Transcription continue` });
+      };
+      instance.onresult = (ev) => {
+        if (mySeq !== sessionSeq) return;
+        if (dictTracer) dictTracer.mark("first_transcript");
+        let interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const seg = ev.results[i][0]?.transcript || "";
+          if (ev.results[i].isFinal) {
+            committedFinal = [committedFinal, seg.trim()].filter(Boolean).join(" ");
+          } else {
+            interim += seg;
+          }
+        }
+        applyMergedTranscript(committedFinal, interim);
+      };
+      instance.onerror = (ev) => {
+        if (mySeq !== sessionSeq) return;
+        const code = String(ev?.error || "").toLowerCase();
+        instanceLastError = code;
+        // Soft pause: keep dictation alive instead of tearing down after a short silence
+        if (code === "no-speech") {
+          showDictStage("recording", { detail: `${getLangOpt().label} · En attente de voix…` });
+          return;
+        }
+        if (code === "aborted" && !dictating) return;
+        instanceHadFatal = true;
         dictErrorShown = true;
         const info = VR ? VR.classifyMicError(ev) : { message: "Erreur microphone." };
         showDictStage("error", { label: "Dictée interrompue", detail: info.message, hideTimer: true });
-        stopDictationUi({ keepErrorMs: 3600 });
+        finishDictationUi({ keepErrorMs: 3600 });
       };
-      rec.onend = () => {
-        if (!dictErrorShown) stopDictationUi();
-        input.focus();
+      instance.onend = () => {
+        if (mySeq !== sessionSeq) return;
+        if (instanceHadFatal || dictErrorShown) return;
+        const shouldRestart = VR
+          ? VR.shouldRestartSpeechRecognition({
+              dictating,
+              errorCode: instanceLastError,
+              restartCount: speechRestartCount,
+              maxRestarts: MAX_SPEECH_RESTARTS,
+            })
+          : dictating && speechRestartCount < MAX_SPEECH_RESTARTS;
+        if (shouldRestart) {
+          speechRestartCount += 1;
+          dictRestartId = setTimeout(() => {
+            if (dictating && mySeq === sessionSeq) spawnSpeechInstance(mySeq);
+          }, 150);
+        } else {
+          finishDictationUi();
+          input.focus();
+        }
       };
       try {
-        rec.start();
+        instance.start();
       } catch (err) {
+        if (mySeq !== sessionSeq) return;
+        instanceHadFatal = true;
+        dictErrorShown = true;
         const info = VR ? VR.classifyMicError(err) : { message: "Impossible de démarrer la dictée." };
         showDictStage("error", { label: "Dictée indisponible", detail: info.message, hideTimer: true });
-        stopDictationUi({ keepErrorMs: 3600 });
+        finishDictationUi({ keepErrorMs: 3600 });
+      }
+    }
+
+    function startBrowserFallback(hintDetail = "") {
+      if (!SpeechRec) return;
+      const mySeq = ++sessionSeq;
+      clearDictTimers();
+      releaseMediaResources();
+      engineMode = "browser";
+      dictAudioReady = false;
+      dictErrorShown = false;
+      speechRestartCount = 0;
+      committedFinal = "";
+      dictTracer = VR ? VR.createWaterfallTracer("dictation") : null;
+      baseText = input.value ? input.value.replace(/\s+$/, "") : "";
+
+      setDictateState(true);
+      showDictStage("click", hintDetail ? { detail: hintDetail } : undefined);
+      dictTimerId = setInterval(() => {
+        if (!dictating || mySeq !== sessionSeq) return;
+        if (dictAudioReady) {
+          showDictStage("recording", { detail: `${getLangOpt().label} · Continu (navigateur)` });
+        }
+      }, 400);
+      spawnSpeechInstance(mySeq);
+    }
+
+    langPills.forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const next = pill.getAttribute("data-dictate-lang") || "auto";
+        dictLang = VR ? VR.normalizeDictationLang(next) : next;
+        localStorage.setItem(LANG_KEY, dictLang);
+        syncLangPills();
+        if (dictating && engineMode === "server") {
+          showDictStage("recording");
+        } else if (dictating && engineMode === "browser" && rec) {
+          // Restart SpeechRecognition cleanly with the new lang without losing committed text
+          const mySeq = ++sessionSeq;
+          try { rec.abort(); } catch {}
+          speechRestartCount = 0;
+          dictAudioReady = false;
+          spawnSpeechInstance(mySeq);
+        } else {
+          setDictateState(false);
+        }
+      });
+    });
+
+    stopBtn?.addEventListener("click", () => stopAndFinalize());
+    cancelBtn?.addEventListener("click", () => cancelActiveDictation());
+
+    dictateBtn.addEventListener("click", () => {
+      if (isLiveVoiceActive()) {
+        showDictStage("error", {
+          label: "Appel vocal en cours",
+          detail: "Terminez l'appel vocal avant d'utiliser la dictée.",
+          hideTimer: true,
+        });
+        finishDictationUi({ keepErrorMs: 2600 });
+        return;
+      }
+      if (dictating) {
+        stopAndFinalize();
+        return;
+      }
+      if (transcribing) {
+        cancelActiveDictation();
+        return;
+      }
+      if (canMediaRecord) {
+        startServerDictation();
+      } else if (SpeechRec) {
+        startBrowserFallback();
       }
     });
+
+    stopDictationCtrl = {
+      stop: stopAndFinalize,
+      cancel: cancelActiveDictation,
+      isActive: () => dictating || transcribing,
+    };
+    window.BergagAgentDictation = stopDictationCtrl;
   })();
 
   function isNearBottom() {
@@ -2436,6 +2915,9 @@
     offlineBar?.classList.add("hidden");
 
     lastUserPrompt = content;
+    if (stopDictationCtrl && stopDictationCtrl.isActive()) {
+      stopDictationCtrl.cancel();
+    }
     hideInsightsDrawer();
     input.value = "";
     localStorage.removeItem(draftKey);
@@ -2937,6 +3419,9 @@
   }
 
   function closePanel(opts = {}) {
+    if (stopDictationCtrl && stopDictationCtrl.isActive()) {
+      stopDictationCtrl.cancel();
+    }
     const keepCallAlive = isLiveVoiceActive() && opts.forceClose !== true;
     if (keepCallAlive) {
       isMinimizedCall = true;
@@ -3227,7 +3712,13 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !panel.classList.contains("hidden")) closePanel();
+    if (e.key === "Escape" && !panel.classList.contains("hidden")) {
+      if (stopDictationCtrl && stopDictationCtrl.isActive()) {
+        stopDictationCtrl.cancel();
+        return;
+      }
+      closePanel();
+    }
     if (e.key === "/" && !panel.classList.contains("hidden") && document.activeElement !== input && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
       e.preventDefault();
       if (window.innerWidth >= 768) input?.focus();

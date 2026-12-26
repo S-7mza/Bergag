@@ -1,5 +1,5 @@
 <!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261225a">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261226c">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261226b">
 
 <div id="bergag-agent-root"
@@ -273,6 +273,19 @@
           <span id="bergag-agent-voice-stage-detail"></span>
           <span id="bergag-agent-voice-stage-timer" class="ms-voice-stage-timer hidden"></span>
         </div>
+        <div id="bergag-agent-dictate-controls" class="ms-dictate-controls hidden" aria-label="Options de dictée vocale">
+          <div class="ms-dictate-langs" role="radiogroup" aria-label="Langue de dictée">
+            <button type="button" class="ms-dictate-lang-pill" data-dictate-lang="auto" aria-checked="true" role="radio" title="Détection auto Darija / Français / Arabe">Auto · Darija/FR</button>
+            <button type="button" class="ms-dictate-lang-pill" data-dictate-lang="darija" aria-checked="false" role="radio" title="Darija marocaine">الدارجة</button>
+            <button type="button" class="ms-dictate-lang-pill" data-dictate-lang="fr" aria-checked="false" role="radio" title="Français">FR</button>
+            <button type="button" class="ms-dictate-lang-pill" data-dictate-lang="ar" aria-checked="false" role="radio" title="Arabe">AR</button>
+          </div>
+          <div class="ms-dictate-actions">
+            <span id="bergag-agent-dictate-meter" class="ms-dictate-meter" aria-hidden="true"><span></span><span></span><span></span></span>
+            <button type="button" id="bergag-agent-dictate-stop" class="ms-dictate-stop-btn">Stop &amp; transcrire</button>
+            <button type="button" id="bergag-agent-dictate-cancel" class="ms-dictate-cancel-btn">Annuler</button>
+          </div>
+        </div>
       </div>
 
       <div id="bergag-agent-voice-bar"
@@ -465,6 +478,6 @@
 
 </div>
 
-<script src="/static/js/components/agent_voice_readiness.js?v=20261226b" defer></script>
-<script src="/static/js/components/agent_chat.js?v=20261226b" defer></script>
+<script src="/static/js/components/agent_voice_readiness.js?v=20261226c" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261226c" defer></script>
 <script src="/static/js/components/agent_live_voice.js?v=20261226b" defer></script>

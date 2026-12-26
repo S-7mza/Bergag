@@ -324,6 +324,125 @@ html.light {
   animation: ms-composer-pulse 1.5s ease-in-out infinite;
 }
 
+.ms-dictate-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+  width: 100%;
+}
+
+.ms-dictate-controls.hidden {
+  display: none !important;
+}
+
+.ms-dictate-langs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+}
+
+.ms-dictate-lang-pill {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.45);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+html.light .ms-dictate-lang-pill {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #334155;
+}
+
+.ms-dictate-lang-pill[aria-checked="true"] {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.65);
+  color: #6ee7b7;
+}
+
+html.light .ms-dictate-lang-pill[aria-checked="true"] {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #047857;
+}
+
+.ms-dictate-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.ms-dictate-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 16px;
+}
+
+.ms-dictate-meter span {
+  display: block;
+  width: 3px;
+  height: 5px;
+  border-radius: 999px;
+  background: #10b981;
+  transition: height 0.08s ease;
+}
+
+.ms-dictate-stop-btn {
+  border: 1px solid rgba(16, 185, 129, 0.65);
+  background: #10b981;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0.3rem 0.8rem;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.ms-dictate-stop-btn:hover {
+  background: #059669;
+}
+
+.ms-dictate-stop-btn:active {
+  transform: scale(0.96);
+}
+
+.ms-dictate-cancel-btn {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.ms-dictate-cancel-btn:hover {
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.6);
+}
+
+html.light .ms-dictate-cancel-btn {
+  color: #475569;
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+html.light .ms-dictate-cancel-btn:hover {
+  color: #0f172a;
+}
+
 .ms-primary-live-btn {
   background: #0d9488;
   color: #ffffff;
