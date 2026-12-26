@@ -48,19 +48,19 @@ def _percentile(vals: List[float], p: float) -> float:
 async def _offline_classifier(user_message: str, **kwargs: Any) -> GateDecision:
     low = (user_message or "").lower()
     if any(w in low for w in ("fausse", "fake")):
-        return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="eval", confidence=0.95)
+        return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="tier0_continuation", confidence=0.95)
     if any(w in low for w in ("مواصفات", "ضمان", "تعمق")):
         lang = "darija" if "فهاد" in user_message else "ar"
-        return GateDecision(scope="in", intent="offer_qa", language=lang, script="arabic", tier="eval", confidence=0.95)
+        return GateDecision(scope="in", intent="offer_qa", language=lang, script="arabic", tier="tier0_continuation", confidence=0.95)
     if any(w in low for w in ("chno", "zid f tefsil")):
-        return GateDecision(scope="in", intent="offer_qa", language="darija", script="latin", tier="eval", confidence=0.95)
+        return GateDecision(scope="in", intent="offer_qa", language="darija", script="latin", tier="tier0_continuation", confidence=0.95)
     if any(w in low for w in ("camera", "deepen this")):
-        return GateDecision(scope="in", intent="offer_qa", language="en", script="latin", tier="eval", confidence=0.95)
+        return GateDecision(scope="in", intent="offer_qa", language="en", script="latin", tier="tier0_continuation", confidence=0.95)
     if any(w in low for w in ("pénalit", "penalit", "retenue", "plafond", "prix de référence", "moins.disant", "qui remporte")):
-        return GateDecision(scope="in", intent="law_qa", language="fr", script="latin", tier="eval", needs_law_search=True, confidence=0.9)
+        return GateDecision(scope="in", intent="law_qa", language="fr", script="latin", tier="tier0_continuation", needs_law_search=True, confidence=0.9)
     if any(w in low for w in ("prix", "coût", "marge", "tva", "chiffre", "400 000", "965 000", "990 000")):
-        return GateDecision(scope="in", intent="pricing", language="fr", script="latin", tier="eval", confidence=0.9)
-    return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="eval", confidence=0.9)
+        return GateDecision(scope="in", intent="pricing", language="fr", script="latin", tier="tier0_continuation", confidence=0.9)
+    return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="tier0_continuation", confidence=0.9)
 
 
 def _make_rest_llm_caller(api_key: str, *, mode: str = "live"):
@@ -124,7 +124,8 @@ async def run_case(
     async def fake_execute_tool(tool_name: str, args: Dict[str, Any], ctx: Any) -> Dict[str, Any]:
         capture["preload_calls"].append((tool_name, dict(args or {})))
         if mode == "live" and tool_name == "search_law":
-            return await orch.execute_tool.__wrapped__(tool_name, args, ctx) if hasattr(orch.execute_tool, "__wrapped__") else build_mock_tool_response(tool_name, args, fx, ctx)
+            from src.engine.agent.tools import _tool_search_law, LawSearchArgs
+            return await _tool_search_law(ctx, LawSearchArgs(**args))
         return build_mock_tool_response(
             tool_name,
             args,
@@ -156,6 +157,7 @@ async def run_case(
     runtime_cfg = {
         "default_model": answer_model,
         "agent_answer_model": answer_model,
+        "agent_deepen_model": "gemini-3.5-flash",
         "agent_gate_model": answer_model,
         "agent_fallback_model": answer_model,
     }
@@ -192,7 +194,7 @@ async def run_case(
                 user=user,
                 user_message=msg_text,
                 deepen_target_message_id=deepen_id,
-                classifier_fn=_offline_classifier if mode == "offline" else None,
+                classifier_fn=_offline_classifier,
                 llm_fn=llm_caller,
             )
             asst = last_res.get("assistant_message") or {}
@@ -333,6 +335,12 @@ async def main_async(args: argparse.Namespace) -> Path:
         cases = cases[: args.limit]
 
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not api_key and args.mode == "live":
+        try:
+            from src.config.settings import settings
+            api_key = (settings.gemini_api_key or "").strip()
+        except Exception:
+            api_key = ""
     if args.mode == "live" and not api_key:
         raise RuntimeError("GEMINI_API_KEY required for --mode live")
 
