@@ -1,5 +1,5 @@
 <!-- Zone 4: Contextual Decision Bar (Mobile: inline at bottom of page; sticky only when pricing is dirty! Desktop: sticky) -->
-<div class="no-print doc-decision-bar backdrop-blur-md border rounded-2xl px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 shadow-[0_10px_35px_rgba(0,0,0,0.45)] transition-colors mb-16 md:mb-0"
+<div class="no-print doc-decision-bar backdrop-blur-md border rounded-2xl px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 shadow-[0_10px_35px_rgba(0,0,0,0.45)] transition-colors mb-16 md:mb-4"
      :class="isPricingDirty && $store.app.user?.role !== 'viewer'
          ? 'sticky bottom-16 md:bottom-2 z-30 bg-emerald-950/95 border-emerald-500/60'
          : 'md:sticky md:bottom-2 z-20 bg-slate-950/95 border-slate-800'">

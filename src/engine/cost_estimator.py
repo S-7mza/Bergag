@@ -314,12 +314,30 @@ def _estimate_line_with_trace(
     )
     if hit:
         return _estimated_result(350.0, 650.0, 1400.0, "Consommables Impression", "medium", "Consommable impression / toner / encre / master", pricing_basis=basis, match_trace={"field": field, "rule": "3c_print_consumable", "keyword": hit})
-    hit, field = _find_in_fields(
-        ("pile", "piles", "batterie", "chargeur", "cordon", "adaptateur", "cable hdmi", "cable vga", "cable usb", "cable imprimante", "cable reseau", "clavier", "souris", "casque", "webcam", "cle usb"),
-        desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=False,
+    # Guard parent hardware devices (e.g. "Tablette numérique iPad Air... avec chargeur/clavier"
+    # or "Article 1" whose technical_specs describe an iPad/laptop/workstation plus its charger/cable)
+    # without breaking accessories like "Souris Sans Fil pour ordinateur".
+    _parent_src = f"{desig_norm} {specs_clean}" if is_generic_desig else desig_norm
+    _parent_hw_re = re.compile(
+        r"(?<!pour\s)(?<!pour\sun\s)(?<!pour\sune\s)(?<!compatible\s)(?<!compatible\savec\s)"
+        r"\b(?:tablettes?|ipad|macbook|pc\s+portables?|ordinateurs?|laptops?|station\s+de\s+travail|workstation|serveurs?|imprimantes?|photocopieurs?|videoprojecteurs?)\b",
+        re.IGNORECASE,
     )
-    if hit:
-        return _estimated_result(45.0, 150.0, 480.0, "Accessoire / Consommable IT", "low", "Accessoire / câble / périphérique / pile — confirmer référence", pricing_basis=basis, match_trace={"field": field, "rule": "3c_it_accessory", "keyword": hit})
+    # Also ensure "pour <device>" right before the match doesn't falsely match as a parent device
+    _is_parent_hw = False
+    for _pm in _parent_hw_re.finditer(_parent_src):
+        _prefix = _parent_src[max(0, _pm.start() - 28):_pm.start()]
+        if not re.search(r"\b(?:pour|compatible|compatibles|destin[ée]e?s?\s+[àa])\b[^,.;]{0,18}$", _prefix, re.IGNORECASE):
+            _is_parent_hw = True
+            break
+
+    if not _is_parent_hw:
+        hit, field = _find_in_fields(
+            ("pile", "piles", "batterie", "chargeur", "cordon", "adaptateur", "cable hdmi", "cable vga", "cable usb", "cable imprimante", "cable reseau", "clavier", "souris", "casque", "webcam", "cle usb"),
+            desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=False,
+        )
+        if hit:
+            return _estimated_result(45.0, 150.0, 480.0, "Accessoire / Consommable IT", "low", "Accessoire / câble / périphérique / pile — confirmer référence", pricing_basis=basis, match_trace={"field": field, "rule": "3c_it_accessory", "keyword": hit})
 
     # 4. High-Performance GPU / AI Workstation (e.g. ENSA #425550)
     gpu_hit, gpu_field = _find_in_fields(("station de calcul", "workstation", "station graphique", "station ia"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)

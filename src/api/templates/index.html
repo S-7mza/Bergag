@@ -2798,7 +2798,7 @@
                                     <td colspan="6" class="py-16 text-center text-slate-400">
                                         <svg class="w-8 h-8 text-slate-600 mx-auto mb-3" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                                         <div class="text-sm font-medium text-slate-200">Aucune opportunité ne correspond actuellement à vos critères.</div>
-                                        <div x-show="marketPulse?.last_sync_display" x-cloak class="text-xs text-slate-400 mt-1" x-text="'Dernière vérification des données : ' + marketPulse.last_sync_display"></div>
+                                        <div x-show="marketPulse?.last_sync_display" x-cloak class="text-xs text-slate-400 mt-1" x-text="'Dernière vérification des données : ' + (marketPulse?.last_sync_display || '')"></div>
                                         <div class="text-xs text-slate-500 mt-1">Essayez d'élargir votre recherche ou de modifier vos critères.</div>
                                         <button type="button" x-show="activeFilterChips.length > 0" @click="resetFilters()"
                                                 class="mt-4 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] text-xs font-medium transition-colors">

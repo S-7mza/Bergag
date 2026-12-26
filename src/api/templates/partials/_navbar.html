@@ -572,7 +572,7 @@
                 <template x-if="$store.app.marketPulse?.last_sync_display">
                     <span class="hidden lg:inline-flex items-center gap-1.5 text-slate-500">
                         <span>&bull;</span>
-                        <span x-text="'Sync ' + $store.app.marketPulse.last_sync_display"></span>
+                        <span x-text="'Sync ' + ($store.app.marketPulse?.last_sync_display || '')"></span>
                     </span>
                 </template>
             </div>

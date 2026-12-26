@@ -1566,3 +1566,15 @@ html.light .bg-emerald-500.text-slate-950:hover {
 .hub-folder-item--child { padding-left: 1.25rem; font-size: 11px; }
 .hub-preview-frame { height: 340px; }
 .hub-span-all { grid-column: 1 / -1; }
+
+/* Clearance for fixed mobile Mostachar AI launcher bar & desktop floating pill */
+@media (max-width: 767px) {
+    .doc-decision-bar {
+        margin-bottom: 5.75rem !important;
+    }
+}
+@media (min-width: 768px) {
+    .doc-decision-bar {
+        padding-right: 11.5rem !important;
+    }
+}

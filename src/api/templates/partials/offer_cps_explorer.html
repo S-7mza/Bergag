@@ -61,7 +61,7 @@
     <div x-show="!attachmentFiles?.files?.length" class="text-[11px] text-slate-400 py-0.5"
          x-text="tender.source_type === 'ao'
              ? 'Aucun DCE local — téléchargez le .ZIP depuis Atexo puis importez-le ici.'
-             : 'Aucune pièce locale — cliquez sur « Charger PJ » pour récupérer le dossier TGR.'"></div>
+             : ('Aucune pièce locale — cliquez sur « ' + (attachmentFiles?.available ? 'Actualiser PJ' : 'Charger PJ') + ' » pour récupérer le dossier TGR.')"></div>
 
     <div x-show="attachmentFiles?.files?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
         <template x-for="f in (attachmentFiles?.files || [])" :key="f.raw_path">

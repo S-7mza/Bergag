@@ -517,3 +517,23 @@ def test_procurement_compliance_engine_separates_sanity_warning_from_art91_risk(
 
 
 
+
+
+def test_ipad_air_with_charger_specs_never_classified_as_150dh_accessory():
+    """Regression for /avis/437092: iPad Air 11" (puce M4) with charger/cable specs must not be 150 DH."""
+    item = SimpleNamespace(
+        item_order=1,
+        designation="Article 1",
+        technical_specs="Tablette numérique professionnelle iPad Air 11 pouces (puce M4), 256 Go, avec chargeur USB-C et clavier.",
+        unit="U",
+        quantity=1,
+    )
+    res = CostEstimator.estimate_tender(
+        portal_id=437092,
+        source_type="bdc",
+        title="Achat de matériel informatique dans le cadre du projet SCHISTES",
+        line_items=[item],
+    )
+    ln = res["line_estimates"][0]
+    assert ln["category"] != "Accessoire / Consommable IT"
+    assert ln["unit_cost_ht"] != 150.0
