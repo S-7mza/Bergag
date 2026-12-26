@@ -535,5 +535,5 @@ def test_ipad_air_with_charger_specs_never_classified_as_150dh_accessory():
         line_items=[item],
     )
     ln = res["line_estimates"][0]
-    assert ln["category"] != "Accessoire / Consommable IT"
-    assert ln["unit_cost_ht"] != 150.0
+    assert ln["category"] == "Tablette Pro / iPad"
+    assert ln["unit_cost_ht"] >= 4200.0

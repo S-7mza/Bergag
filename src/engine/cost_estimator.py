@@ -387,6 +387,14 @@ def _estimate_line_with_trace(
     if hit:
         return _estimated_result(1800.0, 3400.0, 6500.0, "Wi-Fi / Contrôle d'Accès", "medium", "Borne Pro ou terminal contrôle d'accès", pricing_basis=basis, match_trace={"field": field, "rule": "6_wifi_access", "keyword": hit})
 
+    # 6b. Tablets / iPad BEFORE CCTV so "caméra avant/arrière intégrées" in specs never triggers Caméra IP
+    hit, field = _find_in_fields(
+        ("ipad", "tablette numerique", "tablette tactile", "tablette professionnelle", "tablette"),
+        desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products,
+    )
+    if hit:
+        return _estimated_result(4200.0, 6800.0, 11500.0, "Tablette Pro / iPad", "medium", "Tablette professionnelle (confirmer puce / capacité)", pricing_basis=basis, match_trace={"field": field, "rule": "6b_tablet", "keyword": hit})
+
     # 7. CCTV / Video Surveillance
     hit, field = _find_in_fields(("nvr", "enregistreur video", "dvr", "vms"), desig_norm, specs_clean, title_norm, allow_specs=is_generic_desig, allow_title=allow_title_for_products)
     if hit:
