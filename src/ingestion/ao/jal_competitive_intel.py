@@ -238,21 +238,36 @@ def extract_pdf_text_light(pdf_path: Path, *, max_pages: int = 4, max_chars: int
     if len(joined) >= 60:
         return joined[:max_chars]
 
-    # Scanned PDF fallback via pytesseract (only called on the ~197 targeted PV/annulation PDFs)
+    # Scanned PDF fallback via pdftoppm + pytesseract (both installed in prod mp_web; works without PyMuPDF)
     try:
-        import fitz
+        import subprocess
+        import tempfile
         import pytesseract
         from PIL import Image
-        import io
 
+        head = pdf_path.read_bytes()[:4]
         ocr_parts: List[str] = []
-        with fitz.open(str(pdf_path)) as doc:
-            for page in list(doc)[:min(max_pages, 3)]:
-                pix = page.get_pixmap(dpi=180)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
+        if head.startswith(b"\xff\xd8"):
+            # Some PMMP "PDF" files are actually raw JPEG scans
+            with Image.open(pdf_path) as img:
                 t = (pytesseract.image_to_string(img, lang="fra+ara") or "").strip()
                 if t:
                     ocr_parts.append(t)
+        else:
+            with tempfile.TemporaryDirectory() as td:
+                prefix = str(Path(td) / "pg")
+                subprocess.run(
+                    ["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", str(min(max_pages, 3)), str(pdf_path), prefix],
+                    check=False,
+                    timeout=35,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                for img_path in sorted(Path(td).glob("pg-*.png")):
+                    with Image.open(img_path) as img:
+                        t = (pytesseract.image_to_string(img, lang="fra+ara") or "").strip()
+                        if t:
+                            ocr_parts.append(t)
         return "\n\n".join(ocr_parts).strip()[:max_chars]
     except Exception as exc:
         logger.debug("OCR fallback skipped for %s: %s", pdf_path.name, type(exc).__name__)
