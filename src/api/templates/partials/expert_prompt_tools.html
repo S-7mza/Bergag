@@ -582,7 +582,7 @@
                                                 <template x-for="(bd, bidx) in (lr.breakdown || [])" :key="'wbd-' + lr.key + '-' + bidx">
                                                     <div class="flex items-start justify-between gap-2 text-[10px]">
                                                         <div class="min-w-0">
-                                                            <span class="px-1 py-0.2 rounded bg-slate-800 text-cyan-300 font-mono text-[9px] mr-1"
+                                                            <span class="px-1 py-[1px] rounded bg-slate-800 text-cyan-300 font-mono text-[9px] mr-1"
                                                                   x-text="breakdownKindLabel(bd.kind)"></span>
                                                             <span class="text-slate-200 font-medium" x-text="bd.component"></span>
                                                             <span x-show="bd.basis" class="text-indigo-300 font-mono ml-1" x-text="'(' + bd.basis + ')'"></span>

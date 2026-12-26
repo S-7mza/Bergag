@@ -519,7 +519,7 @@
                                 <template x-for="(at, atIdx) in (profile.active_tenders || [])" :key="'shat-' + atIdx">
                                     <div class="p-2 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
                                         <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                                            <span class="px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 uppercase" x-text="at.source_type"></span>
+                                            <span class="px-1.5 py-[1px] rounded bg-indigo-500/20 text-indigo-300 uppercase" x-text="at.source_type"></span>
                                             <span x-text="at.reference"></span>
                                             <span x-show="at.deadline_at" class="text-amber-300" x-text="'⏰ ' + at.deadline_at"></span>
                                         </div>
@@ -731,10 +731,10 @@
                                         <span class="text-slate-300" x-text="c.reference || '—'"></span>
                                         <span x-show="c.awarded_at" x-text="'· ' + c.awarded_at"></span>
                                         <span x-text="'· ' + ((isBuyer ? c.winner_name : c.buyer) || '—')"></span>
-                                        <span x-show="c.devis_count != null" class="px-1.5 py-0.2 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300"
+                                        <span x-show="c.devis_count != null" class="px-1.5 py-[1px] rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300"
                                               x-text="c.devis_count + ' devis'"></span>
                                         <span x-show="c.discount_vs_est_pct !== null && c.discount_vs_est_pct !== undefined"
-                                              class="px-1.5 py-0.2 rounded bg-indigo-500/15 border border-indigo-500/35 text-[10px] font-bold text-indigo-200"
+                                              class="px-1.5 py-[1px] rounded bg-indigo-500/15 border border-indigo-500/35 text-[10px] font-bold text-indigo-200"
                                               x-text="(c.discount_vs_est_pct > 0 ? '+' : '') + c.discount_vs_est_pct + '% vs Est.'"></span>
                                     </div>
                                 </div>

@@ -2506,10 +2506,10 @@
                                         <button type="button" @click="openBuyerDashboard(w.buyer)"
                                                 class="text-indigo-300 hover:underline truncate max-w-[260px]" x-text="w.buyer"></button>
                                         <span x-show="w.awarded_at" x-text="'· ' + w.awarded_at"></span>
-                                        <span x-show="w.devis_count" class="px-1.5 py-0.2 rounded bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-300"
+                                        <span x-show="w.devis_count" class="px-1.5 py-[1px] rounded bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-300"
                                               x-text="w.devis_count + ' devis'"></span>
                                         <span x-show="w.discount_vs_est_pct !== null && w.discount_vs_est_pct !== undefined"
-                                              class="px-1.5 py-0.2 rounded border font-mono text-[10px] font-bold"
+                                              class="px-1.5 py-[1px] rounded border font-mono text-[10px] font-bold"
                                               :class="w.discount_vs_est_pct < -12 ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : 'bg-indigo-500/15 border-indigo-500/35 text-indigo-200'"
                                               x-text="(w.discount_vs_est_pct > 0 ? '+' : '') + w.discount_vs_est_pct + '% vs Est.'"></span>
                                     </div>
@@ -3083,7 +3083,7 @@
                                    class="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 text-xs transition-colors">
                                     <div class="min-w-0 flex-1">
                                         <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                                            <span class="px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 uppercase" x-text="at.source_type"></span>
+                                            <span class="px-1.5 py-[1px] rounded bg-indigo-500/20 text-indigo-300 uppercase" x-text="at.source_type"></span>
                                             <span x-text="at.reference"></span>
                                             <span x-show="at.deadline_at" class="text-amber-300" x-text="'' + at.deadline_at"></span>
                                         </div>
@@ -3148,9 +3148,9 @@
                                      :class="item._kind === 'annule' ? 'hover:border-rose-500/40' : (item._kind === 'infructueux' ? 'hover:border-orange-500/40' : (item._kind === 'replaced' ? 'hover:border-slate-600' : 'hover:border-amber-500/40'))">
                                     <div class="min-w-0 flex-1 space-y-1">
                                         <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                                            <span class="px-1.5 py-0.2 rounded bg-slate-800 text-slate-200 uppercase" x-text="item.source_type"></span>
+                                            <span class="px-1.5 py-[1px] rounded bg-slate-800 text-slate-200 uppercase" x-text="item.source_type"></span>
                                             <span class="text-slate-300" x-text="item.reference"></span>
-                                            <span class="px-1.5 py-0.2 rounded border font-semibold"
+                                            <span class="px-1.5 py-[1px] rounded border font-semibold"
                                                   :class="item._kind === 'annule'
                                                       ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
                                                       : (item._kind === 'infructueux'
@@ -3163,11 +3163,11 @@
                                             <span x-show="item.estimation_mad" class="text-emerald-300 font-semibold"
                                                   x-text="'Est. ' + Math.round(item.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                             <span x-show="buyerOutcomeSourceLabel(item.check_source)"
-                                                  class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700/70 text-slate-400"
+                                                  class="px-1.5 py-[1px] rounded bg-slate-900 border border-slate-700/70 text-slate-400"
                                                   x-text="buyerOutcomeSourceLabel(item.check_source)"></span>
                                             <a x-show="item.link_target_id"
                                                :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + (item.link_target_id || '')"
-                                               class="px-1.5 py-0.2 rounded bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 hover:text-indigo-200 underline"
+                                               class="px-1.5 py-[1px] rounded bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 hover:text-indigo-200 underline"
                                                x-text="(item.link_label || 'Lié') + ' : #' + (item.link_target_id || '') + ' →'"></a>
                                         </div>
                                         <div class="font-semibold text-slate-100 leading-snug break-words" :title="item.title" x-text="item.title"></div>
@@ -3548,15 +3548,15 @@
                             <div class="px-4 py-3 flex items-start justify-between gap-3 text-xs">
                                 <div class="min-w-0 flex-1 space-y-0.5">
                                     <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                                        <span class="px-1.5 py-0.2 rounded font-bold border"
+                                        <span class="px-1.5 py-[1px] rounded font-bold border"
                                               :class="aIdx < 3 ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200' : 'bg-slate-800/80 border-slate-700 text-slate-400'"
                                               x-text="'#' + (aIdx + 1)"></span>
-                                        <span class="px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 uppercase" x-text="aw.source_type"></span>
+                                        <span class="px-1.5 py-[1px] rounded bg-slate-800 text-indigo-300 uppercase" x-text="aw.source_type"></span>
                                         <span x-text="aw.reference"></span>
                                         <span x-text="'· ' + aw.awarded_at"></span>
                                         <span x-show="aw.devis_count != null" x-text="'· ' + aw.devis_count + ' devis'"></span>
                                         <span x-show="aw.discount_vs_est_pct !== null && aw.discount_vs_est_pct !== undefined"
-                                              class="px-1.5 py-0.2 rounded border font-mono text-[10px] font-bold"
+                                              class="px-1.5 py-[1px] rounded border font-mono text-[10px] font-bold"
                                               :class="aw.discount_vs_est_pct < -12 ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : 'bg-indigo-500/15 border-indigo-500/35 text-indigo-200'"
                                               x-text="(aw.discount_vs_est_pct > 0 ? '+' : '') + aw.discount_vs_est_pct + '% vs Est.'"></span>
                                         <span x-show="aw.estimation_mad" class="text-slate-400"
@@ -3733,23 +3733,23 @@
                                 class="w-full text-left px-3 py-2 flex items-start justify-between gap-2.5 transition-colors">
                             <div class="min-w-0 flex-1 space-y-0.5">
                                 <div class="flex flex-wrap items-center gap-1.5">
-                                    <span class="px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono text-[10px] font-bold"
+                                    <span class="px-1.5 py-[1px] rounded bg-slate-800 text-slate-300 font-mono text-[10px] font-bold"
                                           x-text="'#' + cand.rank"></span>
-                                    <span class="px-1.5 py-0.2 rounded text-[10px] font-semibold border"
+                                    <span class="px-1.5 py-[1px] rounded text-[10px] font-semibold border"
                                           :class="cand.macro_category === 'Fournitures' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : (cand.macro_category === 'Services' ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300' : (cand.macro_category === 'Travaux' ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-slate-800 border-slate-700 text-slate-300'))"
                                           x-text="cand.macro_category"></span>
                                     <span x-show="cand.is_current"
-                                          class="px-1.5 py-0.2 rounded bg-slate-800 border border-slate-600 text-slate-200 text-[10px] uppercase">Actuelle</span>
+                                          class="px-1.5 py-[1px] rounded bg-slate-800 border border-slate-600 text-slate-200 text-[10px] uppercase">Actuelle</span>
                                     <span class="text-slate-100 font-semibold leading-snug" x-text="cand.label"></span>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
                                     <span class="font-mono text-slate-400" x-text="cand.code"></span>
                                     <template x-for="sig in (cand.matched_signals || [])" :key="cand.code + '-sig-' + sig">
-                                        <span class="px-1.5 py-0.2 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono"
+                                        <span class="px-1.5 py-[1px] rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono"
                                               x-text="sig"></span>
                                     </template>
                                     <template x-for="pen in (cand.penalties || [])" :key="cand.code + '-pen-' + pen">
-                                        <span class="px-1.5 py-0.2 rounded bg-rose-500/10 border border-rose-500/25 text-rose-300"
+                                        <span class="px-1.5 py-[1px] rounded bg-rose-500/10 border border-rose-500/25 text-rose-300"
                                               x-text="pen"></span>
                                     </template>
                                 </div>
@@ -4483,15 +4483,15 @@
                         <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
                             <div class="flex items-center justify-between gap-2">
                                 <span class="font-semibold text-slate-200 truncate" x-text="lk.label || 'Lien lecture seule'"></span>
-                                <span class="px-1.5 py-0.2 rounded font-mono text-[10px]"
+                                <span class="px-1.5 py-[1px] rounded font-mono text-[10px]"
                                       :class="lk.is_active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'"
                                       x-text="lk.is_active ? ('Actif · ' + lk.view_count + ' vue(s)') : lk.status"></span>
                             </div>
                             <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                                <span class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800" x-text="(lk.source_type || 'all').toUpperCase() + (lk.year ? (' · ' + lk.year) : ' · Toutes années')"></span>
-                                <span x-show="lk.nature && lk.nature !== 'all'" class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800" x-text="lk.nature"></span>
-                                <span class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800" x-text="lk.allow_period_switch ? 'Filtres période actifs' : 'Période verrouillée'"></span>
-                                <span x-show="!lk.allow_pdf" class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800 text-amber-300">PDF désactivé</span>
+                                <span class="px-1.5 py-[1px] rounded bg-slate-900 border border-slate-800" x-text="(lk.source_type || 'all').toUpperCase() + (lk.year ? (' · ' + lk.year) : ' · Toutes années')"></span>
+                                <span x-show="lk.nature && lk.nature !== 'all'" class="px-1.5 py-[1px] rounded bg-slate-900 border border-slate-800" x-text="lk.nature"></span>
+                                <span class="px-1.5 py-[1px] rounded bg-slate-900 border border-slate-800" x-text="lk.allow_period_switch ? 'Filtres période actifs' : 'Période verrouillée'"></span>
+                                <span x-show="!lk.allow_pdf" class="px-1.5 py-[1px] rounded bg-slate-900 border border-slate-800 text-amber-300">PDF désactivé</span>
                             </div>
                             <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                                 <span class="truncate" x-text="lk.share_path"></span>
