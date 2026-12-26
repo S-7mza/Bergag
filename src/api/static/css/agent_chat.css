@@ -443,6 +443,221 @@ html.light .ms-dictate-cancel-btn:hover {
   color: #0f172a;
 }
 
+.ms-dictate-live-text {
+  width: 100%;
+  max-height: 92px;
+  overflow-y: auto;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.65rem;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+
+html.light .ms-dictate-live-text {
+  background: #ffffff;
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #0f172a;
+}
+
+.ms-dictate-committed {
+  color: #f8fafc;
+  font-weight: 500;
+}
+
+html.light .ms-dictate-committed {
+  color: #0f172a;
+}
+
+.ms-dictate-seg {
+  display: inline;
+  unicode-bidi: isolate;
+}
+
+.ms-dictate-interim {
+  color: #94a3b8;
+  font-style: italic;
+  margin-inline-start: 0.25rem;
+}
+
+html.light .ms-dictate-interim {
+  color: #64748b;
+}
+
+.ms-dictate-countdown {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  padding: 0.18rem 0.6rem;
+  border-radius: 9999px;
+}
+
+html.light .ms-dictate-countdown {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: #f59e0b;
+}
+
+.ms-dictate-resume-btn {
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.18);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0.3rem 0.78rem;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+html.light .ms-dictate-resume-btn {
+  color: #0369a1;
+  background: #f0f9ff;
+  border-color: #38bdf8;
+}
+
+.ms-dictate-ctas {
+  margin-bottom: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.85rem;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ms-dictate-ctas.hidden {
+  display: none !important;
+}
+
+html.light .ms-dictate-ctas {
+  background: #f8fafc;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.ms-dictate-ctas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+html.light .ms-dictate-ctas-head {
+  color: #334155;
+}
+
+.ms-dictate-ctas-warn {
+  font-size: 11px;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.55rem;
+}
+
+html.light .ms-dictate-ctas-warn {
+  color: #92400e;
+  background: #fffbeb;
+}
+
+.ms-dictate-ctas-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.4rem;
+}
+
+.ms-dictate-cta-btn {
+  text-align: start;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.65rem;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f1f5f9;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ms-dictate-cta-btn.is-primary {
+  border-color: rgba(16, 185, 129, 0.62);
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.ms-dictate-cta-btn:hover {
+  border-color: #10b981;
+}
+
+html.light .ms-dictate-cta-btn {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+html.light .ms-dictate-cta-btn.is-primary {
+  background: #ecfdf5;
+  border-color: #10b981;
+}
+
+.ms-dictate-cta-label {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ms-dictate-cta-sub {
+  font-size: 10.5px;
+  opacity: 0.78;
+  line-height: 1.3;
+}
+
+.ms-dictate-cta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.15rem;
+}
+
+.ms-dictate-cta-chip {
+  font-size: 9.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 0.08rem 0.35rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+html.light .ms-dictate-cta-chip {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.ms-summary-card {
+  margin: 0.5rem 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+html.light .ms-summary-card {
+  background: #f0fdf4;
+  color: #0f172a;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
 .ms-primary-live-btn {
   background: #0d9488;
   color: #ffffff;

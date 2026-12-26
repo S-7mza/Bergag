@@ -285,6 +285,104 @@ async def transcribe_agent_dictation(
     return res
 
 
+class DictateProposalsRequest(BaseModel):
+    transcript: str = Field(..., max_length=2000)
+    portal_id: Optional[int] = None
+    page_ctx: Optional[str] = Field(default=None, max_length=512)
+    lang: Optional[str] = Field(default="auto", max_length=24)
+
+
+class DictateTelemetryRequest(BaseModel):
+    first_partial_ms: Optional[int] = None
+    segment_count: int = 0
+    pause_resume_count: int = 0
+    edit_before_cta: bool = False
+    cta_action: Optional[str] = Field(default=None, max_length=48)
+    total_audio_s: float = 0.0
+    est_cost_usd: float = 0.0
+    mode: Optional[str] = Field(default="pcm_wav", max_length=32)
+
+
+@router.post("/api/agent/dictate/proposals")
+async def propose_dictation_ctas(
+    payload: DictateProposalsRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return up to 2 strictly grounded confirmation CTAs for a finalized transcript."""
+    from src.engine.agent.dictation import build_transcript_confirmation_ctas
+
+    tenant_id = _resolve_tenant_uuid(user)
+    await _ensure_agent_enabled(session, user, tenant_id)
+    cfg = await load_ai_runtime_config(session)
+    return await build_transcript_confirmation_ctas(
+        payload.transcript,
+        active_portal_id=payload.portal_id,
+        page_ctx=payload.page_ctx,
+        config=cfg,
+    )
+
+
+@router.post("/api/agent/dictate/telemetry")
+async def log_dictation_telemetry(
+    payload: DictateTelemetryRequest,
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Structured telemetry log for tuning silence thresholds and live STT latency."""
+    logger.info(
+        "[Dictation][telemetry] tenant=%s mode=%s first_partial_ms=%s segs=%d resumes=%d edit=%s cta=%s audio_s=%.2f est_usd=%.6f",
+        getattr(user, "tenant_id", ""),
+        payload.mode,
+        payload.first_partial_ms,
+        payload.segment_count,
+        payload.pause_resume_count,
+        payload.edit_before_cta,
+        payload.cta_action,
+        payload.total_audio_s,
+        payload.est_cost_usd,
+    )
+    return {"ok": True}
+
+
+@router.post("/api/agent/threads/{thread_id}/summary")
+async def summarize_agent_thread(
+    thread_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Generate a verified end-of-conversation recap + exactly 2 grounded next-step CTAs."""
+    from src.engine.agent.dictation import build_thread_summary_ctas
+
+    tenant_id = _resolve_tenant_uuid(user)
+    await _ensure_agent_enabled(session, user, tenant_id)
+    thread = (
+        await session.execute(
+            select(AgentThread).where(AgentThread.id == thread_id, AgentThread.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if thread is None:
+        raise HTTPException(status_code=404, detail="Conversation introuvable.")
+    msgs = (
+        await session.execute(
+            select(AgentMessage)
+            .where(AgentMessage.thread_id == thread_id, AgentMessage.tenant_id == tenant_id)
+            .order_by(AgentMessage.created_at.asc())
+            .limit(24)
+        )
+    ).scalars().all()
+    msg_dicts = [
+        {"role": m.role, "content": m.content or ""}
+        for m in msgs
+        if not (isinstance(m.gate_json, dict) and m.gate_json.get("hidden_billing_only"))
+    ]
+    cfg = await load_ai_runtime_config(session)
+    return await build_thread_summary_ctas(
+        msg_dicts,
+        portal_id=thread.portal_id,
+        config=cfg,
+    )
+
+
 @router.get("/api/agent/context")
 async def get_agent_context(
     portal_id: Optional[int] = Query(None),

@@ -199,6 +199,304 @@
   }
 
   /**
+   * Adaptive noise-floor hysteresis VAD for clause-aligned live dictation.
+   * Never cuts off on a 1.5s mid-sentence thinking pause; emits:
+   * - `micro_pause` (flush live partial without stopping)
+   * - `max_segment` (flush mid-sentence after ~3.5s continuous speech)
+   * - `pause_countdown` (enter resumable grace countdown after sustained silence)
+   * - `auto_pause` (pause cleanly after countdown expires)
+   * - `speech_resumed` (cancel countdown immediately if user speaks again)
+   */
+  function createAdaptiveVad(opts = {}) {
+    const minOnset = Number(opts.minOnset || 0.014);
+    const minOffset = Number(opts.minOffset || 0.009);
+    const onsetFactor = Number(opts.onsetFactor || 2.8);
+    const offsetFactor = Number(opts.offsetFactor || 1.7);
+    const microPauseMs = Number(opts.microPauseMs || 650);
+    const minSpeechForFlushMs = Number(opts.minSpeechForFlushMs || 450);
+    const maxSegmentMs = Number(opts.maxSegmentMs || 3500);
+    const silenceCountdownMs = Number(opts.silenceCountdownMs || 2200);
+    const countdownMs = Number(opts.countdownMs || 2500);
+
+    let noiseFloor = Number(opts.initialNoiseFloor || 0.006);
+    let speaking = false;
+    let hasSpokenAny = false;
+    let speechStartedAt = null;
+    let lastSpeechAt = null;
+    let lastFlushAt = null;
+    let segmentStartedAt = null;
+    let microPauseFired = false;
+    let inCountdown = false;
+    let countdownStartedAt = null;
+    let autoPaused = false;
+
+    return {
+      reset({ keepNoiseFloor = true } = {}) {
+        if (!keepNoiseFloor) noiseFloor = Number(opts.initialNoiseFloor || 0.006);
+        speaking = false;
+        hasSpokenAny = false;
+        speechStartedAt = null;
+        lastSpeechAt = null;
+        lastFlushAt = null;
+        segmentStartedAt = null;
+        microPauseFired = false;
+        inCountdown = false;
+        countdownStartedAt = null;
+        autoPaused = false;
+      },
+      markFlushed(nowMs) {
+        lastFlushAt = nowMs;
+        segmentStartedAt = speaking ? nowMs : null;
+      },
+      push(rmsRaw, nowMs) {
+        const rms = Math.max(0, Number(rmsRaw) || 0);
+        const now = Number(nowMs) || 0;
+        const onsetThreshold = Math.max(minOnset, noiseFloor * onsetFactor);
+        const offsetThreshold = Math.max(minOffset, noiseFloor * offsetFactor);
+        let event = "none";
+
+        if (!speaking) {
+          if (rms >= onsetThreshold) {
+            speaking = true;
+            hasSpokenAny = true;
+            autoPaused = false;
+            if (speechStartedAt === null) speechStartedAt = now;
+            if (segmentStartedAt === null) segmentStartedAt = now;
+            lastSpeechAt = now;
+            microPauseFired = false;
+            if (inCountdown) {
+              inCountdown = false;
+              countdownStartedAt = null;
+              event = "speech_resumed";
+            } else {
+              event = "speech_start";
+            }
+          } else {
+            // Update ambient noise floor slowly on quiet frames only
+            noiseFloor = Math.min(0.06, Math.max(0.002, noiseFloor * 0.95 + rms * 0.05));
+            if (hasSpokenAny && lastSpeechAt !== null) {
+              const silenceMs = now - lastSpeechAt;
+              const segDur = segmentStartedAt !== null ? (lastSpeechAt - segmentStartedAt) : 0;
+              if (!microPauseFired && silenceMs >= microPauseMs && segDur >= minSpeechForFlushMs && lastFlushAt !== lastSpeechAt) {
+                microPauseFired = true;
+                event = "micro_pause";
+              } else if (!inCountdown && !autoPaused && silenceMs >= silenceCountdownMs) {
+                inCountdown = true;
+                countdownStartedAt = now;
+                event = "pause_countdown";
+              } else if (inCountdown && !autoPaused && (now - countdownStartedAt) >= countdownMs) {
+                autoPaused = true;
+                inCountdown = false;
+                event = "auto_pause";
+              }
+            }
+          }
+        } else {
+          if (rms >= offsetThreshold) {
+            lastSpeechAt = now;
+            const segElapsed = segmentStartedAt !== null ? (now - segmentStartedAt) : 0;
+            if (segElapsed >= maxSegmentMs) {
+              event = "max_segment";
+            } else {
+              event = "speech_continue";
+            }
+          } else {
+            // Soft hysteresis drop to quiet
+            speaking = false;
+            microPauseFired = false;
+            event = "speech_end_frame";
+          }
+        }
+
+        const silenceMs = lastSpeechAt !== null ? Math.max(0, now - lastSpeechAt) : 0;
+        const remainingCountdownMs = (inCountdown && countdownStartedAt !== null)
+          ? Math.max(0, countdownMs - (now - countdownStartedAt))
+          : 0;
+        return {
+          speaking,
+          hasSpokenAny,
+          inCountdown,
+          autoPaused,
+          noiseFloor,
+          onsetThreshold,
+          offsetThreshold,
+          silenceMs,
+          remainingCountdownMs,
+          event,
+        };
+      },
+    };
+  }
+
+  function dedupeChunkOverlap(prevText, nextText) {
+    const p = String(prevText || "").trim();
+    const n = String(nextText || "").trim();
+    if (!p) return n;
+    if (!n) return "";
+    const pWords = p.split(/\s+/);
+    const nWords = n.split(/\s+/);
+    const norm = (w) => w.toLowerCase().replace(/[.,!?;:،؟«»"'()[\]]+/g, "");
+    const maxCheck = Math.min(4, pWords.length, nWords.length);
+    for (let k = maxCheck; k >= 1; k--) {
+      let match = true;
+      for (let i = 0; i < k; i++) {
+        if (!norm(pWords[pWords.length - k + i]) || norm(pWords[pWords.length - k + i]) !== norm(nWords[i])) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return nWords.slice(k).join(" ");
+    }
+    return n;
+  }
+
+  function createLiveTranscriptBuffer(maxLen = 2000) {
+    let baseText = "";
+    let committed = [];
+    let interim = "";
+    let lastRev = 0;
+
+    function buildFullText() {
+      const parts = [];
+      if (baseText) parts.push(baseText);
+      if (committed.length) parts.push(committed.join(" "));
+      if (interim) parts.push(interim);
+      return parts.join(" ").trim().slice(0, maxLen);
+    }
+
+    return {
+      reset(initialBase = "") {
+        baseText = String(initialBase || "").replace(/\s+$/, "");
+        committed = [];
+        interim = "";
+        lastRev = 0;
+      },
+      commitSegment(rawText, rev) {
+        const r = Number(rev || 0);
+        if (r > 0 && r < lastRev) return false;
+        if (r > lastRev) lastRev = r;
+        const clean = String(rawText || "").trim();
+        if (!clean) return false;
+        const prev = committed.length ? committed[committed.length - 1] : baseText;
+        const deduped = dedupeChunkOverlap(prev, clean);
+        if (!deduped) return false;
+        committed.push(deduped);
+        interim = "";
+        return true;
+      },
+      setInterim(rawText, rev) {
+        const r = Number(rev || 0);
+        if (r > 0 && r < lastRev) return false;
+        if (r > lastRev) lastRev = r;
+        interim = String(rawText || "").trim();
+        return true;
+      },
+      clearInterim() {
+        interim = "";
+      },
+      setEditedText(text) {
+        baseText = String(text || "").replace(/\s+$/, "");
+        committed = [];
+        interim = "";
+      },
+      getSnapshot() {
+        return {
+          baseText,
+          committed: committed.slice(),
+          interim,
+          segmentCount: committed.length,
+          lastRev,
+          fullText: buildFullText(),
+        };
+      },
+    };
+  }
+
+  const DICTATION_FSM_TRANSITIONS = {
+    idle: new Set(["arming"]),
+    arming: new Set(["listening", "error", "cancelled", "idle"]),
+    listening: new Set(["speech", "pause_countdown", "paused_resumable", "finalized", "error", "cancelled"]),
+    speech: new Set(["listening", "pause_countdown", "paused_resumable", "finalized", "error", "cancelled"]),
+    pause_countdown: new Set(["speech", "listening", "paused_resumable", "finalized", "error", "cancelled"]),
+    paused_resumable: new Set(["listening", "finalized", "confirming_ctas", "cancelled", "idle"]),
+    finalized: new Set(["confirming_ctas", "listening", "idle", "cancelled"]),
+    confirming_ctas: new Set(["idle", "listening", "cancelled"]),
+    error: new Set(["idle", "arming"]),
+    cancelled: new Set(["idle", "arming"]),
+  };
+
+  function createDictationFsm() {
+    let state = "idle";
+    return {
+      getState() { return state; },
+      canTransition(next) {
+        const allowed = DICTATION_FSM_TRANSITIONS[state];
+        return Boolean(allowed && allowed.has(next));
+      },
+      transition(next) {
+        if (next === state) return true;
+        if (!this.canTransition(next)) return false;
+        state = next;
+        return true;
+      },
+      forceReset() {
+        state = "idle";
+      },
+    };
+  }
+
+  /**
+   * Downsample Float32 PCM samples to 16 kHz mono 16-bit RIFF WAV (44-byte header).
+   * Every emitted buffer is 100% standalone & decodable on Chrome/Safari/Firefox.
+   */
+  function encodePcm16Wav(float32Samples, inputSampleRate = 16000, targetSampleRate = 16000) {
+    const src = float32Samples || new Float32Array(0);
+    const inRate = Math.max(8000, Number(inputSampleRate) || 16000);
+    const outRate = Math.max(8000, Number(targetSampleRate) || 16000);
+    let pcm;
+    if (inRate === outRate || src.length === 0) {
+      pcm = src;
+    } else {
+      const ratio = inRate / outRate;
+      const newLen = Math.max(1, Math.round(src.length / ratio));
+      pcm = new Float32Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(src.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += src[j];
+        pcm[i] = sum / (end - start);
+      }
+    }
+    const dataBytes = pcm.length * 2;
+    const buf = new ArrayBuffer(44 + dataBytes);
+    const view = new DataView(buf);
+    const writeStr = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataBytes, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true);  // Linear PCM
+    view.setUint16(22, 1, true);  // Mono
+    view.setUint32(24, outRate, true);
+    view.setUint32(28, outRate * 2, true); // Byte rate
+    view.setUint16(32, 2, true);  // Block align
+    view.setUint16(34, 16, true); // Bits per sample
+    writeStr(36, "data");
+    view.setUint32(40, dataBytes, true);
+    let offset = 44;
+    for (let i = 0; i < pcm.length; i++) {
+      const s = Math.max(-1, Math.min(1, pcm[i] || 0));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    return buf;
+  }
+
+  /**
    * Dictation readiness state transition helper.
    * Never promotes to `ready` from `onstart` alone — requires `onaudiostart`
    * (or explicit fallback flag for browsers that omit `onaudiostart`).
@@ -218,8 +516,22 @@
         return {
           ready: true,
           phase: "capturing",
-          label: "Je vous écoute…",
-          detail: langLabel ? `${langLabel} · Appuyez sur Stop pour transcrire` : "Parlez librement · Appuyez sur Stop pour transcrire",
+          label: "Transcription en direct…",
+          detail: langLabel ? `${langLabel} · Pause auto après silence` : "Parlez librement · Pause auto après silence",
+        };
+      case "pause_countdown":
+        return {
+          ready: true,
+          phase: "pause_countdown",
+          label: "Pause détectée…",
+          detail: "Reprenez la parole pour continuer",
+        };
+      case "paused_resumable":
+        return {
+          ready: false,
+          phase: "paused_resumable",
+          label: "Dictée en pause",
+          detail: "Continuez à parler ou validez",
         };
       case "speechstart":
         return { ready: true, phase: "capturing", label: "Je vous écoute…", detail: "Transcription en direct" };
@@ -425,6 +737,11 @@
     pickSupportedAudioMimeType,
     audioExtFromMime,
     shouldRestartSpeechRecognition,
+    createAdaptiveVad,
+    dedupeChunkOverlap,
+    createLiveTranscriptBuffer,
+    createDictationFsm,
+    encodePcm16Wav,
     classifyMicError,
     evaluateLiveReadiness,
     evaluateDictationPhase,

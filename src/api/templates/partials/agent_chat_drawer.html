@@ -1,5 +1,5 @@
 <!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261226c">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261226d">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261226b">
 
 <div id="bergag-agent-root"
@@ -119,6 +119,10 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
           <span id="bergag-agent-sources-badge" class="hidden absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
                 style="background: var(--chat-accent); color: var(--chat-accent-ink);">0</span>
+        </button>
+        <button type="button" id="bergag-agent-summary-btn" class="agent-icon-btn"
+                title="Terminer &amp; résumer (2 actions)" aria-label="Résumer la conversation">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
         </button>
         <button type="button" id="bergag-agent-copy-all-btn" class="agent-icon-btn"
                 title="Copier la conversation" aria-label="Copier la conversation">
@@ -274,6 +278,11 @@
           <span id="bergag-agent-voice-stage-timer" class="ms-voice-stage-timer hidden"></span>
         </div>
         <div id="bergag-agent-dictate-controls" class="ms-dictate-controls hidden" aria-label="Options de dictée vocale">
+          <div id="bergag-agent-dictate-live-text" class="ms-dictate-live-text hidden" dir="auto" aria-live="polite">
+            <span id="bergag-agent-dictate-committed" class="ms-dictate-committed"></span>
+            <span id="bergag-agent-dictate-interim" class="ms-dictate-interim"></span>
+          </div>
+          <div id="bergag-agent-dictate-countdown" class="ms-dictate-countdown hidden"></div>
           <div class="ms-dictate-langs" role="radiogroup" aria-label="Langue de dictée">
             <button type="button" class="ms-dictate-lang-pill" data-dictate-lang="auto" aria-checked="true" role="radio" title="Détection auto Darija / Français / Arabe">Auto · Darija/FR</button>
             <button type="button" class="ms-dictate-lang-pill" data-dictate-lang="darija" aria-checked="false" role="radio" title="Darija marocaine">الدارجة</button>
@@ -282,11 +291,15 @@
           </div>
           <div class="ms-dictate-actions">
             <span id="bergag-agent-dictate-meter" class="ms-dictate-meter" aria-hidden="true"><span></span><span></span><span></span></span>
-            <button type="button" id="bergag-agent-dictate-stop" class="ms-dictate-stop-btn">Stop &amp; transcrire</button>
+            <button type="button" id="bergag-agent-dictate-resume" class="ms-dictate-resume-btn hidden">Continuer</button>
+            <button type="button" id="bergag-agent-dictate-stop" class="ms-dictate-stop-btn">Valider</button>
             <button type="button" id="bergag-agent-dictate-cancel" class="ms-dictate-cancel-btn">Annuler</button>
           </div>
         </div>
       </div>
+
+      <!-- Post-transcript grounded 2-CTA confirmation bar -->
+      <div id="bergag-agent-dictate-ctas" class="ms-dictate-ctas hidden" role="region" aria-label="Actions suggérées d'après votre dictée"></div>
 
       <div id="bergag-agent-voice-bar"
            class="hidden mb-2 px-2.5 py-2 rounded-xl space-y-1.5 text-[11.5px] border"
@@ -478,6 +491,6 @@
 
 </div>
 
-<script src="/static/js/components/agent_voice_readiness.js?v=20261226c" defer></script>
-<script src="/static/js/components/agent_chat.js?v=20261226c" defer></script>
+<script src="/static/js/components/agent_voice_readiness.js?v=20261226d" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261226d" defer></script>
 <script src="/static/js/components/agent_live_voice.js?v=20261226b" defer></script>
