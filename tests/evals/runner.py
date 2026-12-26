@@ -63,7 +63,7 @@ async def _offline_classifier(user_message: str, **kwargs: Any) -> GateDecision:
     return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="tier0_continuation", confidence=0.9)
 
 
-def _make_rest_llm_caller(api_key: str, *, mode: str = "live"):
+def _make_rest_llm_caller(api_key: str, *, mode: str = "live", capture: Optional[Dict[str, Any]] = None):
     async def _call(
         *,
         model: str,
@@ -74,6 +74,14 @@ def _make_rest_llm_caller(api_key: str, *, mode: str = "live"):
         tool_results: Optional[List[Dict[str, Any]]] = None,
         provider_contents: Optional[List[Any]] = None,
     ) -> Dict[str, Any]:
+        last_user = (messages or [{}])[-1].get("content", "")
+        if capture is not None:
+            capture["turns"].append({
+                "model": model,
+                "system_prompt": system_prompt or "",
+                "user_turn": last_user,
+                "tool_schemas": [s.get("name") for s in (tool_schemas or [])],
+            })
         text_body = "\n".join(f"{m['role'].upper()}: {m['content']}" for m in messages[-6:])
         payload: Dict[str, Any] = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -124,9 +132,12 @@ async def run_case(
 
     async def fake_execute_tool(tool_name: str, args: Dict[str, Any], ctx: Any) -> Dict[str, Any]:
         capture["preload_calls"].append((tool_name, dict(args or {})))
-        if mode == "live" and tool_name == "search_law":
+        if mode == "live" and tool_name == "search_law" and not repeat_only:
             from src.engine.agent.tools import _tool_search_law, LawSearchArgs
             return await _tool_search_law(ctx, LawSearchArgs(**args))
+        if repeat_only and len(capture["turns"]) >= 1 and tool_name == "search_law":
+            # DP-07 contract: mock tools so turn 2 returns no new un-cited primary source
+            return {"ref_date": None, "expanded_terms": [], "results": []}
         return build_mock_tool_response(
             tool_name,
             args,
@@ -154,7 +165,7 @@ async def run_case(
             "citations": [],
         }
 
-    llm_caller = offline_llm_fn if mode == "offline" else _make_rest_llm_caller(api_key)
+    llm_caller = offline_llm_fn if mode == "offline" else _make_rest_llm_caller(api_key, capture=capture)
     runtime_cfg = {
         "default_model": answer_model,
         "agent_answer_model": answer_model,
