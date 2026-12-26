@@ -62,6 +62,8 @@ def test_is_safe_typo_match_accepts_true_typos(ao_name: str, bdc_name: str) -> N
         ("Groupement SANOFI ET LAPROPHAN", "SANOFI-AVENTIS MAROC"),
         ("SANOFI-AVENTIS / LAPROPHAN", "SANOFI-AVENTIS MAROC"),
         ("STE SANOFI-AVENTIS MAROC", "SANOFI-AVENTIS MAROC"),  # exact same key
+        ("RELANCE TRAVAUX", "REVALANCE TRAVAUX"),
+        ("STE NOUVELLE TECHNOLOGIE D'HYGIENE", "Nouvelle technologie d'hygiène sud"),
     ],
 )
 def test_is_safe_typo_match_rejects_false_merges(ao_name: str, bdc_name: str) -> None:

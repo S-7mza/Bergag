@@ -41,6 +41,13 @@ _GENERIC_NAME_TOKENS = {
 
 _GROUPEMENT_RE = re.compile(r"\b(?:groupement|gmnt|g\.?m\.?e\.?|conjoint|solidaire)\b", re.I)
 
+_DIRECTIONAL_QUALIFIERS = {"nord", "sud", "est", "ouest", "centre"}
+
+# Verified distinct-looking pairs blocked from automatic typo merging
+BLOCKED_AUTO_ALIAS_PAIRS: frozenset[Tuple[str, str]] = frozenset({
+    ("relancetravaux", "revalancetravaux"),
+})
+
 # High-certainty verified brand aliases where short form is unambiguous in Moroccan procurement
 VERIFIED_SEED_ALIASES: Tuple[Tuple[str, str, str, str], ...] = (
     ("sanofi", "sanofiaventismaroc", "SANOFI-AVENTIS MAROC", "medical_pharma"),
@@ -132,7 +139,15 @@ def is_safe_typo_match(ao_name: str, bdc_name: str) -> Tuple[bool, float]:
     k_bdc = company_group_key(bdc_name)
     if not k_ao or not k_bdc or k_ao == k_bdc:
         return False, 0.0
+    if (k_ao, k_bdc) in BLOCKED_AUTO_ALIAS_PAIRS or (k_bdc, k_ao) in BLOCKED_AUTO_ALIAS_PAIRS:
+        return False, 0.0
     if abs(len(k_ao) - len(k_bdc)) > 3 or k_ao[:2] != k_bdc[:2]:
+        return False, 0.0
+
+    # Block merging a generic name with a distinct regional branch (e.g. "X" vs "X SUD")
+    dir_ao = {t for t in _plain_tokens(ao_name) if t in _DIRECTIONAL_QUALIFIERS}
+    dir_bdc = {t for t in _plain_tokens(bdc_name) if t in _DIRECTIONAL_QUALIFIERS}
+    if dir_ao != dir_bdc:
         return False, 0.0
 
     full_sim = difflib.SequenceMatcher(None, k_ao, k_bdc).ratio()
