@@ -57,7 +57,13 @@ def test_term_matches_title_uses_word_boundaries():
     assert _term_matches_title("Abonnement Claude Pro IA 12 mois", ["ia"]) is True
     assert _term_matches_title("Travaux de matériaux divers", ["ia", "ai"]) is False
     assert _term_matches_title("Mairie et affaires courantes", ["ai"]) is False
-    assert _term_matches_title("Location licences Office 365", ["office"]) is True
+    assert _term_matches_title("Location licences Office 365", ["office 365"]) is True
+    assert _term_matches_title("Gardiennage 365 jours par an", ["office 365"]) is False
+
+
+def test_extract_keyword_winner_terms_keeps_compound_products_and_drops_bare_digits():
+    assert _extract_keyword_winner_terms("office 365") == ["office 365"]
+    assert _extract_keyword_winner_terms("microsoft 365 and power bi 2026") == ["microsoft 365", "power bi"]
 
 
 @pytest.mark.asyncio

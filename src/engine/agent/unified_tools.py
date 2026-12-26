@@ -187,27 +187,48 @@ _KW_SYNONYM_GROUPS = {
 }
 
 
+_KW_COMPOUND_PHRASE_RE = re.compile(
+    r"\b(?:microsoft\s*365|office\s*365|ms\s*365|power\s*bi|google\s*cloud|google\s*workspace|"
+    r"creative\s*cloud|claude\s*(?:pro|team|ia|enterprise)|chatgpt\s*(?:plus|business|enterprise|4|5)|"
+    r"gemini\s*(?:ai|pro|enterprise)|cursor\s*ai|arc\s*gis)\b",
+    re.IGNORECASE,
+)
+
+
 def _extract_keyword_winner_terms(query: str) -> List[str]:
     """Extract clean, deduplicated product/brand/service keywords from a natural-language query."""
     raw = str(query or "").strip()
     if not raw:
         return []
-    # Keep quoted phrases intact if supplied; split the rest on punctuation/whitespace
     tokens: List[str] = []
     seen: set[str] = set()
-    for part in re.findall(r'"([^"]+)"|([^,;|/\s]+)', raw):
+
+    def _add_term(val: str) -> None:
+        tok = re.sub(r"\s+", " ", val.strip()).lower()
+        if not tok or tok in seen:
+            return
+        seen.add(tok)
+        tokens.append(tok)
+
+    # 1. Preserve known multi-word product names (e.g. "office 365", "microsoft 365") before splitting
+    remainder = raw
+    for m in _KW_COMPOUND_PHRASE_RE.finditer(raw):
+        _add_term(m.group(0))
+    remainder = _KW_COMPOUND_PHRASE_RE.sub(" ", remainder)
+
+    # 2. Keep quoted phrases intact; split the rest on punctuation/whitespace; drop pure numbers like "365"
+    for part in re.findall(r'"([^"]+)"|([^,;|/\s]+)', remainder):
         phrase = (part[0] or part[1] or "").strip(" .?!:;()[]{}'\"`")
         if not phrase:
             continue
         low = phrase.lower()
-        # Allow 2-char domain acronyms like "ia" / "ai" / "si" when explicit; drop generic stopwords
+        if low.isdigit():
+            continue
         if low in _KW_STOPWORDS or (len(low) < 2) or (len(low) == 2 and low not in {"ia", "ai"}):
             continue
         expanded = _KW_SYNONYM_GROUPS.get(low, (low,))
         for tok in expanded:
-            if tok not in seen:
-                seen.add(tok)
-                tokens.append(tok)
+            _add_term(tok)
         if len(tokens) >= 12:
             break
     return tokens[:12]
@@ -769,7 +790,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             if is_pg:
                 term_exprs = []
                 for tok in terms:
-                    esc_re = re.escape(tok)
+                    esc_re = r"\s*".join(re.escape(p) for p in tok.split()) if " " in tok else re.escape(tok)
                     term_exprs.append(Award.title_raw.op("~*")(rf"\m{esc_re}\M"))
                 filters.append(or_(*term_exprs))
             else:
