@@ -79,6 +79,26 @@ def build_spoken_summary(kind: str, diff: Dict[str, Any], lang: str = "fr") -> s
         txt = str(diff.get("text") or "rappel")
         wh = str(diff.get("when") or "24h avant clôture")
         return f"Programmer un rappel le {wh} : {txt}."
+    if kind == "cancel_reminder":
+        cnt = int(diff.get("count") or 1)
+        pid = diff.get("portal_id")
+        return f"Annuler {cnt} rappel(s) programmé(s)" + (f" sur le dossier #{pid}." if pid else ".")
+    if kind == "watch_entity":
+        lbl = str(diff.get("entity_label") or diff.get("entity_key") or "entité")
+        act = str(diff.get("action") or "follow")
+        etype = str(diff.get("entity_type") or "tender")
+        etype_lbl = {"tender": "la consultation", "buyer": "l'acheteur", "competitor": "le concurrent"}.get(etype, etype)
+        if act == "unfollow":
+            return f"Arrêter la surveillance de {etype_lbl} « {lbl} »."
+        if act == "mute":
+            return f"Mettre en sourdine les alertes sur {etype_lbl} « {lbl} »."
+        return f"Activer la surveillance et les alertes sur {etype_lbl} « {lbl} »."
+    if kind == "create_notification_rule":
+        nm = str(diff.get("name") or "Nouvelle alerte")
+        kws = ", ".join(str(k) for k in (diff.get("include_keywords") or [])[:4])
+        return f"Créer la règle d'alerte « {nm} »" + (f" (mots-clés : {kws})." if kws else ".")
+    if kind == "update_notification_prefs":
+        return "Mettre à jour vos préférences de notifications (canaux / horaires silencieux)."
     if kind == "update_pricing":
         if diff.get("total_ht_after") is not None or any(
             isinstance(ch, dict) and ch.get("before") is not None for ch in (diff.get("lines") or {}).values()
@@ -379,6 +399,7 @@ async def _apply_set_reminder_handler(session: AsyncSession, action: AgentAction
         text=str(p.get("text") or ""),
         deadline_at=p.get("deadline_at"),
         offset_days=p.get("offset_days"),
+        offset_hours=p.get("offset_hours"),
         document_type_code=p.get("document_type_code"),
     )
 
@@ -389,6 +410,81 @@ async def _undo_set_reminder_handler(session: AsyncSession, action: AgentAction)
     return await undo_set_reminder(session, before_snapshot=dict(action.before_snapshot_json or {}))
 
 
+async def _apply_cancel_reminder_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.notification_tools import apply_cancel_reminder
+
+    p = action.payload_json or {}
+    return await apply_cancel_reminder(
+        session,
+        tenant_id=action.tenant_id,
+        reminder_id=p.get("reminder_id"),
+        portal_id=p.get("portal_id"),
+    )
+
+
+async def _undo_cancel_reminder_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.notification_tools import undo_cancel_reminder
+
+    return await undo_cancel_reminder(session, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
+async def _apply_watch_entity_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.notification_tools import apply_watch_entity
+
+    p = action.payload_json or {}
+    return await apply_watch_entity(
+        session,
+        tenant_id=action.tenant_id,
+        user_id=action.user_id,
+        entity_type=str(p.get("entity_type") or "tender"),
+        entity_key=str(p.get("entity_key") or ""),
+        entity_label=p.get("entity_label"),
+        watch_action=str(p.get("action") or "follow"),
+    )
+
+
+async def _undo_watch_entity_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.notification_tools import undo_watch_entity
+
+    return await undo_watch_entity(session, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
+async def _apply_create_notification_rule_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.notification_tools import apply_create_notification_rule
+
+    p = action.payload_json or {}
+    return await apply_create_notification_rule(
+        session,
+        tenant_id=action.tenant_id,
+        user_id=action.user_id,
+        rule_payload=dict(p.get("rule_payload") or p),
+    )
+
+
+async def _undo_create_notification_rule_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.notification_tools import undo_create_notification_rule
+
+    return await undo_create_notification_rule(session, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
+async def _apply_update_notification_prefs_handler(session: AsyncSession, action: AgentAction) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    from src.engine.agent.notification_tools import apply_update_notification_prefs
+
+    p = action.payload_json or {}
+    return await apply_update_notification_prefs(
+        session,
+        tenant_id=action.tenant_id,
+        user_id=action.user_id,
+        updates=dict(p.get("updates") or p),
+    )
+
+
+async def _undo_update_notification_prefs_handler(session: AsyncSession, action: AgentAction) -> Dict[str, Any]:
+    from src.engine.agent.notification_tools import undo_update_notification_prefs
+
+    return await undo_update_notification_prefs(session, before_snapshot=dict(action.before_snapshot_json or {}))
+
+
 ActionHandler = Callable[[AsyncSession, AgentAction], Awaitable[Tuple[Dict[str, Any], Dict[str, Any]]]]
 ACTION_HANDLERS: Dict[str, ActionHandler] = {
     "update_pricing": _apply_update_pricing_handler,
@@ -396,6 +492,10 @@ ACTION_HANDLERS: Dict[str, ActionHandler] = {
     "set_decision": _apply_set_decision_handler,
     "update_checklist": _apply_update_checklist_handler,
     "set_reminder": _apply_set_reminder_handler,
+    "cancel_reminder": _apply_cancel_reminder_handler,
+    "watch_entity": _apply_watch_entity_handler,
+    "create_notification_rule": _apply_create_notification_rule_handler,
+    "update_notification_prefs": _apply_update_notification_prefs_handler,
 }
 UNDO_HANDLERS: Dict[str, Callable[[AsyncSession, AgentAction], Awaitable[Dict[str, Any]]]] = {
     "update_pricing": _undo_update_pricing_handler,
@@ -403,6 +503,10 @@ UNDO_HANDLERS: Dict[str, Callable[[AsyncSession, AgentAction], Awaitable[Dict[st
     "set_decision": _undo_set_decision_handler,
     "update_checklist": _undo_update_checklist_handler,
     "set_reminder": _undo_set_reminder_handler,
+    "cancel_reminder": _undo_cancel_reminder_handler,
+    "watch_entity": _undo_watch_entity_handler,
+    "create_notification_rule": _undo_create_notification_rule_handler,
+    "update_notification_prefs": _undo_update_notification_prefs_handler,
 }
 
 

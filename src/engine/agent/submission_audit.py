@@ -524,6 +524,7 @@ async def apply_set_reminder(
     text: str,
     deadline_at: Any = None,
     offset_days: Optional[int] = None,
+    offset_hours: Optional[int] = None,
     document_type_code: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     tid = _to_uuid(tenant_id)
@@ -531,8 +532,12 @@ async def apply_set_reminder(
     dl_dt = _parse_iso_dt(deadline_at)
     clean_doc_type = (document_type_code or "").strip() or None
     clean_offset = int(offset_days) if offset_days is not None else None
+    clean_offset_h = int(offset_hours) if offset_hours is not None else None
     if when:
         remind_dt = _parse_iso_dt(when) or compute_default_reminder_time(deadline_at)
+    elif clean_offset_h is not None:
+        from src.engine.agent.notification_tools import compute_reminder_time_from_hours
+        remind_dt, _ = compute_reminder_time_from_hours(dl_dt, clean_offset_h)
     elif clean_offset is not None and dl_dt is not None:
         remind_dt, _ = compute_reminder_time_from_offset(dl_dt, clean_offset)
     else:

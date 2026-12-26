@@ -30,7 +30,9 @@ def test_live_voice_tools_strictly_read_only_and_hide_tenant():
     assert "find_similar_offers_and_awards" in LIVE_VOICE_ALLOWED_TOOLS
     assert "update_quote_pricing" not in LIVE_VOICE_ALLOWED_TOOLS
     assert "log_knowledge_gap" not in LIVE_VOICE_ALLOWED_TOOLS
-    assert "propose_notification_watch" not in LIVE_VOICE_ALLOWED_TOOLS
+    # Notification watch/reminder tools are now Tier 1 propose-only confirmation cards (never write directly)
+    assert "propose_notification_watch" in LIVE_VOICE_ALLOWED_TOOLS
+    assert "watch_entity" in LIVE_VOICE_ALLOWED_TOOLS
 
     decls = build_live_tool_declarations()
     names = [d["name"] for d in decls]

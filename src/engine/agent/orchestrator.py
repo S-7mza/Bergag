@@ -420,6 +420,13 @@ def build_system_prompt(
         f"{HOW_TO_TASK_MAP}\n"
         "- When the user asks to launch/start/run the offer analysis (including short follow-ups referring to a previous offer prompt), ALWAYS call `start_offer_analysis`. NEVER claim in prose that you launched the analysis unless that tool returned `status='TRIGGERED'`.\n"
         "- When the user asks to change/update/set prices (unit cost HT, logistics HT, target margin %, or TVA %) on the open offer page, ALWAYS call `update_quote_pricing` immediately. That tool creates a server-side confirmation card (`status='pending_confirmation'`) — NEVER claim the simulation is already saved or updated in Annexe A (and NEVER blame 'cache') until the user clicks Confirm on the card. Ask the user briefly to confirm the card on screen. If `missing_line_numbers` is non-empty, tell the user clearly which line numbers don't exist in this offer.\n"
+        "- NOTIFICATIONS, WATCHES & REMINDERS: NEVER tell the user to go to a 'Settings / الإعدادات' page (it does not exist; the page is `/notifications`). "
+        "Whenever the user asks to be notified when an offer is awarded/cancelled/amended (or 'who won it' / 'شكون داها'), or to follow a buyer/competitor, call `watch_entity`. "
+        "For timed reminders (exact date, X days/hours before deadline, or linked to CNSS/tax docs), call `set_reminder`. "
+        "For keyword/sector/region/budget alert rules, call `propose_notification_watch`. "
+        "For listing or cancelling alerts/reminders, call `list_dossier_reminders`, `list_notification_watches`, or `cancel_reminder`. "
+        "For channel/quiet-hours/digest settings, call `update_notification_preferences`. "
+        "Never claim a watch or reminder is active until the user clicks Confirm on the proposal card.\n"
         "- Never invent prices, margins, dates, contractual execution durations, or legal formulas. Use provided tool outputs.\n"
         "- CONTRACTUAL FACTS & RETRACTION: For execution duration, penalties, warranty, or payment terms, ONLY state a value if explicitly found in the document text (cite file + page). NEVER confuse a BOQ line number with a contractual clause, and NEVER fill missing durations from market habit. If the user challenges a previous claim, re-open the source and explicitly retract it if unsupported.\n"
         "- DOCUMENT INVENTORY: Before claiming any document (e.g. BPDE/BOQ, CPS, RC) is missing, check `document_inventory` and extracted line items. Distinguish missing files from extracted data and missing technical drawings.\n"
@@ -1115,6 +1122,10 @@ async def run_agent_turn(
         tool_names.append("start_offer_analysis")
     if thread.portal_id is not None and "update_quote_pricing" not in tool_names:
         tool_names.append("update_quote_pricing")
+    if thread.portal_id is not None:
+        for _nt in ("watch_entity", "set_reminder", "list_dossier_reminders"):
+            if _nt not in tool_names:
+                tool_names.append(_nt)
     from src.engine.agent.radar_context import parse_radar_page_context
     radar_ctx = parse_radar_page_context(page_ctx)
     _pk = (radar_ctx or {}).get("page_kind")
@@ -1649,21 +1660,6 @@ async def run_agent_turn(
             "tools_count": len(tools_executed) + len(deepen_preloaded_tools),
         }
 
-        ui_cards_payload = {
-            "entity_cards": entity_cards,
-            "risk_flags": risk_flags,
-            "decision_suggestion": decision_suggestion,
-            "confirm_actions": confirm_actions,
-            "followups": followups,
-        }
-        next_gate_json = {**(asst_row.gate_json or {}), "_ui": ui_cards_payload}
-        if deepen_meta_out is not None:
-            next_gate_json["_deepen"] = deepen_meta_out
-        asst_row.gate_json = next_gate_json
-        await session.flush()
-        if hasattr(session, "commit"):
-            await session.commit()
-
         # Security: do NOT release ui_actions or action proposals if output guard refused the answer
         if guarded["blocked_offtopic"]:
             ui_actions_out: List[Dict[str, Any]] = []
@@ -1676,6 +1672,22 @@ async def run_agent_turn(
             proposals_out = list(tool_ctx.pending_proposals)
             for prop in proposals_out:
                 action_events_out.append({"event": "action_proposed", "data": prop})
+
+        ui_cards_payload = {
+            "entity_cards": entity_cards,
+            "risk_flags": risk_flags,
+            "decision_suggestion": decision_suggestion,
+            "confirm_actions": confirm_actions,
+            "action_proposals": proposals_out,
+            "followups": followups,
+        }
+        next_gate_json = {**(asst_row.gate_json or {}), "_ui": ui_cards_payload}
+        if deepen_meta_out is not None:
+            next_gate_json["_deepen"] = deepen_meta_out
+        asst_row.gate_json = next_gate_json
+        await session.flush()
+        if hasattr(session, "commit"):
+            await session.commit()
 
         return {
             "replayed": False,

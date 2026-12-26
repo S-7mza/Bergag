@@ -4,6 +4,7 @@
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
+     data-default-closed="{{ '1' if agent_default_closed is defined and agent_default_closed else '0' }}"
      class="relative z-50">
 
   <!-- Mobile fixed bottom bar (< 768px): Mostachar AI conversation launcher + vector menu icon -->
@@ -429,5 +430,5 @@
 
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261225d" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261226a" defer></script>
 <script src="/static/js/components/agent_live_voice.js?v=20261223a" defer></script>

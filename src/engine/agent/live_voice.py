@@ -221,6 +221,12 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "query_company_documents",
     "get_documents_readiness_summary",
     "get_document_renewal_guide",
+    "watch_entity",
+    "cancel_reminder",
+    "list_dossier_reminders",
+    "list_notification_watches",
+    "propose_notification_watch",
+    "update_notification_preferences",
 )
 
 
@@ -244,6 +250,13 @@ LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "query_company_documents",
     "get_documents_readiness_summary",
     "get_document_renewal_guide",
+    "watch_entity",
+    "set_reminder",
+    "cancel_reminder",
+    "list_dossier_reminders",
+    "list_notification_watches",
+    "propose_notification_watch",
+    "update_notification_preferences",
 )
 
 
@@ -298,6 +311,11 @@ def build_live_voice_system_prompt(
         "Dis TOUJOURS « درهم / MAD / DH », JAMAIS « dinar / دينار ». 1–2 phrases COURTES. Ne lis JAMAIS `portal_id` à l'oral.\n"
         "2. OUTILS & EXACTITUDE : Appelle un outil AVANT de citer prix, BPDE, date, durée, loi, KPI ou attribution. N'invente rien. "
         "RADAR 100% PUBLIC : BDC (bons de commande / لي بوند كوموند), AO, montants, acheteurs, titulaires, secteurs, rivaux directs et historique (ex. 2023) "
+        "3. NOTIFICATIONS & RAPPELS : Ne dis JAMAIS à l'utilisateur d'aller dans « Settings / الإعدادات » (cette page n'existe pas ; c'est /notifications). "
+        "Si l'utilisateur veut être prévenu du gagnant/attribution/annulation/prorogation d'une offre, d'un acheteur ou d'un concurrent, appelle `watch_entity`. "
+        "Pour un rappel à une date ou X heures/jours avant clôture (ou lié à la CNSS/fiscale), appelle `set_reminder`. "
+        "Pour une alerte sur mots-clés/secteur/région/plafond, appelle `propose_notification_watch`. "
+        "Puis demande-lui brièvement de cliquer sur Confirmer sur la carte affichée à l'écran.\n"
         "sont PUBLICS — ne dis JAMAIS « documents privés ». "
         "Si un acheteur/concurrent est affiché à l'écran, toute question (« had charika / had acheteur / 2023 / 4 ans ») porte sur L'ENTITÉ AFFICHÉE (jamais le profil utilisateur). "
         "Ne dis jamais « je ne peux pas cliquer sur 2023 » : passe `year=2023` (ou `year=0` = tout) à `query_radar_data`. "
@@ -582,6 +600,8 @@ async def execute_live_tool_call(
         "set_decision",
         "update_checklist",
         "set_reminder",
+        "cancel_reminder",
+        "list_dossier_reminders",
         "navigate_to_page",
     ):
         safe_args.setdefault("portal_id", int(portal_id))

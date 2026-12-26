@@ -650,12 +650,33 @@ async def serve_dashboard(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Interface 3 — Authenticated Mostachar Workspace (noindex, dedicated application shell)."""
+    from src.api.auth import get_optional_current_user
+    from src.api.routes.pages import templates as page_templates
+
     base_url = _get_public_base_url(request)
     tender_info = await _resolve_tender_og_info(tender, session) if tender else None
     page_url = f"{base_url}/app?tender={tender}" if tender else f"{base_url}/app"
     og_tags = render_og_meta_tags(base_url, tender_info=tender_info, page_url=page_url)
+    html_out = _inject_og_meta(load_dashboard_html(), og_tags)
+    ssr_user = None
+    if request.cookies.get("bergag_session") or request.headers.get("authorization"):
+        ssr_user = await get_optional_current_user(
+            authorization=request.headers.get("authorization"),
+            bergag_session=request.cookies.get("bergag_session"),
+            session=session,
+        )
+    if ssr_user is not None and "<!-- AGENT_DRAWER_PLACEHOLDER -->" in html_out:
+        drawer_html = page_templates.env.get_template("partials/agent_chat_drawer.html").render(
+            request=request,
+            ssr_user=ssr_user,
+            portal_id=None,
+            agent_default_closed=True,
+        )
+        html_out = html_out.replace("<!-- AGENT_DRAWER_PLACEHOLDER -->", drawer_html, 1)
+    else:
+        html_out = html_out.replace("<!-- AGENT_DRAWER_PLACEHOLDER -->", "", 1)
     return HTMLResponse(
-        content=_inject_og_meta(load_dashboard_html(), og_tags),
+        content=html_out,
         headers={"X-Robots-Tag": "noindex, nofollow"},
     )
 

@@ -352,8 +352,10 @@ class NotificationEngine:
                 sent_at = None
             elif ch == "email_instant" and not pref.email_instant_enabled:
                 continue
-            elif ch == "pwa_push" and not pref.pwa_push_enabled:
-                continue
+            elif ch == "pwa_push":
+                import os
+                if not pref.pwa_push_enabled or not (os.getenv("VAPID_PUBLIC_KEY") or "").strip():
+                    continue
             elif ch == "webhook" and not pref.webhook_url:
                 continue
             else:

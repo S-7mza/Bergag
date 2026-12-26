@@ -72,7 +72,7 @@ async def test_emit_notification_dedupe_and_p0_bypasses_quiet_hours():
     statuses = {d.channel: d.status for d in deliveries}
     assert statuses["in_app"] == "sent"
     assert statuses["email_instant"] == "pending"  # P0 bypassed quiet hours!
-    assert statuses["pwa_push"] == "pending"
+    assert "pwa_push" not in statuses  # skipped until VAPID_PUBLIC_KEY is configured
 
 
 @pytest.mark.asyncio

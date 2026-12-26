@@ -879,6 +879,11 @@ async def evaluate_new_matches_for_users(
             comp_stmt = comp_stmt.where(EntityWatch.tenant_id == filter_tid_uuid)
         comp_watches = (await session.execute(comp_stmt)).scalars().all()
         if comp_watches:
+            from src.engine.company_aliases import load_company_alias_map
+            from src.ingestion.utils import company_group_key
+            from src.models.tender import AwardParticipant
+
+            alias_map = await load_company_alias_map(session)
             recent_awards = (
                 await session.execute(
                     select(Award)
@@ -887,11 +892,35 @@ async def evaluate_new_matches_for_users(
                     .limit(200)
                 )
             ).scalars().all()
+            recent_aw_ids = [aw.id for aw in recent_awards]
+            participants_by_aw: Dict[Any, Set[str]] = {}
+            if recent_aw_ids:
+                p_rows = (
+                    await session.execute(
+                        select(AwardParticipant.award_id, AwardParticipant.canonical_key)
+                        .where(AwardParticipant.award_id.in_(recent_aw_ids))
+                    )
+                ).all()
+                for aw_id, p_ck in p_rows:
+                    participants_by_aw.setdefault(aw_id, set()).add(str(p_ck or "").strip().lower())
             for w in comp_watches:
                 w_tid = getattr(w, "tenant_id", None) or DEFAULT_TENANT_ID
-                target_comp = w.entity_key.strip().lower()
+                raw_target = w.entity_key.strip().lower()
+                canon_target = (alias_map.get(raw_target) or (raw_target, ""))[0]
                 for aw in recent_awards:
-                    if target_comp and target_comp in (aw.winner_name or "").lower():
+                    aw_key = (getattr(aw, "winner_key", None) or company_group_key(aw.winner_name or "") or "").strip().lower()
+                    aw_canon = (alias_map.get(aw_key) or (aw_key, ""))[0]
+                    part_keys = participants_by_aw.get(aw.id, set())
+                    matched = bool(
+                        canon_target
+                        and (
+                            aw_canon == canon_target
+                            or canon_target in part_keys
+                            or raw_target in (aw.winner_name or "").lower()
+                        )
+                    )
+                    if matched:
+                        is_consortium_hit = aw_canon != canon_target and canon_target in part_keys
                         aw_pid = int(aw.tender_id) if aw.tender_id else None
                         aw_src = (getattr(aw, "source_type", None) or ("ao" if (aw_pid and aw_pid >= 10_000_000_000) else "bdc")).lower()
                         res = await NotificationEngine.emit_notification(
@@ -901,18 +930,20 @@ async def evaluate_new_matches_for_users(
                             priority="P2",
                             category="radar",
                             event_type="ENTITY_RADAR_SIGNAL",
-                            dedupe_key=f"watch_comp:{aw.id}",
-                            title=f"👁️ Concurrent suivi ({aw.winner_name}) a remporté {_format_mad(float(aw.amount_ttc) if aw.amount_ttc else None)} MAD",
+                            dedupe_key=f"watch_comp:{aw.id}:{canon_target}",
+                            title=f"Concurrent suivi ({w.entity_label or aw.winner_name})" + (" en groupement" if is_consortium_hit else "") + f" : {_format_mad(float(aw.amount_ttc) if aw.amount_ttc else None)} DH",
                             body=f"{aw.buyer_name_raw} · {aw.reference} · {aw.title_raw[:130]}",
                             portal_id=aw_pid,
                             source_type=aw_src if aw_pid else None,
                             payload={
                                 "entity_type": "competitor",
                                 "winner_name": aw.winner_name,
+                                "canonical_key": canon_target,
+                                "via_consortium": is_consortium_hit,
                                 "amount_ttc": float(aw.amount_ttc) if aw.amount_ttc else None,
                                 "buyer_name": aw.buyer_name_raw,
                             },
-                            action_url=_tender_action_url(aw_pid, aw_src) if aw_pid else f"/radar?competitor={quote(aw.winner_name)}",
+                            action_url=_tender_action_url(aw_pid, aw_src) if aw_pid else f"/radar?competitor={quote(w.entity_label or aw.winner_name)}",
                             channels=["in_app"],
                             now_utc=now,
                         )

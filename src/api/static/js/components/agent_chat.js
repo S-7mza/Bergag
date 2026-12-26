@@ -2001,35 +2001,90 @@
 
   function appendActionProposalCard(prop) {
     if (!prop || !prop.id) return;
+    if (prop.status && prop.status !== "pending_confirmation") return;
     const card = document.createElement("div");
     card.className = "agent-proposal-card space-y-2";
-    card.style.borderColor = "rgba(245, 158, 11, 0.55)";
-    card.style.borderLeftWidth = "3px";
-    const summary = prop.spoken_summary || "Confirmer la modification du chiffrage (Annexe A)";
+    const kind = String(prop.kind || "update_pricing");
     const p = prop.payload || {};
+    const d = prop.diff || {};
+    const metaByKind = {
+      update_pricing: { title: "Confirmation requise — Annexe A", btn: "Confirmer & appliquer", done: "Appliqué dans Annexe A", reloadUndo: true, color: "#fbbf24" },
+      set_reminder: { title: "Rappel programmé — Confirmation", btn: "Programmer le rappel", done: "Rappel programmé", reloadUndo: false, color: "#38bdf8" },
+      cancel_reminder: { title: "Annulation de rappel — Confirmation", btn: "Confirmer l'annulation", done: "Rappel annulé", reloadUndo: false, color: "#fb7185" },
+      watch_entity: { title: "Veille & alertes — Confirmation", btn: "Activer la veille", done: "Veille activée", reloadUndo: false, color: "#34d399" },
+      create_notification_rule: { title: "Nouvelle règle d'alerte — Confirmation", btn: "Créer l'alerte", done: "Règle d'alerte créée", reloadUndo: false, color: "#34d399" },
+      update_notification_prefs: { title: "Préférences notifications — Confirmation", btn: "Appliquer", done: "Préférences mises à jour", reloadUndo: false, color: "#a78bfa" },
+      set_decision: { title: "Décision dossier — Confirmation", btn: "Enregistrer", done: "Décision enregistrée", reloadUndo: false, color: "#fbbf24" },
+      update_checklist: { title: "Checklist dossier — Confirmation", btn: "Mettre à jour", done: "Checklist mise à jour", reloadUndo: false, color: "#38bdf8" },
+      update_company_field: { title: "Profil entreprise — Confirmation", btn: "Enregistrer", done: "Profil mis à jour", reloadUndo: false, color: "#fbbf24" },
+    };
+    const meta = metaByKind[kind] || { title: "Confirmation requise", btn: "Confirmer", done: "Action appliquée", reloadUndo: false, color: "#fbbf24" };
+    card.style.borderColor = meta.color + "88";
+    card.style.borderLeftWidth = "3px";
+    const summary = prop.spoken_summary || meta.title;
     const chips = [];
-    if (p.line_costs_ht && typeof p.line_costs_ht === "object") {
-      for (const [k, v] of Object.entries(p.line_costs_ht)) {
-        if (v != null) chips.push(`Ligne ${k} → ${Number(v).toLocaleString("fr-FR")} DH HT`);
+    if (kind === "update_pricing") {
+      if (p.line_costs_ht && typeof p.line_costs_ht === "object") {
+        for (const [k, v] of Object.entries(p.line_costs_ht)) {
+          if (v != null) chips.push(`Ligne ${k} → ${Number(v).toLocaleString("fr-FR")} DH HT`);
+        }
       }
+      if (p.logistics_cost_mad != null) chips.push(`Logistique → ${Number(p.logistics_cost_mad).toLocaleString("fr-FR")} DH HT`);
+      if (p.target_margin_pct != null) chips.push(`Marge → ${Number(p.target_margin_pct)}%`);
+      if (p.tva_rate != null) chips.push(`TVA → ${Number(p.tva_rate)}%`);
+    } else if (kind === "set_reminder") {
+      if (p.portal_id) chips.push(`Dossier #${p.portal_id}`);
+      if (d.offset_days != null) chips.push(`J-${d.offset_days} avant clôture`);
+      if (d.offset_hours != null) chips.push(`H-${d.offset_hours} avant clôture`);
+      if (p.document_type_code) chips.push(`Pièce : ${p.document_type_code}`);
+      if (p.when) {
+        try {
+          chips.push(new Date(p.when).toLocaleString("fr-FR", { timeZone: "Africa/Casablanca", dateStyle: "short", timeStyle: "short" }));
+        } catch {
+          chips.push(String(p.when).slice(0, 16));
+        }
+      }
+    } else if (kind === "watch_entity") {
+      const tMap = { tender: "Consultation", buyer: "Acheteur", competitor: "Concurrent" };
+      chips.push(tMap[p.entity_type] || String(p.entity_type || ""));
+      if (p.entity_label || p.entity_key) chips.push(String(p.entity_label || p.entity_key));
+      if (d.triggers) chips.push(String(d.triggers));
+    } else if (kind === "create_notification_rule") {
+      const rp = p.rule_payload || d;
+      if (rp.name) chips.push(String(rp.name));
+      if (Array.isArray(rp.source_types) && rp.source_types.length) chips.push(rp.source_types.map((s) => String(s).toUpperCase()).join(" / "));
+      if (Array.isArray(rp.include_keywords) && rp.include_keywords.length) chips.push("Mots: " + rp.include_keywords.slice(0, 3).join(", "));
+      if (Array.isArray(rp.regions) && rp.regions.length) chips.push(rp.regions.slice(0, 2).join(", "));
+      if (rp.max_estimation_mad != null) chips.push(`<= ${Number(rp.max_estimation_mad).toLocaleString("fr-FR")} DH`);
+      if (rp.grouping_mode) chips.push(`Mode: ${rp.grouping_mode}`);
+    } else if (kind === "cancel_reminder") {
+      if (p.portal_id) chips.push(`Dossier #${p.portal_id}`);
+      if (d.count) chips.push(`${d.count} rappel(s)`);
+    } else if (kind === "update_notification_prefs" && p.updates) {
+      for (const [k, v] of Object.entries(p.updates)) chips.push(`${k}: ${v}`);
+    } else if (kind === "set_decision" && d.decision) {
+      chips.push(String(d.decision));
+    } else if (kind === "update_checklist" && d.item) {
+      chips.push(`${d.item} → ${d.done ? "fait" : "à faire"}`);
     }
-    if (p.logistics_cost_mad != null) chips.push(`Logistique → ${Number(p.logistics_cost_mad).toLocaleString("fr-FR")} DH HT`);
-    if (p.target_margin_pct != null) chips.push(`Marge → ${Number(p.target_margin_pct)}%`);
-    if (p.tva_rate != null) chips.push(`TVA → ${Number(p.tva_rate)}%`);
     const chipsHtml = chips.length
       ? `<div class="flex flex-wrap gap-1">${chips.map((c) => `<span class="px-1.5 py-0.5 rounded-md font-mono text-[10.5px] border" style="background: var(--chat-elevated); border-color: var(--chat-border); color: var(--chat-text);">${escapeHtml(c)}</span>`).join("")}</div>`
       : "";
+    const warnHtml = d.clamped_warning
+      ? `<div class="text-[10.5px]" style="color: #fbbf24;">${escapeHtml(d.clamped_warning)}</div>`
+      : "";
     card.innerHTML = `
-      <div class="text-xs font-bold flex items-center gap-1.5" style="color: #fbbf24;">
-        <span>⚡</span><span>Confirmation requise — Annexe A</span>
+      <div class="text-xs font-bold flex items-center gap-1.5" style="color: ${meta.color};">
+        <span>${escapeHtml(meta.title)}</span>
       </div>
       <div class="text-[11.5px] leading-relaxed" style="color: var(--chat-text);">${escapeHtml(summary)}</div>
       ${chipsHtml}
+      ${warnHtml}
       <div class="flex flex-wrap items-center gap-2 pt-1" data-prop-actions>
         <button type="button" data-prop-confirm
                 class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold"
                 style="background: var(--chat-accent); color: var(--chat-accent-ink);">
-          ✓ Confirmer &amp; appliquer
+          ✓ ${escapeHtml(meta.btn)}
         </button>
         <button type="button" data-prop-reject
                 class="min-h-[34px] px-2.5 py-1 rounded-lg text-xs border"
@@ -2057,8 +2112,9 @@
         if (!res.ok || data.ok === false) {
           throw new Error(data.detail || data.error || `Erreur (${res.status})`);
         }
+        const appliedKind = prop.kind || (data.action && data.action.kind) || kind;
         const appliedPayload = (data.action && data.action.payload) ? data.action.payload : p;
-        if ((prop.kind || (data.action && data.action.kind)) === "update_pricing" && appliedPayload) {
+        if (appliedKind === "update_pricing" && appliedPayload) {
           await applyUiAction({
             type: "update_pricing",
             ...appliedPayload,
@@ -2066,8 +2122,11 @@
             save: false,
           });
         }
+        const notifLink = ["set_reminder", "cancel_reminder", "watch_entity", "create_notification_rule", "update_notification_prefs"].includes(appliedKind)
+          ? ` <a href="/notifications" class="underline text-[10.5px]" style="color: var(--chat-muted);">Voir /notifications →</a>`
+          : "";
         if (actionsRow) {
-          actionsRow.innerHTML = `<span class="text-[11px] font-semibold" style="color: #34d399;">✓ Appliqué dans Annexe A</span>
+          actionsRow.innerHTML = `<span class="text-[11px] font-semibold" style="color: #34d399;">✓ ${escapeHtml(meta.done)}</span>${notifLink}
             <button type="button" data-prop-undo class="px-2 py-0.5 rounded-md text-[10.5px] border" style="border-color: var(--chat-border); color: var(--chat-muted);">↺ Annuler</button>`;
           actionsRow.querySelector("[data-prop-undo]")?.addEventListener("click", async (ev) => {
             const btn = ev.currentTarget;
@@ -2081,8 +2140,8 @@
               });
               const uData = await uRes.json().catch(() => ({}));
               if (uRes.ok && uData.ok !== false) {
-                actionsRow.innerHTML = `<span class="text-[11px]" style="color: var(--chat-muted);">↺ Modification annulée — actualisation…</span>`;
-                setTimeout(() => { try { location.reload(); } catch {} }, 600);
+                actionsRow.innerHTML = `<span class="text-[11px]" style="color: var(--chat-muted);">↺ Modification annulée${meta.reloadUndo ? " — actualisation…" : "."}</span>`;
+                if (meta.reloadUndo) setTimeout(() => { try { location.reload(); } catch {} }, 600);
               } else {
                 btn.disabled = false;
                 btn.textContent = "↺ Annuler";
@@ -2095,8 +2154,8 @@
         }
       } catch (err) {
         confirmBtn.disabled = false;
-        confirmBtn.textContent = "✓ Confirmer & appliquer";
-        showActionNotice(err?.message || "Impossible d'appliquer la modification.", "error");
+        confirmBtn.textContent = `✓ ${meta.btn}`;
+        showActionNotice(err?.message || "Impossible d'appliquer l'action.", "error");
       }
     });
 
@@ -2109,7 +2168,7 @@
           headers: authHeaders(true),
         });
       } catch {}
-      card.innerHTML = `<div class="text-[11px]" style="color: var(--chat-muted);">Proposition annulée — aucune valeur modifiée.</div>`;
+      card.innerHTML = `<div class="text-[11px]" style="color: var(--chat-muted);">Proposition annulée — aucune modification enregistrée.</div>`;
     });
   }
 
@@ -2515,6 +2574,9 @@
           }
           if (Array.isArray(ui.confirm_actions)) {
             ui.confirm_actions.forEach((ca) => appendConfirmActionCard(ca));
+          }
+          if (Array.isArray(ui.action_proposals)) {
+            ui.action_proposals.forEach((prop) => appendActionProposalCard(prop));
           }
           if (Array.isArray(ui.followups) && ui.followups.length) {
             lastFollowups = ui.followups;
@@ -3103,6 +3165,7 @@
 
   // Persist open drawer across page navigations (e.g. Avis -> Préparer -> Analyse -> AO) & bfcache restores
   function restoreOpenStateIfNeeded() {
+    if (root.dataset.defaultClosed === "1") return; // Home workspace (/app): always start hidden until clicked
     if (readOpenState() === "1") {
       // Skip pushing phantom history entries or hijacking scroll during page restore
       openPanel("expanded", { pushHistory: false, instant: true, scrollPage: false });

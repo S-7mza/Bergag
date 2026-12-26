@@ -184,9 +184,10 @@ INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "radar_qa": ["query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_dossier_data", "get_offer_summary", "calc"],
-    "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "check_tender_document_readiness", "get_document_renewal_guide", "list_dossier_reminders", "navigate_to_page"],
+    "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "check_tender_document_readiness", "get_document_renewal_guide", "list_dossier_reminders", "set_reminder", "navigate_to_page"],
+    "notifications": ["watch_entity", "set_reminder", "list_dossier_reminders", "cancel_reminder", "list_notification_watches", "propose_notification_watch", "update_notification_preferences", "get_offer_summary", "navigate_to_page"],
     "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "calc"],
-    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "list_dossier_reminders", "get_ops_health", "start_offer_analysis"],
+    "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "list_dossier_reminders", "list_notification_watches", "get_ops_health", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
 }
@@ -1776,7 +1777,9 @@ class WatchProposalArgs(_StrictArgs):
 
 
 async def _tool_propose_notification_watch(ctx: ToolContext, args: WatchProposalArgs) -> Dict[str, Any]:
-    """Propose a structured NotificationRule alert (NO direct DB write — requires user confirmation)."""
+    """Propose a Tier 1 executable NotificationRule alert (server-side confirmation card, undoable)."""
+    from src.engine.agent.actions import create_proposal, serialize_action
+
     clean_types = [s.lower() for s in args.source_types if s.lower() in ("bdc", "ao")] or ["bdc", "ao"]
     rule_payload = {
         "name": args.name.strip()[:120],
@@ -1785,22 +1788,51 @@ async def _tool_propose_notification_watch(ctx: ToolContext, args: WatchProposal
         "include_keywords": [k.strip()[:60] for k in args.include_keywords if k.strip()][:10],
         "regions": [r.strip()[:60] for r in args.regions if r.strip()][:6],
         "max_estimation_mad": round(float(args.max_estimation_mad), 2) if args.max_estimation_mad is not None else None,
-        "channels": ["in_app", "email_digest"],
+        "channels": ["in_app", "email_digest" if args.grouping_mode == "digest" else "email_instant"],
         "grouping_mode": args.grouping_mode,
         "is_active": True,
     }
+    if ctx.thread_id is None:
+        return {
+            "status": "no_thread",
+            "ok": False,
+            "error": "Aucune conversation active pour créer la proposition.",
+            "rule_payload": rule_payload,
+        }
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="create_notification_rule",
+        risk_tier=1,
+        payload={"rule_payload": rule_payload},
+        diff={
+            "name": rule_payload["name"],
+            "source_types": rule_payload["source_types"],
+            "include_keywords": rule_payload["include_keywords"],
+            "regions": rule_payload["regions"],
+            "max_estimation_mad": rule_payload["max_estimation_mad"],
+            "grouping_mode": rule_payload["grouping_mode"],
+            "channels": rule_payload["channels"],
+        },
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
     return {
-        "status": "proposed",
-        "requires_confirmation": True,
-        "target_endpoint": "/api/notifications/rules",
+        "ok": True,
+        "status": "pending_confirmation",
+        "action_id": ser["id"],
+        "spoken_summary": ser["spoken_summary"],
+        "diff": ser["diff"],
         "rule_payload": rule_payload,
-        "note": "No watch has been created yet. Ask the user to confirm before saving in Notifications / Alertes.",
+        "note": "Proposition d'alerte créée. Demandez à l'utilisateur de cliquer sur Confirmer sur la carte.",
     }
 
 
 TOOL_REGISTRY["propose_notification_watch"] = (
     WatchProposalArgs,
-    "Propose a structured alert rule (NotificationRule) for user confirmation — never writes directly.",
+    "Propose a Tier 1 executable alert rule (NotificationRule) with confirmation card and undo — never writes directly before confirmation.",
     _tool_propose_notification_watch,
 )
 
@@ -3244,11 +3276,15 @@ class UpdateChecklistArgs(_StrictArgs):
 
 
 class SetReminderArgs(_StrictArgs):
-    portal_id: int = Field(..., ge=1)
-    when: Optional[str] = Field(default=None, max_length=64, description="Exact ISO datetime in Casablanca time, optional if offset_days is given.")
+    portal_id: Optional[int] = Field(default=None, ge=1, description="Tender portal_id (auto-filled when on an offer page).")
+    when: Optional[str] = Field(default=None, max_length=64, description="Exact ISO datetime in Casablanca time, optional if offset_days or offset_hours is given.")
     offset_days: Optional[int] = Field(
         default=None, ge=0, le=365,
         description="Days before submission deadline (e.g. 14 for '2 weeks before submission date'). Auto-shifts if deadline is extended.",
+    )
+    offset_hours: Optional[int] = Field(
+        default=None, ge=0, le=8760,
+        description="Hours before submission deadline (e.g. 48 for '48h avant la date limite').",
     )
     document_type_code: Optional[str] = Field(
         default=None, max_length=96,
@@ -3341,12 +3377,17 @@ async def _tool_set_reminder(ctx: ToolContext, args: SetReminderArgs) -> Dict[st
         compute_reminder_time_from_offset,
     )
 
-    pid = int(ctx.portal_id) if ctx.portal_id is not None else int(args.portal_id)
-    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+    from src.engine.agent.notification_tools import compute_reminder_time_from_hours
+
+    pid = int(ctx.portal_id) if ctx.portal_id is not None else (int(args.portal_id) if args.portal_id is not None else 0)
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none() if pid > 0 else None
     deadline_at = getattr(tender, "deadline_at", None) if tender is not None else None
     clamped = False
     if args.when:
         when_iso = args.when
+    elif args.offset_hours is not None:
+        dt_val, clamped = compute_reminder_time_from_hours(deadline_at, int(args.offset_hours))
+        when_iso = dt_val.isoformat()
     elif args.offset_days is not None and deadline_at is not None:
         dt_val, clamped = compute_reminder_time_from_offset(deadline_at, int(args.offset_days))
         when_iso = dt_val.isoformat()
@@ -3355,9 +3396,11 @@ async def _tool_set_reminder(ctx: ToolContext, args: SetReminderArgs) -> Dict[st
     if ctx.thread_id is None:
         return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
     clean_doc = (args.document_type_code or "").strip() or None
-    diff_obj: Dict[str, Any] = {"when": when_iso, "text": args.text}
+    diff_obj: Dict[str, Any] = {"when": when_iso, "text": args.text, "portal_id": pid}
     if args.offset_days is not None:
         diff_obj["offset_days"] = int(args.offset_days)
+    if args.offset_hours is not None:
+        diff_obj["offset_hours"] = int(args.offset_hours)
     if clean_doc:
         diff_obj["document_type_code"] = clean_doc
     if clamped:
@@ -3375,6 +3418,7 @@ async def _tool_set_reminder(ctx: ToolContext, args: SetReminderArgs) -> Dict[st
             "text": args.text,
             "deadline_at": deadline_at.isoformat() if deadline_at else None,
             "offset_days": int(args.offset_days) if args.offset_days is not None else None,
+            "offset_hours": int(args.offset_hours) if args.offset_hours is not None else None,
             "document_type_code": clean_doc,
         },
         diff=diff_obj,
@@ -3699,8 +3743,214 @@ TOOL_REGISTRY["get_ops_health"] = (
 )
 TOOL_REGISTRY["set_reminder"] = (
     SetReminderArgs,
-    "Propose a Tier 1 Casablanca-time reminder (in-app + email, auto-shifted on deadline extension). Pass offset_days=14 for '2 weeks before submission date' and optional document_type_code to link a Documents Hub piece.",
+    "Propose a Tier 1 Casablanca-time reminder (in-app + email, auto-shifted on deadline extension). Pass offset_days=14 or offset_hours=48 (or exact ISO when) and optional document_type_code to link a Documents Hub piece.",
     _tool_set_reminder,
+)
+
+
+class WatchEntityArgs(_StrictArgs):
+    entity_type: str = Field(..., pattern="^(tender|buyer|competitor)$", description="Entity to watch: tender (outcome/winner/cancellation/prorogation), buyer (new tenders), or competitor (wins).")
+    entity_key: Optional[str] = Field(default=None, max_length=255, description="portal_id for tender (auto-filled on offer pages), buyer name/slug, or competitor name.")
+    entity_label: Optional[str] = Field(default=None, max_length=255, description="Human-readable label shown in the confirmation card.")
+    action: str = Field(default="follow", pattern="^(follow|mute|unfollow)$")
+
+
+class ListWatchesArgs(_StrictArgs):
+    entity_type: Optional[str] = Field(default=None, pattern="^(tender|buyer|competitor)$")
+    include_rules: bool = Field(default=True)
+
+
+class CancelReminderArgs(_StrictArgs):
+    reminder_id: Optional[str] = Field(default=None, max_length=64)
+    portal_id: Optional[int] = Field(default=None, ge=1)
+
+
+class UpdateNotificationPrefsArgs(_StrictArgs):
+    quiet_hours_enabled: Optional[bool] = None
+    quiet_start: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    quiet_end: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    p0_bypass_quiet_hours: Optional[bool] = None
+    digest_enabled: Optional[bool] = None
+    digest_hour: Optional[int] = Field(default=None, ge=0, le=23)
+    email_instant_enabled: Optional[bool] = None
+
+
+async def _tool_watch_entity(ctx: ToolContext, args: WatchEntityArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+    from src.engine.agent.notification_tools import normalize_entity_watch_key
+
+    raw_key = args.entity_key or (str(ctx.portal_id) if args.entity_type == "tender" and ctx.portal_id is not None else "")
+    if not raw_key:
+        return {"ok": False, "error": "Précisez la consultation, l'acheteur ou le concurrent à surveiller."}
+    if ctx.thread_id is None:
+        return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
+    norm_key, norm_label = await normalize_entity_watch_key(
+        ctx.session, args.entity_type, raw_key, args.entity_label
+    )
+    triggers = {
+        "tender": "Attribution (nom du gagnant), annulation, infructueux ou prorogation",
+        "buyer": "Publication d'un nouveau marché (BDC/AO)",
+        "competitor": "Nouvelle attribution (solo ou groupement)",
+    }.get(args.entity_type, "Changements")
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="watch_entity",
+        risk_tier=1,
+        payload={
+            "entity_type": args.entity_type,
+            "entity_key": norm_key,
+            "entity_label": norm_label,
+            "action": args.action,
+        },
+        diff={
+            "entity_type": args.entity_type,
+            "entity_key": norm_key,
+            "entity_label": norm_label,
+            "action": args.action,
+            "triggers": triggers,
+        },
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {
+        "ok": True,
+        "status": "pending_confirmation",
+        "action_id": ser["id"],
+        "spoken_summary": ser["spoken_summary"],
+        "diff": ser["diff"],
+        "note": "Proposition de veille créée — demandez à l'utilisateur de cliquer sur Confirmer.",
+    }
+
+
+async def _tool_list_notification_watches(ctx: ToolContext, args: ListWatchesArgs) -> Dict[str, Any]:
+    from src.engine.agent.notification_tools import resolve_user_email
+    from src.models.notification import EntityWatch, NotificationRule
+
+    email = await resolve_user_email(ctx.session, user_id=ctx.user_id)
+    w_stmt = select(EntityWatch).where(EntityWatch.tenant_id == ctx.tenant_id)
+    if email:
+        w_stmt = w_stmt.where(EntityWatch.user_email == email)
+    if args.entity_type:
+        w_stmt = w_stmt.where(EntityWatch.entity_type == args.entity_type)
+    watches = (await ctx.session.execute(w_stmt.limit(50))).scalars().all()
+    out: Dict[str, Any] = {
+        "watches": [
+            {
+                "id": str(w.id),
+                "entity_type": w.entity_type,
+                "entity_key": w.entity_key,
+                "entity_label": w.entity_label,
+                "muted": bool(w.muted),
+                "watch_reason": w.watch_reason,
+            }
+            for w in watches
+        ],
+        "watches_count": len(watches),
+    }
+    if args.include_rules:
+        r_stmt = select(NotificationRule).where(NotificationRule.tenant_id == ctx.tenant_id)
+        if email:
+            r_stmt = r_stmt.where(NotificationRule.user_email == email)
+        rules = (await ctx.session.execute(r_stmt.limit(30))).scalars().all()
+        out["rules"] = [
+            {
+                "id": str(r.id),
+                "name": r.name,
+                "is_active": bool(r.is_active),
+                "source_types": list(r.source_types or []),
+                "include_keywords": list(r.include_keywords or []),
+                "regions": list(r.regions or []),
+                "grouping_mode": r.grouping_mode,
+            }
+            for r in rules
+        ]
+        out["rules_count"] = len(rules)
+    return out
+
+
+async def _tool_cancel_reminder(ctx: ToolContext, args: CancelReminderArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+    from src.models.agent import DossierReminder
+
+    pid = args.portal_id if args.portal_id is not None else ctx.portal_id
+    if not args.reminder_id and pid is None:
+        return {"ok": False, "error": "Précisez reminder_id ou portal_id."}
+    if ctx.thread_id is None:
+        return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
+    cnt = 1
+    if not args.reminder_id and pid is not None:
+        rows = (
+            await ctx.session.execute(
+                select(DossierReminder).where(
+                    DossierReminder.tenant_id == ctx.tenant_id,
+                    DossierReminder.portal_id == int(pid),
+                    DossierReminder.status == "scheduled",
+                )
+            )
+        ).scalars().all()
+        cnt = len(rows)
+        if cnt == 0:
+            return {"ok": False, "error": f"Aucun rappel programmé trouvé pour le dossier #{pid}."}
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="cancel_reminder",
+        risk_tier=1,
+        payload={"reminder_id": args.reminder_id, "portal_id": int(pid) if pid is not None else None},
+        diff={"reminder_id": args.reminder_id, "portal_id": int(pid) if pid is not None else None, "count": cnt},
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {"ok": True, "status": "pending_confirmation", "action_id": ser["id"], "spoken_summary": ser["spoken_summary"], "diff": ser["diff"]}
+
+
+async def _tool_update_notification_preferences(ctx: ToolContext, args: UpdateNotificationPrefsArgs) -> Dict[str, Any]:
+    from src.engine.agent.actions import create_proposal, serialize_action
+
+    updates = {k: v for k, v in args.model_dump().items() if v is not None}
+    if not updates:
+        return {"ok": False, "error": "Aucun paramètre de notification à modifier."}
+    if ctx.thread_id is None:
+        return {"ok": False, "status": "no_thread", "error": "Aucune conversation active."}
+    action = await create_proposal(
+        ctx.session,
+        tenant_id=ctx.tenant_id,
+        thread_id=ctx.thread_id,
+        user_id=ctx.user_id,
+        kind="update_notification_prefs",
+        risk_tier=1,
+        payload={"updates": updates},
+        diff={"updates": updates},
+    )
+    ser = serialize_action(action)
+    ctx.pending_proposals.append(ser)
+    return {"ok": True, "status": "pending_confirmation", "action_id": ser["id"], "spoken_summary": ser["spoken_summary"], "diff": ser["diff"]}
+
+
+TOOL_REGISTRY["watch_entity"] = (
+    WatchEntityArgs,
+    "Propose a Tier 1 watch/alert on a tender (winner/cancellation/prorogation), buyer (new tenders), or competitor (wins, alias-resolved). Creates a confirmation card — never writes before confirmation.",
+    _tool_watch_entity,
+)
+TOOL_REGISTRY["list_notification_watches"] = (
+    ListWatchesArgs,
+    "List the user's active entity watches (tenders, buyers, competitors) and notification alert rules.",
+    _tool_list_notification_watches,
+)
+TOOL_REGISTRY["cancel_reminder"] = (
+    CancelReminderArgs,
+    "Propose cancelling one or more scheduled dossier reminders (Tier 1 confirmation card, undoable).",
+    _tool_cancel_reminder,
+)
+TOOL_REGISTRY["update_notification_preferences"] = (
+    UpdateNotificationPrefsArgs,
+    "Propose updating notification preferences (quiet hours, instant email, daily digest hour) via a Tier 1 confirmation card.",
+    _tool_update_notification_preferences,
 )
 
 
