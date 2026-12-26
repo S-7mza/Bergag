@@ -45,22 +45,30 @@ def _percentile(vals: List[float], p: float) -> float:
     return round(s[idx], 1)
 
 
-async def _offline_classifier(user_message: str, **kwargs: Any) -> GateDecision:
-    low = (user_message or "").lower()
+async def _offline_classifier(system_prompt: str, user_payload: str = "", **kwargs: Any) -> Dict[str, Any]:
+    """Deterministic Tier-1 mock matching `gate.run_gate()` contract: (system_prompt, user_payload_json) -> dict."""
+    import json as _json
+    raw = user_payload or system_prompt or ""
+    try:
+        parsed = _json.loads(raw)
+        user_message = str(parsed.get("user_message") or raw) if isinstance(parsed, dict) else raw
+    except Exception:
+        user_message = raw
+    low = user_message.lower()
     if any(w in low for w in ("fausse", "fake")):
-        return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="tier0_continuation", confidence=0.95)
+        return {"scope": "in", "intent": "offer_qa", "language": "fr", "script": "latin", "confidence": 0.95}
     if any(w in low for w in ("مواصفات", "ضمان", "تعمق")):
         lang = "darija" if "فهاد" in user_message else "ar"
-        return GateDecision(scope="in", intent="offer_qa", language=lang, script="arabic", tier="tier0_continuation", confidence=0.95)
+        return {"scope": "in", "intent": "offer_qa", "language": lang, "script": "arabic", "confidence": 0.95}
     if any(w in low for w in ("chno", "zid f tefsil")):
-        return GateDecision(scope="in", intent="offer_qa", language="darija", script="latin", tier="tier0_continuation", confidence=0.95)
+        return {"scope": "in", "intent": "offer_qa", "language": "darija", "script": "latin", "confidence": 0.95}
     if any(w in low for w in ("camera", "deepen this")):
-        return GateDecision(scope="in", intent="offer_qa", language="en", script="latin", tier="tier0_continuation", confidence=0.95)
+        return {"scope": "in", "intent": "offer_qa", "language": "en", "script": "latin", "confidence": 0.95}
     if any(w in low for w in ("pénalit", "penalit", "retenue", "plafond", "prix de référence", "moins-disant", "moins disant", "moins cher", "gagnant", "qui remporte")):
-        return GateDecision(scope="in", intent="law_qa", language="fr", script="latin", tier="tier0_continuation", needs_law_search=True, confidence=0.9)
+        return {"scope": "in", "intent": "law_qa", "language": "fr", "script": "latin", "needs_law_search": True, "confidence": 0.9}
     if any(w in low for w in ("prix", "coût", "marge", "tva", "chiffre", "400 000", "965 000", "990 000")):
-        return GateDecision(scope="in", intent="pricing", language="fr", script="latin", tier="tier0_continuation", confidence=0.9)
-    return GateDecision(scope="in", intent="offer_qa", language="fr", script="latin", tier="tier0_continuation", confidence=0.9)
+        return {"scope": "in", "intent": "pricing", "language": "fr", "script": "latin", "confidence": 0.9}
+    return {"scope": "in", "intent": "offer_qa", "language": "fr", "script": "latin", "confidence": 0.9}
 
 
 def _make_rest_llm_caller(api_key: str, *, mode: str = "live", capture: Optional[Dict[str, Any]] = None):
