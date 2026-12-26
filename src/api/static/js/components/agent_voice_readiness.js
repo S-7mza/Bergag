@@ -293,12 +293,18 @@
 
     const o = opts || {};
     if (!o.visible) {
+      stage.hidden = true;
       stage.classList.add("hidden");
       stage.classList.remove("is-ready", "is-capturing", "is-greeting", "is-error", "is-audio-suspended");
       stage.dataset.phase = "idle";
+      stage.dataset.owner = "";
+      if (labelEl) labelEl.textContent = "";
+      if (detailEl) detailEl.textContent = "";
+      if (timerEl) { timerEl.textContent = ""; timerEl.classList.add("hidden"); }
       return;
     }
     const phase = String(o.phase || "preparing");
+    stage.hidden = false;
     stage.classList.remove("hidden", "is-ready", "is-capturing", "is-greeting", "is-error", "is-audio-suspended");
     if (phase === "ready") stage.classList.add("is-ready");
     else if (phase === "capturing") stage.classList.add("is-capturing");

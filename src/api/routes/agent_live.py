@@ -78,8 +78,33 @@ async def _authenticate_ws(websocket: WebSocket):
             return None
 
 
+import hashlib
+
+_GENAI_CLIENT_CACHE: Dict[str, Any] = {}
+_TOOL_DECLS_CACHE: Dict[str, list[Any]] = {}
+
+
+def _get_cached_genai_client(api_key: str) -> Any:
+    """Reuses a single genai.Client per API key hash to keep TLS/HTTP pools warm (no billable session)."""
+    from google import genai
+
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+    client = _GENAI_CLIENT_CACHE.get(key_hash)
+    if client is None:
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+        _GENAI_CLIENT_CACHE[key_hash] = client
+    return client
+
+
 def _to_genai_tool_declarations(schemas: list[Dict[str, Any]]) -> list[Any]:
     from google.genai import types
+
+    if not schemas:
+        return []
+    sig = hashlib.sha256(json.dumps(schemas, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    cached = _TOOL_DECLS_CACHE.get(sig)
+    if cached is not None:
+        return cached
 
     decls = []
     for s in schemas:
@@ -90,7 +115,37 @@ def _to_genai_tool_declarations(schemas: list[Dict[str, Any]]) -> list[Any]:
                 parameters=s.get("parameters"),
             )
         )
-    return [types.Tool(function_declarations=decls)] if decls else []
+    result = [types.Tool(function_declarations=decls)] if decls else []
+    _TOOL_DECLS_CACHE[sig] = result
+    return result
+
+
+@router.post("/api/agent/live/warmup")
+async def warmup_live_voice() -> Dict[str, Any]:
+    """Privacy- and billing-safe warmup (imports SDK, caches genai.Client & tool declarations).
+
+    NEVER opens a Gemini Live session or requests microphone access.
+    """
+    t0 = time.monotonic()
+    warmed_sdk = False
+    warmed_tools = 0
+    try:
+        from src.config.settings import settings as _settings
+        api_key = (_settings.gemini_api_key or "").strip()
+        if api_key:
+            _get_cached_genai_client(api_key)
+            warmed_sdk = True
+        decls = _to_genai_tool_declarations(build_live_tool_declarations())
+        if decls and getattr(decls[0], "function_declarations", None):
+            warmed_tools = len(decls[0].function_declarations)
+    except Exception as exc:
+        logger.debug("[LiveVoice] warmup skipped: %s", type(exc).__name__)
+    return {
+        "ok": True,
+        "warmed_sdk": warmed_sdk,
+        "warmed_tools": warmed_tools,
+        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 1),
+    }
 
 
 async def _get_or_create_live_thread(
@@ -478,8 +533,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     )
 
     try:
-        from google import genai
         from google.genai import types
+        client = _get_cached_genai_client(api_key)
     except Exception:
         await websocket.send_json({
             "type": "error",
@@ -488,8 +543,6 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         })
         await websocket.close(code=4503)
         return
-
-    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     in_tr_cfg = types.AudioTranscriptionConfig()
     vocab_terms = [
         "BDC", "AO", "CPS", "RC", "BPDE", "DCE", "MAD", "HT", "TTC", "TVA",

@@ -363,6 +363,10 @@ html.dark .bg-analysis-inset {
 }
 
 /* ── Voice Preparing → Ready Animated Stage Indicator ───────────────── */
+.ms-voice-stage.hidden,
+.ms-voice-stage[hidden] {
+  display: none !important;
+}
 .ms-voice-stage {
   display: flex;
   flex-direction: column;

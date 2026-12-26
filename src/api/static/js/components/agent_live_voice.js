@@ -976,6 +976,56 @@
     return ok;
   }
 
+  let prewarmedWorkletUrl = null;
+  let micPermissionState = "unknown";
+  let lastWarmupAtMs = 0;
+  const WARMUP_COOLDOWN_MS = 60000;
+
+  function ensureWorkletUrl() {
+    if (prewarmedWorkletUrl) return prewarmedWorkletUrl;
+    const workletCode = `
+      class PcmCaptureProcessor extends AudioWorkletProcessor {
+        constructor() { super(); this._buf = []; this._len = 0; }
+        process(inputs) {
+          const ch = inputs[0] && inputs[0][0];
+          if (!ch) return true;
+          this._buf.push(ch.slice());
+          this._len += ch.length;
+          if (this._len >= 2048) {
+            const out = new Float32Array(this._len);
+            let off = 0;
+            for (const b of this._buf) { out.set(b, off); off += b.length; }
+            this._buf = []; this._len = 0;
+            this.port.postMessage(out, [out.buffer]);
+          }
+          return true;
+        }
+      }
+      registerProcessor('bergag-pcm-capture', PcmCaptureProcessor);
+    `;
+    try {
+      const blob = new Blob([workletCode], { type: "application/javascript" });
+      prewarmedWorkletUrl = URL.createObjectURL(blob);
+    } catch (_) {}
+    return prewarmedWorkletUrl;
+  }
+
+  function prewarmVoiceSafely() {
+    // Privacy- & billing-safe pre-warm: NEVER calls getUserMedia() and NEVER opens /ws/agent/live.
+    ensureWorkletUrl();
+    if (navigator.permissions && typeof navigator.permissions.query === "function") {
+      navigator.permissions.query({ name: "microphone" })
+        .then((res) => { micPermissionState = res.state || "unknown"; })
+        .catch(() => {});
+    }
+    const now = Date.now();
+    if (now - lastWarmupAtMs < WARMUP_COOLDOWN_MS) return;
+    lastWarmupAtMs = now;
+    try {
+      fetch("/api/agent/live/warmup", { method: "POST", credentials: "same-origin" }).catch(() => {});
+    } catch (_) {}
+  }
+
   async function setupMicPipeline() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!audioCtx || audioCtx.state === "closed") {
@@ -1006,37 +1056,18 @@
     micFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
     lowpass.connect(micAnalyser);
 
-    // Preferred: off-main-thread AudioWorkletNode (no stutter, no speaker feedback).
+    // Preferred: off-main-thread AudioWorkletNode (reuses pre-warmed Blob URL).
     if (audioCtx.audioWorklet && typeof AudioWorkletNode === "function") {
       try {
-        const workletCode = `
-          class PcmCaptureProcessor extends AudioWorkletProcessor {
-            constructor() { super(); this._buf = []; this._len = 0; }
-            process(inputs) {
-              const ch = inputs[0] && inputs[0][0];
-              if (!ch) return true;
-              this._buf.push(ch.slice());
-              this._len += ch.length;
-              if (this._len >= 2048) {
-                const out = new Float32Array(this._len);
-                let off = 0;
-                for (const b of this._buf) { out.set(b, off); off += b.length; }
-                this._buf = []; this._len = 0;
-                this.port.postMessage(out, [out.buffer]);
-              }
-              return true;
-            }
-          }
-          registerProcessor('bergag-pcm-capture', PcmCaptureProcessor);
-        `;
-        const blob = new Blob([workletCode], { type: "application/javascript" });
-        workletUrl = URL.createObjectURL(blob);
-        await audioCtx.audioWorklet.addModule(workletUrl);
-        const node = new AudioWorkletNode(audioCtx, "bergag-pcm-capture");
-        node.port.onmessage = (ev) => sendPcmChunk(ev.data, audioCtx.sampleRate);
-        lowpass.connect(node);
-        micNode = node;
-        return;
+        const url = ensureWorkletUrl();
+        if (url) {
+          await audioCtx.audioWorklet.addModule(url);
+          const node = new AudioWorkletNode(audioCtx, "bergag-pcm-capture");
+          node.port.onmessage = (ev) => sendPcmChunk(ev.data, audioCtx.sampleRate);
+          lowpass.connect(node);
+          micNode = node;
+          return;
+        }
       } catch {
         // Fall through to muted-gain ScriptProcessor fallback for older Safari.
       }
@@ -1469,6 +1500,12 @@
   });
 
   voiceBtn.addEventListener("click", startSession);
+  voiceBtn.addEventListener("pointerenter", prewarmVoiceSafely, { passive: true });
+  voiceBtn.addEventListener("focus", prewarmVoiceSafely, { passive: true });
+  document.getElementById("bergag-agent-dictate-btn")?.addEventListener("pointerenter", prewarmVoiceSafely, { passive: true });
+  document.querySelectorAll("[data-agent-open]").forEach((el) => {
+    el.addEventListener("click", () => { setTimeout(prewarmVoiceSafely, 120); }, { passive: true });
+  });
   voiceMute?.addEventListener("click", toggleMute);
   voiceStop?.addEventListener("click", stopSession);
   voiceOutputBtn?.addEventListener("click", cycleAudioOutput);
@@ -1512,9 +1549,12 @@
       wsOpen: Boolean(ws && ws.readyState === WebSocket.OPEN),
       audioState: audioCtx ? audioCtx.state : null,
       readyAnnounced: liveReadyAnnounced,
+      micPermissionState,
+      prewarmedWorklet: Boolean(prewarmedWorkletUrl),
       chunksSent: diagChunksSent,
       waterfall: liveTracer ? liveTracer.snapshot() : null,
     }),
+    prewarm: prewarmVoiceSafely,
     getWaterfall: () => (liveTracer ? liveTracer.snapshot() : null),
     renderVisualCard,
     getThreadId: () => activeThreadId,

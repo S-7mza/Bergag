@@ -1,6 +1,6 @@
 <!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
 <link rel="stylesheet" href="/static/css/agent_chat.css?v=20261225a">
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261226a">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261226b">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
@@ -242,6 +242,8 @@
     <div id="bergag-agent-composer-wrap" class="shrink-0 px-3.5 pt-2.5 pb-2.5">
       <!-- Shared Preparing -> Ready Animated Stage Indicator (Live Voice + Dictation) -->
       <div id="bergag-agent-voice-stage"
+           hidden
+           data-phase="idle"
            class="hidden ms-voice-stage"
            role="status"
            aria-live="polite"
@@ -266,10 +268,10 @@
             </svg>
           </span>
         </div>
-        <div id="bergag-agent-voice-stage-label" class="ms-voice-stage-label">Préparation du micro…</div>
+        <div id="bergag-agent-voice-stage-label" class="ms-voice-stage-label"></div>
         <div class="ms-voice-stage-meta">
-          <span id="bergag-agent-voice-stage-detail">Connexion en cours</span>
-          <span id="bergag-agent-voice-stage-timer" class="ms-voice-stage-timer">0.0 s</span>
+          <span id="bergag-agent-voice-stage-detail"></span>
+          <span id="bergag-agent-voice-stage-timer" class="ms-voice-stage-timer hidden"></span>
         </div>
       </div>
 
@@ -463,6 +465,6 @@
 
 </div>
 
-<script src="/static/js/components/agent_voice_readiness.js?v=20261226a" defer></script>
+<script src="/static/js/components/agent_voice_readiness.js?v=20261226b" defer></script>
 <script src="/static/js/components/agent_chat.js?v=20261226b" defer></script>
-<script src="/static/js/components/agent_live_voice.js?v=20261226a" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20261226b" defer></script>

@@ -112,3 +112,63 @@ def test_drawer_accessibility_and_reduced_motion_css():
     assert "@media (prefers-reduced-motion: reduce)" in css
     assert ".ms-voice-orb-ring" in css
     assert "will-change: transform, opacity;" in css
+
+
+def test_voice_stage_hidden_by_default_and_css_cascade_safe():
+    html = DRAWER_HTML.read_text(encoding="utf-8")
+    css = MOUSTASHAR_CSS.read_text(encoding="utf-8")
+    assert ".ms-voice-stage.hidden" in css
+    assert ".ms-voice-stage[hidden]" in css
+    assert "display: none !important;" in css
+    # Initial DOM must never contain fake frozen placeholder text
+    assert "Préparation du micro…" not in html
+    assert "Connexion en cours" not in html
+    assert "0.0 s" not in html
+    assert 'data-phase="idle"' in html
+    assert 'class="hidden ms-voice-stage"' in html
+
+
+def test_prewarm_never_opens_mic_or_websocket():
+    live_js = (ROOT / "src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    start = live_js.index("function prewarmVoiceSafely()")
+    end = live_js.index("async function setupMicPipeline()")
+    code_lines = [ln for ln in live_js[start:end].splitlines() if not ln.strip().startswith("//")]
+    body = "\n".join(code_lines)
+    assert "getUserMedia(" not in body
+    assert "new WebSocket(" not in body
+    assert "/api/agent/live/warmup" in body
+    assert "permissions.query" in body
+
+
+def test_server_warmup_endpoint_and_tool_cache(monkeypatch):
+    import asyncio
+    import sys
+    import types as py_types
+    from src.api.routes import agent_live
+
+    built = []
+
+    class _FakeDecl:
+        def __init__(self, **kw):
+            built.append(kw["name"])
+
+    class _FakeTool:
+        def __init__(self, function_declarations):
+            self.function_declarations = function_declarations
+
+    fake_types = py_types.SimpleNamespace(FunctionDeclaration=_FakeDecl, Tool=_FakeTool)
+    fake_genai = py_types.SimpleNamespace(types=fake_types, Client=lambda **kw: object())
+    fake_google = py_types.SimpleNamespace(genai=fake_genai)
+    monkeypatch.setitem(sys.modules, "google", fake_google)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
+
+    agent_live._TOOL_DECLS_CACHE.clear()
+    agent_live._GENAI_CLIENT_CACHE.clear()
+    r1 = asyncio.run(agent_live.warmup_live_voice())
+    first_build_count = len(built)
+    r2 = asyncio.run(agent_live.warmup_live_voice())
+    assert r1["ok"] is True and r2["ok"] is True
+    assert r1["warmed_tools"] > 0
+    assert r2["warmed_tools"] == r1["warmed_tools"]
+    assert len(built) == first_build_count  # Second warmup served strictly from cache!
+    assert len(agent_live._TOOL_DECLS_CACHE) == 1
