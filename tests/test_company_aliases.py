@@ -78,6 +78,7 @@ def test_verified_seed_aliases_unify_sanofi_variants() -> None:
         resolved = alias_map.get(k, (k, variant))[0]
         assert resolved == "sanofiaventismaroc", f"{variant!r} -> {k!r} -> {resolved!r}"
     assert alias_map["sanofi"][1] == "SANOFI-AVENTIS MAROC"
+    assert alias_map["groupepapera"] == ("groupeparera", "GROUPE PARERA")
 
 
 def test_clean_display_name() -> None:

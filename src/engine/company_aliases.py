@@ -53,6 +53,7 @@ VERIFIED_SEED_ALIASES: Tuple[Tuple[str, str, str, str], ...] = (
     ("sanofi", "sanofiaventismaroc", "SANOFI-AVENTIS MAROC", "medical_pharma"),
     ("sanofianentismaroc", "sanofiaventismaroc", "SANOFI-AVENTIS MAROC", "medical_pharma"),
     ("sanofiaventis", "sanofiaventismaroc", "SANOFI-AVENTIS MAROC", "medical_pharma"),
+    ("groupepapera", "groupeparera", "GROUPE PARERA", "etudes_audit"),
 )
 
 

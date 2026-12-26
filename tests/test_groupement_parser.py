@@ -103,6 +103,14 @@ def test_parse_consortium_extracts_mandataire() -> None:
         "CONSULTING ENGINEERING DEVELOPMENT ETAFAT INGENIERIE",
     ]
 
+    # Balanced paren closing right before OCR guillemet (second prod #250 lot)
+    res250b = parse_consortium(
+        "Groupement conjoint (ETAFAT-GROUPE PAPERA-CONSULTING ENGINEERING DEVELOPMENT) << ETAFAT INGENIERIE"
+    )
+    assert res250b.is_consortium is True
+    assert ")" not in res250b.members[2]
+    assert res250b.members[2] == "CONSULTING ENGINEERING DEVELOPMENT ETAFAT INGENIERIE"
+
 
 def test_split_multi_lot_summary_strips_lot_numbers_only_in_summary() -> None:
     assert split_multi_lot_summary("1 AGENTIS / 3 AGENTIS / 5 STERIFIL / 11 MEDICALEX") == [

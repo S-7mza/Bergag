@@ -135,6 +135,10 @@ def _clean_member(m: str) -> Tuple[str, bool]:
         s = _MANDATAIRE_TAG_RE.sub(" ", s)
         s = re.sub(r"\s+", " ", s).strip(" .;,:-/")
     s = _CITY_PAREN_RE.sub("", s).strip(" .;,:-/()")
+    # Strip stray unmatched ")" left by OCR inside a split group like "(A-B) C"
+    if s.count(")") > s.count("("):
+        s = re.sub(r"\)\s*", " ", s)
+        s = re.sub(r"\s+", " ", s).strip(" .;,:-/()")
     s = re.sub(r"^(?:et\s+|entre\s+|la\s+(?=soci[eé]t[eé]\b|st[eé]\.?))", "", s, flags=re.IGNORECASE).strip(" .;,:-/()")
     return s, is_mand
 
