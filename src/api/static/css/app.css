@@ -1574,7 +1574,12 @@ html.light .bg-emerald-500.text-slate-950:hover {
     }
 }
 @media (min-width: 768px) {
-    .doc-decision-bar {
-        padding-right: 11.5rem !important;
+    /* Shorten the sticky decision bar so its rounded right edge stops cleanly to the left
+       of the floating bottom-right Mostachar AI launcher pill (0 overlap, no empty tail). */
+    body:not(.bergag-agent-docked) .doc-decision-bar {
+        margin-right: 11.25rem !important;
+    }
+    .detail-rail {
+        padding-bottom: 5.25rem;
     }
 }
