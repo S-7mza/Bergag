@@ -126,6 +126,16 @@ _FR_STOPWORDS = frozenset({
     "an", "ans", "dh", "dhs", "mad", "ht", "ttc", "eur", "ch",
 })
 _TOKEN_RE = re.compile(r"[A-Za-zÀ-ÿ0-9\u0600-\u06ff]+")
+_FR_INVARIABLE_S = frozenset({"avis", "mois", "temps", "corps", "cours", "fonds", "poids", "tiers", "vers", "pays", "prix", "taux"})
+_LATIN_WORD_RE = re.compile(r"^[a-zà-ÿ]+$")
+
+
+def fr_stem(tok: str) -> str:
+    """Light French singular stem for plural/singular matching (preserves accents & invariables)."""
+    t = (tok or "").lower()
+    if len(t) >= 5 and t.endswith("s") and t not in _FR_INVARIABLE_S and _LATIN_WORD_RE.match(t):
+        return t[:-1]
+    return t
 
 
 def tokenize_search_terms(text: str) -> List[str]:
@@ -141,26 +151,36 @@ def tokenize_search_terms(text: str) -> List[str]:
     return out
 
 
+def _pg_lexeme(tok: str) -> str:
+    """Format a single token for `to_tsquery('simple', ...)`, adding `:*` prefix for Latin words >= 5 chars."""
+    stem = fr_stem(tok)
+    if len(stem) >= 5 and _LATIN_WORD_RE.match(stem) and stem not in _FR_INVARIABLE_S:
+        return f"{stem}:*"
+    return stem
+
+
 def build_pg_tsquery(query: str, expanded_terms: Sequence[str] = (), *, max_terms: int = 20) -> str:
     """Build a Postgres `to_tsquery('simple', ...)` expression preserving accented French & Arabic.
 
-    ORs individual meaningful query terms (so `ts_rank_cd` ranks pages with more matches highest)
+    ORs individual meaningful query terms (so `ts_rank_cd` ranks pages with more matches highest),
+    applies light French plural prefix matching (`pénalités` -> `pénalité:*`),
     and keeps multi-word glossary expansions as grouped AND phrases.
     """
     branches: List[str] = []
     seen: set[str] = set()
 
     for tok in tokenize_search_terms(query):
-        if tok not in seen:
-            seen.add(tok)
-            branches.append(tok)
+        lex = _pg_lexeme(tok)
+        if lex not in seen:
+            seen.add(lex)
+            branches.append(lex)
         if len(branches) >= max_terms:
             break
 
     for term in list(expanded_terms or [])[:6]:
         if len(branches) >= max_terms:
             break
-        phrase_toks = tokenize_search_terms(str(term))
+        phrase_toks = [_pg_lexeme(t) for t in tokenize_search_terms(str(term))]
         if not phrase_toks:
             continue
         expr = " & ".join(phrase_toks) if len(phrase_toks) > 1 else phrase_toks[0]
@@ -186,6 +206,7 @@ def search_tenant_dce_chunks(
     tokens = set(tokenize_search_terms(query))
     for term in expanded:
         tokens.update(tokenize_search_terms(term))
+    token_stems = {fr_stem(t) for t in tokens}
 
     scored: List[tuple[float, Dict[str, Any]]] = []
     tid_str = str(tenant_id)
@@ -195,11 +216,15 @@ def search_tenant_dce_chunks(
             continue
         hay = f"{ch.get('file_name', '')} {ch.get('text', '')}".lower()
         hay_words = set(_TOKEN_RE.findall(hay))
+        hay_stems = {fr_stem(w) for w in hay_words}
         score = 0.0
         for tok in tokens:
+            stem = fr_stem(tok)
             if tok in hay_words:
                 score += 2.0
-            elif len(tok) >= 4 and tok in hay:
+            elif stem in hay_stems:
+                score += 1.8
+            elif len(stem) >= 4 and stem in hay:
                 score += 1.0
         if score > 0:
             scored.append((score, ch))

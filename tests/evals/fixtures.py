@@ -188,24 +188,18 @@ def build_mock_tool_response(
         if repeat_already_cited and chunks:
             selected = chunks[:1]
         else:
-            import re as _re
-            _FR_STOP = {
-                "les", "des", "une", "sur", "dans", "avec", "pour", "est", "que",
-                "qui", "pas", "plus", "par", "pendant", "nous", "vous", "cette",
-                "sont", "quels", "quelles", "quel", "quelle", "chacune", "chacun",
-                "chez", "etre", "avoir", "tout", "tous", "apres", "après", "elle",
-                "mais", "aux", "son", "ses", "leur", "leurs", "notre", "votre",
-            }
-            q = str(args.get("query") or "").lower()
-            q_terms = [
-                t for t in _re.findall(r"[^\W\d_]{3,}|\d{2,}", q)
-                if t not in _FR_STOP
-            ]
+            from src.engine.agent.dce_indexer import fr_stem, tokenize_search_terms
+
+            q_terms = tokenize_search_terms(str(args.get("query") or ""))
             if q_terms:
                 scored = []
                 for c in chunks:
                     hay = c["content"].lower()
-                    score = sum(1 for t in q_terms if t in hay)
+                    hay_stems = {fr_stem(w) for w in tokenize_search_terms(hay)}
+                    score = sum(
+                        2 if (t in hay or fr_stem(t) in hay_stems) else (1 if len(fr_stem(t)) >= 4 and fr_stem(t) in hay else 0)
+                        for t in q_terms
+                    )
                     if score > 0:
                         scored.append((score, c))
                 scored.sort(key=lambda x: -x[0])

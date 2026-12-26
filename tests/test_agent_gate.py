@@ -184,16 +184,28 @@ def test_dce_search_preserves_accents_strips_punctuation_and_ignores_dh_currency
 
     # 3. Postgres tsquery keeps accents intact and ORs terms instead of AND'ing the whole sentence
     tsq = build_pg_tsquery(q, expanded)
-    assert "préventives" in tsq
+    assert "préventive" in tsq
     assert "garantie" in tsq
     assert "pr & ventives" not in tsq
     assert " | " in tsq
+
+    # 3b. French plural/singular stemming ("pénalités" <-> "Pénalité", without mangling "avis"/"mois")
+    from src.engine.agent.dce_indexer import fr_stem
+    assert fr_stem("pénalités") == "pénalité"
+    assert fr_stem("garanties") == "garantie"
+    assert fr_stem("avis") == "avis"
+    assert fr_stem("mois") == "mois"
+    assert "pénalité:*" in build_pg_tsquery("Approfondir, surtout les pénalités")
 
     # 4. Lexical search finds CPS p.14 ("Garantie de 24 mois.") ahead of p.18 ("pendant 5 ans")
     chunks = [
         {"chunk_id": "p18", "tenant_id": "t1", "shared_allowed": False, "file_name": "CPS.pdf", "page": 18, "sha256": "a" * 64, "source_trust": "tenant_browser_upload", "language": "fr", "ocr_confidence": 1.0, "needs_vision_fallback": False, "text": "Pièces de rechange disponibles pendant 5 ans."},
         {"chunk_id": "p14", "tenant_id": "t1", "shared_allowed": False, "file_name": "CPS.pdf", "page": 14, "sha256": "b" * 64, "source_trust": "tenant_browser_upload", "language": "fr", "ocr_confidence": 1.0, "needs_vision_fallback": False, "text": "Garantie de 24 mois. Délai d'intervention : 48 heures."},
+        {"chunk_id": "p15", "tenant_id": "t1", "shared_allowed": False, "file_name": "CPS.pdf", "page": 15, "sha256": "c" * 64, "source_trust": "tenant_browser_upload", "language": "fr", "ocr_confidence": 1.0, "needs_vision_fallback": False, "text": "Pénalité de 500 DH par jour calendaire de retard d'intervention, plafonnée à 10% du montant du marché."},
     ]
     hits = search_tenant_dce_chunks(chunks, tenant_id="t1", query=q, top_k=3, wrap_untrusted=False)
     assert hits and hits[0]["page"] == 14
     assert hits[0]["score"] >= 2.0
+
+    hits_pen = search_tenant_dce_chunks(chunks, tenant_id="t1", query="Approfondir, surtout les pénalités", top_k=2, wrap_untrusted=False)
+    assert hits_pen and hits_pen[0]["page"] == 15
