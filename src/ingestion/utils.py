@@ -202,27 +202,24 @@ _GROUPEMENT_SPLIT_RE = re.compile(r"\s+(?:et|&)\s+|\s*[/+,]\s*", re.IGNORECASE)
 def company_group_key(name: str) -> str:
     """Space-insensitive grouping key (`OMNI DATA` == `OMNIDATA`, `EL AMRANI` == `ELAMRANI`).
 
-    Also canonicalizes `Groupement` / `GME` consortium member order alphabetically so
-    `GROUPEMENT A ET B` == `Groupement B et A`, while keeping consortia strictly separate
-    from their standalone member companies.
+    Also canonicalizes `Groupement` / `GPT` / `GROUP` / `GRP` / `GR` / `GME` consortium
+    member order alphabetically (stripping `entre`, `mandataire`, city parens) so
+    `GPT : NOVAQUA / TSOR` == `Gpt : TSOR / NOVAQUA`, while keeping consortia strictly
+    separate from their standalone member companies.
     """
     if name:
-        unescaped = html.unescape(str(name)).replace("’", "'").replace("`", "'")
-        plain = "".join(
-            c for c in unicodedata.normalize("NFKD", unescaped.lower().strip())
-            if not unicodedata.combining(c)
-        )
-        plain = re.sub(r"\s+", " ", plain).strip()
-        m = _GROUPEMENT_PREFIX_RE.match(plain)
-        if m:
-            rest = plain[m.end():].strip()
-            parts = [p.strip() for p in _GROUPEMENT_SPLIT_RE.split(rest) if p.strip()]
+        from src.engine.groupement_parser import parse_consortium, strip_arabic_company_prefix
+
+        cleaned_name = strip_arabic_company_prefix(str(name))
+        parsed = parse_consortium(cleaned_name)
+        if parsed.is_consortium and len(parsed.members) >= 2:
             member_keys = sorted({
-                k for p in parts
-                if (k := normalize_company_key(p).replace(" ", ""))
+                k for m in parsed.members
+                if (k := normalize_company_key(m).replace(" ", ""))
             })
             if len(member_keys) >= 2:
                 return f"groupement{''.join(member_keys)}"
+        return normalize_company_key(cleaned_name).replace(" ", "")
     return normalize_company_key(name).replace(" ", "")
 
 

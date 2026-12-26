@@ -636,6 +636,16 @@
                                           x-text="formatCompactMad(c.avg_contract_mad)"></span>
                                 </div>
                             </div>
+                            <div x-show="(c.consortium_wins || 0) > 0"
+                                 class="mt-1.5 pt-1.5 border-t border-slate-800/40 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-indigo-300/95">
+                                <span class="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/40 font-semibold text-indigo-200 whitespace-nowrap"
+                                      x-text="'+' + c.consortium_wins + ' en groupement'"></span>
+                                <span class="tabular-nums text-slate-300"
+                                      x-text="'face ' + formatCompactMad(c.consortium_full_mad) + (c.consortium_share_mad ? ' (part est. ~' + formatCompactMad(c.consortium_share_mad) + ')' : '')"></span>
+                                <span x-show="(c.frequent_partners || []).length > 0"
+                                      class="text-slate-400 truncate"
+                                      x-text="'avec ' + (c.frequent_partners || []).slice(0, 2).map(p => p.name).join(', ')"></span>
+                            </div>
                         </button>
                     </template>
                 </div>
@@ -714,6 +724,13 @@
                                 <span class="block text-[11px]" :class="radarFilters.sortBy === 'avg_amount' ? 'text-indigo-300 font-semibold' : 'text-slate-400'">Moyenne / marché<span x-show="radarFilters.sortBy === 'avg_amount'"> ↓</span></span>
                                 <span class="block font-semibold text-cyan-300 tabular-nums" x-text="formatCompactMad(c.avg_contract_mad)"></span>
                             </div>
+                        </div>
+                        <div x-show="(c.consortium_wins || 0) > 0"
+                             class="mt-1.5 pt-1.5 border-t border-slate-800/40 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-indigo-300/95">
+                            <span class="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/40 font-semibold text-indigo-200 whitespace-nowrap"
+                                  x-text="'+' + c.consortium_wins + ' en groupement'"></span>
+                            <span class="tabular-nums text-slate-300"
+                                  x-text="'face ' + formatCompactMad(c.consortium_full_mad) + (c.consortium_share_mad ? ' (part est. ~' + formatCompactMad(c.consortium_share_mad) + ')' : '')"></span>
                         </div>
                     </button>
                 </template>

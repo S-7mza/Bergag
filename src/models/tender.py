@@ -497,3 +497,47 @@ class CompanyAlias(Base):
     )
 
 
+class AwardParticipant(Base):
+    """Consortium member participation index for zero-double-counting Solo vs Groupement KPIs.
+
+    Stores only consortium (`GROUPEMENT` / `GPT` / `GROUP` / `GR`) members, preserving
+    both full face value (`full_contract_mad`) and equal-share estimate (`split_share_mad`).
+    """
+    __tablename__ = "award_participants"
+    __table_args__ = (
+        Index("ix_award_participants_canonical_key", "canonical_key"),
+        Index("ix_award_participants_award_id", "award_id"),
+        Index("ix_award_participants_lot_id", "ao_award_lot_id"),
+        Index("ix_award_participants_consortium_key", "consortium_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    award_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("awards.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ao_award_lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("ao_award_lots.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    canonical_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    raw_member_name: Mapped[str] = mapped_column(Text, nullable=False)
+    consortium_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False, default="membre")
+    member_count: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    full_contract_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    split_share_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    tax_basis: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
+    sector_slug: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    source_type: Mapped[str] = mapped_column(String(8), nullable=False, default="ao")
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+

@@ -1883,6 +1883,13 @@ class CompetitorRadar:
             now_utc=now_utc,
             is_pg=is_pg,
         )
+        await self._attach_consortium_metrics(
+            target_items,
+            source_type=st_clean,
+            year=int(year) if year else None,
+            months=int(months) if months else None,
+            now_utc=now_utc,
+        )
         for item in target_items:
             item.pop("_gkey", None)
         if not is_pg and main_sector_only and target_sector_slug:
@@ -1907,6 +1914,106 @@ class CompetitorRadar:
             if not item.get("rank"):
                 item["rank"] = max(0, offset) + idx + 1
         return sliced
+
+    async def _attach_consortium_metrics(
+        self,
+        items: List[Dict[str, Any]],
+        *,
+        source_type: str = "all",
+        year: Optional[int] = None,
+        months: Optional[int] = None,
+        now_utc: Optional[datetime] = None,
+    ) -> None:
+        """Attach zero-double-counting consortium participation KPIs from `award_participants`."""
+        if not items:
+            return
+        keys = sorted({
+            str(it.get("_gkey") or company_group_key(it.get("winner_name") or "") or "").strip()
+            for it in items
+            if it.get("_gkey") or it.get("winner_name")
+        })
+        keys = [k for k in keys if k]
+        if not keys:
+            return
+        try:
+            from src.models.tender import AwardParticipant
+
+            q = select(
+                AwardParticipant.canonical_key,
+                AwardParticipant.consortium_key,
+                AwardParticipant.award_id,
+                AwardParticipant.ao_award_lot_id,
+                AwardParticipant.full_contract_mad,
+                AwardParticipant.split_share_mad,
+                AwardParticipant.tax_basis,
+                AwardParticipant.role,
+            ).where(AwardParticipant.canonical_key.in_(keys))
+            if source_type in ("ao", "bdc"):
+                q = q.where(AwardParticipant.source_type == source_type)
+            if year:
+                yr_start = datetime(int(year), 1, 1, tzinfo=timezone.utc)
+                yr_end = datetime(int(year) + 1, 1, 1, tzinfo=timezone.utc)
+                q = q.where(and_(AwardParticipant.published_at >= yr_start, AwardParticipant.published_at < yr_end))
+            elif months and months > 0 and now_utc is not None:
+                q = q.where(AwardParticipant.published_at >= now_utc - timedelta(days=int(months) * 30))
+
+            rows = (await self.session.execute(q)).all()
+            if not rows:
+                return
+
+            agg: Dict[str, Dict[str, Any]] = {}
+            consortium_keys_seen = set()
+            for ck, csk, _aid, _lid, full_mad, share_mad, tax_b, role in rows:
+                consortium_keys_seen.add(csk)
+                cur = agg.setdefault(ck, {"wins": 0, "mandataire_wins": 0, "full_mad": 0.0, "share_mad": 0.0, "consortia": set()})
+                cur["wins"] += 1
+                if role == "mandataire":
+                    cur["mandataire_wins"] += 1
+                if (tax_b or "") != "ht":
+                    if full_mad is not None:
+                        cur["full_mad"] += float(full_mad)
+                    if share_mad is not None:
+                        cur["share_mad"] += float(share_mad)
+                cur["consortia"].add(csk)
+
+            # Resolve frequent partner display names for matched consortia
+            partners_by_key: Dict[str, Dict[str, Any]] = {}
+            if consortium_keys_seen:
+                p_rows = (
+                    await self.session.execute(
+                        select(
+                            AwardParticipant.consortium_key,
+                            AwardParticipant.canonical_key,
+                            AwardParticipant.raw_member_name,
+                        ).where(AwardParticipant.consortium_key.in_(list(consortium_keys_seen)))
+                    )
+                ).all()
+                by_csk: Dict[str, Dict[str, str]] = {}
+                for csk, p_ck, p_name in p_rows:
+                    by_csk.setdefault(csk, {})[p_ck] = p_name
+                for ck, cur in agg.items():
+                    counter: Dict[str, Dict[str, Any]] = {}
+                    for csk in cur["consortia"]:
+                        for p_ck, p_name in by_csk.get(csk, {}).items():
+                            if p_ck == ck:
+                                continue
+                            pc = counter.setdefault(p_ck, {"key": p_ck, "name": p_name, "count": 0})
+                            pc["count"] += 1
+                    partners_by_key[ck] = sorted(counter.values(), key=lambda x: (-x["count"], x["name"]))[:3]
+
+            for it in items:
+                k = str(it.get("_gkey") or company_group_key(it.get("winner_name") or "") or "").strip()
+                info = agg.get(k)
+                if not info:
+                    continue
+                it["consortium_wins"] = info["wins"]
+                it["consortium_mandataire_wins"] = info["mandataire_wins"]
+                it["consortium_full_mad"] = round(info["full_mad"], 2)
+                it["consortium_share_mad"] = round(info["share_mad"], 2)
+                it["frequent_partners"] = partners_by_key.get(k, [])
+        except Exception:
+            # Safe fallback before migration 048 or in lightweight SQLite tests
+            return
 
     async def _attach_main_sectors(
         self,
@@ -2556,6 +2663,31 @@ class CompetitorRadar:
         for w in wins:
             w.pop("_pub_dt", None)
 
+        groupement_summary: Dict[str, Any] = {
+            "consortium_wins": 0,
+            "consortium_mandataire_wins": 0,
+            "consortium_full_mad": 0.0,
+            "consortium_share_mad": 0.0,
+            "frequent_partners": [],
+        }
+        if winner_key:
+            probe = [{"_gkey": winner_key, "winner_name": winner_name}]
+            await self._attach_consortium_metrics(
+                probe,
+                source_type=source_type if source_type in ("ao", "bdc") else "all",
+                year=int(year) if year else None,
+                months=int(months) if months else None,
+                now_utc=datetime.now(timezone.utc),
+            )
+            if probe[0].get("consortium_wins"):
+                groupement_summary = {
+                    "consortium_wins": int(probe[0]["consortium_wins"]),
+                    "consortium_mandataire_wins": int(probe[0].get("consortium_mandataire_wins") or 0),
+                    "consortium_full_mad": float(probe[0].get("consortium_full_mad") or 0.0),
+                    "consortium_share_mad": float(probe[0].get("consortium_share_mad") or 0.0),
+                    "frequent_partners": probe[0].get("frequent_partners") or [],
+                }
+
         return {
             "winner_name": winner_name,
             "found": True,
@@ -2569,6 +2701,7 @@ class CompetitorRadar:
             "avg_amount_mad": round(float(total_mad) / priced_wins_cnt, 2) if priced_wins_cnt else 0.0,
             "ao_summary": ao_summary,
             "bdc_summary": bdc_summary,
+            "groupement_summary": groupement_summary,
             "unique_buyers_count": len(buyers_set),
             "top_client_buyers": [b["buyer_name"] for b in top_client_buyers_detail[:5]],
             "top_client_buyers_detail": top_client_buyers_detail,
