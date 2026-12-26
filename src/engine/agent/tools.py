@@ -2794,6 +2794,9 @@ class NavigateToPageArgs(_StrictArgs):
         "admin_ingestion",
     ]
     portal_id: Optional[int] = None
+    source_type: Optional[Literal["bdc", "ao", "all"]] = None
+    query: Optional[str] = Field(default=None, max_length=200)
+    status_filter: Optional[Literal["open", "all", "closed", "cancelled"]] = None
     buyer_name: Optional[str] = Field(default=None, max_length=200)
     company_name: Optional[str] = Field(default=None, max_length=200)
     documents_tab: Optional[Literal["readiness", "vault", "requests", "entities", "audit"]] = None
@@ -2812,7 +2815,17 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
     label: str = page
 
     if page == "offers":
-        url, label = "/", "Offres"
+        q_parts: List[str] = []
+        if args.source_type in ("bdc", "ao", "all"):
+            q_parts.append(f"source_type={quote(args.source_type)}")
+        q_val = (args.query or args.buyer_name or "").strip()
+        if q_val:
+            q_parts.append(f"q={quote(q_val)}")
+        if args.status_filter in ("open", "all", "closed", "cancelled"):
+            q_parts.append(f"status_filter={quote(args.status_filter)}")
+        url = "/app" + (f"?{'&'.join(q_parts)}" if q_parts else "")
+        src_lbl = {"bdc": "BDC", "ao": "Appels d'Offres", "all": "Toutes les offres"}.get(args.source_type or "", "Offres")
+        label = f"{src_lbl} — « {q_val} »" if q_val else src_lbl
     elif page == "pipeline":
         url, label = "/pipeline", "Mes Dossiers"
     elif page == "documents":
@@ -2900,7 +2913,7 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
 
 TOOL_REGISTRY["navigate_to_page"] = (
     NavigateToPageArgs,
-    "Navigate the user directly to ANY allowed page in Mostachar (offers, pipeline, documents [with optional documents_tab, folder_code, doc_type, doc_action='upload'|'renew'|'guide'], radar, buyer_radar, competitor_radar, settings, company_profile, profile, notifications, pricing, help, offer_detail, analysis, preparation, download_dce, admin_ingestion).",
+    "Navigate the user directly to ANY allowed page in Mostachar. Use page='offers' (with optional source_type='bdc'|'ao'|'all', query, status_filter) to filter the ACTIVE BDC/AO list on /app; use buyer_radar/competitor_radar ONLY for historical awards, spend ceilings, or competitor win rates on /radar. Also supports pipeline, documents, settings, company_profile, profile, notifications, pricing, help, offer_detail, analysis, preparation, download_dce, admin_ingestion.",
     _tool_navigate_to_page,
 )
 

@@ -172,5 +172,13 @@ async def test_navigate_to_documents_and_query_cnss_expiry():
         assert "/documents?tab=vault" in nav["url"]
         assert "doc=attestation_cnss" in nav["url"]
         assert "action=upload" in nav["url"]
+
+        # 4) Filter active BDC list on /app (never mis-route to /radar)
+        nav_bdc = await _tool_navigate_to_page(
+            ctx,
+            NavigateToPageArgs(page="offers", source_type="bdc", query="maison de l'artisan"),
+        )
+        assert nav_bdc["ok"] is True
+        assert nav_bdc["url"] == "/app?source_type=bdc&q=maison%20de%20l%27artisan"
     finally:
         engine.dispose()

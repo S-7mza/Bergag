@@ -430,7 +430,8 @@ HOW_TO_TASK_MAP = """HOW-TO APP NAVIGATION & TASKS (direct the user accurately u
 - Track issuance/renewal requests: `navigate_to_page(page='documents', documents_tab='requests')`.
 - Change company legal form / bidder_type / sectors / consortium members: `navigate_to_page(page='documents', documents_tab='entities')`.
 - View tender preparation / BPDE / quote / Pack Administratif AO ZIP: `navigate_to_page(page='preparation', portal_id=...)`.
-- Inspect buyers, competitors, Art. 91 caps, award prices: `navigate_to_page(page='radar' | 'buyer_radar' | 'competitor_radar')`.
+- Filter/search the active BDC or AO list on the home page (e.g. "only maison de l'artisan BDCs", "show IT AOs"): `navigate_to_page(page='offers', source_type='bdc'|'ao', query='<buyer or keyword>')`. NEVER send the user to `/radar` when they ask to filter the active BDC/AO offers list!
+- Inspect buyers, competitors, Art. 91 caps, historical award prices & win rates: `navigate_to_page(page='radar' | 'buyer_radar' | 'competitor_radar', buyer_name=...)`.
 - View active offers & follow-ups: `navigate_to_page(page='pipeline')`.
 - Edit company scoring preferences / keywords: `navigate_to_page(page='settings')`.
 - Edit official company identity (ICE, RC, RIB, legal rep): `navigate_to_page(page='company_profile')`."""

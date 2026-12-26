@@ -2630,6 +2630,9 @@
     if (!res.ok) return null;
     const t = await res.json();
     threadId = t?.thread?.id || t?.id || null;
+    if (threadId) {
+      try { sessionStorage.setItem(LAST_THREAD_KEY, String(threadId)); } catch {}
+    }
     if (window.BergagLiveVoice && window.BergagLiveVoice.setThreadId) {
       window.BergagLiveVoice.setThreadId(threadId);
     }
@@ -3135,7 +3138,14 @@
       msgContainer.appendChild(navCard);
       scrollToBottom(true);
       if (action.auto !== false) {
-        setTimeout(() => { if (!cancelled) location.href = navUrl; }, 1100);
+        setTimeout(() => {
+          if (cancelled) return;
+          try {
+            if (threadId) sessionStorage.setItem(LAST_THREAD_KEY, String(threadId));
+            persistOpenState(true);
+          } catch {}
+          location.href = navUrl;
+        }, 1100);
       }
       return;
     }
@@ -3522,10 +3532,11 @@
   const OPEN_STATE_KEY = "bergag_agent_open";
   const LAST_PORTAL_KEY = "bergag_agent_last_portal_id";
   const PINNED_PORTAL_KEY = "bergag_agent_pinned_portal_id";
+  const LAST_THREAD_KEY = "bergag_agent_last_thread_id";
 
   function isSupportingPage(pathname) {
     const p = String(pathname || "");
-    return /^\/(radar|pipeline|notifications|tuner|comparateur|offres)(\/|$)/.test(p);
+    return p === "/" || /^\/(app|documents|radar|pipeline|notifications|tuner|comparateur|offres)(\/|$)/.test(p);
   }
 
   function getCurrentPageCtx() {
@@ -3596,6 +3607,7 @@
         unpin.onclick = () => {
           try {
             sessionStorage.removeItem(PINNED_PORTAL_KEY);
+            sessionStorage.removeItem(LAST_THREAD_KEY);
             sessionStorage.setItem(LAST_PORTAL_KEY, "");
           } catch (_) {}
           threadId = null;
@@ -3707,8 +3719,10 @@
     }
     renderDualContextChips(effectivePortalId || null, getCurrentPageCtx());
 
-    // Always restore latest thread (whether analysis is ready, missing, or general chat)
+    // Always restore active/latest thread across page navigations (so moving between pages never wipes chat)
     try {
+      let savedTid = null;
+      try { savedTid = sessionStorage.getItem(LAST_THREAD_KEY) || null; } catch {}
       const q = effectivePortalId ? `?portal_id=${encodeURIComponent(effectivePortalId)}` : "";
       const listRes = await fetch(`/api/agent/threads${q}`, {
         credentials: "same-origin",
@@ -3717,11 +3731,19 @@
       if (listRes.ok) {
         const listData = await listRes.json();
         const threads = Array.isArray(listData.threads) ? listData.threads : [];
-        const matched = effectivePortalId
+        const bySaved = savedTid ? threads.find((t) => String(t.id) === String(savedTid)) : null;
+        const matched = bySaved || (effectivePortalId
           ? threads.find((t) => String(t.portal_id) === String(effectivePortalId))
-          : threads.find((t) => !t.portal_id);
+          : threads.find((t) => !t.portal_id));
         if (matched) {
           threadId = matched.id;
+          try { sessionStorage.setItem(LAST_THREAD_KEY, String(threadId)); } catch {}
+          if (window.BergagLiveVoice && window.BergagLiveVoice.setThreadId) {
+            window.BergagLiveVoice.setThreadId(threadId);
+          }
+        } else if (savedTid && onSupportingPage) {
+          // Preserve pinned thread across page switches even if thread list was filtered by portal_id
+          threadId = savedTid;
           if (window.BergagLiveVoice && window.BergagLiveVoice.setThreadId) {
             window.BergagLiveVoice.setThreadId(threadId);
           }
@@ -3987,6 +4009,7 @@
 
   newBtn?.addEventListener("click", async () => {
     threadId = null;
+    try { sessionStorage.removeItem(LAST_THREAD_KEY); } catch {}
     allCitations = [];
     messageCount = 0;
     updateSourcesUI();
