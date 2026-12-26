@@ -690,9 +690,18 @@ async def _persist_micro_batch(
                     if ext.winner_names and (
                         is_legacy_ocr or (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)")
                     ):
-                        aw_row.winner_name = " / ".join(ext.winner_names)[:255]
-                        stats["awards_updated_winners"] += 1
-                        changed = True
+                        _seen_wn: set[str] = set()
+                        _uniq_wn: List[str] = []
+                        for _wn in ext.winner_names:
+                            _wc = str(_wn or "").strip()
+                            _wk = re.sub(r"\s+", " ", _wc.lower()).strip()
+                            if _wc and _wk not in _seen_wn:
+                                _seen_wn.add(_wk)
+                                _uniq_wn.append(_wc)
+                        if _uniq_wn:
+                            aw_row.winner_name = " / ".join(_uniq_wn)[:255]
+                            stats["awards_updated_winners"] += 1
+                            changed = True
                     if ext.amount_mad and ext.amount_mad > 0 and (
                         is_legacy_ocr or float(aw_row.amount_ttc or 0) <= 0
                     ):

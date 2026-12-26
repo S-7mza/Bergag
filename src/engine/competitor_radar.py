@@ -1767,7 +1767,7 @@ class CompetitorRadar:
         merged: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             raw_name = (r.winner_name or "").strip()
-            if is_non_company_winner(raw_name):
+            if is_non_company_winner(raw_name) or " / " in raw_name:
                 continue
             canon = company_group_key(raw_name) or raw_name.lower()
             cur = merged.get(canon)
