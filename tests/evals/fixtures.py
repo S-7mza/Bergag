@@ -188,8 +188,19 @@ def build_mock_tool_response(
         if repeat_already_cited and chunks:
             selected = chunks[:1]
         else:
+            import re as _re
+            _FR_STOP = {
+                "les", "des", "une", "sur", "dans", "avec", "pour", "est", "que",
+                "qui", "pas", "plus", "par", "pendant", "nous", "vous", "cette",
+                "sont", "quels", "quelles", "quel", "quelle", "chacune", "chacun",
+                "chez", "etre", "avoir", "tout", "tous", "apres", "après", "elle",
+                "mais", "aux", "son", "ses", "leur", "leurs", "notre", "votre",
+            }
             q = str(args.get("query") or "").lower()
-            q_terms = [t for t in q.replace("'", " ").replace("?", "").split() if len(t) >= 3]
+            q_terms = [
+                t for t in _re.findall(r"[^\W\d_]{3,}|\d{2,}", q)
+                if t not in _FR_STOP
+            ]
             if q_terms:
                 scored = []
                 for c in chunks:
