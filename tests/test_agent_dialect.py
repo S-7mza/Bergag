@@ -25,6 +25,10 @@ def test_detect_arabizi_vs_french_and_english():
 
     # English detected cleanly
     assert detect_script_and_language_hint("What is the deadline and required margin for this tender?") == ("en", "latin")
+    assert detect_script_and_language_hint(
+        "I want the list of companies expert in selling applications and AI licences renewel like claude and gemini"
+    ) == ("en", "latin")
+    assert "I can only help" in get_refusal_text("en", "latin")
 
 
 def test_detect_arabic_script_darija_even_with_abbreviations():

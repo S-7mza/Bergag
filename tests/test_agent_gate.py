@@ -147,8 +147,27 @@ async def test_run_gate_tier1_mock_and_localized_refusals():
     assert dec.scope == "out"
     assert dec.refusal_text == REFUSAL_TEMPLATES["darija_lat"]
 
-    # Ensure all 4 refusal templates exist and are non-empty
-    assert all(REFUSAL_TEMPLATES[k].strip() for k in ("fr", "ar", "darija_ar", "darija_lat"))
+    # Ensure all 5 refusal templates exist and are non-empty
+    assert all(REFUSAL_TEMPLATES[k].strip() for k in ("fr", "ar", "en", "darija_ar", "darija_lat"))
+
+    # English out-of-scope refusal must return English template, not French fallback
+    async def _fake_en_out(_sys: str, _payload: str):
+        return {
+            "scope": "out",
+            "intent": "other",
+            "language": "en",
+            "script": "latin",
+            "complexity": "simple",
+            "confidence": 0.99,
+        }
+
+    dec_en = await run_gate("Give me a pasta recipe please", classifier_fn=_fake_en_out)
+    assert dec_en.refusal_text == REFUSAL_TEMPLATES["en"]
+
+    # Tier 1 prompt explicitly routes supplier/company/competitor/license queries to radar_qa
+    from src.engine.agent.gate import TIER1_SYSTEM_PROMPT
+    assert 'intent="radar_qa"' in TIER1_SYSTEM_PROMPT
+    assert "suppliers" in TIER1_SYSTEM_PROMPT and "license renewals" in TIER1_SYSTEM_PROMPT
 
 
 def test_all_eval_jsonl_files_parse_cleanly():
