@@ -210,3 +210,92 @@ def test_cancellation_tracker_has_no_global_cross_buyer_fallback():
     src = inspect.getsource(reconcile_database_cancellations)
     assert "Fallback to global reference match" not in src
     assert "targets = []" in src
+
+
+def test_address_boilerplate_does_not_collapse_unrelated_fsr_tenders():
+    """
+    Regression for Case 1 (437121 / 114/FSR/2026): '4 Avenue Ibn Battouta, Rabat.' must be
+    stripped so 'Achat d'outillages' never pulls 'Achat de matériel technique' (78/FSR/2026)
+    into its episode, while real 'outillages' repeats remain linked.
+    """
+    from src.engine.award_similarity import strip_address_boilerplate
+
+    assert "Battouta" not in strip_address_boilerplate(
+        "Achat d'outillages pour les besoins de la Faculté des Sciences 4 Avenue Ibn Battouta, Rabat."
+    )
+    # Legitimate scope containing 'avenue' must be preserved
+    assert "avenue Mohammed V" in strip_address_boilerplate("Travaux d'aménagement de l'avenue Mohammed V")
+
+    buyer = "FACULTE DES SCIENCES- RABAT"
+    t114 = _tender(
+        437121, "114/FSR/2026",
+        "Achat d'outillages pour les besoins de la Faculté des Sciences 4 Avenue Ibn Battouta, Rabat.",
+        "active", datetime(2026, 12, 26, tzinfo=timezone.utc), [_li("Article 1", 1, "U")],
+    )
+    t78 = _tender(
+        432731, "78/FSR/2026",
+        "Achat de matériel technique pour les besoins de la Faculté des Sciences 4 Avenue Ibn Battouta, Rabat.",
+        "attribue", datetime(2026, 12, 15, tzinfo=timezone.utc), [_li("Système d'électrophorèse horizontal", 1, "U")],
+    )
+    t79 = _tender(
+        432740, "79/FSR/2026",
+        "Achat d'outillages pour les besoins de la Faculté des Sciences 4 Avenue Ibn Battouta, Rabat.",
+        "attribue", datetime(2026, 12, 16, tzinfo=timezone.utc), [_li("Outillage", 1, "U")],
+    )
+    t17 = _tender(
+        410001, "17/FSR/2026",
+        "Achat de petits outillages pour les besoins de la Faculté des Sciences 4 Avenue Ibn Battouta, Rabat.",
+        "attribue", datetime(2026, 6, 10, tzinfo=timezone.utc), [_li("Petit outillage", 1, "U")],
+    )
+    awards = [
+        _award("78/FSR/2026", t78.title, "PROFFESSIONAL LABO", 12480.0, datetime(2026, 12, 20, tzinfo=timezone.utc), tid=432731),
+        _award("79/FSR/2026", t79.title, "MARCHES LAB", 39492.0, datetime(2026, 12, 21, tzinfo=timezone.utc), tid=432740),
+        _award("17/FSR/2026", t17.title, "T4U", 9182.4, datetime(2026, 6, 15, tzinfo=timezone.utc), tid=410001),
+    ]
+    ep = build_procurement_episode(
+        target_tender=t114,
+        buyer_name=buyer,
+        same_buyer_tenders=[t78, t79, t17],
+        same_buyer_awards=awards,
+    )
+    refs = [e["reference"] for e in ep["events"]]
+    assert "78/FSR/2026" not in refs
+    assert "79/FSR/2026" in refs
+    assert "17/FSR/2026" in refs
+    assert ep["unit_price_reference"]["source_reference"] == "79/FSR/2026"
+
+
+def test_ai_payload_includes_technical_specs_and_retenue_de_garantie_rule():
+    """
+    Regression for Case 3 (434693): technical_specs must be forwarded into BORDEREAU
+    (affecting 670/826 active BDCs), and standard 7% retenue de garantie must not be
+    treated as a blocking certification defect.
+    """
+    ws_li = SimpleNamespace(
+        designation="Station de travail SIG et IA locale",
+        technical_specs="Processeur 24 coeurs, 64 Go DDR5 ECC RDIMM, GPU NVIDIA Blackwell 32 Go GDDR7 ECC, SSD 1 To + 2 To NVMe.",
+        quantity=Decimal("1.0"),
+        unit="U",
+        warranty_required="3 ans",
+        extracted_brand=None,
+    )
+    t_ws = _tender(434693, "35/2026/ANRUR", "Achat d'une station de travail SIG au profit de l'ANRUR.",
+                   "active", datetime(2026, 12, 22, tzinfo=timezone.utc), [ws_li])
+    payload, _ = build_api_analysis_payload(
+        tender=t_ws,
+        source_type="bdc",
+        ao_detail=None,
+        buyer_name="ANRUR",
+        dce_bundle=None,
+        similarity_data={},
+        profile=None,
+        target_margin_pct=25.0,
+        max_input_chars=12000,
+    )
+    assert "Blackwell 32 Go GDDR7" in payload
+    assert "64 Go DDR5 ECC" in payload
+
+    sys_inst = build_api_system_instruction()
+    assert "retenue de garantie" in sys_inst
+    assert "7%" in sys_inst
+

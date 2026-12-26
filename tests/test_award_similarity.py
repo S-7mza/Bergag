@@ -734,3 +734,61 @@ def test_peer_institutions_are_not_marked_same_buyer():
         assert rabat_hit["same_buyer"] is False
 
 
+def test_bdc_benchmark_blocks_over_500k_ao_and_caps_broad_enseignement_match():
+    """
+    Regressions for Cases 3 & 4:
+      - Case 3 (434693): >500k MAD AO awards (e.g. 887k) must not leak into BDC benchmarks.
+      - Case 4 (437336): cross-buyer match solely on broad word 'enseignement' must not
+        outrank same-buyer history via vector fusion.
+    """
+    big_ao = _make_award(
+        reference="09/BG/2026",
+        title="Achat de fournitures pour matériel informatique",
+        buyer="WALI DE LA REGION FES-BOULMANE",
+        winner="IMPRIMERIE KARAOUIYINE",
+        amount_ttc=887176.8,
+    )
+    big_ao.compound_ref_key = "AO:999999"
+
+    ws_res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Achat d'une station de travail SIG au profit de l'ANRUR.",
+        buyer_name="ANRUR",
+        line_item_titles=["Station de travail SIG et IA locale"],
+        candidates=[big_ao],
+        min_similarity=28.0,
+        tender_source_type="bdc",
+        cosine_sim_by_award_id={str(big_ao.id): 0.85},
+    )
+    assert all(a["reference"] != "09/BG/2026" for a in ws_res["similar_awards"])
+
+    midelt = _make_award(
+        reference="41/BC/2026",
+        title="ACHAT DE FOURNITURES D'ENSEIGNEMENT AU PROFIT DE LA DIRECTION PROVINCIALE DE MIDELT",
+        buyer="DIRECTION PROVINCIALE DE L'EDUCATION NATIONALE DE MIDELT",
+        winner="SM FOURNITURE",
+        amount_ttc=144960.0,
+    )
+    same_lycee = _make_award(
+        reference="12/2026",
+        title="ACHAT DE FOURNITURE D'ENSEIGNEMENT ET DE PIECE DE RECHANGE",
+        buyer="LYCEE QUALIFIANT HASSAN II - MARRAKECH",
+        winner="SOCIETE FARAH BUREAU",
+        amount_ttc=8068.8,
+    )
+    res_ens = AwardSimilarityEngine.analyze_candidates(
+        tender_title="ACHAT DE FOURNITURE D'ENSEIGNEMENT",
+        buyer_name="LYCEE QUALIFIANT HASSAN II - MARRAKECH",
+        line_item_titles=["MARQUEUR BLEU", "MARQUEUR NOIR", "BROSSE"],
+        candidates=[midelt, same_lycee],
+        min_similarity=28.0,
+        tender_source_type="bdc",
+        cosine_sim_by_award_id={str(midelt.id): 0.9021, str(same_lycee.id): 0.84},
+    )
+    assert res_ens["similar_awards"][0]["reference"] == "12/2026"
+    assert res_ens["similar_awards"][0]["same_buyer"] is True
+    midelt_row = next((a for a in res_ens["similar_awards"] if a["reference"] == "41/BC/2026"), None)
+    if midelt_row:
+        assert midelt_row["similarity_pct"] <= 68.0
+
+
+

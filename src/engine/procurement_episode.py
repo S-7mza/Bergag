@@ -29,6 +29,7 @@ from src.engine.award_similarity import (
     _stem_fr,
     extract_meaningful_tokens,
     normalize_text,
+    strip_address_boilerplate,
 )
 from src.engine.cancellation_tracker import (
     extract_target_cancelled_reference,
@@ -92,11 +93,18 @@ def _abs_portal_url(raw_url: Optional[str]) -> Optional[str]:
     return f"{_PORTAL_BASE}{u if u.startswith('/') else '/' + u}"
 
 
+_EPISODE_BOILERPLATE_STEMS: Set[str] = {
+    "besoin", "besoins", "profit", "compte", "avenue", "boulevard", "ibn", "battouta",
+    "petit", "petits", "petite", "petites",
+}
+
+
 def _subject_stems(title: str, buyer_tokens: Set[str]) -> Set[str]:
+    cleaned = strip_address_boilerplate(title or "")
     toks = [
         _stem_fr(t)
-        for t in extract_meaningful_tokens(title or "")
-        if _stem_fr(t) not in buyer_tokens
+        for t in extract_meaningful_tokens(cleaned)
+        if _stem_fr(t) not in buyer_tokens and _stem_fr(t) not in _EPISODE_BOILERPLATE_STEMS
     ]
     return set(toks)
 
@@ -108,22 +116,34 @@ def _is_same_scope_title(
 ) -> bool:
     """
     Determine whether a same-buyer title represents the same procurement scope.
-    Handles exact generic titles (e.g. 'Assistance technique' after buyer stripping)
-    while rejecting unrelated purchases from the same buyer (e.g. 'Toners', 'Outillage').
+    Strips postal/street address boilerplate so '4 Avenue Ibn Battouta, Rabat' never
+    merges unrelated purchases, while keeping exact repeats (e.g. 'Assistance technique',
+    'Achat d'outillages') intact.
     """
-    t_norm = normalize_text(target_title or "")
-    c_norm = normalize_text(candidate_title or "")
+    t_clean = strip_address_boilerplate(target_title or "")
+    c_clean = strip_address_boilerplate(candidate_title or "")
+    t_norm = normalize_text(t_clean)
+    c_norm = normalize_text(c_clean)
     if not t_norm or not c_norm:
         return False
     if t_norm == c_norm:
         return True
 
-    t_stems = _subject_stems(target_title, buyer_tokens)
-    c_stems = _subject_stems(candidate_title, buyer_tokens)
+    t_stems = _subject_stems(t_clean, buyer_tokens)
+    c_stems = _subject_stems(c_clean, buyer_tokens)
     if not t_stems or not c_stems:
         return False
 
     shared = t_stems & c_stems
+    if not shared:
+        return False
+
+    # Single specific stem (e.g. {'outillage'} after stripping buyer + address boilerplate):
+    # match only narrow titles sharing that exact stem (e.g. 'Achat de petits outillages').
+    if len(t_stems) == 1 and len(shared) == 1:
+        only_stem = next(iter(shared))
+        return only_stem not in _GENERIC_SINGLE_MATCH_WORDS and len(c_stems) <= 2
+
     if len(shared) < 2:
         return False
 
@@ -136,7 +156,6 @@ def _is_same_scope_title(
     if jaccard >= 0.65:
         return True
 
-    # If the shared tokens are strictly generic words without full containment, require bigrams
     specific_shared = [
         s for s in shared
         if s not in _GENERIC_SINGLE_MATCH_WORDS
@@ -551,7 +570,14 @@ def build_procurement_episode(
         ))
 
     raw_events.sort(key=lambda item: (item[0], item[1]))
-    events = [item[2] for item in raw_events]
+    all_events = [item[2] for item in raw_events]
+    max_display_events = 15
+    omitted_older_count = 0
+    if len(all_events) > max_display_events:
+        omitted_older_count = len(all_events) - max_display_events
+        events = all_events[-max_display_events:]
+    else:
+        events = all_events
 
     # 5. Compute field-by-field diffs between consecutive substantive tender rounds
     prev_tender_ev: Optional[Dict[str, Any]] = None
@@ -629,7 +655,7 @@ def build_procurement_episode(
 
     badges: List[str] = []
     if prior_events:
-        badges.append(f"{len(events)} étapes")
+        badges.append(f"{len(all_events)} étapes")
     if cancellation_count:
         badges.append(f"{cancellation_count} annulation(s)")
     if withdrawn_count:
@@ -650,7 +676,9 @@ def build_procurement_episode(
         "unit_price_reference": unit_price_reference,
         "summary": {
             "show_panel": len(prior_events) > 0,
-            "total_events": len(events),
+            "total_events": len(all_events),
+            "displayed_events": len(events),
+            "omitted_older_count": omitted_older_count,
             "prior_events_count": len(prior_events),
             "cancellation_count": cancellation_count,
             "withdrawn_count": withdrawn_count,

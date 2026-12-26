@@ -87,7 +87,26 @@ _BROAD_CATEGORY_SINGLE_WORDS: Set[str] = {
     "construction", "amenagement", "nettoyage", "gardiennage", "location",
     "impression", "transport", "climatisation", "plomberie", "peinture",
     "restauration", "reprographie", "consommable",
+    "enseignement", "scolaire", "pedagogique", "universitaire", "hospitalier",
 }
+
+_ADDRESS_BOILERPLATE_RE = re.compile(
+    r"(?:,\s*\d{0,4}\s*|\s+\d{1,4}\s+)"
+    r"(?:avenue|av\.?|boulevard|bd\.?|rue|impasse|lotissement|quartier|hay|b\.?\s*p\.?|bo[îi]te\s+postale|immeuble)\b.*$|"
+    r"\b(?:b\.?\s*p\.?|bo[îi]te\s+postale)\s*\d+.*$",
+    re.IGNORECASE,
+)
+
+
+def strip_address_boilerplate(text: str) -> str:
+    """
+    Remove trailing street/postal address boilerplate (e.g. '4 Avenue Ibn Battouta, Rabat.')
+    while preserving legitimate scope phrases like 'Travaux d'aménagement de l'avenue Mohammed V'.
+    """
+    if not text:
+        return ""
+    cleaned = _ADDRESS_BOILERPLATE_RE.sub("", text).strip(" ,.;:-")
+    return cleaned or text
 
 
 def _stem_fr(tok: str) -> str:
@@ -427,7 +446,9 @@ class AwardSimilarityEngine:
         cosine_sim_by_award_id: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """Pure in-memory hybrid scoring (lexical + optional IDF + optional pgvector cosine), price hygiene & competitors."""
-        title_tokens = extract_meaningful_tokens(tender_title)
+        # Strip trailing postal/street address boilerplate before tokenizing
+        tender_title_clean = strip_address_boilerplate(tender_title)
+        title_tokens = extract_meaningful_tokens(tender_title_clean)
         item_tokens = extract_meaningful_tokens(" ".join(line_item_titles[:6]))
         # Enrich title tokens with up to 4 non-generic line-item terms not already in the title
         seen_t = {_stem_fr(t) for t in title_tokens}
@@ -472,8 +493,8 @@ class AwardSimilarityEngine:
             # Prevent small BDC micro-orders (< 150k MAD) from distorting AO price benchmarks
             if is_ao_tender and not is_ao_award and amount < 150000.0:
                 continue
-            # On BDC benchmarks, drop unpriced 0-DH placeholder AOs ("Attribué (Voir Avis AO)")
-            if not is_ao_tender and is_ao_award and amount <= 0 and _is_placeholder_winner(winner_raw):
+            # On BDC benchmarks, drop unpriced 0-DH placeholder AOs AND >500k MAD AOs (Art. 91 ceiling)
+            if not is_ao_tender and is_ao_award and ((amount <= 0 and _is_placeholder_winner(winner_raw)) or amount > 500000.0):
                 continue
             # Block pharma vs heavy medico-tech equipment or DASRI waste bleed inside Médical & Pharmacie
             if _is_medical_subdomain_conflict(tender_title, award.title_raw or ""):
@@ -483,7 +504,7 @@ class AwardSimilarityEngine:
                 tender_tokens=tender_tokens,
                 tender_bigrams=tender_bigrams,
                 tender_buyer_norm=tender_buyer_norm,
-                award_title=award.title_raw or "",
+                award_title=strip_address_boilerplate(award.title_raw or ""),
                 award_buyer=award.buyer_name_raw or "",
                 published_at=award.published_at,
                 now=now,
@@ -512,6 +533,21 @@ class AwardSimilarityEngine:
                             sim_pct = round(lex_sim * 0.72, 1)
                         else:
                             sim_pct = round(min(100.0, max(lex_sim, 0.58 * sem_pct + 0.42 * lex_sim)), 1)
+                        # Matches composed strictly of broad/generic category words (e.g. "fourniture",
+                        # "enseignement") must not inflate cross-buyer province-wide orders above same-buyer
+                        # or item-specific matches via vector fusion.
+                        if (
+                            not same_buyer
+                            and matched_terms
+                            and all(
+                                m in _BROAD_CATEGORY_SINGLE_WORDS
+                                or _stem_fr(m) in _BROAD_CATEGORY_SINGLE_WORDS
+                                or m in _GENERIC_SINGLE_MATCH_WORDS
+                                or _stem_fr(m) in _GENERIC_SINGLE_MATCH_WORDS
+                                for m in matched_terms
+                            )
+                        ):
+                            sim_pct = min(sim_pct, 60.0)
                     match_source = "hybrid"
                 elif float(cos_sim) >= 0.75 and not nature_conflict:
                     # Pure vector paraphrase match (zero shared words, high semantic cosine).

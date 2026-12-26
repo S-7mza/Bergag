@@ -322,6 +322,9 @@ def build_api_system_instruction() -> str:
         "8. Si EPISODE_HISTORIQUE est présent : intègre les tours précédents, écarts de quantité, "
         "prix unitaire projeté et risques d'annulation/titulaire sortant dans 'conflicts' et 'reasons'. "
         "N'invente JAMAIS un motif d'annulation marqué 'Motif officiel NON LU' (evidence_level=missing_pdf).\n"
+        "9. Clauses légales usuelles (Décret 2-22-431) : la retenue de garantie standard (7%), un délai de "
+        "paiement de 60–90j ou la TVA à 20% ne sont PAS des blocages critiques 'certification' ; "
+        "mentionne-les comme conditions financières standard à vérifier.\n"
         "Réponds UNIQUEMENT en JSON valide conforme au schéma."
     )
 
@@ -402,17 +405,30 @@ def build_api_analysis_payload(
         if negs:
             lines.append(f"EXCLUSIONS: {', '.join(negs)}")
 
-    # Normalized compact line-items table (drop redundant specs identical to designation)
+    # Normalized compact line-items table INCLUDING technical_specs (budget-aware so specs are never dropped!)
     items = list(getattr(tender, "line_items", None) or [])
     if items:
         lines.append("\nBORDEREAU:")
+        n_items = min(len(items), 40)
+        spec_budget_total = max(1800, int(max_input_chars * 0.35))
+        per_line_spec_cap = 2200 if n_items == 1 else (600 if n_items <= 4 else (220 if n_items <= 15 else 120))
+        specs_used = 0
         for idx, it in enumerate(items[:40], start=1):
             des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:200]
+            raw_spec = (getattr(it, "technical_specs", None) or "").replace("\n", " ").replace("|", "/").strip()
+            spec_clean = " ".join(raw_spec.split())
+            spec_part = ""
+            if spec_clean and spec_clean.lower() != des.strip().lower() and specs_used < spec_budget_total:
+                rem_spec = min(per_line_spec_cap, spec_budget_total - specs_used)
+                if rem_spec >= 40:
+                    clipped = spec_clean[:rem_spec]
+                    specs_used += len(clipped)
+                    spec_part = f"specs={clipped}"
             qty = getattr(it, "quantity", 1) or 1
             unit = (getattr(it, "unit", None) or "").replace("|", "/")[:24]
             warr = (getattr(it, "warranty_required", None) or "").replace("|", "/")[:30]
             brand = (getattr(it, "extracted_brand", None) or "").replace("|", "/")[:40]
-            extra = " ".join(x for x in [f"gar={warr}" if warr else "", f"ref={brand}" if brand else ""] if x)
+            extra = " ".join(x for x in [f"gar={warr}" if warr else "", f"ref={brand}" if brand else "", spec_part] if x)
             lines.append(f"{idx} | {des} | {unit or 'unité'} | qté={qty} {extra}".strip())
     else:
         lines.append("\nBORDEREAU: (aucune ligne structurée)")
