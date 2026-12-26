@@ -2322,7 +2322,11 @@ async def _compute_ao_status():
                         primary_domain=ai_diag.primary_domain if ai_diag else "",
                         cps_findings=CPSDeterministicExtractor.extract(t_dict),
                     )
-                    is_open = t.status == "active" and t.deadline_at and t.deadline_at > now
+                    now_utc_ao = datetime.now(timezone.utc)
+                    _dl = t.deadline_at
+                    if _dl is not None and _dl.tzinfo is None:
+                        _dl = _dl.replace(tzinfo=timezone.utc)
+                    is_open = t.status == "active" and _dl is not None and _dl > now_utc_ao
                     verdict = "CLÔTURÉ" if not is_open else ("GO" if xyz.opportunity_score >= 70 else ("CONSIDER" if xyz.opportunity_score >= 45 else "NO-GO"))
                     recent_ao.append({
                         "portal_id": t.portal_id,
