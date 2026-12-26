@@ -72,6 +72,30 @@ def escape_untrusted_text(text: str) -> str:
     return str(text or "").replace("<", "\\u003c").replace(">", "\\u003e")
 
 
+def build_alternating_turns(messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Convert chat messages to strictly alternating `user`/`model` turns, merging same-role neighbors."""
+    merged: List[Dict[str, str]] = []
+    for m in messages:
+        raw_role = str(m.get("role") or "user").lower()
+        role = "model" if raw_role in ("assistant", "model") else "user"
+        text = str(m.get("content") or "").strip()
+        if not text:
+            continue
+        if merged and merged[-1]["role"] == role:
+            merged[-1]["content"] = merged[-1]["content"] + "\n\n" + text
+        else:
+            merged.append({"role": role, "content": text})
+    # Gemini requires conversation contents to start with a `user` turn (and strictly alternate)
+    if merged and merged[0]["role"] == "model":
+        prefix = "[Contexte précédent]\n" + merged[0]["content"]
+        if len(merged) >= 2 and merged[1]["role"] == "user":
+            merged[1] = {"role": "user", "content": prefix + "\n\n" + merged[1]["content"]}
+            merged.pop(0)
+        else:
+            merged[0] = {"role": "user", "content": prefix}
+    return merged
+
+
 @asynccontextmanager
 async def _maybe_savepoint(session: AsyncSession):
     """Use a nested savepoint on real AsyncSession; no-op on lightweight test doubles."""
@@ -1389,6 +1413,9 @@ async def run_agent_turn(
                 vr_d = await _safe_preload("run_validator_review", {"portal_id": thread.portal_id}, "DEEPEN_VALIDATOR_REVIEW")
                 if vr_d is not None:
                     deepen_preloaded_tools.append("run_validator_review")
+                cf_d = await _safe_preload("detect_dce_conflicts", {"portal_id": thread.portal_id}, "DEEPEN_DCE_CONFLICTS")
+                if cf_d is not None:
+                    deepen_preloaded_tools.append("detect_dce_conflicts")
 
         pinned_buyer_name = (sum_data or {}).get("buyer_name") if isinstance(sum_data, dict) else None
         system_prompt = build_system_prompt(
@@ -1412,6 +1439,7 @@ async def run_agent_turn(
                     missing_gaps=deepen_missing_gaps,
                     language=gate.language,
                     script=gate.script,
+                    max_prev_chars=int(cfg.get("agent_deepen_prev_answer_chars") or 4000),
                 )
             )
         # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).
@@ -1476,8 +1504,11 @@ async def run_agent_turn(
         if is_default_caller:
             try:
                 from google.genai import types as _gtypes
-                initial_text = "\n".join(f"{m['role'].upper()}: {m['content']}" for m in llm_messages[-LAST_N_TURNS:])
-                provider_contents = [_gtypes.Content(role="user", parts=[_gtypes.Part.from_text(text=initial_text)])]
+                alt_turns = build_alternating_turns(llm_messages[-LAST_N_TURNS:])
+                provider_contents = [
+                    _gtypes.Content(role=t["role"], parts=[_gtypes.Part.from_text(text=t["content"])])
+                    for t in alt_turns
+                ]
             except Exception:
                 provider_contents = None
 

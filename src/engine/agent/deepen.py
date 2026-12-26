@@ -298,10 +298,12 @@ def build_deepen_instructions(
     missing_gaps: Sequence[Dict[str, Any]],
     language: str,
     script: str = "latin",
+    max_prev_chars: int = 4000,
 ) -> str:
-    """Tight (~250-word) procurement-specific deepening prompt — zero fluff, strict language lock."""
+    """Tight procurement-specific deepening prompt — zero fluff, strict language lock."""
     gap_lines = "\n".join(f"- {g['label']}" for g in missing_gaps) if missing_gaps else "- Vérifier les calculs et la cohérence face aux pièces sources."
-    prev_snippet = (previous_answer or "").strip()[:1400]
+    cap = max(400, int(max_prev_chars or 4000))
+    prev_snippet = (previous_answer or "").strip()[:cap]
     orig_snippet = (original_request or "").strip()[:600]
     fb_snippet = (user_feedback or "").strip()[:400]
     lang_note = resolve_deepen_language_label(language, script)

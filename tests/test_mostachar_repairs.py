@@ -163,3 +163,33 @@ def test_r4_untrusted_wrapper_escapes_closing_tags_and_preserves_data():
     )
     assert f"<{UNTRUSTED_DATA_TAG}>" in sys_p
     assert "<untrusted_dce>" not in sys_p
+
+
+def test_r5_alternating_turns_and_long_prev_answer():
+    from src.engine.agent.deepen import build_deepen_instructions
+    from src.engine.agent.orchestrator import build_alternating_turns
+
+    turns = build_alternating_turns([
+        {"role": "assistant", "content": "Intro"},
+        {"role": "user", "content": "Q1"},
+        {"role": "user", "content": "Q1 bis"},
+        {"role": "assistant", "content": "A1"},
+        {"role": "user", "content": "Q2"},
+    ])
+    # Starts with user, strictly alternates, merges consecutive same-role turns
+    assert turns[0]["role"] == "user"
+    assert [t["role"] for t in turns] == ["user", "model", "user"]
+    assert "Q1 bis" in turns[0]["content"]
+
+    # Claim at the end of a >2500-char previous answer stays visible to Deepen
+    long_prev = ("Analyse détaillée. " * 150) + "CLAUSE_FINALE_UNIQUE_98765"
+    assert len(long_prev) > 2500
+    inst = build_deepen_instructions(
+        original_request="Analyse l'AO",
+        previous_answer=long_prev,
+        user_feedback="Approfondir",
+        missing_gaps=[],
+        language="fr",
+        max_prev_chars=4000,
+    )
+    assert "CLAUSE_FINALE_UNIQUE_98765" in inst

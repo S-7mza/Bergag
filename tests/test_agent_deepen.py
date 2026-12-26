@@ -58,8 +58,9 @@ def test_detect_material_gaps_finds_missing_primary_sources():
 
 
 def test_resolve_deepen_model_escalates_flash_lite():
-    assert resolve_deepen_model({}, "gemini-2.5-flash-lite") == "gemini-2.5-flash"
-    assert resolve_deepen_model({}, "gemini-2.5-flash") == "gemini-2.5-flash"
+    # R2: documented config-driven default (gemini-3.5-flash), no hardcoded retired gemini-2.5-flash
+    assert resolve_deepen_model({}, "gemini-2.5-flash-lite") == "gemini-3.5-flash"
+    assert resolve_deepen_model({}, "gemini-3.5-flash-lite") == "gemini-3.5-flash"
     assert resolve_deepen_model({"agent_deepen_model": "gemini-2.5-pro"}, "gemini-2.5-flash-lite") == "gemini-2.5-pro"
 
 
@@ -81,12 +82,21 @@ def test_compute_deepen_delta_outcomes_are_objective():
     assert "Pièces DCE / OCR" in d_mat["new_source_labels"]
     assert d_mat["gaps_addressed_count"] == 1
 
-    # 2) Same citations, tool ran -> precision_improved
-    d_prec = compute_deepen_delta(
+    # 2) Same citations, tool ran (no new evidence) -> honest no_new_evidence (R3)
+    d_same = compute_deepen_delta(
         prev,
         prev,
         missing_gaps=gaps,
         tools_executed=["run_validator_review"],
+    )
+    assert d_same["outcome"] == "no_new_evidence"
+
+    # 2b) New distinct primary ref, no listed gap closed -> precision_improved
+    d_prec = compute_deepen_delta(
+        prev,
+        prev + [{"source_type": "law", "source_ref": "law:decree:art91"}],
+        missing_gaps=gaps,
+        tools_executed=["search_law"],
     )
     assert d_prec["outcome"] == "precision_improved"
 
