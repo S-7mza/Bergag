@@ -71,6 +71,92 @@ def is_deepen_request(text: Optional[str]) -> bool:
     return any(p.search(clean) for p in _DEEPEN_PATTERNS)
 
 
+def is_pure_deepen_trigger(text: Optional[str]) -> bool:
+    """True when the message is ONLY a generic deepen CTA with no extra critique/topic."""
+    clean = (text or "").strip()
+    if not clean:
+        return True
+    pure_set = {
+        "approfondir cette reponse",
+        "approfondir cette réponse",
+        "approfondir",
+        "approfondis",
+        "va plus loin",
+        "aller plus loin",
+        "plus en detail",
+        "plus en détail",
+        "deepen this answer",
+        "deepen",
+        "go deeper",
+        "zid f tefsil f had jawab",
+        "zid f tefsil",
+        "bghit tefsil",
+        "تعمق أكثر في هذه الإجابة",
+        "تعمق أكثر فهاد الجواب",
+        "تعمق أكثر",
+    }
+    if clean.lower().rstrip(".!؟?") in pure_set:
+        return True
+    return False
+
+
+def resolve_root_user_request(
+    hist_rows: Sequence[Any],
+    *,
+    target_msg_id: Any = None,
+    fallback_text: str = "",
+) -> Tuple[Optional[Any], str]:
+    """Walk backwards past any chained Deepen requests to find the true root user question.
+
+    Returns `(immediate_prev_user_msg, root_user_text)`.
+    """
+    if not hist_rows:
+        return None, (fallback_text or "").strip()
+    t_idx = len(hist_rows) - 1
+    if target_msg_id is not None:
+        found = next((i for i, r in enumerate(hist_rows) if getattr(r, "id", None) == target_msg_id), -1)
+        if found >= 0:
+            t_idx = found
+    else:
+        for i in range(len(hist_rows) - 1, -1, -1):
+            if getattr(hist_rows[i], "role", None) == "assistant":
+                t_idx = i
+                break
+
+    immediate_prev = None
+    root_text = ""
+    for i in range(t_idx - 1, -1, -1):
+        row = hist_rows[i]
+        if getattr(row, "role", None) != "user":
+            continue
+        if immediate_prev is None:
+            immediate_prev = row
+        content = str(getattr(row, "content", "") or "").strip()
+        if not content:
+            continue
+        if not is_deepen_request(content):
+            root_text = content
+            break
+    if not root_text and immediate_prev is not None:
+        root_text = str(getattr(immediate_prev, "content", "") or "").strip()
+    if not root_text:
+        root_text = (fallback_text or "").strip()
+    return immediate_prev, root_text
+
+
+def build_deepen_effective_query(original_request: str, user_feedback: str) -> str:
+    """Combine the root question with any non-generic critique for gate & preload searches."""
+    orig = (original_request or "").strip()
+    fb = (user_feedback or "").strip()
+    if not orig:
+        return fb
+    if not fb or is_pure_deepen_trigger(fb):
+        return orig
+    if orig.lower() in fb.lower():
+        return fb
+    return f"{orig} {fb}".strip()
+
+
 def detect_material_gaps(
     prev_citations: Sequence[Dict[str, Any]],
     *,

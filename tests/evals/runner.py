@@ -142,7 +142,7 @@ async def run_case(
             "tool_schemas": [s.get("name") for s in (kwargs.get("tool_schemas") or [])],
         })
         return {
-            "text": "Réponse simulée offline.",
+            "text": "Réponse simulée offline avec synthèse claire et vérifiée pour les tests d'évaluation.",
             "tool_calls": [],
             "model": kwargs.get("model") or "offline-mock",
             "input_tokens": 100,

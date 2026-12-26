@@ -711,27 +711,20 @@ async def run_agent_turn(
     hist_rows = list(reversed(hist_rows))
     recent_turns = [{"role": r.role, "content": r.content[:400]} for r in hist_rows]
 
-    # 4. Run 3-tier gate
-    from src.engine.agent.deepen import is_deepen_request as _is_deepen_req
-    gate = await run_gate(
-        user_message,
-        quick_action_id=quick_action_id,
-        has_active_in_scope_thread=(thread.message_count > 0),
-        recent_turns=recent_turns,
-        classifier_fn=classifier_fn,
-        model=gate_model,
+    # 4. Run 3-tier gate (on Deepen turns, walk back past chained CTAs to root question!)
+    from src.engine.agent.deepen import (
+        build_deepen_effective_query as _build_deepen_query,
+        is_deepen_request as _is_deepen_req,
+        resolve_root_user_request as _resolve_root_user_req,
     )
-    if (
+    _is_deepen_turn = bool(
         (deepen_mode or deepen_target_message_id is not None or _is_deepen_req(user_message))
-        and gate.scope != "injection"
         and any(r.role == "assistant" and r.status == "done" for r in hist_rows)
-    ):
-        gate.scope = "in"
-        if gate.intent in ("other", "smalltalk"):
-            gate.intent = "offer_qa" if thread.portal_id is not None else "radar_qa"
-        # Preserve previous message's language, script & analytical intent when deepening
-        # (never let the hardcoded French 'Approfondir cette réponse' trigger flip the thread to French).
-        _early_target: Optional[AgentMessage] = None
+    )
+    _early_root_request = ""
+    _early_target: Optional[AgentMessage] = None
+    _effective_query = user_message
+    if _is_deepen_turn:
         if deepen_target_message_id is not None:
             _early_target = next(
                 (r for r in hist_rows if r.id == deepen_target_message_id and r.role == "assistant"),
@@ -755,15 +748,32 @@ async def run_agent_turn(
                 if r.role == "assistant" and r.status == "done" and len((r.content or "").strip()) > 30:
                     _early_target = r
                     break
+        _, _early_root_request = _resolve_root_user_req(
+            hist_rows,
+            target_msg_id=(_early_target.id if _early_target is not None else None),
+            fallback_text=user_message,
+        )
+        _effective_query = _build_deepen_query(_early_root_request, user_message)
+
+    gate = await run_gate(
+        _effective_query,
+        quick_action_id=quick_action_id,
+        has_active_in_scope_thread=(thread.message_count > 0),
+        recent_turns=recent_turns,
+        classifier_fn=classifier_fn,
+        model=gate_model,
+    )
+    if _is_deepen_turn and gate.scope != "injection":
+        gate.scope = "in"
+        if gate.intent in ("other", "smalltalk"):
+            gate.intent = "offer_qa" if thread.portal_id is not None else "radar_qa"
         if _early_target is not None:
-            _t_idx = next((i for i, r in enumerate(hist_rows) if r.id == _early_target.id), -1)
-            _prev_user_msg: Optional[AgentMessage] = None
-            if _t_idx > 0:
-                for i in range(_t_idx - 1, -1, -1):
-                    if hist_rows[i].role == "user":
-                        _prev_user_msg = hist_rows[i]
-                        break
-            if _is_deepen_req(user_message) or deepen_target_message_id is not None:
+            _prev_user_msg, _ = _resolve_root_user_req(
+                hist_rows,
+                target_msg_id=_early_target.id,
+                fallback_text=user_message,
+            )
+            if _is_deepen_req(user_message) or deepen_target_message_id is not None or deepen_mode:
                 _inherited_lang = (
                     (_early_target.language or "").strip()
                     or ((_prev_user_msg.language if _prev_user_msg else "") or "").strip()
@@ -1069,15 +1079,13 @@ async def run_agent_turn(
                     break
         if deepen_target_msg is not None:
             deepen_active = True
-            # Recover the user request immediately preceding the target assistant message
-            target_idx = next((i for i, r in enumerate(hist_rows) if r.id == deepen_target_msg.id), -1)
-            if target_idx > 0:
-                for i in range(target_idx - 1, -1, -1):
-                    if hist_rows[i].role == "user":
-                        deepen_orig_request = (hist_rows[i].content or "").strip()
-                        break
-            if not deepen_orig_request:
-                deepen_orig_request = user_row.content
+            # Walk back past any chained Deepen requests to recover the true root user question
+            _, deepen_orig_request = _resolve_root_user_req(
+                hist_rows,
+                target_msg_id=deepen_target_msg.id,
+                fallback_text=(_early_root_request or user_row.content),
+            )
+            _effective_query = _build_deepen_query(deepen_orig_request, user_message)
             try:
                 async with _maybe_savepoint(session):
                     prev_cit_rows = (
@@ -1245,16 +1253,17 @@ async def run_agent_turn(
                     offer_doc_inventory = sum_data["document_inventory"]
                 if sum_data.get("title"):
                     offer_title_str = str(sum_data["title"])
+        _preload_q = _effective_query if deepen_active else user_message
         if thread.portal_id is not None and "get_line_items" in tool_names:
             await _emit_status("bpde", "Lecture du bordereau (BPDE)…")
-            li_data = await _safe_preload("get_line_items", {"portal_id": thread.portal_id, "query": user_message[:160]}, "BPDE_LINE_ITEMS")
+            li_data = await _safe_preload("get_line_items", {"portal_id": thread.portal_id, "query": _preload_q[:160]}, "BPDE_LINE_ITEMS")
             if isinstance(li_data, dict) and li_data.get("total_rows") is not None:
                 line_items_count = int(li_data["total_rows"])
         if thread.portal_id is not None and "search_offer_documents" in tool_names:
             await _emit_status("dce", "Recherche dans les documents / OCR…")
             doc_data = await _safe_preload(
                 "search_offer_documents",
-                {"portal_id": thread.portal_id, "query": user_message[:200], "top_k": 5},
+                {"portal_id": thread.portal_id, "query": _preload_q[:200], "top_k": 5},
                 "OFFER_DOCUMENTS_OCR",
             )
             if isinstance(doc_data, dict):
@@ -1266,8 +1275,8 @@ async def run_agent_turn(
                 ][:8]
         if (gate.needs_law_search or gate.intent == "law_qa") and "search_law" in tool_names:
             await _emit_status("law", "Vérification du cadre légal (Décret 2-22-431)…")
-            await _safe_preload("search_law", {"query": user_message[:300], "top_k": 3}, "LAW_RESULTS")
-        if _is_similarity_query(user_message) and (
+            await _safe_preload("search_law", {"query": _preload_q[:300], "top_k": 3}, "LAW_RESULTS")
+        if _is_similarity_query(_preload_q) and (
             "find_similar_offers_and_awards" in tool_names
             or gate.intent in ("offer_qa", "pricing", "radar_qa", "mixed")
         ):
@@ -1276,7 +1285,7 @@ async def run_agent_turn(
             if thread.portal_id is not None:
                 sim_args["portal_id"] = thread.portal_id
             else:
-                sim_args["query"] = user_message[:200]
+                sim_args["query"] = _preload_q[:200]
             await _safe_preload("find_similar_offers_and_awards", sim_args, "SIMILAR_OFFERS_AND_AWARDS")
 
         if radar_ctx and radar_ctx.get("page_kind") in ("radar_buyer", "radar_competitor") and radar_ctx.get("entity_name"):
