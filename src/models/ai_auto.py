@@ -62,7 +62,9 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "agent_enabled_tenants": [],
     "agent_gate_model": "gemini-3.5-flash-lite",
     "agent_answer_model": "gemini-3.5-flash-lite",
+    "agent_deepen_model": "gemini-3.5-flash",
     "agent_fallback_model": "gemini-3.5-flash-lite",
+    "agent_thinking_level": None,
     "agent_prompt_version": "v1.1",
     "agent_provisional_daily_usd_cap": 1.0,
     # Moving-law regime switch (June 2026 draft decree watch): "mieux_disant" | "moins_disant"

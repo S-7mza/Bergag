@@ -463,11 +463,13 @@ async def _default_llm_call(
     fallback_model: str,
     tool_results: Optional[List[Dict[str, Any]]] = None,
     provider_contents: Optional[List[Any]] = None,
+    thinking_level: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Live Gemini call preserving native `Content` turns & thought signatures across tool steps."""
     from google import genai
     from google.genai import types
     from src.config.settings import settings
+    from src.engine.agent.deepen import RETIRED_GEMINI_MODELS, model_supports_temperature
 
     key = (settings.gemini_api_key or "").strip()
     if not key:
@@ -502,21 +504,42 @@ async def _default_llm_call(
 
     last_exc: Optional[Exception] = None
     for candidate in candidates:
+        if candidate in RETIRED_GEMINI_MODELS:
+            logger.warning(
+                "[Agent] Requested model %r is retired and auto-routed to %r.",
+                candidate,
+                RETIRED_GEMINI_MODELS[candidate],
+            )
         try:
             cfg_kwargs: Dict[str, Any] = {
                 "system_instruction": system_prompt,
-                "temperature": 0.2,
                 "max_output_tokens": 1200,
             }
+            if model_supports_temperature(candidate):
+                cfg_kwargs["temperature"] = 0.2
             if gemini_tools:
                 cfg_kwargs["tools"] = gemini_tools
-            if not candidate.startswith("gemini-3"):
+            if candidate.startswith("gemini-3") and thinking_level:
+                try:
+                    cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=thinking_level)
+                except Exception:
+                    pass
+            elif not candidate.startswith("gemini-3"):
                 cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
             resp = await client.aio.models.generate_content(
                 model=candidate,
                 contents=contents,
                 config=types.GenerateContentConfig(**cfg_kwargs),
             )
+            returned_model = str(getattr(resp, "model_version", None) or "").strip() or candidate
+            if returned_model != candidate:
+                logger.warning(
+                    "[Agent] Model version mismatch: requested=%r returned=%r",
+                    candidate,
+                    returned_model,
+                )
+            else:
+                logger.info("[Agent] model_version=%s", returned_model)
             in_t, out_t, think_t = _extract_usage_tokens(resp)
             raw_calls = getattr(resp, "function_calls", None) or []
             parsed_calls = [
@@ -532,7 +555,7 @@ async def _default_llm_call(
                 "text": getattr(resp, "text", "") or "",
                 "tool_calls": parsed_calls,
                 "raw_model_content": raw_model_content,
-                "model": candidate,
+                "model": returned_model,
                 "input_tokens": in_t,
                 "output_tokens": out_t,
                 "thinking_tokens": think_t,
@@ -1459,6 +1482,8 @@ async def run_agent_turn(
             }
             if is_default_caller and provider_contents is not None:
                 call_kwargs["provider_contents"] = provider_contents
+            if is_default_caller and cfg.get("agent_thinking_level"):
+                call_kwargs["thinking_level"] = str(cfg.get("agent_thinking_level"))
 
             try:
                 llm_res = await caller(**call_kwargs)

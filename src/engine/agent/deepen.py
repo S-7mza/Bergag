@@ -16,8 +16,28 @@ Architecture (no LLM self-grading, strictly 1 escalated pass):
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+logger = logging.getLogger(__name__)
+
+# Retired / auto-routed model IDs (verified against Google Gemini API deprecation docs, Dec 2026)
+RETIRED_GEMINI_MODELS: Dict[str, str] = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+}
+
+DEFAULT_DEEPEN_MODEL = "gemini-3.5-flash"
+
+
+def model_supports_temperature(model_name: Optional[str]) -> bool:
+    """Gemini 3.x Flash/Flash-Lite deprecated/removed sampling params (temperature/top_p/top_k)."""
+    m = (model_name or "").strip().lower()
+    if not m:
+        return False
+    if m.startswith("gemini-3") or m.startswith("models/gemini-3"):
+        return False
+    return True
 
 # Primary-source citation types that count as real evidence (unlike v3_section summary digest)
 PRIMARY_SOURCE_TYPES: Set[str] = {"dce", "radar", "law", "evidence", "calc"}
@@ -237,14 +257,22 @@ def detect_material_gaps(
 
 
 def resolve_deepen_model(cfg: Dict[str, Any], base_model: str) -> str:
-    """Escalates from flash-lite to a stronger reasoning model for Deepen passes."""
+    """Resolve Deepen model strictly from config (documented default, warns on retired IDs)."""
     explicit = str((cfg or {}).get("agent_deepen_model") or "").strip()
-    if explicit:
-        return explicit
-    low = (base_model or "").lower()
-    if "flash-lite" in low or "lite" in low:
-        return "gemini-2.5-flash"
-    return base_model or "gemini-2.5-flash"
+    chosen = explicit or DEFAULT_DEEPEN_MODEL
+    if chosen in RETIRED_GEMINI_MODELS:
+        logger.warning(
+            "[Deepen] Configured model %r is retired and auto-routed to %r; update agent_deepen_model.",
+            chosen,
+            RETIRED_GEMINI_MODELS[chosen],
+        )
+    if base_model and base_model in RETIRED_GEMINI_MODELS:
+        logger.warning(
+            "[Deepen] Base model %r is retired and auto-routed to %r.",
+            base_model,
+            RETIRED_GEMINI_MODELS[base_model],
+        )
+    return chosen
 
 
 def resolve_deepen_language_label(language: str, script: str = "latin") -> str:

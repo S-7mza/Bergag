@@ -60,3 +60,29 @@ def test_r1_cta_strings_and_critique_effective_query():
     q_crit = build_deepen_effective_query("Résume le marché.", "Approfondir, surtout les pénalités")
     assert "marché" in q_crit.lower()
     assert "pénalités" in q_crit.lower()
+
+
+def test_r2_model_selection_capability_and_retired_warning(caplog):
+    import logging
+    from src.engine.agent.deepen import DEFAULT_DEEPEN_MODEL, model_supports_temperature, resolve_deepen_model
+    from src.models.ai_auto import DEFAULT_AI_RUNTIME_CONFIG
+
+    # Configured model used & distinct from base
+    assert resolve_deepen_model({"agent_deepen_model": "gemini-3.5-pro"}, "gemini-3.5-flash-lite") == "gemini-3.5-pro"
+    assert DEFAULT_AI_RUNTIME_CONFIG["agent_deepen_model"] != DEFAULT_AI_RUNTIME_CONFIG["agent_answer_model"]
+
+    # Missing config gives documented default (never hardcoded gemini-2.5-flash)
+    dflt = resolve_deepen_model({}, "gemini-3.5-flash-lite")
+    assert dflt == DEFAULT_DEEPEN_MODEL
+    assert dflt != "gemini-2.5-flash"
+
+    # Retired model ID raises warning
+    with caplog.at_level(logging.WARNING):
+        res = resolve_deepen_model({"agent_deepen_model": "gemini-2.5-flash"}, "gemini-3.5-flash-lite")
+    assert res == "gemini-2.5-flash"
+    assert any("retired" in rec.message.lower() for rec in caplog.records)
+
+    # Sampling params gated by model capability
+    assert model_supports_temperature("gemini-3.5-flash-lite") is False
+    assert model_supports_temperature("gemini-3.5-flash") is False
+    assert model_supports_temperature("gemini-2.5-pro") is True
