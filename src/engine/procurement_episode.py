@@ -607,12 +607,14 @@ def build_procurement_episode(
     for ev in events:
         ev.pop("_raw_text", None)
 
-    # 6. Compute unit-rate normalized price projection (most recent compatible priced round)
+    # 6. Compute unit-rate normalized price projection ONLY for single-line homogeneous tenders
+    # (dividing a multi-line contract total by line_items[0].quantity is misleading).
     unit_price_reference: Optional[Dict[str, Any]] = None
-    if target_qty and target_qty > 0 and target_unit_norm:
+    if target_li_count == 1 and target_qty and target_qty > 0 and target_unit_norm:
         priced_candidates = [
             ev for ev in events
             if not ev["is_current"]
+            and ev.get("line_item_count") == 1
             and ev.get("amount_ttc") and ev["amount_ttc"] > 0
             and ev.get("qty") and ev["qty"] > 0
             and ev.get("unit_norm") == target_unit_norm

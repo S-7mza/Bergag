@@ -410,8 +410,12 @@ def build_api_analysis_payload(
     if items:
         lines.append("\nBORDEREAU:")
         n_items = min(len(items), 40)
-        spec_budget_total = max(1800, int(max_input_chars * 0.35))
-        per_line_spec_cap = 2200 if n_items == 1 else (600 if n_items <= 4 else (220 if n_items <= 15 else 120))
+        spec_budget_total = (
+            max(3800, int(max_input_chars * 0.45))
+            if n_items == 1
+            else max(1800, int(max_input_chars * 0.35))
+        )
+        per_line_spec_cap = 3800 if n_items == 1 else (600 if n_items <= 4 else (220 if n_items <= 15 else 120))
         specs_used = 0
         for idx, it in enumerate(items[:40], start=1):
             des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:200]

@@ -299,3 +299,50 @@ def test_ai_payload_includes_technical_specs_and_retenue_de_garantie_rule():
     assert "retenue de garantie" in sys_inst
     assert "7%" in sys_inst
 
+
+def test_unit_rate_projection_skipped_for_multi_line_tenders():
+    """
+    Regression for Fresh C (437387 / 144/2026/ENSAO): dividing a multi-line furniture
+    contract total (35 739 DH) by line_items[0].quantity (5 UNITE) produces a bogus unit rate.
+    """
+    buyer = "ECOLE NATIONALE DES SCIENCES APPLIQUEES - OUJDA"
+    t_prev = _tender(
+        430001, "116/2026/ENSAO", "Achat de matériel et mobilier de bureau", "attribue",
+        datetime(2026, 11, 10, tzinfo=timezone.utc),
+        [_li("Fauteuil président", 5, "UNITE"), _li("Bureau direction", 2, "UNITE")],
+    )
+    t_curr = _tender(
+        437387, "144/2026/ENSAO", "Achat de matériel et mobilier de bureau", "active",
+        datetime(2026, 12, 26, tzinfo=timezone.utc),
+        [_li("Fauteuil président", 1, "UNITE"), _li("Chaise visiteur", 20, "UNITE")],
+    )
+    awards = [
+        _award("116/2026/ENSAO", t_prev.title, "HADDOPHY", 35739.0, datetime(2026, 11, 20, tzinfo=timezone.utc), tid=430001),
+    ]
+    ep = build_procurement_episode(
+        target_tender=t_curr,
+        buyer_name=buyer,
+        same_buyer_tenders=[t_prev],
+        same_buyer_awards=awards,
+    )
+    assert ep["summary"]["show_panel"] is True
+    assert ep["unit_price_reference"] is None
+
+
+def test_single_line_long_specs_not_truncated_at_2200_chars():
+    """Regression for Case 3 (434693): 3,559-char 1-line specs must pass through intact."""
+    long_spec = ("Spec workstation " * 200) + "Windows 11 Professionnel 64 bits garantie 3 ans."
+    assert len(long_spec) > 3400
+    t_ws = _tender(
+        434693, "35/2026/ANRUR", "Achat d'une station de travail SIG", "active",
+        datetime(2026, 12, 22, tzinfo=timezone.utc),
+        [SimpleNamespace(designation="Station SIG", technical_specs=long_spec, quantity=Decimal("1"), unit="U", warranty_required=None, extracted_brand=None)],
+    )
+    payload, _ = build_api_analysis_payload(
+        tender=t_ws, source_type="bdc", ao_detail=None, buyer_name="ANRUR",
+        dce_bundle=None, similarity_data={}, profile=None,
+        target_margin_pct=25.0, max_input_chars=12000,
+    )
+    assert "Windows 11 Professionnel 64 bits garantie 3 ans." in payload
+
+

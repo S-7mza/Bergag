@@ -791,4 +791,31 @@ def test_bdc_benchmark_blocks_over_500k_ao_and_caps_broad_enseignement_match():
         assert midelt_row["similarity_pct"] <= 68.0
 
 
+def test_address_inflated_same_buyer_vector_below_096_stays_capped_at_74():
+    """
+    Regression for Fresh B (437092 / 102/FSR/2026): zero-overlap same-buyer awards
+    with address-inflated cosine (0.90-0.94) must stay capped at 74% instead of 92%.
+    """
+    buyer = "FACULTE DES SCIENCES- RABAT"
+    raw_mat = _make_award(
+        reference="91/FSR/2026",
+        title="Achat de matières premières chimiques",
+        buyer=buyer,
+        winner="MASTERLAB",
+        amount_ttc=68984.4,
+    )
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Achat de matériel informatique dans le cadre du projet SCHISTES",
+        buyer_name=buyer,
+        line_item_titles=["Article 1"],
+        candidates=[raw_mat],
+        min_similarity=28.0,
+        tender_source_type="bdc",
+        cosine_sim_by_award_id={str(raw_mat.id): 0.92},
+    )
+    assert res["similar_awards"][0]["match_source"] == "vector"
+    assert res["similar_awards"][0]["similarity_pct"] <= 74.0
+
+
+
 

@@ -555,7 +555,9 @@ class AwardSimilarityEngine:
                     # (cos >= 0.90) are not trapped under the 74% cross-buyer vector cap.
                     award_buyer_norm = normalize_text(award.buyer_name_raw or "")
                     same_buyer, _ = _classify_buyer_relation(tender_buyer_norm, award_buyer_norm)
-                    vec_cap = 92.0 if (same_buyer and float(cos_sim) >= 0.90) else 74.0
+                    # Require near-identical embedding (>= 0.96) before lifting zero-overlap pure-vector
+                    # matches above 74%, so address-inflated embeddings (0.90-0.94) cannot bleed across categories.
+                    vec_cap = 92.0 if (same_buyer and float(cos_sim) >= 0.96) else 74.0
                     sim_pct = round(min(vec_cap, sem_pct), 1)
                     match_source = "vector"
 
