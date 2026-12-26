@@ -42,7 +42,6 @@ async def run(*, apply: bool = False) -> None:
         """))).all()
 
         key_best: Dict[str, List] = {}  # k -> [best_display_name, best_cnt, total_cnt, set(sectors)]
-        sector_keys: Dict[str, List[Tuple[str, str, int]]] = defaultdict(list)
 
         for wn, sec, cnt in bdc_rows:
             if is_non_company_winner(wn) or " / " in wn:
@@ -63,12 +62,15 @@ async def run(*, apply: bool = False) -> None:
                     cur[1] = cnt
 
         no_maroc_idx: Dict[str, Set[str]] = defaultdict(set)
+        sector_prefix_keys: Dict[Tuple[str, str], List[Tuple[str, str, int]]] = defaultdict(list)
         for k, (best_name, _, tot_cnt, secs) in key_best.items():
             nm = strip_maroc_tail(k)
             if nm != k and len(nm) >= 6:
                 no_maroc_idx[nm].add(k)
-            for sc in secs:
-                sector_keys[sc].append((k, best_name, tot_cnt))
+            if len(k) >= 2:
+                pref = k[:2]
+                for sc in secs:
+                    sector_prefix_keys[(sc, pref)].append((k, best_name, tot_cnt))
 
         # alias_key -> (canonical_key, canonical_name, match_source, confidence, sector_slug)
         aliases: Dict[str, Tuple[str, str, str, float, str]] = {}
@@ -109,14 +111,16 @@ async def run(*, apply: bool = False) -> None:
                 tk = next(iter(nm_cands))
                 aliases[k] = (tk, key_best[tk][0], "missing_maroc", 0.99, sc)
                 counts["missing_maroc"] += 1
-                if len(samples["missing_maroc"]) < 20:
-                    samples["missing_maroc"].append((raw, key_best[tk][0], k, 0.99))
+                samples["missing_maroc"].append((raw, key_best[tk][0], k, 0.99))
                 continue
 
-            # Rule B: high-precision same-sector typo match (generic-token stripped!)
+            # Rule B: high-precision same-sector typo match (generic-token stripped, prefix-bucketed!)
             best_sim = 0.0
             best_tk = None
-            for bk, bname, _bcnt in sector_keys.get(sc, []):
+            k_len = len(k)
+            for bk, bname, _bcnt in sector_prefix_keys.get((sc, k[:2]), []):
+                if abs(len(bk) - k_len) > 3:
+                    continue
                 ok, sim = is_safe_typo_match(raw, bname)
                 if ok and sim > best_sim:
                     best_sim = sim
@@ -124,8 +128,7 @@ async def run(*, apply: bool = False) -> None:
             if best_tk is not None:
                 aliases[k] = (best_tk, key_best[best_tk][0], "safe_typo", best_sim, sc)
                 counts["safe_typo"] += 1
-                if len(samples["safe_typo"]) < 25:
-                    samples["safe_typo"].append((raw, key_best[best_tk][0], k, best_sim))
+                samples["safe_typo"].append((raw, key_best[best_tk][0], k, best_sim))
 
         print(f"TOTAL_ALIASES={len(aliases)} | VERIFIED={len(VERIFIED_SEED_ALIASES)} | MISSING_MAROC={counts['missing_maroc']} | SAFE_TYPO={counts['safe_typo']}")
         for cat in ("missing_maroc", "safe_typo"):
