@@ -193,6 +193,60 @@ async def upsert_dce_chunks(
     return inserted
 
 
+async def index_cached_tender_into_dce_chunks(
+    session: AsyncSession,
+    *,
+    portal_id: int,
+    tenant_id: Optional[Any] = None,
+    max_chunks: int = 24,
+    auto_commit: bool = True,
+) -> int:
+    """Read extracted text from `data/attachments/tender_{portal_id}.zip` and upsert+embed into `dce_chunks`.
+
+    Shared single source of truth called by:
+    - `schedule_background_attachment_extraction()` (automatic on UI open / upload)
+    - `scripts/index_cached_attachments.py` (disk backfill, zero portal traffic)
+    - `scripts/prefetch_active_bdc_pdfs.py` (WAF-polite active BDC pre-fetch)
+    """
+    import asyncio
+    from src.engine.agent.tools import _read_offer_documents_sync
+    from src.models.tenant import DEFAULT_TENANT_ID
+
+    tid = _to_uuid(tenant_id if tenant_id is not None else DEFAULT_TENANT_ID)
+    res = await asyncio.to_thread(_read_offer_documents_sync, int(portal_id), str(tid), "", max_chunks)
+    if res.get("status") != "ok":
+        return 0
+    raw_chunks: List[Dict[str, Any]] = []
+    per_page: Dict[tuple[str, int], int] = {}
+    for m in res.get("matches") or []:
+        raw_text = re.sub(r"</?untrusted_dce[^>]*>", "", str(m.get("content") or "")).strip()
+        if not raw_text:
+            continue
+        fname = str(m.get("file_name") or "Document")
+        page = max(1, int(m.get("page") or 1))
+        cidx = per_page.get((fname, page), 0)
+        per_page[(fname, page)] = cidx + 1
+        raw_chunks.append({
+            "file_name": fname,
+            "page": page,
+            "chunk_idx": cidx,
+            "sha256": hashlib.sha256(
+                f"{int(portal_id)}|{fname}|{page}|{cidx}|{raw_text}".encode("utf-8")
+            ).hexdigest(),
+            "source_trust": m.get("source_trust") or "tenant_browser_upload",
+            "language": m.get("language") or "fr",
+            "ocr_confidence": m.get("ocr_confidence") if m.get("ocr_confidence") is not None else 1.0,
+            "needs_vision_fallback": bool(m.get("needs_vision_fallback", False)),
+            "text": raw_text,
+        })
+    if not raw_chunks:
+        return 0
+    inserted = await upsert_dce_chunks(session, tenant_id=tid, portal_id=int(portal_id), chunks=raw_chunks)
+    if auto_commit and inserted:
+        await session.commit()
+    return inserted
+
+
 async def get_indexed_dce_chunks(
     session: AsyncSession,
     *,

@@ -274,14 +274,22 @@ def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) 
     async def _run_prewarm():
         try:
             already_done = await asyncio.to_thread(_archive_pdfs_already_cached, cache_file)
-            if already_done:
-                return
+            if not already_done:
+                def _extract_sync():
+                    worker = AttachmentWorker()
+                    worker.extract_from_zip_bytes(cache_file.read_bytes(), archive_name=cache_file.name)
 
-            def _extract_sync():
-                worker = AttachmentWorker()
-                worker.extract_from_zip_bytes(cache_file.read_bytes(), archive_name=cache_file.name)
+                await asyncio.to_thread(_extract_sync)
 
-            await asyncio.to_thread(_extract_sync)
+            # Immediately index & auto-embed into `dce_chunks` so the agent doesn't wait for first chat
+            try:
+                from src.database.session import async_session_factory
+                from src.engine.agent.dce_store import index_cached_tender_into_dce_chunks
+
+                async with async_session_factory() as idx_session:
+                    await index_cached_tender_into_dce_chunks(idx_session, portal_id=int(portal_id), auto_commit=True)
+            except Exception as idx_err:
+                logger.debug(f"Background dce_chunks indexing skipped for #{portal_id}: {idx_err}")
         except Exception as err:
             logger.debug(f"Background OCR pre-warm skipped for #{portal_id}: {err}")
         finally:
