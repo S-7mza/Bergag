@@ -32,7 +32,7 @@ terms:
     tags: ["acte-engagement"]
 
   - term_fr: "déclaration sur l'honneur"
-    abbreviations: ["dh"]
+    abbreviations: ["d.h"]
     ar: ["التصريح بالشرف"]
     darija: ["تصريح بالشرف"]
     latin: ["declaration sur l'honneur", "tasrih b charaf"]

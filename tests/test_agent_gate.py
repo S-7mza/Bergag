@@ -158,3 +158,42 @@ def test_all_eval_jsonl_files_parse_cleanly():
         rows = [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
         assert len(rows) >= 6
         assert all("id" in r for r in rows)
+
+
+def test_dce_search_preserves_accents_strips_punctuation_and_ignores_dh_currency():
+    from src.engine.agent.dce_indexer import (
+        build_pg_tsquery,
+        search_tenant_dce_chunks,
+        tokenize_search_terms,
+    )
+
+    q = "Chiffre le SAV : 4 visites préventives par an à 3 500 DH chacune pendant la garantie."
+
+    # 1. Currency "DH" must NOT expand to "déclaration sur l'honneur"
+    expanded = expand_query_terms(q)
+    assert "déclaration sur l'honneur" not in expanded
+
+    # 2. Tokenizer strips trailing punctuation, preserves accents, drops stopwords
+    toks = tokenize_search_terms(q)
+    assert "garantie" in toks
+    assert "garantie." not in toks
+    assert "préventives" in toks
+    assert "pendant" not in toks
+    assert "par" not in toks
+    assert "dh" not in toks
+
+    # 3. Postgres tsquery keeps accents intact and ORs terms instead of AND'ing the whole sentence
+    tsq = build_pg_tsquery(q, expanded)
+    assert "préventives" in tsq
+    assert "garantie" in tsq
+    assert "pr & ventives" not in tsq
+    assert " | " in tsq
+
+    # 4. Lexical search finds CPS p.14 ("Garantie de 24 mois.") ahead of p.18 ("pendant 5 ans")
+    chunks = [
+        {"chunk_id": "p18", "tenant_id": "t1", "shared_allowed": False, "file_name": "CPS.pdf", "page": 18, "sha256": "a" * 64, "source_trust": "tenant_browser_upload", "language": "fr", "ocr_confidence": 1.0, "needs_vision_fallback": False, "text": "Pièces de rechange disponibles pendant 5 ans."},
+        {"chunk_id": "p14", "tenant_id": "t1", "shared_allowed": False, "file_name": "CPS.pdf", "page": 14, "sha256": "b" * 64, "source_trust": "tenant_browser_upload", "language": "fr", "ocr_confidence": 1.0, "needs_vision_fallback": False, "text": "Garantie de 24 mois. Délai d'intervention : 48 heures."},
+    ]
+    hits = search_tenant_dce_chunks(chunks, tenant_id="t1", query=q, top_k=3, wrap_untrusted=False)
+    assert hits and hits[0]["page"] == 14
+    assert hits[0]["score"] >= 2.0

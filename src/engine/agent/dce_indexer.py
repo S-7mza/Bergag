@@ -116,6 +116,63 @@ def chunk_dce_pages(
     return chunks
 
 
+_FR_STOPWORDS = frozenset({
+    "le", "la", "les", "de", "du", "des", "un", "une", "et", "ou", "en", "au", "aux",
+    "par", "pour", "sur", "dans", "avec", "sans", "est", "sont", "que", "qui", "quoi",
+    "pas", "plus", "pendant", "apres", "après", "avant", "nous", "vous", "ils", "elles",
+    "cette", "cet", "ces", "son", "ses", "leur", "leurs", "notre", "votre", "mon", "ma",
+    "quel", "quels", "quelle", "quelles", "chacun", "chacune", "tout", "tous", "toute",
+    "toutes", "chez", "etre", "être", "avoir", "mais", "donc", "car", "ni", "ne", "se",
+    "an", "ans", "dh", "dhs", "mad", "ht", "ttc", "eur", "ch",
+})
+_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÿ0-9\u0600-\u06ff]+")
+
+
+def tokenize_search_terms(text: str) -> List[str]:
+    """Unicode-safe tokenizer preserving French accents, Arabic, and digits; drops punctuation & stopwords."""
+    seen: set[str] = set()
+    out: List[str] = []
+    for raw in _TOKEN_RE.findall((text or "").lower()):
+        if len(raw) < 2 or raw in _FR_STOPWORDS:
+            continue
+        if raw not in seen:
+            seen.add(raw)
+            out.append(raw)
+    return out
+
+
+def build_pg_tsquery(query: str, expanded_terms: Sequence[str] = (), *, max_terms: int = 20) -> str:
+    """Build a Postgres `to_tsquery('simple', ...)` expression preserving accented French & Arabic.
+
+    ORs individual meaningful query terms (so `ts_rank_cd` ranks pages with more matches highest)
+    and keeps multi-word glossary expansions as grouped AND phrases.
+    """
+    branches: List[str] = []
+    seen: set[str] = set()
+
+    for tok in tokenize_search_terms(query):
+        if tok not in seen:
+            seen.add(tok)
+            branches.append(tok)
+        if len(branches) >= max_terms:
+            break
+
+    for term in list(expanded_terms or [])[:6]:
+        if len(branches) >= max_terms:
+            break
+        phrase_toks = tokenize_search_terms(str(term))
+        if not phrase_toks:
+            continue
+        expr = " & ".join(phrase_toks) if len(phrase_toks) > 1 else phrase_toks[0]
+        if len(phrase_toks) > 1:
+            expr = f"({expr})"
+        if expr not in seen:
+            seen.add(expr)
+            branches.append(expr)
+
+    return " | ".join(branches)
+
+
 def search_tenant_dce_chunks(
     chunks: Sequence[Dict[str, Any]],
     *,
@@ -126,9 +183,9 @@ def search_tenant_dce_chunks(
 ) -> List[Dict[str, Any]]:
     """Tenant-isolated lexical search over DCE chunks with FR/AR/Darija glossary expansion."""
     expanded = expand_query_terms(query)
-    tokens = {tok for tok in (query or "").lower().replace("-", " ").split() if len(tok) >= 2}
+    tokens = set(tokenize_search_terms(query))
     for term in expanded:
-        tokens.update(t for t in term.lower().replace("-", " ").split() if len(t) >= 2)
+        tokens.update(tokenize_search_terms(term))
 
     scored: List[tuple[float, Dict[str, Any]]] = []
     tid_str = str(tenant_id)
@@ -137,7 +194,13 @@ def search_tenant_dce_chunks(
         if str(ch.get("tenant_id")) != tid_str and not ch.get("shared_allowed"):
             continue
         hay = f"{ch.get('file_name', '')} {ch.get('text', '')}".lower()
-        score = sum(1.0 for tok in tokens if tok in hay)
+        hay_words = set(_TOKEN_RE.findall(hay))
+        score = 0.0
+        for tok in tokens:
+            if tok in hay_words:
+                score += 2.0
+            elif len(tok) >= 4 and tok in hay:
+                score += 1.0
         if score > 0:
             scored.append((score, ch))
 

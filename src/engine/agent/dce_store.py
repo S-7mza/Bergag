@@ -20,7 +20,7 @@ from sqlalchemy import delete, select, text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.agent.config_constants import AGENT_CREDIT_COSTS
-from src.engine.agent.dce_indexer import search_tenant_dce_chunks
+from src.engine.agent.dce_indexer import build_pg_tsquery, search_tenant_dce_chunks
 from src.engine.agent.glossary import expand_query_terms
 from src.engine.agent.sanitizer import wrap_untrusted_dce
 from src.models.agent import DceChunk, DossierRequirement
@@ -254,12 +254,7 @@ async def search_indexed_dce_chunks(
     if is_pg and q:
         try:
             expanded = expand_query_terms(q)
-            terms = [q] + [t for t in expanded[:6] if t]
-            ts_query = " | ".join(
-                re.sub(r"[^A-Za-z0-9\u0600-\u06ff]+", " ", term).strip().replace(" ", " & ")
-                for term in terms
-                if re.sub(r"[^A-Za-z0-9\u0600-\u06ff]+", "", term)
-            )
+            ts_query = build_pg_tsquery(q, expanded)
             if ts_query:
                 if query_embedding is not None:
                     vec_lit = "[" + ",".join(f"{float(x):.6f}" for x in query_embedding) + "]"
