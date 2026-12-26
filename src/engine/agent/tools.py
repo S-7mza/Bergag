@@ -2202,6 +2202,95 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                     "published_at": est.get("published_at"),
                 })
 
+    # Universal repeat-predecessor fusion (runs even when pgvector missed un-embedded awards like 47/2026!)
+    repeat_predecessor: Optional[Dict[str, Any]] = None
+    if args.scope in ("closed", "both"):
+        primary_qty_u: Optional[float] = None
+        primary_unit_u: Optional[str] = None
+        if ref_tender is not None:
+            _lis_u = list(getattr(ref_tender, "line_items", None) or [])
+            if len(_lis_u) == 1:
+                try:
+                    _qu = float(getattr(_lis_u[0], "quantity", None) or 0.0)
+                except (TypeError, ValueError):
+                    _qu = 0.0
+                if _qu > 1.0:
+                    primary_qty_u = _qu
+                    primary_unit_u = str(getattr(_lis_u[0], "unit", None) or "unité").strip()
+
+        has_high_same_buyer = any(
+            a.get("same_buyer") and float(a.get("similarity_pct") or 0.0) >= 80.0
+            for a in closed_awards_out
+        )
+        if ref_tender is not None and not has_high_same_buyer:
+            try:
+                _lex_pred_res = await AwardSimilarityEngine.find_similar_awards(
+                    session=ctx.session,
+                    tender=ref_tender,
+                    min_similarity=65.0,
+                    limit=3,
+                )
+                _existing_refs = {str(a.get("reference") or "").strip().lower() for a in closed_awards_out}
+                _injected: List[Dict[str, Any]] = []
+                for _pr in (_lex_pred_res.get("similar_awards") or []):
+                    _pref = str(_pr.get("reference") or "").strip()
+                    _psim = float(_pr.get("similarity_pct") or 0.0)
+                    if _psim < 80.0 or _pref.lower() in _existing_refs:
+                        continue
+                    _pamt = float(_pr.get("amount_ttc") or 0.0)
+                    _punit = (
+                        round(_pamt / primary_qty_u, 2)
+                        if (_pamt > 0 and primary_qty_u and primary_qty_u > 1.0)
+                        else None
+                    )
+                    _injected.append({
+                        "reference": _pref,
+                        "compound_ref_key": _pr.get("compound_ref_key"),
+                        "title": str(_pr.get("title") or "")[:160],
+                        "buyer_name": _pr.get("buyer_name") or ref_buyer_name or "Organisme Public",
+                        "winner_name": _pr.get("winner_name"),
+                        "amount_ttc_mad": round(_pamt, 2) if _pamt > 0 else None,
+                        "unit_price_ttc_est": _punit,
+                        "unit_basis": (
+                            f"{int(primary_qty_u) if primary_qty_u and primary_qty_u.is_integer() else primary_qty_u} {primary_unit_u}"
+                            if _punit is not None
+                            else None
+                        ),
+                        "devis_received_count": _pr.get("devis_received_count"),
+                        "award_date": _pr.get("published_at"),
+                        "similarity_pct": _psim,
+                        "same_buyer": bool(_pr.get("same_buyer")),
+                        "matched_terms": _pr.get("matched_terms") or [],
+                        "source_channel": "lexical_exact_predecessor",
+                    })
+                    _existing_refs.add(_pref.lower())
+                if _injected:
+                    closed_awards_out = (_injected + closed_awards_out)[: args.limit]
+            except Exception as _pred_exc:
+                logger.debug("repeat_predecessor fusion skipped: %s", _pred_exc)
+
+        for _ca in closed_awards_out:
+            if _ca.get("unit_price_ttc_est") is None and primary_qty_u and primary_qty_u > 1.0:
+                _csim = float(_ca.get("similarity_pct") or 0.0)
+                _camt = float(_ca.get("amount_ttc_mad") or 0.0)
+                if _csim >= 80.0 and _camt > 0:
+                    _ca["unit_price_ttc_est"] = round(_camt / primary_qty_u, 2)
+                    _ca["unit_basis"] = f"{int(primary_qty_u) if primary_qty_u.is_integer() else primary_qty_u} {primary_unit_u}"
+
+        _best_pred = next(
+            (a for a in closed_awards_out if a.get("same_buyer") and float(a.get("similarity_pct") or 0.0) >= 80.0),
+            None,
+        )
+        if _best_pred is not None:
+            repeat_predecessor = {
+                **_best_pred,
+                "caveat": (
+                    "Marché précédent très similaire (même acheteur). "
+                    "Le montant attribué est un plafond, PAS la preuve d'un paiement intégral (PV de réception requis). "
+                    "L'absence d'avis d'annulation ne prouve pas la bonne exécution : vérifier s'il s'agit d'une 2e vague ou d'une reprise après sous-exécution."
+                ),
+            }
+
     # 2. Active similar open tenders — hybrid lexical + pgvector cosine fusion
     if args.scope in ("active", "both") and (search_keywords or tender_cosine_map):
         t_rows_by_pid: Dict[int, Any] = {}
@@ -2317,7 +2406,7 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
         "scope": args.scope,
         "active_similar_offers": active_offers_out,
         "closed_similar_awards": closed_awards_out,
-        "repeat_predecessor": repeat_predecessor if "repeat_predecessor" in locals() else None,
+        "repeat_predecessor": repeat_predecessor,
         "price_corridor": price_corridor,
         "estimation_comparables": estimation_comparables_out,
         "top_competitors": top_competitors_out,
