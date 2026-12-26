@@ -136,6 +136,17 @@ window.documentsHubApp = function (initialTab = "readiness") {
       this.searchQuery = (params.get("q") || "").trim();
     },
 
+    scrollActiveTabIntoView() {
+      const run = () => {
+        if (typeof document === "undefined") return;
+        const el = document.querySelector('nav[aria-label="Sous-pages du coffre documentaire"] [aria-current="page"]');
+        if (el && typeof el.scrollIntoView === "function") {
+          try { el.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" }); } catch (_) {}
+        }
+      };
+      if (typeof this.$nextTick === "function") this.$nextTick(run);
+      else setTimeout(run, 0);
+    },
     async navigateTab(tab, { replace = false, push = true } = {}) {
       let target = this._validTabs.includes(tab) ? tab : "readiness";
       const role = this.$store?.app?.currentUser?.role;
@@ -145,6 +156,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
       }
       const changed = this.activeTab !== target;
       this.activeTab = target;
+      this.scrollActiveTabIntoView();
       if (push || replace) {
         this.syncUrl({ replace: replace || !changed });
       }
@@ -209,6 +221,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
       if (this.activeTab === "audit" && Alpine.store("app").currentUser?.role !== "admin") {
         this.activeTab = "readiness";
       }
+      this.scrollActiveTabIntoView();
       this._applyQueryFiltersFromParams(params);
       await this.refreshAll();
       await this.applyDeepLinkParams(params);

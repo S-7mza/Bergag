@@ -230,7 +230,7 @@ html.light {
 }
 @media (max-width: 639px) {
   body:has(nav.mobile-bottom-nav--sm) #bergag-agent-mobile-bar {
-    bottom: calc(74px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
+    bottom: calc(82px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
     padding-top: 0 !important;
     padding-bottom: 0 !important;
     background: transparent !important;
@@ -982,6 +982,14 @@ html.light .ms-summary-card {
   background: transparent;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
+}
+@media (max-width: 767px) {
+  .agent-icon-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 .agent-icon-btn:hover:not(:disabled) {
   background: var(--chat-elevated);

@@ -73,7 +73,7 @@
             <p class="text-[11px] text-slate-400">
                 <span x-text="matrix?.notice || 'Vérification automatique indicative de vos pièces par étape.'"></span>
                 <span x-show="matrix?.dce_text_analyzed" class="text-emerald-400 font-medium"> · RC/DCE analysé</span>
-                <span x-show="matrix?.entities_checked > 1" class="text-cyan-300 font-medium" x-text="' · ' + matrix.entities_checked + ' entités (groupement)'"></span>
+                <span x-show="matrix?.entities_checked > 1" class="text-cyan-300 font-medium" x-text="' · ' + (matrix?.entities_checked || '') + ' entités (groupement)'"></span>
             </p>
         </div>
         <div class="flex items-center gap-2 text-[11px] flex-wrap">

@@ -1667,7 +1667,7 @@
     if (path.startsWith("/pipeline")) return { kind: "pipeline", isBdc: false, isAo: false };
     if (/^\/dossier\/\d+\/preparer/i.test(path)) return { kind: "preparation", isBdc: srcType === "bdc", isAo: srcType === "ao" };
     if (path.startsWith("/radar")) return { kind: "radar", isBdc: false, isAo: false };
-    if (path.startsWith("/tuner") || path.startsWith("/admin/company-profile")) return { kind: "settings", isBdc: false, isAo: false };
+    if (path.startsWith("/tuner") || path.startsWith("/admin/profil-entreprise") || path.startsWith("/admin/company-profile")) return { kind: "settings", isBdc: false, isAo: false };
     if (portalId) {
       const isBdc = srcType === "bdc" || path.startsWith("/avis/");
       const isAo = srcType === "ao" || path.startsWith("/ao/");
@@ -3567,7 +3567,7 @@
       }
       if (p.startsWith("/pipeline")) return "Mes Dossiers";
       if (/^\/dossier\/\d+\/preparer/i.test(p)) return "Préparation";
-      if (p.startsWith("/tuner") || p.startsWith("/admin/company-profile")) return "Entreprise";
+      if (p.startsWith("/tuner") || p.startsWith("/admin/profil-entreprise") || p.startsWith("/admin/company-profile")) return "Entreprise";
       if (p.startsWith("/radar")) return "Radar";
       return "";
     } catch (_) {
@@ -4117,8 +4117,8 @@
   // Persist open drawer across page navigations (e.g. Avis -> Préparer -> Analyse -> AO) & bfcache restores
   function restoreOpenStateIfNeeded() {
     if (root.dataset.defaultClosed === "1") return; // Home workspace (/app): always start hidden until clicked
-    if (readOpenState() === "1") {
-      // Skip pushing phantom history entries or hijacking scroll during page restore
+    if (window.innerWidth >= 768 && readOpenState() === "1") {
+      // Auto-restore docked panel on desktop/tablet only; on mobile keep sheet closed until tapped so Back & navigation stay clean
       openPanel("expanded", { pushHistory: false, instant: true, scrollPage: false });
     }
   }

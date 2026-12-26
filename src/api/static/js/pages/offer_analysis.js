@@ -8,6 +8,9 @@ function offerAnalysisPage(portalId) {
         portalId: Number(portalId),
         loading: true,
         error: null,
+        runError: '',
+        runErrorReason: '',
+        manualPromptLoading: false,
         running: false,
         runningMsg: '',
         runningProgress: 0,
@@ -849,6 +852,8 @@ function offerAnalysisPage(portalId) {
 
         async runAnalysis(force = false, allowWithoutDce = false) {
             if (this.running) return;
+            this.runError = '';
+            this.runErrorReason = '';
             this.startRunProgressTimer('Analyse avant-vente en cours (pièces → éligibilité → prix → synthèse)…');
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || null;
@@ -860,6 +865,9 @@ function offerAnalysisPage(portalId) {
                     engine_version: 'v3',
                 });
                 const data = await res.json().catch(() => ({}));
+                if (data?.quota && this.aiAutoStatus) {
+                    this.aiAutoStatus = { ...this.aiAutoStatus, ...data.quota };
+                }
                 if (!res.ok || !data.success) {
                     if (data && data.reason === 'dce_missing') {
                         this.dceModalUrl = (data.dce_url && /^https?:\/\//i.test(String(data.dce_url)))
@@ -872,6 +880,8 @@ function offerAnalysisPage(portalId) {
                         return;
                     }
                     const msg = data.detail || "Impossible de lancer l'analyse automatique.";
+                    this.runError = msg;
+                    this.runErrorReason = data.reason || 'error';
                     Alpine.store('app')?.showToast?.(msg, 'warning');
                     return;
                 }
@@ -907,11 +917,36 @@ function offerAnalysisPage(portalId) {
                     'success'
                 );
             } catch (e) {
+                this.runError = "Erreur réseau lors de l'analyse — quota non débité. Vous pouvez réessayer ou copier le prompt manuel.";
+                this.runErrorReason = 'network';
                 Alpine.store('app')?.showToast?.("Erreur réseau lors de l'analyse.", 'error');
             } finally {
                 this.stopRunProgressTimer();
                 this.running = false;
                 this.runningMsg = '';
+            }
+        },
+
+        async copyManualPrompt() {
+            if (this.manualPromptLoading) return;
+            this.manualPromptLoading = true;
+            try {
+                const activeProfile = Alpine.store('app')?.currentUser?.default_profile || '';
+                const qs = new URLSearchParams();
+                if (activeProfile) qs.set('profile_name', activeProfile);
+                qs.set('target_margin_pct', String(Number(this.targetMarginPct || 25)));
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/manual-prompt?${qs.toString()}`);
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data?.prompt) {
+                    await navigator.clipboard.writeText(data.prompt);
+                    Alpine.store('app')?.showToast?.('Prompt v3.0 copié — collez-le dans votre IA externe.', 'success');
+                } else {
+                    Alpine.store('app')?.showToast?.(data?.detail || 'Impossible de générer le prompt manuel.', 'warning');
+                }
+            } catch (e) {
+                Alpine.store('app')?.showToast?.('Copie impossible — vérifiez les permissions presse-papiers.', 'error');
+            } finally {
+                this.manualPromptLoading = false;
             }
         },
 

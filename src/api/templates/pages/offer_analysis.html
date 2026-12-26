@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261226a"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261226b"></script>
 {% endblock %}
 
 {% block content %}
@@ -65,10 +65,10 @@
                         </div>
                     </div>
 
-                    <button type="button" @click="runAnalysis(Boolean(report))" :disabled="running"
+                    <button type="button" x-show="report" @click="runAnalysis(true)" :disabled="running"
                             title="Relancer une nouvelle version sans écraser l'historique"
                             class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap">
-                        <span x-text="running ? 'Analyse…' : (report ? '↻ Relancer' : 'Lancer l\'analyse')"></span>
+                        <span x-text="running ? 'Analyse…' : '↻ Relancer'"></span>
                     </button>
 
                     <!-- Decision-aware Primary / Guarded Secondary CTA -->
@@ -80,7 +80,7 @@
                     </template>
                     <template x-if="isHardNoGo">
                         <div class="hidden sm:inline-flex items-center gap-1.5">
-                            <a href="/admin/company-profile"
+                            <a href="/admin/profil-entreprise"
                                class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold whitespace-nowrap">
                                 Vérifier l'éligibilité
                             </a>
@@ -164,12 +164,26 @@
                     </p>
                     <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
                         <button type="button" @click="runAnalysis(false)" :disabled="running"
-                                class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-bold">
-                            ⚡ Lancer l'analyse
+                                class="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-bold shadow-sm">
+                            ⚡ Lancer l'analyse IA
                         </button>
-                        <a :href="detailUrl" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">
-                            &larr; Retour à la fiche
-                        </a>
+                    </div>
+                    <p class="text-[11px] text-slate-500 font-mono">
+                        ≈ 15–30 s · 1 crédit IA<span x-show="aiAutoStatus && aiAutoStatus.remaining != null" x-text="' (' + aiAutoStatus.remaining + ' restant(s) aujourd\'hui)'"></span> · sans écraser l'historique
+                    </p>
+                    <div x-show="runError" x-cloak role="alert"
+                         class="max-w-xl mx-auto mt-3 rounded-xl border border-amber-500/40 bg-amber-950/35 px-4 py-3 text-left space-y-2">
+                        <div class="text-xs font-semibold text-amber-200" x-text="runError"></div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" @click="runAnalysis(false)" :disabled="running"
+                                    class="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-100 text-xs font-semibold">
+                                ↻ Réessayer
+                            </button>
+                            <button type="button" @click="copyManualPrompt()" :disabled="manualPromptLoading"
+                                    class="min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold">
+                                <span x-text="manualPromptLoading ? 'Préparation…' : 'Copier le prompt manuel'"></span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 

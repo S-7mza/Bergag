@@ -134,7 +134,7 @@
                         :aria-selected="mobileTab === 'competitors' ? 'true' : 'false'"
                         :class="mobileTab === 'competitors' ? 'bg-indigo-600 text-white border-indigo-400 font-bold shadow-lg shadow-indigo-500/25' : 'bergag-chip border-slate-700/80 text-slate-100 font-bold hover:border-slate-500'"
                         class="min-h-[44px] px-1.5 py-2 rounded-2xl border text-[11px] flex items-center justify-center gap-1 shadow-sm tap-scale transition-all min-w-0">
-                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <svg class="hidden sm:block w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                     <span class="truncate">Concurrents</span>
                 </button>
             </div>
@@ -1990,7 +1990,7 @@
                         <div class="flex items-center gap-3 min-w-0 flex-1">
                             <button type="button" @click="backToRadarLists()"
                                     title="Retour aux listes"
-                                    class="min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-bold shrink-0">
+                                    class="hidden lg:inline-flex items-center justify-center min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-bold shrink-0">
                                 &larr;
                             </button>
                             <div class="w-11 h-11 rounded-2xl bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 font-black text-sm flex items-center justify-center shrink-0"
@@ -2412,17 +2412,17 @@
                             <button type="button" @click="setCompanySubTab('overview')"
                                     :class="companySubTab === 'overview' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>Acheteurs Clients (<span x-text="(selectedCompetitor.top_client_buyers_detail || []).length"></span>)</span>
+                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg><span><span class="hidden sm:inline">Acheteurs Clients</span><span class="sm:hidden">Acheteurs</span> (<span x-text="(selectedCompetitor.top_client_buyers_detail || []).length"></span>)</span></span>
                             </button>
                             <button type="button" @click="setCompanySubTab('wins')"
                                     :class="companySubTab === 'wins' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>Marchés Remportés (<span x-text="filteredCompanyWins.length"></span>)</span>
+                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg><span><span class="hidden sm:inline">Marchés Remportés</span><span class="sm:hidden">Marchés</span> (<span x-text="filteredCompanyWins.length"></span>)</span></span>
                             </button>
                             <button type="button" @click="setCompanySubTab('rivals')"
                                     :class="companySubTab === 'rivals' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-swords"></use></svg>Rivaux Directs (<span x-text="(selectedCompetitor.rivals_summary || []).length"></span>)</span>
+                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-swords"></use></svg><span><span class="hidden sm:inline">Rivaux Directs</span><span class="sm:hidden">Rivaux</span> (<span x-text="(selectedCompetitor.rivals_summary || []).length"></span>)</span></span>
                             </button>
                         </div>
 
@@ -2688,7 +2688,7 @@
                         <div class="min-w-0 flex items-start gap-2.5 flex-1">
                             <button type="button" @click="backToRadarLists()"
                                     title="Retour aux listes"
-                                    class="min-h-[36px] px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white shrink-0">
+                                    class="hidden lg:inline-flex items-center justify-center min-h-[36px] px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white shrink-0">
                                 &larr; Retour
                             </button>
                             <div class="min-w-0">

@@ -1572,6 +1572,20 @@ html.light .bg-emerald-500.text-slate-950:hover {
     .doc-decision-bar {
         margin-bottom: 5.75rem !important;
     }
+    /* Comfortable mobile touch targets (>= 44px) for primary controls */
+    .doc-decision-bar button {
+        min-height: 44px !important;
+        min-width: 44px;
+    }
+    .hub-tab {
+        min-height: 44px !important;
+        display: inline-flex;
+        align-items: center;
+    }
+    .app-feed-action {
+        min-height: 44px !important;
+        min-width: 44px !important;
+    }
     /* Clear docked #bergag-agent-mobile-bar on /app when nav auto-hides on scroll */
     .app-scroll-reveal-pill {
         bottom: calc(64px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
