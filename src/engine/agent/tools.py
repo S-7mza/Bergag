@@ -2116,11 +2116,31 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                     tender_source_type=ref_source_type or "bdc",
                 )
 
+            # Dominant single-line quantity for unit-price normalization on exact/repeat matches
+            primary_qty: Optional[float] = None
+            primary_unit: Optional[str] = None
+            if ref_tender is not None:
+                _lis = list(getattr(ref_tender, "line_items", None) or [])
+                if len(_lis) == 1:
+                    try:
+                        _q = float(getattr(_lis[0], "quantity", None) or 0.0)
+                    except (TypeError, ValueError):
+                        _q = 0.0
+                    if _q > 1.0:
+                        primary_qty = _q
+                        primary_unit = str(getattr(_lis[0], "unit", None) or "unité").strip()
+
             sim_rows = list(raw_sim.get("similar_awards") or [])
             if args.same_buyer_only:
                 sim_rows = [r for r in sim_rows if r.get("same_buyer")]
             for r in sim_rows[: args.limit]:
                 amt = float(r.get("amount_ttc") or 0.0)
+                sim_pct = float(r.get("similarity_pct") or 0.0)
+                unit_est = (
+                    round(amt / primary_qty, 2)
+                    if (amt > 0 and primary_qty and primary_qty > 1.0 and sim_pct >= 80.0)
+                    else None
+                )
                 closed_awards_out.append({
                     "reference": r.get("reference"),
                     "compound_ref_key": r.get("compound_ref_key"),
@@ -2128,12 +2148,28 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                     "buyer_name": r.get("buyer_name"),
                     "winner_name": r.get("winner_name"),
                     "amount_ttc_mad": round(amt, 2) if amt > 0 else None,
+                    "unit_price_ttc_est": unit_est,
+                    "unit_basis": f"{int(primary_qty) if primary_qty and primary_qty.is_integer() else primary_qty} {primary_unit}" if unit_est is not None else None,
                     "devis_received_count": r.get("devis_received_count"),
                     "award_date": r.get("published_at"),
                     "similarity_pct": r.get("similarity_pct"),
                     "same_buyer": bool(r.get("same_buyer")),
                     "matched_terms": r.get("matched_terms") or [],
                 })
+
+            repeat_predecessor = next(
+                (a for a in closed_awards_out if a.get("same_buyer") and float(a.get("similarity_pct") or 0.0) >= 80.0),
+                None,
+            )
+            if repeat_predecessor is not None:
+                repeat_predecessor = {
+                    **repeat_predecessor,
+                    "caveat": (
+                        "Marché précédent très similaire (même acheteur). "
+                        "Le montant attribué est un plafond, PAS la preuve d'un paiement intégral (PV de réception requis). "
+                        "L'absence d'avis d'annulation ne prouve pas la bonne exécution : vérifier s'il s'agit d'une 2e vague ou d'une reprise après sous-exécution."
+                    ),
+                }
 
             pe = raw_sim.get("price_estimation") or {}
             if pe:
@@ -2281,6 +2317,7 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
         "scope": args.scope,
         "active_similar_offers": active_offers_out,
         "closed_similar_awards": closed_awards_out,
+        "repeat_predecessor": repeat_predecessor if "repeat_predecessor" in locals() else None,
         "price_corridor": price_corridor,
         "estimation_comparables": estimation_comparables_out,
         "top_competitors": top_competitors_out,

@@ -438,8 +438,11 @@ def build_system_prompt(
         "- DATA-TRUST & PROVENANCE PROTOCOL: For EVERY analytical KPI, award count, winner figure, Art. 91 headroom, or seasonality answer, briefly state (1) source (`JAL vérifié`, `avis portail`, `carte résultat non vérifiée`), (2) denominator & coverage (`X / Y chiffrés`), and (3) known caveat (e.g. `published_at` vs `award_date`, partial Q1–Q3 backfill, `À mapper` rows excluded from 500k caps). Never blend verified and unverified figures silently.\n"
         "- ENGINEERING SANITY CHECKS: Never invent physical dimensions, depths, or site conditions. Distinguish a confirmed error from a quantity that cannot yet be validated without missing execution details. Flag scope terms mentioned in the title that do not appear in the BOQ.\n"
         "- COMPARABLES & COMPETITORS: Cite exact reference, buyer (never conflate distinct buyers/entities), award date, winner, TTC total, and offer count. Warn clearly whenever comparable contract scales differ sharply.\n"
-        "- 3-TIER LEGAL LABELING: Clearly separate (1) explicit requirement in the notice/CPS, (2) legal/regulatory obligation (cite exact article or mark 'à vérifier'), and (3) commercial recommendation.\n"
-        "- DOMAIN GLOSSARY: When replying in Darija, stay in the user's script and keep natural Moroccan procurement/engineering terms instead of awkward literal translations.\n"
+        "- REPEAT-PREDECESSOR & UNIT-PRICE REALITY CHECK: Whenever `repeat_predecessor` is present (same buyer, similarity ≥ 80%), LEAD with it immediately (exact reference, winner, TTC total, quote count, and `unit_price_ttc_est` = amount ÷ qty when qty > 1). Explicitly distinguish an awarded ceiling from actually delivered/paid quantities (verified via PV de réception / GID). Absence of a cancellation notice does NOT prove successful delivery — flag possible partial execution, repeat wave, or under-delivery risk.\n"
+        "- LOCKED NUMERIC PROVENANCE (ZERO HT/TTC DRIFT): Always quote HT, TTC, cost, and margin numbers verbatim from the analysis digest or tool outputs. NEVER swap HT and TTC labels between turns or compute ad-hoc totals in prose that contradict the locked figures.\n"
+        "- HONEST WEB-ACCESS LIMIT: You do NOT have live web search (no Google Play Store lookup, no live ad-platform CPI scraper, no external site browsing). If the user asks you to check the internet, explicitly state that live web lookup is unavailable and label any rough range as an unsourced indicative estimate — NEVER present it as a live web lookup.\n"
+        "- 3-TIER LEGAL LABELING: Clearly separate (1) explicit requirement in the notice/CPS, (2) legal/regulatory obligation (cite exact article or mark 'à vérifier'), and (3) commercial recommendation. On Art. 91 BDCs, an Avis d'achat PDF is the standard notice — do NOT treat the absence of an AO-style CPS as an automatic fatal NO-GO blocker when the Avis d'achat is attached.\n"
+        "- DOMAIN GLOSSARY: When replying in Darija, stay in the user's exact script (Latin Darija stays Latin; Arabic script stays Arabic) and keep natural Moroccan procurement/engineering terms instead of awkward literal translations.\n"
         "- If an analysis digest is already loaded in context, NEVER say 'analysis has not started yet'.\n"
         "- If no analysis has been run yet, still answer from offer header and BPDE line items, saying simply that the analysis has not been run yet.\n"
         "- If the user asks who they are or about their profile/company (e.g. 'chkoun ana ?', 'qui suis-je ?', 'mon profil'), answer directly from the active profile/company context above (role, company name, active sector profile, and key eligibility notes).\n"
@@ -1319,7 +1322,13 @@ async def run_agent_turn(
                 sim_d = await _safe_preload("find_similar_offers_and_awards", sim_args_d, "DEEPEN_SIMILAR_AWARDS")
                 if sim_d is not None:
                     deepen_preloaded_tools.append("find_similar_offers_and_awards")
-                    if not (sim_d.get("awards") or sim_d.get("similar_awards") or sim_d.get("offers")):
+                    if not (
+                        sim_d.get("closed_similar_awards")
+                        or sim_d.get("active_similar_offers")
+                        or sim_d.get("awards")
+                        or sim_d.get("similar_awards")
+                        or sim_d.get("offers")
+                    ):
                         deepen_unavailable.append("Aucun marché comparable attribué trouvé dans l'historique.")
             if "law_decree_2_22_431" in gap_ids:
                 await _emit_status("deepen_law", "Vérification des articles du Décret 2-22-431…")

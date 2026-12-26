@@ -390,3 +390,45 @@ async def test_pipeline_accepts_hub_compliance_matrix_and_forwards_it():
     )
     assert res["document_compliance_matrix"] is hub_matrix
     assert res["report"]["meta"]["schema_version"] == "3.0"
+
+
+def test_bdc_with_avis_pdf_downgrades_false_missing_cps_blocker():
+    from src.engine.v3.economics import compute_v3_economics_and_decision
+
+    stage1 = {
+        "blockers": [
+            {
+                "type": "spec_missing",
+                "severity": "bloquant",
+                "detail": "Absence du CPS et du BPDE complet.",
+                "source": "PIECES_ABSENTES",
+            }
+        ],
+        "coverage": {"files_read": ["Avis d'achat 71_25122026101720.PDF"], "gaps": ["CPS"]},
+        "gate_inputs": {"profile_match": "oui", "regulatory_risk": "faible", "timeline_feasible": True},
+        "conditional_docs": [],
+    }
+    stage2 = {
+        "lines": [
+            {"n": 1, "pu_ht_min": 40000, "pu_ht_likely": 50000, "pu_ht_max": 60000, "basis": "forfait", "source": "aucune", "confidence": "faible", "needs_quote": True}
+        ]
+    }
+    tender = SimpleNamespace(
+        portal_id=436726,
+        source_type="bdc",
+        line_items=[SimpleNamespace(designation="Pub ARTISWAY", quantity=1, unit="FORFAIT")],
+    )
+    econ = compute_v3_economics_and_decision(
+        stage1=stage1,
+        stage2=stage2,
+        documentation={"submission_readiness": "READY", "eligibility_readiness": "READY"},
+        procurement_compliance={"applicable_procedure": "Bon de Commande (Art. 91)"},
+        config=DEFAULT_AI_RUNTIME_CONFIG,
+        tender=tender,
+        days_left=3.0,
+        target_margin_pct=25.0,
+    )
+    # Must NOT become a false CRITICAL NO-GO P4 purely due to "Absence du CPS" on a BDC!
+    assert econ["critical_blockers"] == []
+    assert econ["verdict"] != "NO_GO"
+    assert econ["priority_tier"] != "P4"

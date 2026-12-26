@@ -152,7 +152,29 @@ def compute_v3_economics_and_decision(
     breakeven_p = round(prep_cost / contrib, 3) if contrib > 0 else None
 
     # 4-verdict decision engine (critical blockers cannot be overridden by score)
-    blockers = [b for b in (stage1.get("blockers") or []) if isinstance(b, dict)]
+    raw_blockers = [b for b in (stage1.get("blockers") or []) if isinstance(b, dict)]
+    _proc = str((procurement_compliance or {}).get("applicable_procedure") or "").upper()
+    _is_bdc = "BON DE COMMANDE" in _proc or "BDC" in _proc or "ART. 91" in _proc
+    _files_read = [str(f or "") for f in ((stage1.get("coverage") or {}).get("files_read") or [])]
+    blockers: List[Dict[str, Any]] = []
+    for b in raw_blockers:
+        b_copy = dict(b)
+        b_detail = str(b_copy.get("detail") or "").lower()
+        b_type = str(b_copy.get("type") or "").lower()
+        b_sev = str(b_copy.get("severity") or "").lower()
+        # Art. 91 BDCs rely on an Avis d'achat PDF rather than an AO-style CPS.
+        # Do not let a hallucinated "absence du CPS" blocker force a false NO-GO P4 when the PDF was read.
+        if (
+            _is_bdc
+            and _files_read
+            and b_sev == "bloquant"
+            and b_type == "spec_missing"
+            and ("cps" in b_detail or "rc " in b_detail)
+            and "absence" in b_detail
+        ):
+            b_copy["severity"] = "majeur"
+            b_copy["detail"] = f"{b_copy.get('detail', '')} (BDC Art. 91 : vérifier précisions manquantes dans l'Avis d'achat — pas un blocage AO type CPS)."
+        blockers.append(b_copy)
     critical_blockers = [b for b in blockers if str(b.get("severity") or "").lower() == "bloquant"]
     major_blockers = [b for b in blockers if str(b.get("severity") or "").lower() == "majeur"]
     gate = stage1.get("gate_inputs") if isinstance(stage1.get("gate_inputs"), dict) else {}
