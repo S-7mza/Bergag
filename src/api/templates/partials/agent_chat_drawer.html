@@ -1,6 +1,6 @@
 <!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
 <link rel="stylesheet" href="/static/css/agent_chat.css?v=20261225a">
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261221b">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261226a">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
@@ -240,6 +240,39 @@
 
     <!-- Composer -->
     <div id="bergag-agent-composer-wrap" class="shrink-0 px-3.5 pt-2.5 pb-2.5">
+      <!-- Shared Preparing -> Ready Animated Stage Indicator (Live Voice + Dictation) -->
+      <div id="bergag-agent-voice-stage"
+           class="hidden ms-voice-stage"
+           role="status"
+           aria-live="polite"
+           aria-atomic="true">
+        <div class="ms-voice-orb" aria-hidden="true">
+          <span class="ms-voice-orb-ring ms-voice-orb-ring--outer"></span>
+          <span class="ms-voice-orb-ring"></span>
+          <span class="ms-voice-orb-pulse"></span>
+          <span class="ms-voice-orb-core">
+            <svg id="ms-voice-stage-icon-mic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="22"/>
+            </svg>
+            <svg id="ms-voice-stage-icon-check" class="hidden" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 6 9 17l-5-5"/>
+            </svg>
+            <svg id="ms-voice-stage-icon-alert" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+          </span>
+        </div>
+        <div id="bergag-agent-voice-stage-label" class="ms-voice-stage-label">Préparation du micro…</div>
+        <div class="ms-voice-stage-meta">
+          <span id="bergag-agent-voice-stage-detail">Connexion en cours</span>
+          <span id="bergag-agent-voice-stage-timer" class="ms-voice-stage-timer">0.0 s</span>
+        </div>
+      </div>
+
       <div id="bergag-agent-voice-bar"
            class="hidden mb-2 px-2.5 py-2 rounded-xl space-y-1.5 text-[11.5px] border"
            style="background: var(--chat-elevated); border-color: rgba(16,185,129,0.42); color: var(--chat-text);">
@@ -430,5 +463,6 @@
 
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261226a" defer></script>
-<script src="/static/js/components/agent_live_voice.js?v=20261223a" defer></script>
+<script src="/static/js/components/agent_voice_readiness.js?v=20261226a" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261226b" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20261226a" defer></script>

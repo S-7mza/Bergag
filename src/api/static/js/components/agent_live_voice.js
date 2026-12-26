@@ -81,6 +81,20 @@
   let diagInTr = 0;
   let diagOutAudio = 0;
   let diagLastRms = 0;
+  let diagMaxRmsSinceReady = 0;
+  let diagReadyAtMs = 0;
+  let silentMicWarned = false;
+  const VR = window.BergagVoiceReadiness || null;
+  let liveTracer = null;
+  let liveWsReady = false;
+  let liveMicStreamReady = false;
+  let liveMicPipelineReady = false;
+  let liveGreetingPending = false;
+  let liveReadyAnnounced = false;
+  let liveReadinessTimer = null;
+  let liveReadyHideTimer = null;
+  let liveErrorState = null;
+  const preRollBuffer = VR ? VR.createPreRollBuffer(24000) : null;
   let userStopped = false;
   let reconnectAttempts = 0;
   const MAX_RECONNECTS = 2;
@@ -154,6 +168,11 @@
     phaseAgentThink?.classList.add("hidden");
 
     if (currentPhase === "user_speaking" && phaseUserPill) {
+      if (liveReadyAnnounced && liveReadyHideTimer) {
+        clearTimeout(liveReadyHideTimer);
+        liveReadyHideTimer = null;
+        if (VR && typeof VR.updateStageUi === "function") VR.updateStageUi({ visible: false });
+      }
       phaseUserPill.style.borderColor = "rgba(16,185,129,0.75)";
       phaseUserPill.style.color = "#34d399";
       phaseUserPill.style.background = "rgba(16,185,129,0.16)";
@@ -199,6 +218,103 @@
     headerAvatar.classList.add(state || "is-idle");
   }
 
+  function clearReadinessTimers() {
+    if (liveReadinessTimer) { clearInterval(liveReadinessTimer); liveReadinessTimer = null; }
+    if (liveReadyHideTimer) { clearTimeout(liveReadyHideTimer); liveReadyHideTimer = null; }
+  }
+
+  function syncLiveReadinessUi() {
+    if (!isActive || !VR) return;
+    const elapsedMs = liveTracer ? liveTracer.elapsedMs() : 0;
+    const gate = VR.evaluateLiveReadiness({
+      micStreamReady: liveMicStreamReady,
+      micPipelineReady: liveMicPipelineReady,
+      wsReady: liveWsReady,
+      audioCtxState: audioCtx ? audioCtx.state : "none",
+      chunksSent: diagChunksSent,
+      greetingPending: liveGreetingPending,
+      error: liveErrorState,
+      elapsedMs,
+    });
+
+    if (gate.ready) {
+      if (!liveReadyAnnounced) {
+        liveReadyAnnounced = true;
+        diagReadyAtMs = performance.now();
+        diagMaxRmsSinceReady = diagLastRms;
+        silentMicWarned = false;
+        if (liveTracer) {
+          liveTracer.mark("ready_announced");
+          window.__BERGAG_VOICE_WATERFALL__ = liveTracer.snapshot();
+        }
+        VR.playReadyChime(playCtx || audioCtx, { muted: isMuted });
+        setVoicePhase("listening", "Prêt — parlez maintenant");
+        VR.updateStageUi({
+          visible: true,
+          owner: "live",
+          phase: "ready",
+          label: gate.label,
+          detail: gate.detail,
+          elapsedMs,
+          hideTimer: false,
+        });
+        if (liveReadinessTimer) { clearInterval(liveReadinessTimer); liveReadinessTimer = null; }
+        liveReadyHideTimer = setTimeout(() => {
+          liveReadyHideTimer = null;
+          if (!silentMicWarned && VR) {
+            const el = document.getElementById("bergag-agent-voice-stage");
+            if (el && el.dataset.owner === "live" && el.dataset.phase === "ready") {
+              VR.updateStageUi({ visible: false });
+            }
+          }
+        }, 2200);
+        // Zero-input watchdog: warn gently if mic appears completely dead after 2.5 s while unmuted
+        setTimeout(() => {
+          if (!isActive || isMuted || isPlaybackActive() || silentMicWarned) return;
+          if (currentPhase === "listening" && diagMaxRmsSinceReady < 0.0004 && diagChunksSent >= 5) {
+            silentMicWarned = true;
+            setVoiceStatus("Aucun son détecté — vérifiez votre micro");
+            VR.updateStageUi({
+              visible: true,
+              owner: "live",
+              phase: "error",
+              label: "Aucun son détecté",
+              detail: "Vérifiez que votre micro n'est pas coupé au niveau du système.",
+              hideTimer: true,
+            });
+          }
+        }, 2600);
+      }
+      return;
+    }
+
+    setVoiceStatus(gate.label);
+    VR.updateStageUi({
+      visible: true,
+      owner: "live",
+      phase: gate.phase,
+      label: gate.label,
+      detail: gate.detail,
+      elapsedMs,
+      hideTimer: gate.phase === "error" || gate.phase === "audio_suspended",
+    });
+    if (gate.phase === "greeting") {
+      setVoicePhase("greeting", gate.label);
+    } else if (gate.phase !== "error") {
+      setAvatarState("is-thinking");
+    }
+  }
+
+  function flushPreRollIfReady() {
+    if (!preRollBuffer || !ws || ws.readyState !== WebSocket.OPEN || !liveWsReady) return;
+    const queued = preRollBuffer.drain();
+    // Don't flush pre-greeting room noise into Gemini while it is about to greet.
+    if (liveGreetingPending) return;
+    for (const q of queued) {
+      sendPcmChunk(q.samples, q.sampleRate);
+    }
+  }
+
   function setUiActive(active) {
     isActive = active;
     voiceBtn.classList.toggle("is-live", active);
@@ -206,6 +322,11 @@
     voiceBtn.title = active ? "Arrêter la conversation vocale" : "Parler à Mostachar (Live Audio)";
     voiceBar?.classList.toggle("hidden", !active);
     if (!active) {
+      clearReadinessTimers();
+      if (VR && typeof VR.updateStageUi === "function" && !liveErrorState) {
+        const el = document.getElementById("bergag-agent-voice-stage");
+        if (!el || el.dataset.owner === "live") VR.updateStageUi({ visible: false });
+      }
       restoreFromDock();
       setAvatarState("is-idle");
       voiceMeter?.classList.remove("is-speaking", "is-muted");
@@ -704,7 +825,14 @@
           } catch {}
           pendingSpokenActionId = null;
         }
-        if (isActive && !isMuted) setVoicePhase("listening");
+        if (isActive && !isMuted) {
+          if (liveGreetingPending) {
+            liveGreetingPending = false;
+            syncLiveReadinessUi();
+          } else {
+            setVoicePhase("listening");
+          }
+        }
       }
     };
   }
@@ -719,8 +847,14 @@
   }
 
   function sendPcmChunk(float32Arr, sampleRate) {
-    if (!ws || ws.readyState !== WebSocket.OPEN || isMuted) return;
+    if (isMuted) return;
+    // Buffer the last ~500 ms while WS/Gemini Live handshake completes so early speech isn't clipped.
+    if (!ws || ws.readyState !== WebSocket.OPEN || !liveWsReady) {
+      if (preRollBuffer && isActive) preRollBuffer.push(float32Arr, sampleRate);
+      return;
+    }
     const rms = chunkRms(float32Arr);
+    if (liveReadyAnnounced && rms > diagMaxRmsSinceReady) diagMaxRmsSinceReady = rms;
     const nowMs = performance.now();
     const playingNow = isPlaybackActive();
 
@@ -768,6 +902,10 @@
     const b64 = floatTo16BitPCMBase64(float32Arr, sampleRate, 16000);
     diagChunksSent += 1;
     diagLastRms = rms;
+    if (diagChunksSent === 1) {
+      if (liveTracer) liveTracer.mark("first_pcm_sent");
+      if (!liveReadyAnnounced) syncLiveReadinessUi();
+    }
     if (diagChunksSent === 1 || diagChunksSent === 20 || diagChunksSent % 120 === 0) {
       const playRemMs = playCtx && nextPlayTime > playCtx.currentTime
         ? Math.round((nextPlayTime - playCtx.currentTime) * 1000)
@@ -915,9 +1053,16 @@
   }
 
   async function cleanupMediaAndWs() {
+    clearReadinessTimers();
     stopTimer();
     stopMeterLoop();
     clearThinkingFallback();
+    liveWsReady = false;
+    liveMicStreamReady = false;
+    liveMicPipelineReady = false;
+    liveGreetingPending = false;
+    liveReadyAnnounced = false;
+    if (preRollBuffer) preRollBuffer.clear();
     inServerTool = false;
     pendingSpokenActionId = null;
     userSpeechStartMs = 0;
@@ -1015,20 +1160,38 @@
     const url = buildWsUrl();
     ws = new WebSocket(url);
 
+    ws.onopen = () => {
+      if (liveTracer) liveTracer.mark("ws_open");
+    };
+
     ws.onmessage = async (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === "session_ready") {
         reconnectAttempts = 0;
+        liveWsReady = true;
+        if (liveTracer) {
+          liveTracer.mark("session_ready");
+          if (msg.timings_ms) liveTracer.setServerTimings(msg.timings_ms);
+          window.__BERGAG_VOICE_WATERFALL__ = liveTracer.snapshot();
+        }
         if (msg.thread_id) activeThreadId = msg.thread_id;
         if (msg.max_seconds) maxSessionSeconds = Number(msg.max_seconds) || 600;
-        setVoicePhase("listening", "Prêt — à vous de parler");
+        liveGreetingPending = Boolean(msg.greeting_expected);
         startTimer();
-        await setupMicPipeline();
-        startMeterLoop();
+        if (liveMicStreamReady && !liveMicPipelineReady) {
+          await setupMicPipeline();
+          liveMicPipelineReady = Boolean(micNode);
+          if (liveMicPipelineReady && liveTracer) liveTracer.mark("mic_pipeline_ready");
+          startMeterLoop();
+        }
+        flushPreRollIfReady();
+        syncLiveReadinessUi();
       } else if (msg.type === "phase" && msg.phase) {
+        if (msg.phase === "greeting") liveGreetingPending = true;
         setVoicePhase(msg.phase);
       } else if (msg.type === "audio" && msg.data) {
+        if (liveTracer) liveTracer.mark("first_audio_in");
         clearThinkingFallback();
         diagOutAudio += 1;
         enqueueAudio24k(msg.data);
@@ -1153,7 +1316,12 @@
         userBubbleLocked = false;
         liveAsstBubble = null;
         if (!isPlaybackActive()) {
-          setVoicePhase(isMuted ? "muted" : "listening");
+          if (liveGreetingPending) {
+            liveGreetingPending = false;
+            syncLiveReadinessUi();
+          } else {
+            setVoicePhase(isMuted ? "muted" : "listening");
+          }
         }
       } else if (msg.type === "error") {
         userStopped = true;
@@ -1216,6 +1384,17 @@
     diagInTr = 0;
     diagOutAudio = 0;
     diagLastRms = 0;
+    diagMaxRmsSinceReady = 0;
+    diagReadyAtMs = 0;
+    silentMicWarned = false;
+    liveWsReady = false;
+    liveMicStreamReady = false;
+    liveMicPipelineReady = false;
+    liveGreetingPending = !pendingVoiceSwitch;
+    liveReadyAnnounced = false;
+    liveErrorState = null;
+    if (preRollBuffer) preRollBuffer.clear();
+    liveTracer = VR ? VR.createWaterfallTracer("live") : null;
     inServerTool = false;
     pendingSpokenActionId = null;
     clearThinkingFallback();
@@ -1227,7 +1406,12 @@
     noiseFloorRms = 0.006;
     updateMuteUi();
     setUiActive(true);
-    setVoicePhase("connecting");
+    syncLiveReadinessUi();
+    clearReadinessTimers();
+    liveReadinessTimer = setInterval(() => {
+      if (!isActive || liveReadyAnnounced) return;
+      syncLiveReadinessUi();
+    }, 150);
 
     const baseAudioConstraints = {
       echoCancellation: true,
@@ -1235,18 +1419,54 @@
       autoGainControl: true,
       channelCount: 1,
     };
+
+    // Start WebSocket handshake and mic permission/capture IN PARALLEL instead of serially.
+    const wsPromise = connectWs();
     try {
       // Avoid voiceIsolation: true — on Windows/Android Chrome it frequently crushes soft
       // Darija/French speech down below Gemini VAD thresholds when stacked with noiseSuppression.
       micStream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
-    } catch {
-      setUiActive(false);
-      appendLiveBubble("assistant", "Autorisez l'accès au microphone pour utiliser le mode vocal.");
+      if (!isActive || userStopped) {
+        await stopSession();
+        return;
+      }
+      liveMicStreamReady = true;
+      if (liveTracer) liveTracer.mark("mic_stream_ready");
+      await setupMicPipeline();
+      liveMicPipelineReady = Boolean(micNode);
+      if (liveMicPipelineReady && liveTracer) liveTracer.mark("mic_pipeline_ready");
+      startMeterLoop();
+      flushPreRollIfReady();
+      syncLiveReadinessUi();
+    } catch (err) {
+      const info = VR ? VR.classifyMicError(err) : { code: "not_allowed", message: "Autorisez l'accès au microphone pour utiliser le mode vocal." };
+      liveErrorState = { code: info.code, label: "Micro indisponible", message: info.message };
+      syncLiveReadinessUi();
+      appendLiveBubble("assistant", info.message);
+      await stopSession();
+      setTimeout(() => {
+        if (VR && !isActive && liveErrorState) {
+          VR.updateStageUi({ visible: false });
+          liveErrorState = null;
+        }
+      }, 3600);
       return;
     }
 
-    await connectWs();
+    await wsPromise;
   }
+
+  // Allow tapping the stage banner when AudioContext is suspended (mobile autoplay policy).
+  document.getElementById("bergag-agent-voice-stage")?.addEventListener("click", () => {
+    const el = document.getElementById("bergag-agent-voice-stage");
+    if (!el || el.dataset.phase !== "audio_suspended") return;
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().then(() => syncLiveReadinessUi()).catch(() => {});
+    }
+    if (playCtx && playCtx.state === "suspended") {
+      playCtx.resume().catch(() => {});
+    }
+  });
 
   voiceBtn.addEventListener("click", startSession);
   voiceMute?.addEventListener("click", toggleMute);
@@ -1291,7 +1511,11 @@
       threadId: activeThreadId,
       wsOpen: Boolean(ws && ws.readyState === WebSocket.OPEN),
       audioState: audioCtx ? audioCtx.state : null,
+      readyAnnounced: liveReadyAnnounced,
+      chunksSent: diagChunksSent,
+      waterfall: liveTracer ? liveTracer.snapshot() : null,
     }),
+    getWaterfall: () => (liveTracer ? liveTracer.snapshot() : null),
     renderVisualCard,
     getThreadId: () => activeThreadId,
     setThreadId: (id) => { activeThreadId = id || null; },

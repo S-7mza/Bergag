@@ -365,9 +365,11 @@ async def _preload_radar_voice_snapshot(
 @router.websocket("/ws/agent/live")
 async def agent_live_voice_ws(websocket: WebSocket) -> None:
     """Bidirectional audio conversation proxied to Gemini Live API."""
+    t_ws_start = time.monotonic()
     await websocket.accept()
 
     user = await _authenticate_ws(websocket)
+    t_auth_done = time.monotonic()
     if user is None:
         await websocket.send_json({"type": "error", "code": "UNAUTHORIZED", "message": "Authentification requise."})
         await websocket.close(code=4401)
@@ -546,6 +548,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     last_activity = started_at
     closed = asyncio.Event()
 
+    t_thread_start = time.monotonic()
     requested_thread_id = (qp.get("thread_id") or "").strip() or None
     thread_id = await _get_or_create_live_thread(
         tenant_id=tenant_id,
@@ -555,6 +558,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         active_profile_slug=active_profile,
         requested_thread_id=requested_thread_id,
     )
+    t_thread_done = time.monotonic()
 
     # Per-turn transcript, visual-card, citation, and audio metering accumulators
     user_buf = ""
@@ -696,7 +700,21 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         task.add_done_callback(bg_tasks.discard)
 
     try:
+        t_genai_start = time.monotonic()
         async with client.aio.live.connect(model=live_model, config=live_config) as live_session:
+            t_genai_ready = time.monotonic()
+            handshake_timings = {
+                "auth_ms": round((t_auth_done - t_ws_start) * 1000.0, 1),
+                "context_ms": round((t_thread_start - t_auth_done) * 1000.0, 1),
+                "thread_ms": round((t_thread_done - t_thread_start) * 1000.0, 1),
+                "genai_connect_ms": round((t_genai_ready - t_genai_start) * 1000.0, 1),
+                "total_to_ready_ms": round((t_genai_ready - t_ws_start) * 1000.0, 1),
+            }
+            greeting_expected = bool(voice_switched or should_greet)
+            logger.info(
+                "[LiveVoice] session_ready model=%s voice=%s greet=%s timings=%s",
+                live_model, live_voice, greeting_expected, handshake_timings,
+            )
             await websocket.send_json({
                 "type": "session_ready",
                 "model": live_model,
@@ -707,6 +725,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 "tools": [s["name"] for s in tool_schemas],
                 "max_seconds": LIVE_MAX_SESSION_SECONDS,
                 "idle_seconds": LIVE_IDLE_TIMEOUT_SECONDS,
+                "greeting_expected": greeting_expected,
+                "timings_ms": handshake_timings,
             })
 
             # When reconnecting right after a voice switch, greet immediately so the user hears

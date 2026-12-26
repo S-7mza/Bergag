@@ -361,3 +361,211 @@ html.dark .bg-analysis-inset {
 .ms-tooltip:focus-within .ms-tooltip-body {
   display: block;
 }
+
+/* ── Voice Preparing → Ready Animated Stage Indicator ───────────────── */
+.ms-voice-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 12px 12px;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  background: var(--chat-elevated, #111827);
+  color: var(--chat-text, #f1f5f9);
+  text-align: center;
+  transition: opacity 220ms ease, transform 220ms ease, border-color 220ms ease, background-color 220ms ease;
+}
+html.light .ms-voice-stage {
+  background: #f8fafc;
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #0f172a;
+}
+.ms-voice-stage.is-ready,
+.ms-voice-stage.is-capturing {
+  border-color: rgba(16, 185, 129, 0.65);
+  background: rgba(16, 185, 129, 0.10);
+}
+html.light .ms-voice-stage.is-ready,
+html.light .ms-voice-stage.is-capturing {
+  background: #ecfdf5;
+  border-color: #10b981;
+}
+.ms-voice-stage.is-error,
+.ms-voice-stage.is-audio-suspended {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(244, 63, 94, 0.08);
+  cursor: pointer;
+}
+html.light .ms-voice-stage.is-error,
+html.light .ms-voice-stage.is-audio-suspended {
+  background: #fff1f2;
+  border-color: #fb7185;
+}
+.ms-voice-stage.is-greeting {
+  border-color: rgba(6, 182, 212, 0.55);
+  background: rgba(6, 182, 212, 0.08);
+}
+html.light .ms-voice-stage.is-greeting {
+  background: #ecfeff;
+  border-color: #22d3ee;
+}
+
+.ms-voice-orb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.ms-voice-orb-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  border-top-color: #10b981;
+  border-right-color: rgba(6, 182, 212, 0.72);
+  will-change: transform, opacity;
+  animation: ms-voice-spin 1.15s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+}
+.ms-voice-orb-ring--outer {
+  inset: -6px;
+  border: 1.5px solid rgba(16, 185, 129, 0.30);
+  border-top-color: rgba(16, 185, 129, 0.08);
+  animation: ms-voice-spin-rev 2.1s linear infinite;
+}
+.ms-voice-orb-pulse {
+  position: absolute;
+  inset: 4px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.28) 0%, rgba(16, 185, 129, 0) 72%);
+  will-change: transform, opacity;
+  animation: ms-voice-breathe 1.6s ease-in-out infinite;
+}
+.ms-voice-orb-core {
+  position: relative;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  transition: transform 220ms ease, background-color 220ms ease, color 220ms ease, border-color 220ms ease;
+}
+html.light .ms-voice-orb-core {
+  background: #d1fae5;
+  color: #047857;
+  border-color: #10b981;
+}
+
+.ms-voice-stage.is-greeting .ms-voice-orb-ring {
+  border-top-color: #06b6d4;
+  border-right-color: rgba(56, 189, 248, 0.65);
+}
+.ms-voice-stage.is-greeting .ms-voice-orb-core {
+  background: rgba(6, 182, 212, 0.16);
+  color: #22d3ee;
+  border-color: rgba(6, 182, 212, 0.5);
+}
+html.light .ms-voice-stage.is-greeting .ms-voice-orb-core {
+  background: #cffafe;
+  color: #0e7490;
+}
+
+.ms-voice-stage.is-ready .ms-voice-orb-ring,
+.ms-voice-stage.is-capturing .ms-voice-orb-ring {
+  animation: ms-voice-ready-pop 420ms ease-out forwards;
+  border-color: #10b981;
+}
+.ms-voice-stage.is-ready .ms-voice-orb-ring--outer,
+.ms-voice-stage.is-capturing .ms-voice-orb-ring--outer {
+  animation: ms-voice-ready-ripple 1.5s ease-out infinite;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.ms-voice-stage.is-ready .ms-voice-orb-core,
+.ms-voice-stage.is-capturing .ms-voice-orb-core {
+  background: #10b981;
+  color: #052e16;
+  border-color: #10b981;
+  transform: scale(1.06);
+}
+.ms-voice-stage.is-error .ms-voice-orb-ring,
+.ms-voice-stage.is-error .ms-voice-orb-ring--outer,
+.ms-voice-stage.is-audio-suspended .ms-voice-orb-ring,
+.ms-voice-stage.is-audio-suspended .ms-voice-orb-ring--outer {
+  animation: none;
+  border-color: rgba(244, 63, 94, 0.55);
+}
+.ms-voice-stage.is-error .ms-voice-orb-core,
+.ms-voice-stage.is-audio-suspended .ms-voice-orb-core {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.55);
+}
+
+.ms-voice-stage-label {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.ms-voice-stage-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--chat-muted, #94a3b8);
+  line-height: 1.3;
+  max-width: 100%;
+}
+html.light .ms-voice-stage-meta {
+  color: #475569;
+}
+.ms-voice-stage-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  flex-shrink: 0;
+}
+
+@keyframes ms-voice-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes ms-voice-spin-rev {
+  to { transform: rotate(-360deg); }
+}
+@keyframes ms-voice-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.45; }
+  50% { transform: scale(1.16); opacity: 0.95; }
+}
+@keyframes ms-voice-ready-pop {
+  0% { transform: scale(0.86); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes ms-voice-ready-ripple {
+  0% { transform: scale(0.94); opacity: 0.72; }
+  100% { transform: scale(1.32); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-voice-orb-ring,
+  .ms-voice-orb-ring--outer,
+  .ms-voice-orb-pulse {
+    animation: none !important;
+  }
+  .ms-voice-stage,
+  .ms-voice-orb-core {
+    transition: none !important;
+  }
+}
