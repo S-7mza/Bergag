@@ -27,7 +27,7 @@ RETIRED_GEMINI_MODELS: Dict[str, str] = {
     "gemini-2.5-flash": "gemini-3.5-flash-lite",
 }
 
-DEFAULT_DEEPEN_MODEL = "gemini-3.5-flash"
+DEFAULT_DEEPEN_MODEL = "gemini-3.6-flash"
 
 
 def model_supports_temperature(model_name: Optional[str]) -> bool:
@@ -299,6 +299,7 @@ def build_deepen_instructions(
     language: str,
     script: str = "latin",
     max_prev_chars: int = 4000,
+    no_new_evidence: bool = False,
 ) -> str:
     """Tight procurement-specific deepening prompt — zero fluff, strict language lock."""
     gap_lines = "\n".join(f"- {g['label']}" for g in missing_gaps) if missing_gaps else "- Vérifier les calculs et la cohérence face aux pièces sources."
@@ -319,9 +320,20 @@ def build_deepen_instructions(
         "5. Distingue strictement ce qui est prouvé par une pièce source récupérée vs ce qui reste indisponible ou hypothétique. Ne t'auto-attribue jamais le label « vérifié » sans source.",
         "6. Si aucune source supplémentaire n'existe (ex. DCE non téléchargé, aucun comparable), dis-le honnêtement et indique quelle pièce précise manque.",
         "7. N'utilise jamais de noms techniques internes (outils, prompts, versions de moteur, tables DB).",
+    ]
+    if no_new_evidence:
+        lines.extend([
+            "",
+            "CONTRAT STRICT — AUCUNE NOUVELLE SOURCE DISPONIBLE (PRIORITÉ MAXIMALE) :",
+            "- Les vérifications complémentaires n'ont retourné AUCUNE nouvelle page, clause ou source primaire par rapport à la réponse précédente.",
+            "- Dis-le EXPLICITEMENT et brièvement dès la première phrase (ex. « Aucune nouvelle source ou page supplémentaire n'est disponible au-delà de ce qui a déjà été cité »).",
+            "- NE comble PAS le vide avec des rappels généraux non demandés (ne parle PAS de pénalités, d'équipements, ni d'articles généraux du Décret 2-22-431 s'ils n'ont pas été demandés ou retournés).",
+            "- Limite ta réponse à 2–3 lignes : (1) fait déjà confirmé + sa source exacte, (2) absence de nouvelle source disponible, (3) quelle pièce précise permettrait d'aller plus loin.",
+        ])
+    lines.extend([
         "",
         f"Demande initiale : {orig_snippet}",
-    ]
+    ])
     if fb_snippet and not is_deepen_request(fb_snippet):
         lines.append(f"Critique / précision utilisateur : {fb_snippet}")
     lines.append(f"Réponse précédente (à approfondir dans le même fil et la même langue, sans recopier) :\n{prev_snippet}")

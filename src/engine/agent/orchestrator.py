@@ -1429,6 +1429,14 @@ async def run_agent_turn(
             pinned_buyer_name=pinned_buyer_name,
         )
         if deepen_active and deepen_target_msg is not None:
+            _pre_delta = compute_deepen_delta(
+                deepen_prev_citations,
+                tool_ctx.collected_citations,
+                missing_gaps=deepen_missing_gaps,
+                tools_executed=deepen_preloaded_tools,
+                unavailable_sources=deepen_unavailable,
+            )
+            _no_new_ev = int(_pre_delta.get("new_primary_citations") or 0) == 0
             system_prompt = (
                 system_prompt
                 + "\n\n"
@@ -1440,6 +1448,7 @@ async def run_agent_turn(
                     language=gate.language,
                     script=gate.script,
                     max_prev_chars=int(cfg.get("agent_deepen_prev_answer_chars") or 4000),
+                    no_new_evidence=_no_new_ev,
                 )
             )
         # Keep persistent 5-bucket fact/contradiction register updated across turns (zero DB migration).

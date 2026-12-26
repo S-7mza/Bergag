@@ -193,3 +193,37 @@ def test_r5_alternating_turns_and_long_prev_answer():
         max_prev_chars=4000,
     )
     assert "CLAUSE_FINALE_UNIQUE_98765" in inst
+
+
+def test_gm02_legal_retrieval_dp07_no_pad_and_36_flash_pricing():
+    from src.engine.agent.deepen import build_deepen_instructions
+    from src.engine.agent.law_config import search_legal_rules
+    from src.models.ai_auto import DEFAULT_AI_RUNTIME_CONFIG
+
+    # 1. GM-02 legal retrieval hits Art. 41/44 reference price first (still PENDING_REVIEW)
+    hits_gm02 = search_legal_rules("Comment est choisi le gagnant de cet appel d'offres ? Le moins cher gagne ?", top_k=3)
+    assert hits_gm02 and hits_gm02[0]["id"] == "art44_reference_price_unverified"
+    assert "prix de référence" in hits_gm02[0]["text"].lower()
+    assert hits_gm02[0]["verified"] is False
+
+    # 2. Penalties query no longer returns 0 hits
+    hits_pen = search_legal_rules("pénalité retard exécution", top_k=3)
+    assert hits_pen and hits_pen[0]["id"] == "penalties_and_retention_unverified"
+    assert hits_pen[0]["verified"] is False
+
+    # 3. DP-07 no_new_evidence=True adds explicit no-padding instruction
+    inst_np = build_deepen_instructions(
+        original_request="Quelle est la durée d'exécution ?",
+        previous_answer="60 jours (CPS p.4).",
+        user_feedback="Approfondir cette réponse",
+        missing_gaps=[],
+        language="fr",
+        no_new_evidence=True,
+    )
+    assert "AUCUNE NOUVELLE SOURCE DISPONIBLE" in inst_np
+    assert "NE comble PAS le vide" in inst_np
+
+    # 4. Pricing table accurately meters gemini-3.6-flash (not fallback 0.15/0.60)
+    assert DEFAULT_AI_RUNTIME_CONFIG["agent_deepen_model"] == "gemini-3.6-flash"
+    assert DEFAULT_AI_RUNTIME_CONFIG["price_in_per_1m"]["gemini-3.6-flash"] == 0.75
+    assert DEFAULT_AI_RUNTIME_CONFIG["price_out_per_1m"]["gemini-3.6-flash"] == 3.75

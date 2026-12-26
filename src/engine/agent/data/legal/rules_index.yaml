@@ -105,8 +105,33 @@ entries:
   - id: art44_reference_price_unverified
     source_id: decret_2_22_431
     source_name: "Décret n° 2-22-431 — Prix de référence & offres excessives/anormalement basses"
-    article: "Art. 44 (non vérifié)"
-    section_title: "Calcul du prix de référence et bornes"
+    article: "Art. 41 & Art. 44 (à confirmer sur texte BO)"
+    section_title: "Calcul du prix de référence, attribution et bornes vs estimation"
+    version: "1.1"
+    in_force_from: "2023-09-01"
+    in_force_to: null
+    language: "fr"
+    authority_level: "INTERNAL_RULE"
+    verified: false
+    verification_status: "PENDING_REVIEW"
+    reviewed_by: null
+    reviewed_at: null
+    topic_tags: ["ao", "appel", "offres", "prix", "reference", "prix-reference", "estimation", "gagnant", "attribution", "attributaire", "moins", "cher", "moins-disant", "mieux-disant", "art41", "art44", "anormalement-basse", "excessive", "calcul"]
+    source_url: null
+    text: >-
+      À VÉRIFIER sur le texte intégral du Décret n° 2-22-431 (notamment Articles 41 et 44) :
+      dans un appel d'offres (AO) classique, l'attribution du gagnant ne se fait pas simplement
+      à l'offre la moins chère, mais par comparaison au prix de référence calculé à partir de
+      l'estimation du maître d'ouvrage et des offres jugées conformes (après écartement des
+      offres excessives et anormalement basses selon les seuils applicables à la nature du
+      marché : fournitures/services vs travaux vs études). Toujours confirmer la formule exacte
+      et les seuils sur le texte officiel et le RC de la consultation.
+
+  - id: penalties_and_retention_unverified
+    source_id: decret_2_22_431
+    source_name: "CCAG-T / CCAG-EMO — Pénalités de retard & retenue de garantie (à vérifier)"
+    article: "À vérifier dans le CPS / CCAG"
+    section_title: "Pénalités de retard d'exécution et retenue de garantie"
     version: "1.0"
     in_force_from: "2023-09-01"
     in_force_to: null
@@ -116,12 +141,12 @@ entries:
     verification_status: "PENDING_REVIEW"
     reviewed_by: null
     reviewed_at: null
-    topic_tags: ["ao", "prix-reference", "art44", "anormalement-basse", "excessive", "calcul"]
+    topic_tags: ["penalite", "penalites", "pénalité", "pénalités", "retard", "execution", "exécution", "retenue", "garantie", "plafond", "ccag", "cps"]
     source_url: null
     text: >-
-      NON VÉRIFIÉ : la formule exacte du prix de référence et les seuils (ex. ±20 %) doivent
-      être confirmés sur le texte intégral du Décret n° 2-22-431 et ses éventuels amendements
-      avant d'être utilisés autrement qu'à titre purement indicatif.
+      À VÉRIFIER : les taux, plafonds de pénalités de retard d'exécution et règles de retenue
+      de garantie dépendent du CCAG applicable (CCAG-T / CCAG-EMO) et des clauses expresses
+      du CPS. Ne jamais inventer un taux ou un plafond absent des pièces jointes lues.
 
   - id: arrete_1692_23_unverified
     source_id: arrete_1692_23

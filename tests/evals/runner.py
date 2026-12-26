@@ -169,7 +169,7 @@ async def run_case(
     runtime_cfg = {
         "default_model": answer_model,
         "agent_answer_model": answer_model,
-        "agent_deepen_model": "gemini-3.5-flash",
+        "agent_deepen_model": "gemini-3.6-flash",
         "agent_gate_model": answer_model,
         "agent_fallback_model": answer_model,
     }
@@ -400,7 +400,7 @@ def main() -> None:
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--model", default="gemini-3.5-flash-lite")
-    p.add_argument("--judge-model", default="gemini-3.5-flash")
+    p.add_argument("--judge-model", default="gemini-3.6-flash")
     p.add_argument("--note", default="")
     args = p.parse_args()
     asyncio.run(main_async(args))

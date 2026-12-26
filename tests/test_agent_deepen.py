@@ -58,9 +58,9 @@ def test_detect_material_gaps_finds_missing_primary_sources():
 
 
 def test_resolve_deepen_model_escalates_flash_lite():
-    # R2: documented config-driven default (gemini-3.5-flash), no hardcoded retired gemini-2.5-flash
-    assert resolve_deepen_model({}, "gemini-2.5-flash-lite") == "gemini-3.5-flash"
-    assert resolve_deepen_model({}, "gemini-3.5-flash-lite") == "gemini-3.5-flash"
+    # R2: documented config-driven default (gemini-3.6-flash), no hardcoded retired gemini-2.5-flash
+    assert resolve_deepen_model({}, "gemini-2.5-flash-lite") == "gemini-3.6-flash"
+    assert resolve_deepen_model({}, "gemini-3.5-flash-lite") == "gemini-3.6-flash"
     assert resolve_deepen_model({"agent_deepen_model": "gemini-2.5-pro"}, "gemini-2.5-flash-lite") == "gemini-2.5-pro"
 
 

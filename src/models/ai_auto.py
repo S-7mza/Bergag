@@ -62,7 +62,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "agent_enabled_tenants": [],
     "agent_gate_model": "gemini-3.5-flash-lite",
     "agent_answer_model": "gemini-3.5-flash-lite",
-    "agent_deepen_model": "gemini-3.5-flash",
+    "agent_deepen_model": "gemini-3.6-flash",
     "agent_fallback_model": "gemini-3.5-flash-lite",
     "agent_thinking_level": None,
     "agent_deepen_prev_answer_chars": 4000,
@@ -72,7 +72,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "ao_award_regime": "mieux_disant",
     # Live Gemini google_search Moroccan supplier price research (off until enabled in admin config)
     "price_research_enabled": False,
-    "price_research_model": "gemini-3.5-flash",
+    "price_research_model": "gemini-3.6-flash",
     # Gemini Live Audio voice beta (default OFF; must live here so merge_runtime_config preserves them)
     "live_voice_enabled": False,
     "live_voice_admin_enabled": False,
@@ -93,7 +93,11 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
         "medium_min_n": 3,
         "medium_min_sim": 40.0,
     },
+    # NOTE: gemini-3.6-flash paid tier is $0.75/$3.75 per 1M through 2026-12-31;
+    # update to $1.50/$7.50 starting 2027-01-01 per ai.google.dev pricing page.
     "price_in_per_1m": {
+        "gemini-3.6-flash": 0.75,
+        "gemini-3.5-flash": 0.75,
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,
         "gemini-2.5-flash": 0.30,
@@ -101,6 +105,8 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
         "gemini-2.0-flash": 0.10,
     },
     "price_out_per_1m": {
+        "gemini-3.6-flash": 3.75,
+        "gemini-3.5-flash": 3.75,
         "gemini-3.5-flash-lite": 0.40,
         "gemini-2.5-flash-lite": 0.40,
         "gemini-2.5-flash": 2.50,
