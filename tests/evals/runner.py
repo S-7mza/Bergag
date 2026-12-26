@@ -83,10 +83,11 @@ def _make_rest_llm_caller(api_key: str, *, mode: str = "live"):
         async with httpx.AsyncClient(timeout=45.0) as client:
             r = await client.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 json=payload,
             )
-            r.raise_for_status()
+            if r.status_code >= 400:
+                raise RuntimeError(f"Gemini HTTP {r.status_code} on model={model}: {r.text[:180]}")
             data = r.json()
         cands = data.get("candidates") or []
         parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
@@ -231,10 +232,11 @@ async def run_case(
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     r = await client.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{judge_model}:generateContent",
-                        params={"key": api_key},
+                        headers={"x-goog-api-key": api_key},
                         json={"contents": [{"role": "user", "parts": [{"text": prompt}]}]},
                     )
-                    r.raise_for_status()
+                    if r.status_code >= 400:
+                        raise RuntimeError(f"Judge HTTP {r.status_code} on model={judge_model}")
                     c = (r.json().get("candidates") or [{}])[0]
                     return "".join(p.get("text", "") for p in ((c.get("content") or {}).get("parts") or []))
 
@@ -387,7 +389,7 @@ def main() -> None:
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--model", default="gemini-3.5-flash-lite")
-    p.add_argument("--judge-model", default="gemini-2.5-pro")
+    p.add_argument("--judge-model", default="gemini-3.5-flash")
     p.add_argument("--note", default="")
     args = p.parse_args()
     asyncio.run(main_async(args))
