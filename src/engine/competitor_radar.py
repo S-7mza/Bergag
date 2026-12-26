@@ -1764,12 +1764,20 @@ class CompetitorRadar:
                 {"winner_name": "DATA PROTECT MAROC", "total_wins": 5, "ao_wins": 1, "bdc_wins": 4, "total_awarded_mad": 1680000.0, "ao_total_mad": 750000.0, "bdc_total_mad": 930000.0, "avg_contract_mad": 336000.0, "total_devis": 11},
             ][:limit]
 
+        from src.engine.company_aliases import load_company_alias_map
+        alias_map = await load_company_alias_map(self.session)
+        canonical_names_by_key = {ck: cn for ck, cn in alias_map.values() if ck and cn}
+
         merged: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             raw_name = (r.winner_name or "").strip()
             if is_non_company_winner(raw_name) or " / " in raw_name:
                 continue
-            canon = company_group_key(raw_name) or raw_name.lower()
+            row_gkey = str(getattr(r, "gkey", "") or "").strip()
+            raw_canon = row_gkey if row_gkey and row_gkey != raw_name else (company_group_key(raw_name) or raw_name.lower())
+            alias_hit = alias_map.get(raw_canon) or alias_map.get(company_group_key(raw_name) or "")
+            canon = alias_hit[0] if alias_hit else raw_canon
+            display_name = canonical_names_by_key.get(canon) or (alias_hit[1] if alias_hit else raw_name)
             cur = merged.get(canon)
             t_wins = int(r.total_wins or 0)
             a_wins = _safe_int_col(r, "ao_wins", 0)
@@ -1789,8 +1797,8 @@ class CompetitorRadar:
             last_dt_val = last_dt_raw if isinstance(last_dt_raw, datetime) else None
             if cur is None:
                 merged[canon] = {
-                    "winner_name": raw_name,
-                    "_gkey": str(getattr(r, "gkey", "") or canon),
+                    "winner_name": display_name,
+                    "_gkey": str(canon if alias_hit else (getattr(r, "gkey", "") or canon)),
                     "rank": g_rank if g_rank > 0 else None,
                     "prev_rank": prev_rank_val,
                     "total_wins": t_wins,
@@ -1813,8 +1821,10 @@ class CompetitorRadar:
                     cur["rank"] = g_rank
                 if prev_rank_val is not None and (cur.get("prev_rank") is None or prev_rank_val < cur["prev_rank"]):
                     cur["prev_rank"] = prev_rank_val
-                if len(raw_name) < len(cur["winner_name"]):
-                    cur["winner_name"] = raw_name
+                if alias_hit:
+                    cur["winner_name"] = alias_hit[1]
+                elif len(display_name) < len(cur["winner_name"]):
+                    cur["winner_name"] = display_name
                 cur["total_wins"] += t_wins
                 cur["ao_wins"] += a_wins
                 cur["bdc_wins"] += b_wins
@@ -2048,7 +2058,13 @@ class CompetitorRadar:
         clean_winner = winner_name.strip()
         if is_non_company_winner(clean_winner):
             return {"found": False, "winner_name": clean_winner}
-        winner_key = company_group_key(clean_winner)
+        from src.engine.company_aliases import load_company_alias_map
+        raw_winner_key = company_group_key(clean_winner)
+        alias_map = await load_company_alias_map(self.session)
+        alias_hit = alias_map.get(raw_winner_key or "")
+        winner_key = alias_hit[0] if alias_hit else raw_winner_key
+        if alias_hit:
+            clean_winner = alias_hit[1]
         is_pg = _is_postgres_session(self.session)
         # Same definition as the competitor list: canonical key (all spellings) OR literal name match
         # On PostgreSQL, also match individual per-lot winners stored in `ao_award_lots`.

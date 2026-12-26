@@ -476,3 +476,24 @@ class AoAwardLot(Base):
     )
 
 
+class CompanyAlias(Base):
+    """Canonical company alias registry mapping noisy AO/OCR keys to gold BDC keys.
+
+    Preserves raw `winner_name` provenance on `awards` and `ao_award_lots` while
+    unifying duplicate cards across Competitor Radar rankings and 360° dossiers.
+    """
+    __tablename__ = "company_aliases"
+
+    alias_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    canonical_key: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    canonical_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    match_source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual_admin")
+    confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sector_slug: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
