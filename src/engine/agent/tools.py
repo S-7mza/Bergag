@@ -181,12 +181,12 @@ INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "pricing": ["record_supplier_price", "price_whatif", "compute_reference_price", "find_similar_offers_and_awards", "query_radar_data", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "compute_reference_price", "check_art91_buyer_headroom", "log_knowledge_gap"],
     "validator": ["run_validator_review", "check_tender_document_readiness", "build_requirements_matrix", "detect_dce_conflicts", "suggest_decision", "search_offer_documents"],
-    "radar_qa": ["query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "get_radar_kpis", "search_offers", "propose_notification_watch"],
+    "radar_qa": ["query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "query_jal_competitive_intel", "get_radar_kpis", "search_offers", "propose_notification_watch"],
     "doc_generate": ["start_document_session", "capture_field", "prefill_document", "update_company_field", "draft_clarification_request"],
     "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_dossier_data", "get_offer_summary", "calc"],
     "documents_qa": ["query_company_documents", "get_documents_readiness_summary", "check_tender_document_readiness", "get_document_renewal_guide", "list_dossier_reminders", "set_reminder", "navigate_to_page"],
     "notifications": ["watch_entity", "set_reminder", "list_dossier_reminders", "cancel_reminder", "list_notification_watches", "propose_notification_watch", "update_notification_preferences", "get_offer_summary", "navigate_to_page"],
-    "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "calc"],
+    "mixed": ["get_offer_summary", "get_dossier_data", "query_radar_data", "check_art91_buyer_headroom", "find_similar_offers_and_awards", "query_jal_competitive_intel", "calc"],
     "app_help": ["navigate_to_page", "get_document_renewal_guide", "get_documents_readiness_summary", "list_dossier_reminders", "list_notification_watches", "get_ops_health", "start_offer_analysis"],
     "smalltalk": [],
     "other": [],
@@ -2463,6 +2463,157 @@ TOOL_REGISTRY["compute_reference_price"] = (
     ReferencePriceArgs,
     "Deterministic Decree 2-22-431 (Art. 41/44) AO reference price, excessive (+20%) / OAB (-25% or -20%) exclusions, and winning offer calculator.",
     _tool_compute_reference_price,
+)
+
+
+class JalCompetitiveIntelArgs(_StrictArgs):
+    query: Optional[str] = Field(default=None, max_length=240)
+    buyer_slug: Optional[str] = Field(default=None, max_length=160)
+    portal_id: Optional[int] = Field(default=None, gt=0)
+    top_k: int = Field(default=6, ge=1, le=12)
+
+
+async def _tool_query_jal_competitive_intel(ctx: ToolContext, args: JalCompetitiveIntelArgs) -> Dict[str, Any]:
+    """Read-only SQL + semantic search over `ao_jal_insights` (PVs, cancellations, rejection motifs)."""
+    from sqlalchemy import text as sa_text
+    from src.engine.agent.sanitizer import sanitize_untrusted_text
+
+    clauses: List[str] = []
+    params: Dict[str, Any] = {"lim": int(args.top_k)}
+    if args.portal_id is not None:
+        clauses.append("tender_id = :pid")
+        params["pid"] = int(args.portal_id)
+    if args.buyer_slug:
+        clauses.append("buyer_slug ILIKE :bslug")
+        params["bslug"] = f"%{args.buyer_slug.strip()}%"
+
+    vec_lit: Optional[str] = None
+    if (args.query or "").strip():
+        try:
+            from src.engine.embeddings import EMBEDDING_DIM, embed_texts_async, format_pgvector_literal
+
+            vecs = await embed_texts_async([args.query.strip()], task_type="RETRIEVAL_QUERY", dim=EMBEDDING_DIM)
+            if vecs:
+                vec_lit = format_pgvector_literal(vecs[0])
+        except Exception as emb_exc:
+            logger.debug("JAL semantic query embedding skipped: %s", type(emb_exc).__name__)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    try:
+        agg_row = (
+            await ctx.session.execute(
+                sa_text(
+                    f"""
+                    SELECT
+                        count(*) AS total_analyzed,
+                        count(*) FILTER (WHERE has_rich_signal) AS rich_count,
+                        count(*) FILTER (WHERE doc_type = 'extrait_pv') AS pv_count,
+                        count(*) FILTER (WHERE doc_type = 'annulation') AS annulation_count,
+                        round(avg(bidder_count)::numeric, 1) AS avg_bidders,
+                        round(avg(rejected_count)::numeric, 1) AS avg_rejected
+                    FROM ao_jal_insights
+                    {where_sql}
+                    """
+                ),
+                params,
+            )
+        ).mappings().one()
+
+        if vec_lit is not None:
+            sem_clauses = list(clauses) + ["embedding IS NOT NULL"]
+            rows = (
+                await ctx.session.execute(
+                    sa_text(
+                        f"""
+                        SELECT tender_id, buyer_slug, doc_type, bidder_count, rejected_count,
+                               rejection_motifs, cancellation_reason, excerpt,
+                               round((1.0 - (embedding <=> CAST(:vec AS vector)))::numeric, 4) AS similarity
+                        FROM ao_jal_insights
+                        WHERE {' AND '.join(sem_clauses)}
+                        ORDER BY embedding <=> CAST(:vec AS vector) ASC
+                        LIMIT :lim
+                        """
+                    ),
+                    {**params, "vec": vec_lit},
+                )
+            ).mappings().all()
+            mode = "semantic_vector"
+        else:
+            rich_clauses = list(clauses) + ["has_rich_signal = true"]
+            rows = (
+                await ctx.session.execute(
+                    sa_text(
+                        f"""
+                        SELECT tender_id, buyer_slug, doc_type, bidder_count, rejected_count,
+                               rejection_motifs, cancellation_reason, excerpt, NULL AS similarity
+                        FROM ao_jal_insights
+                        WHERE {' AND '.join(rich_clauses)}
+                        ORDER BY updated_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    params,
+                )
+            ).mappings().all()
+            mode = "sql_rich_only"
+    except Exception as exc:
+        logger.debug("query_jal_competitive_intel unavailable: %s", type(exc).__name__)
+        return {"found": False, "mode": "unavailable", "summary": {}, "matches": []}
+
+    matches: List[Dict[str, Any]] = []
+    for r in rows:
+        excerpt_clean = sanitize_untrusted_text(str(r["excerpt"] or ""))[:220] if r["excerpt"] else None
+        motifs_clean = [
+            {
+                "code": m.get("code"),
+                "label": m.get("label"),
+                "excerpt": sanitize_untrusted_text(str(m.get("excerpt") or ""))[:180],
+            }
+            for m in (r["rejection_motifs"] or [])
+            if isinstance(m, dict)
+        ]
+        tid_val = int(r["tender_id"])
+        ref = f"jal_insight:{tid_val}"
+        ctx.retrieved_source_refs.add(ref)
+        ctx.collected_citations.append({
+            "source_type": "jal_insight",
+            "source_ref": ref,
+            "page_or_article": f"JAL AO #{tid_val} ({r['doc_type'] or 'pv'})",
+            "excerpt_preview": (excerpt_clean or r["cancellation_reason"] or "")[:200],
+            "verification_status": "VERIFIED",
+            "verified": True,
+        })
+        matches.append({
+            "tender_id": tid_val,
+            "buyer_slug": r["buyer_slug"],
+            "doc_type": r["doc_type"],
+            "bidder_count": r["bidder_count"],
+            "rejected_count": r["rejected_count"],
+            "rejection_motifs": motifs_clean,
+            "cancellation_reason": r["cancellation_reason"],
+            "excerpt": excerpt_clean,
+            "similarity": float(r["similarity"]) if r["similarity"] is not None else None,
+        })
+
+    return {
+        "found": bool(matches or (agg_row["total_analyzed"] or 0) > 0),
+        "mode": mode,
+        "summary": {
+            "total_analyzed": int(agg_row["total_analyzed"] or 0),
+            "rich_count": int(agg_row["rich_count"] or 0),
+            "pv_count": int(agg_row["pv_count"] or 0),
+            "annulation_count": int(agg_row["annulation_count"] or 0),
+            "avg_bidders": float(agg_row["avg_bidders"]) if agg_row["avg_bidders"] is not None else None,
+            "avg_rejected": float(agg_row["avg_rejected"]) if agg_row["avg_rejected"] is not None else None,
+        },
+        "matches": matches,
+    }
+
+
+TOOL_REGISTRY["query_jal_competitive_intel"] = (
+    JalCompetitiveIntelArgs,
+    "Query AO JAL competitive intelligence (bidder counts, rejection/elimination motifs, cancellation reasons, PV excerpts) by buyer/tender or semantic search.",
+    _tool_query_jal_competitive_intel,
 )
 
 TOOL_REGISTRY["find_similar_offers_and_awards"] = (

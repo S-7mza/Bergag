@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import logging
 import math
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import text
@@ -136,14 +137,32 @@ def embed_texts_sync(
     from google.genai import types
 
     client = genai.Client(api_key=key)
-    response = client.models.embed_content(
-        model=model,
-        contents=clean,
-        config=types.EmbedContentConfig(
-            task_type=task_type,
-            output_dimensionality=dim,
-        ),
-    )
+    last_exc: Optional[Exception] = None
+    response = None
+    for attempt in range(3):
+        try:
+            response = client.models.embed_content(
+                model=model,
+                contents=clean,
+                config=types.EmbedContentConfig(
+                    task_type=task_type,
+                    output_dimensionality=dim,
+                ),
+            )
+            break
+        except Exception as exc:
+            last_exc = exc
+            ename = type(exc).__name__
+            emsg = str(exc).lower()
+            transient = any(
+                k in ename.lower() or k in emsg
+                for k in ("remoteprotocol", "timeout", "temporar", "429", "500", "502", "503", "504", "connection", "closed")
+            )
+            if not transient or attempt == 2:
+                raise
+            time.sleep(1.5 * (2 ** attempt))
+    if response is None and last_exc is not None:
+        raise last_exc
     out: List[List[float]] = []
     for emb in response.embeddings or []:
         vals = list(emb.values or [])
@@ -367,6 +386,9 @@ async def embed_missing_offers_incremental(
     max_tenders: int = 128,
     max_awards: int = 128,
     batch_size: int = 64,
+    award_source_category: Optional[str] = None,
+    award_min_published_at: Optional[str] = None,
+    award_priced_only: bool = False,
 ) -> Dict[str, Any]:
     """Incrementally embed newly ingested public tenders & awards where `embedding IS NULL`.
 
@@ -444,21 +466,34 @@ async def embed_missing_offers_incremental(
 
     # 2. Newest awarded contracts missing embedding
     try:
+        award_clauses = ["embedding IS NULL"]
+        award_base_params: Dict[str, Any] = {}
+        if award_source_category:
+            award_clauses.append("source_category = :src_cat")
+            award_base_params["src_cat"] = str(award_source_category)
+        else:
+            award_clauses.append("status = 'Attribué'")
+        if award_min_published_at:
+            award_clauses.append("published_at >= CAST(:min_pub AS timestamptz)")
+            award_base_params["min_pub"] = str(award_min_published_at)
+        if award_priced_only:
+            award_clauses.append("amount_ttc IS NOT NULL AND amount_ttc > 0")
+        where_sql = " AND ".join(award_clauses)
         while a_done < max(0, int(max_awards)):
             lim = min(b_size, int(max_awards) - a_done)
             async with session_factory() as session:
                 rows = (
                     await session.execute(
                         text(
-                            """
+                            f"""
                             SELECT id::text, title_raw, sector_slug, legal_nature_code
                             FROM awards
-                            WHERE embedding IS NULL AND status = 'Attribué'
-                            ORDER BY published_at DESC, id ASC
+                            WHERE {where_sql}
+                            ORDER BY published_at DESC NULLS LAST, id ASC
                             LIMIT :lim
                             """
                         ),
-                        {"lim": lim},
+                        {**award_base_params, "lim": lim},
                     )
                 ).all()
                 if not rows:
