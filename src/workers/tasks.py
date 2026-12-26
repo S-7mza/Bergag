@@ -190,6 +190,85 @@ async def task_attachment_fetch_and_extract(ctx: Dict[str, Any], portal_id: int)
     return result
 
 
+async def task_warm_linked_documents(
+    ctx: Dict[str, Any],
+    root_portal_id: Optional[int] = None,
+    max_jobs: int = 8,
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task: drain queued linked BDC PDFs outside `mp_web` with concurrency=1 portal egress."""
+    from src.core.redis_bus import get_redis_client
+    from src.database.session import async_session_factory
+    from src.engine.linked_doc_warmer import (
+        PORTAL_EGRESS_LOCK_KEY,
+        get_linked_docs_progress,
+        run_warm_queue_loop,
+    )
+
+    job_id = str(ctx.get("job_id") or "")
+    label = f"#{root_portal_id}" if root_portal_id else "file"
+    lock_token = job_id or f"warm-{id(ctx)}"
+    r = await get_redis_client()
+    acquired = True
+    if r is not None:
+        try:
+            acquired = bool(await r.set(PORTAL_EGRESS_LOCK_KEY, lock_token, nx=True, ex=600))
+        except Exception:
+            acquired = True
+    if not acquired:
+        if job_id:
+            await update_job_state(
+                job_id,
+                status="complete",
+                progress=100,
+                message=f"Pré-chargement déjà actif ({label})",
+                result={"skipped": "egress_lock_busy"},
+            )
+        return {"skipped": "egress_lock_busy"}
+
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=5, message=f"Pré-chargement PDF liés ({label})...")
+
+        async def _on_prog(idx: int, total: int, item_res: Dict[str, Any]) -> None:
+            if not job_id:
+                return
+            pct = min(99, int((idx / max(1, total)) * 100))
+            await update_job_state(
+                job_id,
+                status="in_progress",
+                progress=pct,
+                message=f"PDF liés {idx}/{total} : #{item_res.get('portal_id')} ({item_res.get('state')})",
+                result={"last_item": item_res},
+            )
+
+        out = await run_warm_queue_loop(
+            async_session_factory,
+            worker_id=f"arq-crawl:{job_id[:16]}" if job_id else "arq-crawl",
+            max_jobs=max(1, min(30, int(max_jobs or 8))),
+            on_progress=_on_prog,
+        )
+        if root_portal_id is not None:
+            async with async_session_factory() as s:
+                out["progress"] = await get_linked_docs_progress(s, int(root_portal_id))
+        if job_id:
+            msg = (
+                "En pause WAF (circuit ouvert)"
+                if out.get("waf_circuit_open")
+                else f"Pré-chargement terminé ({out.get('processed', 0)} document(s))"
+            )
+            await update_job_state(job_id, status="complete", progress=100, message=msg, result=out)
+        return out
+    finally:
+        if r is not None:
+            try:
+                cur = await r.get(PORTAL_EGRESS_LOCK_KEY)
+                cur_s = cur.decode("utf-8", "ignore") if isinstance(cur, (bytes, bytearray)) else str(cur or "")
+                if cur_s == lock_token:
+                    await r.delete(PORTAL_EGRESS_LOCK_KEY)
+            except Exception:
+                pass
+
+
 async def _mirror_bdc_progress(
     stop_event: asyncio.Event,
     batch_manager: Any,

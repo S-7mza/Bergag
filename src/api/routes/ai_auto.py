@@ -391,6 +391,24 @@ async def run_ai_auto_analysis(
         except FileNotFoundError:
             active_profile = None
 
+    # Non-blocking single-flight discovery & warming of target + linked BDC PDFs in QUEUE_CRAWL
+    linked_docs_status: Dict[str, Any] = {}
+    try:
+        from src.core.redis_bus import QUEUE_CRAWL, enqueue_job
+        from src.engine.linked_doc_warmer import enqueue_linked_doc_warming
+
+        warm = await enqueue_linked_doc_warming(session, int(portal_id), max_linked=6, auto_commit=True)
+        linked_docs_status = warm.get("progress") or {}
+        if int(warm.get("enqueued") or 0) > 0 and not warm.get("waf_circuit_open"):
+            await enqueue_job(
+                "task_warm_linked_documents",
+                queue_name=QUEUE_CRAWL,
+                root_portal_id=int(portal_id),
+                max_jobs=8,
+            )
+    except Exception as warm_exc:
+        logger.debug("Linked-doc warming enqueue skipped for #%s: %s", portal_id, type(warm_exc).__name__)
+
     # Gather DCE excerpts & minimal comparables
     zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
     if source_type != "ao":
@@ -481,6 +499,7 @@ async def run_ai_auto_analysis(
                 "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
                 **saved,
                 "proposals": proposals,
+                "linked_docs_status": linked_docs_status,
             }
 
     # 2. Daily quota gate
@@ -696,6 +715,7 @@ async def run_ai_auto_analysis(
                 "report_v3": report_v3,
                 **saved,
                 "proposals": proposals,
+                "linked_docs_status": linked_docs_status,
             }
 
         try:
@@ -807,6 +827,7 @@ async def run_ai_auto_analysis(
             "quota": new_quota,
             **saved,
             "proposals": proposals,
+            "linked_docs_status": linked_docs_status,
         }
     finally:
         await release_tenant_run_lock(tenant_id)

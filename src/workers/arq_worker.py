@@ -31,6 +31,7 @@ from src.workers.tasks import (
     task_sync_all_profiles,
     task_sync_ao_canonical_links,
     task_sync_sector_catalog,
+    task_warm_linked_documents,
 )
 
 
@@ -70,6 +71,7 @@ class CrawlWorkerSettings:
         task_backfill_ao_awards,
         task_drain_retry_queue,
         task_attachment_fetch_and_extract,
+        task_warm_linked_documents,
         task_run_awards_sync,
         task_run_dce_acquisition,
         task_run_lifecycle_housekeeping,

@@ -22,6 +22,7 @@ _TASK_META: Dict[str, Dict[str, str]] = {
     "task_backfill_ao_awards": {"title": "Rattrapage Attributions AO", "icon": "🏆", "action_url": "/admin/ingestion"},
     "task_drain_retry_queue": {"title": "Rattrapage File d'Attente", "icon": "🔁", "action_url": "/admin/ingestion"},
     "task_attachment_fetch_and_extract": {"title": "Extraction Pièces Jointes", "icon": "📦", "action_url": "/"},
+    "task_warm_linked_documents": {"title": "Pré-chargement PDF liés (BDC/Avis)", "icon": "📄", "action_url": "/app"},
 }
 
 
@@ -33,6 +34,8 @@ def _infer_task_meta(job: Dict[str, Any]) -> Dict[str, str]:
     msg = str(job.get("message") or "").lower()
     if "diagnostic ia" in msg:
         return _TASK_META["task_sync_ai_db"]
+    if "pré-chargement pdf" in msg or "pdf liés" in msg:
+        return _TASK_META["task_warm_linked_documents"]
     if "recalcul" in msg or "calcul bdc" in msg or "calcul ao" in msg or "score" in msg:
         return _TASK_META["task_recalculate_scores"]
     if "synchronisation profil" in msg or ("profil" in msg and "sync" in msg):
@@ -46,6 +49,19 @@ def _infer_task_meta(job: Dict[str, Any]) -> Dict[str, str]:
     if "historique" in msg or "batch" in msg or "ingestion" in msg:
         return _TASK_META["task_run_ingestion_batch"]
     return {"title": "Tâche en arrière-plan", "icon": "⚡", "action_url": "/"}
+
+
+@router.get("/linked-docs/{portal_id}")
+async def read_linked_docs_progress(
+    portal_id: int,
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+) -> Dict[str, Any]:
+    """Per-linked-tender document warming progress (`ready/total`, `dead_link`, `waf_paused`)."""
+    from src.database.session import async_session_factory
+    from src.engine.linked_doc_warmer import get_linked_docs_progress
+
+    async with async_session_factory() as session:
+        return await get_linked_docs_progress(session, int(portal_id))
 
 
 @router.get("/active")
