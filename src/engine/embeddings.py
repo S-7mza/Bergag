@@ -474,8 +474,19 @@ async def embed_missing_offers_incremental(
         else:
             award_clauses.append("status = 'Attribué'")
         if award_min_published_at:
-            award_clauses.append("published_at >= CAST(:min_pub AS timestamptz)")
-            award_base_params["min_pub"] = str(award_min_published_at)
+            from datetime import date as _date
+
+            if isinstance(award_min_published_at, (datetime, _date)):
+                min_pub_val: Any = award_min_published_at
+            else:
+                s_val = str(award_min_published_at).strip()
+                min_pub_val = (
+                    datetime.fromisoformat(s_val.replace("Z", "+00:00"))
+                    if "T" in s_val
+                    else datetime.fromisoformat(f"{s_val}T00:00:00+00:00")
+                )
+            award_clauses.append("published_at >= :min_pub")
+            award_base_params["min_pub"] = min_pub_val
         if award_priced_only:
             award_clauses.append("amount_ttc IS NOT NULL AND amount_ttc > 0")
         where_sql = " AND ".join(award_clauses)
