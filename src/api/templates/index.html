@@ -11,7 +11,7 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261218d">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261226a">
     <title>Mostachar &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2456,33 +2456,40 @@
 
 
 
-                <!-- TABLE VIEW (Desktop Only — Mobile uses Native Feed Cards below) -->
+                <!-- TABLE VIEW (Desktop >=1024px — Tablets & Mobile use clean Cards below) -->
 
-                <div x-show="!loading && viewMode === 'table'" :class="{ 'opacity-55 pointer-events-none transition-opacity duration-150': refreshing && !loading }" class="hidden md:block bg-slate-900/95 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden">
+                <div x-show="!loading && viewMode === 'table'" :class="{ 'opacity-55 pointer-events-none transition-opacity duration-150': refreshing && !loading }" class="feed-table-responsive hidden lg:block bg-slate-900/95 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden">
 
                     <div class="w-full overflow-x-auto">
 
-                        <table class="w-full min-w-[1060px] table-fixed text-left border-collapse text-xs">
+                        <table class="feed-data-table w-full text-left border-collapse text-xs">
+                            <colgroup>
+                                <col class="col-score">
+                                <col class="col-id">
+                                <col>
+                                <col class="col-buyer">
+                                <col class="col-deadline">
+                                <col class="col-actions">
+                            </colgroup>
 
                             <thead>
                                 <tr class="bg-slate-950/90 border-b border-slate-800/90 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                                    <th class="py-3 pl-4 pr-2 w-[16%] select-none align-middle">
-                                        <div class="flex items-center gap-1.5">
+                                    <th class="py-3 pl-3.5 pr-2 select-none align-middle overflow-hidden">
+                                        <div class="feed-score-header">
                                             <button type="button"
                                                     @click.stop="toggleSort('score')"
                                                     :class="isSortActive('score') ? 'text-emerald-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
-                                                    class="inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer"
+                                                    class="inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
                                                     title="Trier par pertinence secteur">
                                                 <span>Pertinence</span>
                                                 <span x-show="sortBy === 'score_desc'" class="text-emerald-400 text-[10px]">▼</span>
                                                 <span x-show="sortBy === 'score_asc'" class="text-emerald-400 text-[10px]">▲</span>
                                                 <span x-show="!isSortActive('score')" class="text-slate-600 text-[10px]">⇅</span>
                                             </button>
-                                            <span class="text-slate-700">/</span>
                                             <button type="button"
                                                     @click.stop="toggleSort('ai_score')"
                                                     :class="isSortActive('ai_score') ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-indigo-300 border-slate-800 hover:border-indigo-500/30'"
-                                                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-0.5 cursor-pointer"
+                                                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
                                                     title="Trier par adéquation technique métier">
                                                 <span>Métier</span>
                                                 <span x-show="sortBy === 'ai_score_desc'" class="text-indigo-300 text-[9px]">▼</span>
@@ -2492,28 +2499,28 @@
                                         </div>
                                     </th>
 
-                                    <th class="py-3 px-2 w-[11.5%] select-none align-middle">
+                                    <th class="py-3 px-2 select-none align-middle overflow-hidden">
                                         <button type="button"
                                                 @click.stop="toggleSort('id')"
                                                 :class="isSortActive('id') ? 'text-emerald-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
-                                                class="group inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer"
+                                                class="group inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
                                                 title="Trier par identifiant consultation (# ID)">
-                                            <span>ID & Réf</span>
+                                            <span>ID &amp; Réf</span>
                                             <span x-show="sortBy === 'id_desc'" class="text-emerald-400 text-[10px]">▼</span>
                                             <span x-show="sortBy === 'id_asc'" class="text-emerald-400 text-[10px]">▲</span>
                                             <span x-show="!isSortActive('id')" class="text-slate-600 group-hover:text-slate-400 text-[10px]">⇅</span>
                                         </button>
                                     </th>
 
-                                    <th class="py-3 px-3 w-[29.5%] select-none align-middle">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span>Objet de la consultation</span>
-                                            <div class="flex items-center gap-1">
+                                    <th class="py-3 px-3 select-none align-middle overflow-hidden">
+                                        <div class="flex items-center justify-between gap-2 min-w-0">
+                                            <span class="truncate">Objet de la consultation</span>
+                                            <div class="flex items-center gap-1 shrink-0">
                                                 <button type="button"
                                                         x-show="sourceType === 'ao'"
                                                         @click.stop="toggleSort('estimation')"
                                                         :class="isSortActive('estimation') ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
-                                                        class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal"
+                                                        class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal whitespace-nowrap"
                                                         title="Trier par Estimation MO (DH)">
                                                     <span>Est.</span>
                                                     <span x-show="sortBy === 'estimation_desc'" class="text-emerald-400 text-[9px]">▼</span>
@@ -2523,7 +2530,7 @@
                                                 <button type="button"
                                                         @click.stop="toggleSort('items')"
                                                         :class="isSortActive('items') ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
-                                                        class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal"
+                                                        class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal whitespace-nowrap"
                                                         title="Trier par nombre d'articles au devis">
                                                     <span>Articles</span>
                                                     <span x-show="sortBy === 'items_desc'" class="text-emerald-400 text-[9px]">▼</span>
@@ -2534,15 +2541,15 @@
                                         </div>
                                     </th>
 
-                                    <th class="py-3 px-3 w-[20%] align-middle">
-                                        <span>Acheteur public & Lieu</span>
+                                    <th class="py-3 px-2.5 align-middle overflow-hidden">
+                                        <span class="block truncate">Acheteur public &amp; Lieu</span>
                                     </th>
 
-                                    <th class="py-3 px-3 w-[13%] text-right select-none align-middle">
+                                    <th class="py-3 px-2.5 text-right select-none align-middle overflow-hidden">
                                         <button type="button"
                                                 @click.stop="toggleSort('deadline')"
                                                 :class="isSortActive('deadline') ? 'text-amber-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
-                                                class="group inline-flex items-center justify-end gap-1 uppercase tracking-wider transition-colors cursor-pointer"
+                                                class="group inline-flex items-center justify-end gap-1 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
                                                 title="Trier par date limite / échéance">
                                             <span>Échéance</span>
                                             <span x-show="sortBy === 'deadline_asc'" class="text-amber-400 text-[10px]">▲</span>
@@ -2551,8 +2558,8 @@
                                         </button>
                                     </th>
 
-                                    <th class="py-3 pl-2 pr-4 w-[10%] text-right align-middle">
-                                        <span>Actions</span>
+                                    <th class="py-3 pl-2 pr-3.5 text-right align-middle overflow-hidden">
+                                        <span class="whitespace-nowrap">Actions</span>
                                     </th>
                                 </tr>
                             </thead>
@@ -2731,7 +2738,7 @@
                                         </td>
 
                                         <!-- Acheteur Public & Lieu -->
-                                        <td class="py-3.5 px-3 align-middle">
+                                        <td class="py-3.5 px-2.5 align-middle overflow-hidden">
                                             <div class="font-medium text-slate-200 text-xs truncate" :title="item.buyer_name" x-text="item.buyer_name"></div>
                                             <div class="text-[11px] text-slate-400 flex items-center gap-1 mt-1 truncate" :title="item.execution_location">
                                                 <svg class="w-3 h-3 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
@@ -2740,7 +2747,7 @@
                                         </td>
 
                                         <!-- Échéance -->
-                                        <td class="py-3.5 px-3 align-middle whitespace-nowrap text-right">
+                                        <td class="py-3.5 px-2.5 align-middle whitespace-nowrap text-right overflow-hidden">
                                             <div class="font-mono tabular-nums text-xs font-semibold flex items-center justify-end gap-1.5"
                                                  :class="getCountdownUrgencyClass(item.deadline_at)">
                                                 <template x-if="getCountdownUrgencyLevel(item.deadline_at) === 'critical'">
@@ -2766,7 +2773,7 @@
                                         </td>
 
                                         <!-- Actions -->
-                                        <td class="py-3.5 pl-2 pr-4 align-middle whitespace-nowrap text-right" @click.stop>
+                                        <td class="py-3.5 pl-2 pr-3.5 align-middle whitespace-nowrap text-right overflow-hidden" @click.stop>
                                             <div class="flex items-center justify-end gap-1.5">
                                                 <button @click="openModal(item.portal_id)"
                                                         title="Ouvrir la Fiche 60s interactive : chiffrage, couverture catalogue & arbitrage"
@@ -2810,8 +2817,8 @@
 
 
 
-                <!-- NATIVE MOBILE FEED LIST (Always active on < 768px — Zero horizontal clipping) -->
-                <div x-show="!loading" class="md:hidden space-y-2.5">
+                <!-- NATIVE MOBILE & TABLET FEED LIST (Always active on < 1024px — Zero horizontal clipping) -->
+                <div x-show="!loading" class="feed-cards-responsive lg:hidden space-y-2.5">
                     <template x-for="item in visibleItems" :key="'mob-' + item.portal_id">
                         <div @click="openModal(item.portal_id)" role="button" tabindex="0" @keydown.enter="openModal(item.portal_id)"
                              class="bg-slate-900 rounded-2xl border border-slate-800/90 p-3.5 shadow-sm active:scale-[0.985] transition-transform cursor-pointer space-y-2.5">

@@ -198,7 +198,7 @@ html.light {
     --row-base: #ffffff;
     --row-alt: #f8fafc;
     --row-hover: #eff6ff;
-    --row-selected: #d1fae5;
+    --row-selected: #ecfdf5;
     --row-selected-border: #059669;
 }
 html.light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
@@ -1285,6 +1285,49 @@ html.light tr.feed-table-row.row-selected {
 tr.feed-table-row.row-selected:hover,
 html.light tr.feed-table-row.row-selected:hover {
     background-color: var(--row-selected) !important;
+}
+
+/* Explicit /app feed table geometry (guarantees zero overlap even with cached/precompiled Tailwind) */
+.feed-table-responsive {
+    display: none;
+}
+@media (min-width: 1024px) {
+    .feed-table-responsive {
+        display: block;
+    }
+    .feed-cards-responsive {
+        display: none;
+    }
+}
+table.feed-data-table {
+    width: 100%;
+    min-width: 952px;
+    table-layout: fixed;
+    border-collapse: collapse;
+}
+table.feed-data-table col.col-score { width: 148px; }
+table.feed-data-table col.col-id { width: 108px; }
+table.feed-data-table col.col-buyer { width: 172px; }
+table.feed-data-table col.col-deadline { width: 138px; }
+table.feed-data-table col.col-actions { width: 124px; }
+@media (min-width: 1280px) {
+    table.feed-data-table col.col-score { width: 168px; }
+    table.feed-data-table col.col-id { width: 126px; }
+    table.feed-data-table col.col-buyer { width: 232px; }
+    table.feed-data-table col.col-deadline { width: 152px; }
+    table.feed-data-table col.col-actions { width: 134px; }
+}
+table.feed-data-table th,
+table.feed-data-table td {
+    overflow: hidden;
+    box-sizing: border-box;
+}
+table.feed-data-table th .feed-score-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 0;
 }
 
 /* ========================================================================== */
