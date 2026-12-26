@@ -208,6 +208,7 @@ async def run_v3_analysis_pipeline(
     avg_bidders: float = 6.0,
     art91_info: Optional[Dict[str, Any]] = None,
     evidence_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+    hub_compliance_matrix: Optional[Dict[str, Any]] = None,
     stage_caller: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Execute full Stage 0 → 1 → 2 → 3 → 4 pipeline and return validated v3.0 report + token totals."""
@@ -277,6 +278,7 @@ async def run_v3_analysis_pipeline(
         target_margin_pct=target_margin_pct,
         art91_info=art91_info,
         evidence_overrides=evidence_overrides,
+        hub_compliance_matrix=hub_compliance_matrix,
     )
     return {
         **built,

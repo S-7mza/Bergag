@@ -30,7 +30,7 @@
             </span>
             <span x-show="(tenderHistory?.documents?.length || 0) > 1"
                   class="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-mono text-[10px] font-semibold"
-                  x-text="tenderHistory.documents.length + ' pièces liées'"></span>
+                  x-text="(tenderHistory?.documents?.length || 0) + ' pièces liées'"></span>
         </button>
         <button type="button" @click="historyExpanded = !historyExpanded"
                 class="text-[11px] font-medium text-slate-400 hover:text-slate-200">
@@ -73,7 +73,7 @@
                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-200 hover:bg-amber-500/25'
                                : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-slate-500')">
                         <span x-text="doc.label"></span>
-                        <span x-show="doc.detected_at" class="text-[10px] font-mono opacity-75" x-text="'· ' + doc.detected_at.split(' ')[0]"></span>
+                        <span x-show="doc.detected_at" class="text-[10px] font-mono opacity-75" x-text="'· ' + (doc.detected_at ? doc.detected_at.split(' ')[0] : '')"></span>
                         <span class="opacity-70">&nearr;</span>
                     </a>
                 </template>
@@ -87,7 +87,7 @@
                 <button type="button" x-show="(tenderHistory?.minor_tz_count || 0) > 0"
                         @click="showMinorTz = !showMinorTz"
                         class="text-[10px] text-slate-400 hover:text-slate-200 underline underline-offset-2"
-                        x-text="showMinorTz ? 'Masquer décalages ≤ 1h' : ('Afficher ' + tenderHistory.minor_tz_count + ' décalage(s) ≤ 1h')"></button>
+                        x-text="showMinorTz ? 'Masquer décalages ≤ 1h' : ('Afficher ' + (tenderHistory?.minor_tz_count || 0) + ' décalage(s) ≤ 1h')"></button>
             </div>
             <div class="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/75 overflow-hidden">
                 <template x-for="(ev, idx) in (tenderHistory?.changes || []).filter(c => showMinorTz || !c.is_minor_tz_shift)" :key="'hch-' + idx">

@@ -593,6 +593,7 @@ async def run_ai_auto_analysis(
                     hub_compliance_matrix=hub_matrix,
                 )
             except Exception as exc:
+                logger.exception(f"V3 analysis pipeline failed for #{portal_id}: {exc}")
                 session.add(AiAnalysisRun(
                     tenant_id=tenant_id,
                     user_email=user.email,
@@ -705,6 +706,7 @@ async def run_ai_auto_analysis(
                 config=cfg,
             )
         except Exception as exc:
+            logger.exception(f"Gemini analysis failed for #{portal_id}: {exc}")
             session.add(AiAnalysisRun(
                 tenant_id=tenant_id,
                 user_email=user.email,

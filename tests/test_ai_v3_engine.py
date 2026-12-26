@@ -349,3 +349,44 @@ def test_manual_v3_prompt_keeps_full_cleaned_pdf_and_system_updates_contract():
     assert '"logistics_ht"' in prompt
     assert '"documentation_register"' in prompt
     assert "Aucune clause exploitable extraite" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_pipeline_accepts_hub_compliance_matrix_and_forwards_it():
+    tender, dce_bundle, similarity_data = _make_bdc_433018_fixture()
+    s1, s2 = _sample_stage1_stage2(profile_match="oui")
+    calls = []
+
+    async def fake_stage_caller(**kwargs):
+        calls.append(kwargs["model"])
+        parsed = s1 if len(calls) == 1 else s2
+        return {
+            "model": kwargs["model"],
+            "parsed": parsed,
+            "input_tokens": 100,
+            "output_tokens": 100,
+            "thinking_tokens": 0,
+            "cost_usd": 0.0001,
+            "latency_ms": 50,
+        }
+
+    hub_matrix = {
+        "portal_id": 433018,
+        "summary": {"total": 1, "compliant": 1},
+        "v3_evidence_overrides": {},
+    }
+    res = await run_v3_analysis_pipeline(
+        tender=tender,
+        source_type="bdc",
+        ao_detail=None,
+        buyer_name="OFPPT Oujda",
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile=None,
+        target_margin_pct=25.0,
+        config=DEFAULT_AI_RUNTIME_CONFIG,
+        hub_compliance_matrix=hub_matrix,
+        stage_caller=fake_stage_caller,
+    )
+    assert res["document_compliance_matrix"] is hub_matrix
+    assert res["report"]["meta"]["schema_version"] == "3.0"
