@@ -58,6 +58,26 @@
             <div x-show="tenderHistory?.outcome?.reason" class="text-[11px] opacity-90 leading-snug">
                 <span class="font-semibold">Motif : </span><span x-text="tenderHistory?.outcome?.reason"></span>
             </div>
+            <div x-show="tenderHistory?.outcome?.decision_excerpt" class="rounded bg-black/25 border border-rose-500/20 px-2.5 py-1.5 text-[11px] leading-relaxed text-rose-50/95">
+                <span class="font-semibold text-rose-200">Extrait décision officielle : </span>
+                <span x-text="tenderHistory?.outcome?.decision_excerpt"></span>
+            </div>
+            <div x-show="tenderHistory?.outcome?.prior_award?.winner_name || tenderHistory?.outcome?.prior_award?.amount_display"
+                 class="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 border-t border-rose-500/20 text-[11px]">
+                <span class="font-semibold text-amber-200">Attribution initiale (avant annulation) :</span>
+                <span x-show="tenderHistory?.outcome?.prior_award?.winner_name"
+                      class="font-bold text-white"
+                      x-text="tenderHistory?.outcome?.prior_award?.winner_name"></span>
+                <span x-show="tenderHistory?.outcome?.prior_award?.amount_display"
+                      class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 font-mono text-[10px] font-bold"
+                      x-text="tenderHistory?.outcome?.prior_award?.amount_display"></span>
+                <span x-show="tenderHistory?.outcome?.prior_award?.devis_received_count"
+                      class="text-slate-300 font-mono text-[10px]"
+                      x-text="'· ' + (tenderHistory?.outcome?.prior_award?.devis_received_count || '') + ' devis'"></span>
+                <span x-show="tenderHistory?.outcome?.prior_award?.awarded_at"
+                      class="text-slate-400 font-mono text-[10px]"
+                      x-text="'· ' + (tenderHistory?.outcome?.prior_award?.awarded_at || '')"></span>
+            </div>
         </div>
 
         <!-- All Linked Official Documents (Original CPS + Annulation + Rectificatifs) -->

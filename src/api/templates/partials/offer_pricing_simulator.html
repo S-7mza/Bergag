@@ -522,7 +522,7 @@
         <div x-show="isClosedTender || tender.outcome?.status === 'attribue'" x-cloak
              class="pt-2.5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>Marché clôturé — export de devis désactivé. Utilisez ce tableau uniquement pour comparer vos coûts au résultat.</span>
-            <a :href="'/?source=' + (tender.source_type === 'ao' ? 'ao' : 'bdc') + '&status=active&q=' + encodeURIComponent(((tender.title || '').split(/\s+/).filter(w => w.length >= 5).slice(0, 2).join(' ')))"
+            <a :href="'/app?source_type=' + (tender.source_type === 'ao' ? 'ao' : 'bdc') + '&status_filter=open&q=' + encodeURIComponent(((tender.title || '').split(/\s+/).filter(w => w.length >= 5).slice(0, 2).join(' ')))"
                class="text-emerald-300 hover:text-emerald-200 font-semibold underline decoration-emerald-500/40 shrink-0">
                 Voir les opportunités ouvertes similaires →
             </a>

@@ -1115,6 +1115,9 @@ def assemble_tender_history_payload(
     change_rows: list[Any],
     outcome_row: Any = None,
     related_tenders: Optional[list[Dict[str, Any]]] = None,
+    prior_award: Optional[Dict[str, Any]] = None,
+    extra_documents: Optional[list[Dict[str, Any]]] = None,
+    decision_excerpt: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Pure assembly helper for GET /api/tenders/{portal_id}/history (easy to unit-test offline)."""
     from collections.abc import Sequence as _Seq
@@ -1156,6 +1159,11 @@ def assemble_tender_history_payload(
     if current_attachment_url:
         _add_doc(current_attachment_url)
 
+    # Include any linked sibling official decision PDFs (e.g. "Décision d'Annulation du BC 24/2026")
+    for ed in (extra_documents or []):
+        if isinstance(ed, dict) and ed.get("url"):
+            documents.append(ed)
+
     # Order docs: annulation first for immediate attention, then rectificatif, then original CPS/Avis
     _kind_rank = {"annulation": 0, "rectificatif": 1, "avis_cps": 2}
     documents.sort(key=lambda d: _kind_rank.get(d["kind"], 9))
@@ -1173,6 +1181,8 @@ def assemble_tender_history_payload(
                 "outcome_status": st_code,
                 "status_label": lbl_map[st_code],
                 "reason": (str(getattr(outcome_row, "cancellation_reason", None) or "").strip() or None),
+                "decision_excerpt": (decision_excerpt or None),
+                "prior_award": prior_award,
                 "superseded_by_portal_id": int(sup_id) if sup_id is not None else None,
                 "check_source": (str(getattr(outcome_row, "check_source", None) or "").strip() or None),
                 "checked_at": chk_at.strftime("%d/%m/%Y") if hasattr(chk_at, "strftime") else "",
@@ -1292,6 +1302,8 @@ def enrich_related_tenders_with_outcomes(
                 o_status = "annule"
             elif t_st == "infructueux":
                 o_status = "infructueux"
+            elif t_st in ("withdrawn", "retire", "retiré"):
+                o_status = "withdrawn"
             elif t_st == "closed":
                 o_status = "awaiting"
             else:
@@ -1301,6 +1313,7 @@ def enrich_related_tenders_with_outcomes(
             "attribue": ("Attribué", "emerald"),
             "infructueux": ("Infructueux", "orange"),
             "annule": ("Annulé", "rose"),
+            "withdrawn": ("Retiré", "slate"),
             "replaced": ("Remplacé", "slate"),
             "awaiting": ("En attente", "amber"),
             "open": ("En cours", "sky"),
@@ -1498,6 +1511,92 @@ async def get_tender_history(
     except Exception:
         related_tenders = []
 
+    # Look up any prior Award recorded directly for this tender (e.g. awarded before cancellation)
+    prior_award: Optional[Dict[str, Any]] = None
+    extra_documents: list[Dict[str, Any]] = []
+    decision_excerpt: Optional[str] = None
+    try:
+        from sqlalchemy import text as _sa_text
+        from src.models.tender import Award as _Award
+
+        own_aw = (
+            await session.execute(
+                select(_Award).where(_Award.tender_id == portal_id).order_by(_desc(_Award.published_at)).limit(1)
+            )
+        ).scalar_one_or_none()
+        if own_aw is not None and (own_aw.winner_name or own_aw.amount_ttc):
+            aw_dt = getattr(own_aw, "published_at", None)
+            prior_award = {
+                "winner_name": (own_aw.winner_name or "").strip() or None,
+                "amount_display": _fmt_outcome_amount(own_aw.amount_ttc, own_aw.tax_basis),
+                "devis_received_count": int(own_aw.devis_received_count) if getattr(own_aw, "devis_received_count", None) else None,
+                "awarded_at": aw_dt.strftime("%d/%m/%Y") if hasattr(aw_dt, "strftime") else "",
+                "status": own_aw.status or "",
+            }
+
+        # Link any same-buyer cancellation notice whose title explicitly references this consultation (e.g. "24/2026")
+        cur_ref = (t.reference or "").strip()
+        if cur_ref and t.buyer_id is not None:
+            ref_peers = (
+                await session.execute(
+                    select(Tender.portal_id, Tender.reference, Tender.title, Tender.status, Tender.published_at, Tender.attachment_url)
+                    .where(
+                        Tender.buyer_id == t.buyer_id,
+                        Tender.source_type == t.source_type,
+                        Tender.portal_id != portal_id,
+                        Tender.title.ilike(f"%{cur_ref}%"),
+                    )
+                    .order_by(_desc(Tender.published_at))
+                    .limit(5)
+                )
+            ).all()
+            existing_rel_pids = {int(x["portal_id"]) for x in related_tenders}
+            for rp in ref_peers:
+                rp_title = rp.title or ""
+                if not any(k in rp_title.lower() for k in ("annul", "rectif", "modif", "report")):
+                    continue
+                is_annul = "annul" in rp_title.lower()
+                src_l = (t.source_type or "bdc").lower()
+                det_url = f"/ao/{rp.portal_id}" if src_l == "ao" else f"/avis/{rp.portal_id}"
+                if int(rp.portal_id) not in existing_rel_pids:
+                    related_tenders.insert(0, {
+                        "portal_id": int(rp.portal_id),
+                        "reference": rp.reference or "",
+                        "title": rp_title,
+                        "status": rp.status or "",
+                        "outcome_label": "Annulé" if is_annul else "Rectificatif",
+                        "outcome_tone": "rose" if is_annul else "amber",
+                        "date_label": rp.published_at.strftime("%d/%m/%Y") if rp.published_at else "",
+                        "similarity_pct": 100,
+                        "relation_label": "Décision d'annulation liée" if is_annul else "Avis rectificatif lié",
+                        "is_newer": True,
+                        "detail_url": det_url,
+                    })
+                    existing_rel_pids.add(int(rp.portal_id))
+                if rp.attachment_url:
+                    dl_url = rp.attachment_url if str(rp.attachment_url).startswith("http") else f"https://www.marchespublics.gov.ma{rp.attachment_url}"
+                    extra_documents.append({
+                        "kind": "annulation" if is_annul else "rectificatif",
+                        "label": f"{'Décision d’annulation' if is_annul else 'Rectificatif'} ({rp.reference or f'#{rp.portal_id}'})",
+                        "url": dl_url,
+                        "detected_at": rp.published_at.strftime("%d/%m/%Y") if rp.published_at else "",
+                    })
+                if is_annul and not decision_excerpt:
+                    dc_txt = (
+                        await session.execute(
+                            _sa_text("SELECT text FROM dce_chunks WHERE portal_id = :pid ORDER BY page ASC, chunk_idx ASC LIMIT 1"),
+                            {"pid": int(rp.portal_id)},
+                        )
+                    ).scalar_one_or_none()
+                    if dc_txt:
+                        import re as _re
+                        flat_dc = _re.sub(r"\s+", " ", str(dc_txt)).strip()
+                        # Focus on the cancellation sentence ("suite au ...", "l'annulation ...")
+                        m_suite = _re.search(r"(l['’]annulation.{0,380})", flat_dc, _re.I)
+                        decision_excerpt = (m_suite.group(1) if m_suite else flat_dc)[:420]
+    except Exception:
+        pass
+
     return assemble_tender_history_payload(
         portal_id=portal_id,
         source_type=(t.source_type or "bdc").lower(),
@@ -1505,5 +1604,8 @@ async def get_tender_history(
         change_rows=list(change_rows),
         outcome_row=outcome_row,
         related_tenders=related_tenders,
+        prior_award=prior_award,
+        extra_documents=extra_documents,
+        decision_excerpt=decision_excerpt,
     )
 
