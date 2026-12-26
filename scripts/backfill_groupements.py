@@ -58,7 +58,7 @@ async def run(*, apply: bool = False) -> None:
                   AND (
                     l.is_groupement = TRUE
                     OR l.winner_name ~* '(groupement|g\\.?m\\.?e\\.?|g\\.?m\\.?n\\.?t\\.?|g\\.?p\\.?t\\.?|grp|group|gr\\s*[:\\-])'
-                    OR l.winner_name ~* '^\\s*(?:st[eé]\\.?\\s+)?gr\\s+(?:st[eé]|soci[eé]t[eé])'
+                    OR l.winner_name ~* '^\\s*(st[eé]\\.?\\s+)?gr\\s+(st[eé]|soci[eé]t[eé])'
                   )
             """))
         ).all()
@@ -135,7 +135,7 @@ async def run(*, apply: bool = False) -> None:
                   AND a.winner_name NOT LIKE '% / %'
                   AND (
                     a.winner_name ~* '(groupement|g\\.?m\\.?e\\.?|g\\.?m\\.?n\\.?t\\.?|g\\.?p\\.?t\\.?|grp|group|gr\\s*[:\\-])'
-                    OR a.winner_name ~* '^\\s*(?:st[eé]\\.?\\s+)?gr\\s+(?:st[eé]|soci[eé]t[eé])'
+                    OR a.winner_name ~* '^\\s*(st[eé]\\.?\\s+)?gr\\s+(st[eé]|soci[eé]t[eé])'
                   )
                   AND NOT EXISTS (
                     SELECT 1 FROM ao_award_lots l
@@ -153,7 +153,7 @@ async def run(*, apply: bool = False) -> None:
                 WHERE a.status = 'Attribué'
                   AND a.winner_name IS NOT NULL AND a.winner_name <> ''
                   AND a.winner_name LIKE '% / %'
-                  AND a.winner_name ~* '^\\s*(?:(?:la\\s+)?st[eé]\\.?\\s+)?(?:groupement|g\\.?m\\.?e\\.?|g\\.?m\\.?n\\.?t\\.?|g\\.?p\\.?t\\.?|grp|group|gr\\s*[:\\-])'
+                  AND a.winner_name ~* '^\\s*((la\\s+)?st[eé]\\.?\\s+)?(groupement|g\\.?m\\.?e\\.?|g\\.?m\\.?n\\.?t\\.?|g\\.?p\\.?t\\.?|grp|group|gr\\s*[:\\-])'
                   AND NOT EXISTS (
                     SELECT 1 FROM ao_award_lots l
                     WHERE l.award_id = a.id AND l.lot_status = 'attribue'
