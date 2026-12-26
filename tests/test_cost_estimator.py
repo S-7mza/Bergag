@@ -458,4 +458,62 @@ def test_p3_market_price_scenarios_separate_from_cost():
     assert empty["confidence"] == "none"
 
 
+def test_procurement_compliance_engine_separates_sanity_warning_from_art91_risk():
+    from src.engine.cost_estimator import CostEstimator
+    from src.engine.procurement_compliance import ProcurementComplianceEngine
+
+    # 1. High simulated BDC without cumulative buyer spend => commercial warning ONLY, NOT legal violation
+    c1 = ProcurementComplianceEngine.evaluate(source_type="bdc", recommended_bid_ttc=600000.0)
+    assert c1["engine_version"] == "1.0.0"
+    assert c1["pricing_warning_type"] == "PRICING_SANITY_WARNING"
+    assert c1["article_91_compliance"]["status"] == "NOT_EVALUATED_HERE"
+
+    # 2. Small single BDC that pushes cumulative annual buyer spend > 500k => ARTICLE_91_COMPLIANCE_RISK
+    c2 = ProcurementComplianceEngine.evaluate(
+        source_type="bdc",
+        recommended_bid_ttc=120000.0,
+        buyer_cumulative_year_mad=420000.0,
+        annex4_eligible=True,
+    )
+    assert c2["pricing_warning_type"] is None
+    assert c2["article_91_compliance"]["status"] == "ARTICLE_91_COMPLIANCE_RISK"
+    assert "CUMULATIVE_CAP_EXCEEDED" in c2["article_91_compliance"]["risk_flags"]
+    assert c2["is_within_statutory_cap"] is False
+
+    # 3. Outside Annex 4 => ARTICLE_91_COMPLIANCE_RISK even under 500k
+    c3 = ProcurementComplianceEngine.evaluate(
+        source_type="bdc",
+        recommended_bid_ttc=50000.0,
+        buyer_cumulative_year_mad=0.0,
+        annex4_eligible=False,
+    )
+    assert c3["article_91_compliance"]["status"] == "ARTICLE_91_COMPLIANCE_RISK"
+    assert "OUTSIDE_ANNEX_4" in c3["article_91_compliance"]["risk_flags"]
+
+    # 4. Within cap + Annex 4 confirmed => WITHIN_CAP
+    c4 = ProcurementComplianceEngine.evaluate(
+        source_type="bdc",
+        recommended_bid_ttc=100000.0,
+        buyer_cumulative_year_mad=200000.0,
+        annex4_eligible=True,
+    )
+    assert c4["article_91_compliance"]["status"] == "WITHIN_CAP"
+    assert c4["is_within_statutory_cap"] is True
+
+    # 5. CostEstimator delegates cleanly and exposes compliance_engine_version
+    est = CostEstimator.estimate_tender(
+        portal_id=777001,
+        source_type="bdc",
+        title="Achat PC portables",
+        line_items=[SimpleNamespace(item_order=1, designation="PC portable", technical_specs="", quantity=10, unit="U")],
+        saved_override={"line_costs_ht": {"1": 8000.0}},
+        buyer_cumulative_year_mad=450000.0,
+        annex4_eligible=True,
+    )
+    assert est["compliance_engine_version"] == "1.0.0"
+    assert est["article_91_compliance"]["status"] == "ARTICLE_91_COMPLIANCE_RISK"
+    assert est["article_91_compliance"]["projected_cumulative_mad"] > 500000.0
+
+
+
 

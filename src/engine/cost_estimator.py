@@ -755,6 +755,8 @@ class CostEstimator:
         default_tva_rate: float = 20.0,
         saved_override: Optional[Dict[str, Any]] = None,
         margin_basis: str = "markup",
+        buyer_cumulative_year_mad: Optional[float] = None,
+        annex4_eligible: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Computes line-by-line cost estimates, HT cost range [min, base, max],
@@ -1105,8 +1107,19 @@ class CostEstimator:
             overall_confidence = {3: "high", 2: "medium", 1: "low"}.get(min_conf_rank, "low")
             is_sourced = False
 
-        statutory_cap = None if source_type == "ao" else 500000.0
-        pricing_warning_type: Optional[str] = None
+        from src.engine.procurement_compliance import ProcurementComplianceEngine
+
+        compliance = ProcurementComplianceEngine.evaluate(
+            source_type=source_type,
+            recommended_bid_ttc=recommended_bid_ttc,
+            ao_estimation_mad=ao_estimation_mad,
+            category_hint=title or "",
+            buyer_cumulative_year_mad=buyer_cumulative_year_mad,
+            annex4_eligible=annex4_eligible,
+            ao_zone_builder=compute_ao_price_zones,
+        )
+        statutory_cap = compliance["statutory_cap_mad"]
+        pricing_warning_type: Optional[str] = compliance["pricing_warning_type"]
         warnings: List[str] = []
         unreliable_reason: Optional[str] = None
         if has_unquantified_ao_lots and total_base_ht <= 0.0:
@@ -1130,12 +1143,7 @@ class CostEstimator:
         elif not is_sourced:
             warnings.append("Coût estimé par heuristique catalogue — vérifiez auprès d'un fournisseur avant soumission.")
 
-        if statutory_cap and recommended_bid_ttc > statutory_cap:
-            pricing_warning_type = "PRICING_SANITY_WARNING"
-            warnings.append(
-                f"Simulation TTC ({recommended_bid_ttc:,.0f} DH) supérieure à 500 000 DH "
-                "(alerte de vraisemblance — vérifier le cumul annuel Art. 91 et l'annexe 4)."
-            )
+        warnings.extend(compliance["warnings"])
 
         verified_lines_count = sum(1 for ln in line_estimates if (ln.get("evidence") or {}).get("verification_status") == "VERIFIED")
         if any_user_override:
@@ -1189,13 +1197,10 @@ class CostEstimator:
             "markup_on_cost_pct": markup_on_cost_pct,
             "gross_margin_on_price_pct": gross_margin_on_price_pct,
             "statutory_cap_mad": statutory_cap,
-            "is_within_statutory_cap": True if source_type == "ao" else (recommended_bid_ttc <= 500000.0),
+            "is_within_statutory_cap": compliance["is_within_statutory_cap"],
             "pricing_warning_type": pricing_warning_type,
-            "article_91_compliance": None if source_type == "ao" else {
-                "status": "NOT_EVALUATED_HERE",
-                "scope": "cumulative_year_authorising_officer_nature_annex4",
-                "note": "La conformité Art. 91 dépend du cumul annuel par ordonnateur, de la même nature et de l'annexe 4 (voir Radar Acheteur).",
-            },
+            "compliance_engine_version": compliance["engine_version"],
+            "article_91_compliance": compliance["article_91_compliance"],
             "estimation_source": estimation_source,
             "confidence": overall_confidence,
             "confidence_dimensions": confidence_dimensions,
@@ -1203,7 +1208,7 @@ class CostEstimator:
             "is_priceable": is_priceable,
             "has_unquantified_ao_lots": has_unquantified_ao_lots,
             "unreliable_reason": unreliable_reason,
-            "price_zone_rules": compute_ao_price_zones(ao_estimation_mad, title or "") if source_type == "ao" else None,
+            "price_zone_rules": compliance["price_zone_rules"],
             "line_estimates": line_estimates,
             "warnings": warnings,
         }

@@ -94,7 +94,7 @@ def _make_rest_llm_caller(api_key: str, *, mode: str = "live", capture: Optional
         payload: Dict[str, Any] = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": text_body}]}],
-            "generationConfig": {"maxOutputTokens": 1200},
+            "generationConfig": {"maxOutputTokens": 4096},
         }
         async with httpx.AsyncClient(timeout=45.0) as client:
             r = await client.post(

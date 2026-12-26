@@ -231,6 +231,79 @@ async def get_indexed_dce_chunks(
         return []
 
 
+async def has_embedded_dce_chunks(
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    portal_id: int,
+) -> bool:
+    """Fast check whether any `dce_chunks` row for (tenant_id, portal_id) has a 768-dim vector."""
+    if not _is_postgres(session):
+        return False
+    tid = _to_uuid(tenant_id)
+    try:
+        hit = (
+            await session.execute(
+                sa_text(
+                    "SELECT 1 FROM dce_chunks WHERE tenant_id = :tid AND portal_id = :pid AND embedding IS NOT NULL LIMIT 1"
+                ),
+                {"tid": str(tid), "pid": int(portal_id)},
+            )
+        ).scalar_one_or_none()
+        return hit is not None
+    except Exception:
+        return False
+
+
+async def embed_missing_dce_chunks(
+    session: AsyncSession,
+    *,
+    tenant_id: Optional[Any] = None,
+    portal_id: Optional[int] = None,
+    limit: int = 128,
+    batch_size: int = 32,
+) -> int:
+    """Backfill 768-dim L2-normalized vectors for un-embedded `dce_chunks` rows (Postgres only)."""
+    if not _is_postgres(session):
+        return 0
+    from src.engine.embeddings import EMBEDDING_DIM, embed_texts_async, format_pgvector_literal
+
+    clauses = ["embedding IS NULL", "length(coalesce(text, '')) > 0"]
+    params: Dict[str, Any] = {"lim": max(1, min(1000, int(limit)))}
+    if tenant_id is not None:
+        clauses.append("tenant_id = :tid")
+        params["tid"] = str(_to_uuid(tenant_id))
+    if portal_id is not None:
+        clauses.append("portal_id = :pid")
+        params["pid"] = int(portal_id)
+
+    rows = (
+        await session.execute(
+            sa_text(
+                f"SELECT id, file_name, text FROM dce_chunks WHERE {' AND '.join(clauses)} ORDER BY id LIMIT :lim"
+            ),
+            params,
+        )
+    ).mappings().all()
+    if not rows:
+        return 0
+
+    updated = 0
+    step = max(1, min(64, int(batch_size)))
+    for i in range(0, len(rows), step):
+        batch = rows[i : i + step]
+        texts = [f"{r['file_name'] or ''}: {str(r['text'] or '')[:1100]}" for r in batch]
+        vecs = await embed_texts_async(texts, task_type="RETRIEVAL_DOCUMENT", dim=EMBEDDING_DIM)
+        for r, vec in zip(batch, vecs):
+            await session.execute(
+                sa_text("UPDATE dce_chunks SET embedding = CAST(:vec AS vector) WHERE id = :id"),
+                {"vec": format_pgvector_literal(vec), "id": r["id"]},
+            )
+            updated += 1
+        await session.commit()
+    return updated
+
+
 async def search_indexed_dce_chunks(
     session: AsyncSession,
     *,

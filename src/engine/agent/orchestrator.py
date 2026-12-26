@@ -554,7 +554,7 @@ async def _default_llm_call(
         try:
             cfg_kwargs: Dict[str, Any] = {
                 "system_instruction": system_prompt,
-                "max_output_tokens": 1200,
+                "max_output_tokens": 4096 if candidate.startswith("gemini-3") else 1800,
             }
             if model_supports_temperature(candidate):
                 cfg_kwargs["temperature"] = 0.2

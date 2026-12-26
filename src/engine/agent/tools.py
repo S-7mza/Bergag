@@ -1344,16 +1344,33 @@ def _read_offer_documents_sync(
 
 async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArgs) -> Dict[str, Any]:
     """Search persistent `dce_chunks` index first; fall back to ZIP reader only when index is empty."""
-    from src.engine.agent.dce_store import search_indexed_dce_chunks, upsert_dce_chunks
+    from src.engine.agent.dce_store import has_embedded_dce_chunks, search_indexed_dce_chunks, upsert_dce_chunks
 
     res: Optional[Dict[str, Any]] = None
     try:
+        q_embedding: Optional[List[float]] = None
+        if (args.query or "").strip() and await has_embedded_dce_chunks(
+            ctx.session, tenant_id=ctx.tenant_id, portal_id=int(args.portal_id)
+        ):
+            try:
+                from src.engine.embeddings import EMBEDDING_DIM, embed_texts_async
+
+                vecs = await embed_texts_async(
+                    [args.query.strip()],
+                    task_type="RETRIEVAL_QUERY",
+                    dim=EMBEDDING_DIM,
+                )
+                if vecs:
+                    q_embedding = vecs[0]
+            except Exception as emb_exc:
+                logger.debug("Query embedding skipped (pg_fts fallback): %s", type(emb_exc).__name__)
         idx_res = await search_indexed_dce_chunks(
             ctx.session,
             tenant_id=ctx.tenant_id,
             portal_id=int(args.portal_id),
             query=args.query or "",
             top_k=args.top_k,
+            query_embedding=q_embedding,
             wrap_untrusted=True,
         )
         if int(idx_res.get("indexed_count") or 0) > 0 and (idx_res.get("matches") or []):
