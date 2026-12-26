@@ -400,6 +400,10 @@ class AwardSimilarityEngine:
                     recency_pts = 1.5
 
         raw_score = lexical_pts + bigram_pts + buyer_pts + recency_pts
+        # Verified same-buyer phrase repeat (same exact entity repeating the same multi-word title phrase)
+        # must not drop behind unverified cross-buyer vector-only guesses due to extra line-item wording.
+        if same_buyer and len(matched) >= 2 and shared_bigrams:
+            raw_score = max(raw_score, 76.0)
         # Strong cross-nature suppression: reject/suppress mismatched categories (e.g. Travaux vs IT)
         if tender_nature and tender_nature != "Autre / Divers":
             award_nature = classify_award_nature(award_title)
