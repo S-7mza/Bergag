@@ -195,6 +195,7 @@ html.light {
   background: var(--ms-bar-bg) !important;
   border-top: 1px solid var(--ms-bar-border) !important;
   box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08);
+  transition: bottom 200ms ease-out, padding 200ms ease-out;
 }
 #bergag-agent-mobile-bar button {
   background: var(--ms-bar-elev) !important;
@@ -204,6 +205,48 @@ html.light {
 }
 #bergag-agent-mobile-bar [aria-hidden="true"] {
   color: var(--ms-bar-accent) !important;
+}
+
+/* Lift Mostachar AI launcher cleanly above visible mobile bottom navigation tabs (zero overlap) */
+@media (max-width: 767px) {
+  body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm):not(.translate-y-full)) #bergag-agent-mobile-bar {
+    bottom: calc(68px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    background: transparent !important;
+    border-top: none !important;
+    box-shadow: none !important;
+  }
+  body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm):not(.translate-y-full)) #bergag-agent-mobile-bar button {
+    background: var(--ms-bar-bg) !important;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16) !important;
+  }
+  html:not(.light) body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm):not(.translate-y-full)) #bergag-agent-mobile-bar button {
+    box-shadow: 0 8px 22px rgba(2, 6, 23, 0.55) !important;
+  }
+  body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm):not(.translate-y-full)) #bergag-agent-minimized-dock {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+  }
+}
+@media (max-width: 639px) {
+  body:has(nav.mobile-bottom-nav--sm) #bergag-agent-mobile-bar {
+    bottom: calc(74px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    background: transparent !important;
+    border-top: none !important;
+    box-shadow: none !important;
+  }
+  body:has(nav.mobile-bottom-nav--sm) #bergag-agent-mobile-bar button {
+    background: var(--ms-bar-bg) !important;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16) !important;
+  }
+  html:not(.light) body:has(nav.mobile-bottom-nav--sm) #bergag-agent-mobile-bar button {
+    box-shadow: 0 8px 22px rgba(2, 6, 23, 0.55) !important;
+  }
+  body:has(nav.mobile-bottom-nav--sm) #bergag-agent-minimized-dock {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 138px);
+  }
 }
 
 /* Calm, theme-aligned analysis bar button (no harsh neon border) */

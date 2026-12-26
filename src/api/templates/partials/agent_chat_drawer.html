@@ -1,15 +1,15 @@
 <!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
-<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261226d">
+<link rel="stylesheet" href="/static/css/agent_chat.css?v=20261226e">
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261226b">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
      data-default-closed="{{ '1' if agent_default_closed is defined and agent_default_closed else '0' }}"
-     class="relative z-50">
+     class="relative">
 
   <!-- Mobile fixed bottom bar (< 768px): Mostachar AI conversation launcher + vector menu icon -->
   <div id="bergag-agent-mobile-bar"
-       class="md:hidden fixed bottom-0 inset-x-0 z-50 px-3 pt-2 flex items-center gap-2"
+       class="md:hidden fixed bottom-0 inset-x-0 z-40 px-3 pt-2 flex items-center gap-2"
        style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--ms-navy, #0f172a); border-top: 1px solid var(--ms-navy-border, rgba(16,185,129,0.38));">
     <button type="button"
             data-agent-open

@@ -1572,6 +1572,23 @@ html.light .bg-emerald-500.text-slate-950:hover {
     .doc-decision-bar {
         margin-bottom: 5.75rem !important;
     }
+    /* Clear docked #bergag-agent-mobile-bar on /app when nav auto-hides on scroll */
+    .app-scroll-reveal-pill {
+        bottom: calc(64px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
+    }
+    /* Clear stacked #bergag-agent-mobile-bar + .mobile-bottom-nav on /radar when nav is visible */
+    body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm):not(.translate-y-full)) .radar-scroll-top-btn {
+        bottom: calc(122px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
+    }
+    /* Ensure bottom cards & pagination scroll completely clear of mobile nav + AI bar */
+    body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm)) main {
+        padding-bottom: 9.5rem !important;
+    }
+}
+@media (max-width: 639px) {
+    body:has(nav.mobile-bottom-nav--sm) main {
+        padding-bottom: 9.5rem !important;
+    }
 }
 @media (min-width: 768px) {
     /* Shorten the sticky decision bar so its rounded right edge stops cleanly to the left
