@@ -68,9 +68,10 @@ class QueryRadarDataArgs(BaseModel):
         "seasonality",
         "sector_overview",
         "ao_awards",
+        "keyword_winners",
         "data_quality",
         "award_detail",
-    ] = Field(description="Which Radar / Analytics view to read.")
+    ] = Field(description="Which Radar / Analytics view to read. Use `keyword_winners` when asked which companies/suppliers/vendors sell or win contracts for a product, software, AI tool, license, or service (with deduplicated company names and total sales).")
     source_type: Literal["all", "bdc", "ao"] = Field(default="all")
     query: Optional[str] = Field(
         default=None,
@@ -161,6 +162,81 @@ def _looks_like_phonetic_alias(query: str, target: str) -> bool:
     return SequenceMatcher(None, q_norm, t_norm).ratio() >= 0.65
 
 
+_KW_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "those", "these", "their",
+    "into", "about", "like", "etc", "ect", "want", "need", "give", "list", "show",
+    "find", "search", "database", "data", "companies", "company", "suppliers", "supplier",
+    "vendors", "vendor", "resellers", "reseller", "competitors", "competitor", "winners",
+    "winner", "selling", "sell", "sales", "revenue", "turnover", "business", "type",
+    "expert", "experts", "who", "which", "what", "won", "win", "winning", "contracts",
+    "contract", "awards", "award", "morocco", "maroc", "public", "procurement", "offers",
+    "offer", "tenders", "tender", "also", "all", "any", "more", "most", "top", "best",
+    "les", "des", "une", "aux", "par", "sur", "dans", "pour", "avec", "sans", "plus",
+    "qui", "que", "quoi", "est", "sont", "leur", "leurs", "liste", "societe", "societes",
+    "entreprise", "entreprises", "fournisseur", "fournisseurs", "revendeur", "revendeurs",
+    "concurrent", "concurrents", "attributaire", "attributaires", "vente", "vendent",
+    "chiffre", "affaires", "marche", "marches", "publics", "gagnent", "gagne", "base",
+    "donnees", "comme", "type", "domaine", "secteur", "bdc", "ao", "de", "du", "la", "le", "et", "ou", "en",
+})
+
+_KW_SYNONYM_GROUPS = {
+    "licence": ("licence", "licences", "license", "licenses"),
+    "licences": ("licence", "licences", "license", "licenses"),
+    "license": ("licence", "licences", "license", "licenses"),
+    "licenses": ("licence", "licences", "license", "licenses"),
+}
+
+
+def _extract_keyword_winner_terms(query: str) -> List[str]:
+    """Extract clean, deduplicated product/brand/service keywords from a natural-language query."""
+    raw = str(query or "").strip()
+    if not raw:
+        return []
+    # Keep quoted phrases intact if supplied; split the rest on punctuation/whitespace
+    tokens: List[str] = []
+    seen: set[str] = set()
+    for part in re.findall(r'"([^"]+)"|([^,;|/\s]+)', raw):
+        phrase = (part[0] or part[1] or "").strip(" .?!:;()[]{}'\"`")
+        if not phrase:
+            continue
+        low = phrase.lower()
+        # Allow 2-char domain acronyms like "ia" / "ai" / "si" when explicit; drop generic stopwords
+        if low in _KW_STOPWORDS or (len(low) < 2) or (len(low) == 2 and low not in {"ia", "ai"}):
+            continue
+        expanded = _KW_SYNONYM_GROUPS.get(low, (low,))
+        for tok in expanded:
+            if tok not in seen:
+                seen.add(tok)
+                tokens.append(tok)
+        if len(tokens) >= 12:
+            break
+    return tokens[:12]
+
+
+_SPACED_LEGAL_SUFFIX_RE = re.compile(
+    r"(?:\s+(?:S\.?\s*A\.?\s*R\.?\s*L\.?(?:\s+A\.?\s*U\.?)?|SARL\s+A\.?\s*U\.?|S\.?\s*A\.?|S\.?\s*N\.?\s*C\.?|S\.?\s*C\.?\s*S\.?))+\s*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_winner_label_and_key(raw_name: str, company_group_key_fn: Any, clean_display_fn: Any) -> tuple[str, str]:
+    """Normalize spaced Moroccan legal suffixes (e.g. 'CASANET S A' == 'CASANET', 'X SARL A U' == 'X')."""
+    base = re.sub(r"\s+", " ", str(raw_name or "").strip())
+    stripped = _SPACED_LEGAL_SUFFIX_RE.sub("", base).strip(" ,.-") or base
+    return clean_display_fn(stripped), company_group_key_fn(stripped)
+
+
+def _term_matches_title(title: str, terms: List[str]) -> bool:
+    low = (title or "").lower()
+    for tok in terms:
+        if len(tok) <= 5 or " " not in tok:
+            if re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", low):
+                return True
+        elif tok in low:
+            return True
+    return False
+
+
 async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str, Any]:
     """Unified read-only gateway to all Mostachar Radar & Analytics engines (indicatif)."""
     from src.engine.buyer_radar import BuyerRadar
@@ -183,7 +259,7 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
             not q or is_pronoun or _looks_like_phonetic_alias(q, rc_entity)
         ):
             q = rc_entity
-        if yr is None and view in ("buyer_detail", "competitor_detail", "buyers_ranking", "competitors_ranking", "opportunities"):
+        if yr is None and view in ("buyer_detail", "competitor_detail", "buyers_ranking", "competitors_ranking", "opportunities", "keyword_winners"):
             if rc.get("all_years"):
                 yr = 0
             elif rc.get("year") is not None:
@@ -648,6 +724,178 @@ async def tool_query_radar_data(ctx: Any, args: QueryRadarDataArgs) -> Dict[str,
                         "published_at", "sector_slug",
                     ],
                 ),
+                "radar_url": "/radar",
+                "label": "indicatif",
+            }
+
+        if view == "keyword_winners":
+            from collections import Counter
+            from sqlalchemy import and_, or_
+            from src.engine.company_aliases import clean_display_name, load_company_alias_map
+            from src.engine.competitor_radar import (
+                _is_ao_award_expr,
+                _is_bdc_award_expr,
+                _is_postgres_session,
+                _named_winner_expr,
+            )
+            from src.ingestion.utils import company_group_key, is_non_company_winner
+            from src.models.tender import Award
+
+            terms = _extract_keyword_winner_terms(q or "")
+            if not terms:
+                return {
+                    "found": False,
+                    "view": view,
+                    "error": "Précisez des mots-clés produit/service/marque dans `query` (ex: `claude chatgpt gemini`, `office 365`, `veeam`).",
+                    "label": "indicatif",
+                }
+            is_pg = _is_postgres_session(ctx.session)
+            filters: List[Any] = [
+                Award.status == "Attribué",
+                Award.amount_ttc.isnot(None),
+                Award.amount_ttc > 0,
+                Award.title_raw.isnot(None),
+                _named_winner_expr(is_pg=is_pg),
+            ]
+            if st == "ao":
+                filters.append(_is_ao_award_expr())
+            elif st == "bdc":
+                filters.append(_is_bdc_award_expr())
+            if eff_yr_other:
+                from datetime import datetime, timezone
+                start_dt = datetime(int(eff_yr_other), 1, 1, tzinfo=timezone.utc)
+                end_dt = datetime(int(eff_yr_other) + 1, 1, 1, tzinfo=timezone.utc)
+                filters.append(and_(Award.published_at >= start_dt, Award.published_at < end_dt))
+            if is_pg:
+                term_exprs = []
+                for tok in terms:
+                    esc_re = re.escape(tok)
+                    term_exprs.append(Award.title_raw.op("~*")(rf"\m{esc_re}\M"))
+                filters.append(or_(*term_exprs))
+            else:
+                filters.append(or_(*[Award.title_raw.ilike(f"%{tok}%") for tok in terms]))
+
+            rows = (
+                await ctx.session.execute(
+                    select(
+                        Award.id,
+                        Award.compound_ref_key,
+                        Award.winner_name,
+                        Award.title_raw,
+                        Award.amount_ttc,
+                        Award.published_at,
+                    )
+                    .where(*filters)
+                    .order_by(Award.published_at.desc())
+                    .limit(1500)
+                )
+            ).all()
+
+            alias_map = await load_company_alias_map(ctx.session)
+            seen_award_keys: set[tuple] = set()
+            duplicates_merged = 0
+            dedup_award_count = 0
+            total_volume_ttc = 0.0
+            buckets: Dict[str, Dict[str, Any]] = {}
+
+            for aid, comp_ref, w_raw, t_raw, amt_raw, pub_dt in rows:
+                title_s = str(t_raw or "").strip()
+                if not is_pg and not _term_matches_title(title_s, terms):
+                    continue
+                winner_s = re.sub(r"\s+", " ", str(w_raw or "").strip())
+                if not winner_s or is_non_company_winner(winner_s):
+                    continue
+                display_label, gk = _clean_winner_label_and_key(winner_s, company_group_key, clean_display_name)
+                if not gk:
+                    continue
+                if gk in alias_map:
+                    canon_key, alias_display = alias_map[gk]
+                else:
+                    canon_key, alias_display = gk, ""
+                try:
+                    amt = float(amt_raw or 0.0)
+                except Exception:
+                    amt = 0.0
+                if amt <= 0:
+                    continue
+                ref_norm = str(comp_ref or "").strip().lower()
+                row_dedup_key = (ref_norm, canon_key, round(amt, 2)) if ref_norm else (str(aid),)
+                if row_dedup_key in seen_award_keys:
+                    duplicates_merged += 1
+                    continue
+                seen_award_keys.add(row_dedup_key)
+
+                dedup_award_count += 1
+                total_volume_ttc += amt
+                pub_str = pub_dt.strftime("%Y-%m-%d") if pub_dt is not None else ""
+                b = buckets.get(canon_key)
+                if b is None:
+                    b = {
+                        "canonical_key": canon_key,
+                        "alias_display": alias_display,
+                        "display_counts": Counter(),
+                        "raw_variants": set(),
+                        "award_count": 0,
+                        "total_amount_ttc": 0.0,
+                        "last_award_date": "",
+                        "sample_titles": [],
+                        "sample_title_keys": set(),
+                    }
+                    buckets[canon_key] = b
+                elif alias_display and not b["alias_display"]:
+                    b["alias_display"] = alias_display
+                b["display_counts"][display_label] += 1
+                b["raw_variants"].add(winner_s)
+                b["award_count"] += 1
+                b["total_amount_ttc"] += amt
+                if pub_str and pub_str > b["last_award_date"]:
+                    b["last_award_date"] = pub_str
+                t_norm = re.sub(r"\s+", " ", title_s.lower())[:140]
+                if t_norm and t_norm not in b["sample_title_keys"] and len(b["sample_titles"]) < 3:
+                    b["sample_title_keys"].add(t_norm)
+                    b["sample_titles"].append(title_s[:160])
+
+            winners_out: List[Dict[str, Any]] = []
+            merged_name_variants = 0
+            for b in buckets.values():
+                if b["alias_display"]:
+                    best_name = b["alias_display"]
+                else:
+                    # Prefer most frequent cleaned display name; tie-break by shortest clean name
+                    best_name = sorted(b["display_counts"].items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0]))[0][0]
+                variants = sorted(b["raw_variants"])
+                if len(variants) > 1:
+                    merged_name_variants += len(variants) - 1
+                cnt = int(b["award_count"])
+                tot = round(float(b["total_amount_ttc"]), 2)
+                entry: Dict[str, Any] = {
+                    "company_name": best_name,
+                    "canonical_key": b["canonical_key"],
+                    "award_count": cnt,
+                    "total_amount_ttc": tot,
+                    "avg_amount_ttc": round(tot / cnt, 2) if cnt else 0.0,
+                    "last_award_date": b["last_award_date"] or None,
+                    "sample_titles": b["sample_titles"],
+                }
+                if len(variants) > 1:
+                    entry["merged_variants"] = variants[:4]
+                winners_out.append(entry)
+
+            winners_out.sort(key=lambda x: (-x["total_amount_ttc"], -x["award_count"], x["company_name"]))
+            return {
+                "found": bool(winners_out),
+                "view": view,
+                "query": q,
+                "matched_terms": terms,
+                "source_type": st,
+                "year": eff_yr_other or "all",
+                "deduplicated_awards_count": dedup_award_count,
+                "unique_companies_count": len(winners_out),
+                "total_volume_ttc": round(total_volume_ttc, 2),
+                "duplicates_merged": duplicates_merged,
+                "name_variants_merged": merged_name_variants,
+                "truncated_scan": len(rows) >= 1500,
+                "winners": winners_out[:lim],
                 "radar_url": "/radar",
                 "label": "indicatif",
             }

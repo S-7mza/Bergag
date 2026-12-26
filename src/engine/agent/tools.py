@@ -4397,7 +4397,7 @@ def _register_unified_tools() -> None:
 
     TOOL_REGISTRY["query_radar_data"] = (
         QueryRadarDataArgs,
-        "Read any Radar/Analytics page (market_pulse, opportunities, buyers_ranking, active_buyers, buyer_detail with year & Art.91 cap, competitors_ranking, competitor_detail, seasonality, sector_overview, ao_awards, data_quality, award_detail).",
+        "Read any Radar/Analytics page (market_pulse, opportunities, buyers_ranking, active_buyers, buyer_detail with year & Art.91 cap, competitors_ranking, competitor_detail, seasonality, sector_overview, ao_awards, keyword_winners for deduplicated suppliers/winners & sales by product/brand/service keyword, data_quality, award_detail).",
         tool_query_radar_data,
     )
     TOOL_REGISTRY["get_dossier_data"] = (
