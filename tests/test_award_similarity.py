@@ -571,3 +571,113 @@ def test_al_hoceima_pharma_blocks_it_dasri_medtech_and_infructueux():
 
     # Tétouan district & GST Tanger-Tétouan-Al Hoceima must not falsely match Al Hoceima district on generic/city tokens
     assert all(not aw["same_buyer"] for aw in res["similar_awards"])
+
+
+def test_same_buyer_generic_phrase_repeat_matches_without_embeddings():
+    """
+    Regression for /avis/436688 and /avis/432258 (Cité Universitaire Saïss II Fès):
+    after stripping buyer tokens ('cite', 'universitaire', 'saiss', 'fes'), only
+    ['assistance', 'technique'] remain — both in _GENERIC_SINGLE_MATCH_WORDS.
+    Exact/bigram same-buyer repeats must still match WITHOUT embeddings, while
+    cross-buyer generic matches and unrelated same-buyer purchases stay rejected.
+    """
+    buyer = "CITE UNIVERSITAIRE SAISS II FES"
+    title = "Assistance technique au profit de la cité universitaire saïss II FES"
+
+    exact_repeat = _make_award(
+        reference="24/2026",
+        title=title,
+        buyer=buyer,
+        winner="GOLDEN YAKOUT",
+        amount_ttc=69120.0,
+        devis_count=17,
+    )
+    earlier_repeat = _make_award(
+        reference="03/2026",
+        title="Assistance technique multiservice à l’administration de la cité universitaire SAISS II FES.",
+        buyer=buyer,
+        winner="GOLDEN YAKOUT",
+        amount_ttc=61200.0,
+        devis_count=9,
+    )
+    unrelated_same_buyer = _make_award(
+        reference="29/2026",
+        title="Achat Des Toners pour la cité Universitaire de Fès .",
+        buyer=buyer,
+        winner="ELECTRO RISSANI",
+        amount_ttc=49302.0,
+    )
+    cross_buyer_generic = _make_award(
+        reference="99/2026",
+        title="Assistance technique pour la mise à niveau du portail web",
+        buyer="AUTRE ORGANISME PUBLIC RABAT",
+        winner="OTHER CO",
+        amount_ttc=60000.0,
+    )
+
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title=title,
+        buyer_name=buyer,
+        line_item_titles=[],
+        candidates=[exact_repeat, earlier_repeat, unrelated_same_buyer, cross_buyer_generic],
+        min_similarity=28.0,
+        limit=5,
+        tender_source_type="bdc",
+        cosine_sim_by_award_id=None,
+    )
+
+    refs = [a["reference"] for a in res["similar_awards"]]
+    assert refs == ["24/2026", "03/2026"]
+    assert res["similar_awards"][0]["same_buyer"] is True
+    assert res["similar_awards"][0]["similarity_pct"] > 74.0
+    assert "29/2026" not in refs
+    assert "99/2026" not in refs
+
+
+def test_same_buyer_and_cosine_outrank_newer_capped_vector_matches():
+    """
+    Regression for /avis/432258: 5 newer unrelated cross-buyer pure-vector matches
+    capped at 74% must never push an older same-buyer cos=1.0 match below rank #1.
+    """
+    from datetime import datetime, timezone
+
+    buyer = "CITE UNIVERSITAIRE SAISS II FES"
+    same_buyer_aw = _make_award(
+        reference="24/2026",
+        title="Prestation administrative annexe",
+        buyer=buyer,
+        winner="GOLDEN YAKOUT",
+        amount_ttc=69120.0,
+    )
+    same_buyer_aw.published_at = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    newer_noise = []
+    for i in range(6):
+        nw = _make_award(
+            reference=f"NOISE-{i}/2026",
+            title=f"Mission conseil externe lot {i}",
+            buyer=f"AUTRE AGENCE NUMERO {i}",
+            winner=f"CABINET {i}",
+            amount_ttc=20000.0 + i * 5000.0,
+        )
+        nw.published_at = datetime(2026, 12, 10 + i, tzinfo=timezone.utc)
+        newer_noise.append(nw)
+
+    cos_map = {str(same_buyer_aw.id): 1.0}
+    for aw in newer_noise:
+        cos_map[str(aw.id)] = 0.815
+
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Assistance technique au profit de la cité universitaire saïss II FES",
+        buyer_name=buyer,
+        line_item_titles=[],
+        candidates=newer_noise + [same_buyer_aw],
+        min_similarity=28.0,
+        limit=5,
+        tender_source_type="bdc",
+        cosine_sim_by_award_id=cos_map,
+    )
+
+    assert res["similar_awards"][0]["reference"] == "24/2026"
+    assert res["similar_awards"][0]["same_buyer"] is True
+    assert res["similar_awards"][0]["similarity_pct"] > 74.0
+

@@ -260,12 +260,42 @@ class AwardSimilarityEngine:
         if not matched:
             return 0.0, False, []
 
-        # Reject matches composed strictly of cross-domain generic words (even 2-3 generic words together)
+        # Compute same public buyer early so exact/bigram same-buyer repeats aren't dropped
+        # when all non-buyer words happen to be generic (e.g. "Assistance technique").
+        same_buyer = False
+        buyer_pts = 0.0
+        if tender_buyer_norm and award_buyer_norm:
+            if tender_buyer_norm == award_buyer_norm or (
+                len(tender_buyer_norm) >= 8
+                and (tender_buyer_norm in award_buyer_norm or award_buyer_norm in tender_buyer_norm)
+            ):
+                same_buyer = True
+                buyer_pts = 10.0
+            else:
+                b_toks_a = {t for t in tender_buyer_norm.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
+                b_toks_b = {t for t in award_buyer_norm.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
+                if b_toks_a and b_toks_b and len(b_toks_a & b_toks_b) >= 2:
+                    same_buyer = True
+                    buyer_pts = 7.0
+
+        # Bigram phrase bonus (stemmed bigrams catch plural phrases too)
+        tender_subject_bigrams = extract_bigrams([_stem_fr(t) for t in tender_subject_tokens])
+        award_bigrams = extract_bigrams([_stem_fr(t) for t in award_subject_tokens])
+        shared_bigrams = (tender_subject_bigrams & award_bigrams) if (tender_subject_bigrams and award_bigrams) else set()
+
+        # Reject matches composed strictly of cross-domain generic words (even 2-3 generic words together),
+        # UNLESS it is the exact same public buyer repeating the same multi-word phrase/subject.
         specific_matched = [
             t for t in matched
             if t not in _GENERIC_SINGLE_MATCH_WORDS and _stem_fr(t) not in _GENERIC_SINGLE_MATCH_WORDS
         ]
-        if not specific_matched:
+        tender_subj_stems = {_stem_fr(t) for t in tender_subject_tokens}
+        is_same_buyer_phrase_repeat = (
+            same_buyer
+            and len(matched) >= 2
+            and (bool(shared_bigrams) or (len(tender_subj_stems) >= 2 and seen_stems >= tender_subj_stems))
+        )
+        if not specific_matched and not is_same_buyer_phrase_repeat:
             return 0.0, False, []
 
         if len(matched) == 1 and len(tender_subject_tokens) >= 2:
@@ -316,31 +346,7 @@ class AwardSimilarityEngine:
             if matched[0] in _BROAD_CATEGORY_SINGLE_WORDS or m_stem in _BROAD_CATEGORY_SINGLE_WORDS:
                 lexical_pts = min(lexical_pts, 28.0)
 
-        # Bigram phrase bonus (stemmed bigrams catch plural phrases too)
-        tender_subject_bigrams = extract_bigrams([_stem_fr(t) for t in tender_subject_tokens])
-        award_bigrams = extract_bigrams([_stem_fr(t) for t in award_subject_tokens])
-        bigram_pts = 0.0
-        if tender_subject_bigrams and award_bigrams:
-            shared_bigrams = tender_subject_bigrams & award_bigrams
-            if shared_bigrams:
-                bigram_pts = min(16.0, len(shared_bigrams) * 8.0)
-
-        # Same public buyer bonus (only when real subject signal matched)
-        same_buyer = False
-        buyer_pts = 0.0
-        if tender_buyer_norm and award_buyer_norm:
-            if tender_buyer_norm == award_buyer_norm or (
-                len(tender_buyer_norm) >= 8
-                and (tender_buyer_norm in award_buyer_norm or award_buyer_norm in tender_buyer_norm)
-            ):
-                same_buyer = True
-                buyer_pts = 10.0
-            else:
-                b_toks_a = {t for t in tender_buyer_norm.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
-                b_toks_b = {t for t in award_buyer_norm.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
-                if b_toks_a and b_toks_b and len(b_toks_a & b_toks_b) >= 2:
-                    same_buyer = True
-                    buyer_pts = 7.0
+        bigram_pts = min(16.0, len(shared_bigrams) * 8.0) if shared_bigrams else 0.0
 
         # Recency only reinforces genuine lexical matches (prevents 14% noise + 6% recency from crossing floor)
         recency_pts = 0.0
@@ -471,16 +477,17 @@ class AwardSimilarityEngine:
                     match_source = "hybrid"
                 elif float(cos_sim) >= 0.75 and not nature_conflict:
                     # Pure vector paraphrase match (zero shared words, high semantic cosine).
-                    # Cap at 74% so unverified vector-only hits never outrank strong lexical/hybrid matches.
-                    sim_pct = round(min(74.0, sem_pct), 1)
-                    match_source = "vector"
-                    # Compute same-buyer flag cleanly for vector-only hits
+                    # Compute same-buyer flag first so exact/near-exact same-buyer repeats
+                    # (cos >= 0.90) are not trapped under the 74% cross-buyer vector cap.
                     award_buyer_norm = normalize_text(award.buyer_name_raw or "")
                     if tender_buyer_norm and award_buyer_norm and (
                         tender_buyer_norm == award_buyer_norm
                         or (len(tender_buyer_norm) >= 8 and (tender_buyer_norm in award_buyer_norm or award_buyer_norm in tender_buyer_norm))
                     ):
                         same_buyer = True
+                    vec_cap = 92.0 if (same_buyer and float(cos_sim) >= 0.90) else 74.0
+                    sim_pct = round(min(vec_cap, sem_pct), 1)
+                    match_source = "vector"
 
             if sim_pct < effective_min_sim:
                 continue
@@ -508,7 +515,13 @@ class AwardSimilarityEngine:
             scored.append(entry_dict)
 
         scored.sort(
-            key=lambda x: (x["similarity_pct"], 1 if x["amount_ttc"] > 0 else 0, x["published_iso"] or ""),
+            key=lambda x: (
+                x["similarity_pct"],
+                1 if x["same_buyer"] else 0,
+                float(x.get("cosine_sim") or 0.0),
+                1 if x["amount_ttc"] > 0 else 0,
+                x["published_iso"] or "",
+            ),
             reverse=True,
         )
 
@@ -922,6 +935,61 @@ class AwardSimilarityEngine:
                             continue
                         candidate_by_id.setdefault(str(aw.id), aw)
                 retrieval_modes.append("ilike")
+            except Exception:
+                pass
+
+        # Source E: Always inject recent same-buyer Attribué awards so direct relances/repeats
+        # are never dropped when HNSW already returned >= 50 hits or embeddings are still pending.
+        buyer_slug = getattr(getattr(tender, "buyer", None), "slug", None) or ""
+        buyer_name_clean = (buyer_name or "").strip()
+        if buyer_slug or len(buyer_name_clean) >= 8:
+            try:
+                sb_filters = []
+                if buyer_slug:
+                    sb_filters.append(Award.compound_ref_key.ilike(f"{buyer_slug}:%"))
+                if len(buyer_name_clean) >= 8:
+                    sb_filters.append(Award.buyer_name_raw.ilike(f"%{buyer_name_clean}%"))
+                sb_stmt = (
+                    select(Award)
+                    .where(Award.status == "Attribué")
+                    .where(
+                        or_(
+                            Award.winner_name.is_(None),
+                            and_(
+                                ~Award.winner_name.ilike("%Infructueux%"),
+                                ~Award.winner_name.ilike("%Annul%"),
+                                ~Award.winner_name.ilike("%Sans suite%"),
+                            ),
+                        )
+                    )
+                    .where(or_(Award.tender_id.is_(None), Award.tender_id != int(tender.portal_id)))
+                    .where(Award.published_at >= wide_cutoff)
+                    .where(or_(*sb_filters))
+                )
+                if tender_source_type == "ao":
+                    sb_stmt = sb_stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
+                else:
+                    sb_stmt = sb_stmt.where(
+                        or_(
+                            Award.amount_ttc > 0,
+                            and_(
+                                Award.compound_ref_key.ilike("AO:%"),
+                                ~Award.winner_name.ilike("%Voir Avis AO%"),
+                            ),
+                        )
+                    )
+                sb_stmt = sb_stmt.order_by(desc(Award.published_at)).limit(60)
+                async with session.begin_nested():
+                    sb_rows = (await session.execute(sb_stmt)).scalars().all()
+                    added_e = 0
+                    for aw in sb_rows:
+                        if getattr(aw, "tender_id", None) == tender.portal_id:
+                            continue
+                        if str(aw.id) not in candidate_by_id:
+                            candidate_by_id[str(aw.id)] = aw
+                            added_e += 1
+                    if added_e:
+                        retrieval_modes.append("same_buyer")
             except Exception:
                 pass
 
