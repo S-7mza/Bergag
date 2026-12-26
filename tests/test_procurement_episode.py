@@ -1,0 +1,212 @@
+"""
+Golden offline tests for src/engine/procurement_episode.py and AI/cancellation wiring.
+Reproduces the Cité Universitaire Saïss II Fès chain (19/2024 -> 36/2026) without network/DB.
+"""
+from datetime import datetime, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+import uuid
+
+from src.engine.ai_runner import build_api_analysis_payload, build_api_system_instruction
+from src.engine.procurement_episode import (
+    build_procurement_episode,
+    detect_internal_qty_mismatch,
+    format_episode_for_ai_prompt,
+)
+
+
+def _li(designation: str, qty: float, unit: str = "Agent x mois"):
+    return SimpleNamespace(
+        designation=designation,
+        technical_specs=None,
+        quantity=Decimal(str(qty)),
+        unit=unit,
+        warranty_required=None,
+        extracted_brand=None,
+    )
+
+
+def _tender(pid: int, ref: str, title: str, status: str, pub: datetime, line_items=None, att_url=None):
+    return SimpleNamespace(
+        portal_id=pid,
+        reference=ref,
+        title=title,
+        status=status,
+        source_type="bdc",
+        published_at=pub,
+        deadline_at=pub,
+        line_items=line_items or [],
+        line_item_count=len(line_items or []),
+        attachment_url=att_url,
+    )
+
+
+def _award(ref: str, title: str, winner: str, amount: float, pub: datetime, tid=None, status="Attribué", devis=10):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        tender_id=tid,
+        reference=ref,
+        title_raw=title,
+        winner_name=winner,
+        amount_ttc=Decimal(str(amount)),
+        devis_received_count=devis,
+        status=status,
+        published_at=pub,
+    )
+
+
+def _saiss_fixture():
+    buyer = "CITE UNIVERSITAIRE SAISS II FES"
+    desc_full = (
+        "Assistance au service des affaires estudiantines et service économique. "
+        "L'assistance doit être assurée par un personnel qualifié disposant de diplômes en informatique, "
+        "minimum 6 agents. La prestation s'étend sur une durée de cinq mois."
+    )
+    desc_rewritten = (
+        "La présente prestation a pour objet la mise à disposition d'une équipe qualifiée pour assurer "
+        "l'assistance technique, administrative, documentaire et numérique."
+    )
+
+    t24 = _tender(416584, "24/2026", "Assistance technique au profit de la cité universitaire saïss II FES", "attribue",
+                  datetime(2026, 12, 3, 9, 59, tzinfo=timezone.utc), [_li(desc_full, 24)], "/bdc/download/416584")
+    t32 = _tender(432157, "32/2026", "Décision d'Annulation du Bon de Commande 24/2026", "withdrawn",
+                  datetime(2026, 12, 16, 15, 55, tzinfo=timezone.utc), [_li("l'annulation du BC 24/2026", 1, "U")],
+                  "/bdc/entreprise/consultation/download/432157/57814706")
+    t33 = _tender(432240, "33/2026", "Assistance technique au profit de la cité universitaire saïss II FES", "withdrawn",
+                  datetime(2026, 12, 16, 17, 52, tzinfo=timezone.utc), [_li(desc_full, 24)])
+    t34 = _tender(432258, "34/2026", "Assistance technique au profit de la cité universitaire saïss II FES", "withdrawn",
+                  datetime(2026, 12, 17, 8, 16, tzinfo=timezone.utc), [_li(desc_full, 30)])
+    t36 = _tender(436688, "36/2026", "Assistance technique au profit de la cité universitaire saïss II FES", "active",
+                  datetime(2026, 12, 26, 15, 20, tzinfo=timezone.utc), [_li(desc_rewritten, 30)])
+    t_toners = _tender(428266, "29/2026", "Achat Des Toners pour la cité Universitaire de Fès .", "attribue",
+                       datetime(2026, 12, 11, 13, 25, tzinfo=timezone.utc), [_li("Toners laser", 5, "U")])
+    t_tools = _tender(429625, "31/2026", "Achat de Matériels et Outillage pour la cité Universitaire Saïss II FES", "attribue",
+                      datetime(2026, 12, 13, 8, 46, tzinfo=timezone.utc), [_li("Outillage", 1, "Lot")])
+
+    awards = [
+        _award("24/2026", t24.title, "GOLDEN YAKOUT", 69120.0, datetime(2026, 12, 7, 8, 53, tzinfo=timezone.utc), tid=416584, devis=17),
+        _award("03/2026", "Assistance technique multiservice à l'administration de la cité universitaire SAISS II FES.",
+               "GOLDEN YAKOUT", 61200.0, datetime(2026, 6, 15, 13, 38, tzinfo=timezone.utc), tid=None, devis=9),
+        _award("49/2025", "Assistance technique aux différents services de la cité universitaire saïss II FES",
+               "MOBIDATA", 29880.0, datetime(2025, 12, 30, 9, 26, tzinfo=timezone.utc), tid=None, devis=8),
+        _award("22/2025", "Assistance technique aux différents services de la cité universitaire saïss II FES",
+               "ELECTRO RISSANI", 79992.0, datetime(2025, 6, 16, 13, 42, tzinfo=timezone.utc), tid=None, devis=11),
+        _award("68/2024", "Assistance technique aux différents services de la cité universitaire saïss II FES",
+               "ELECTRO RISSANI", 59940.0, datetime(2024, 12, 15, 20, 13, tzinfo=timezone.utc), tid=None, devis=12),
+        _award("19/2024", "Assistance technique aux différents services de la cité universitaire saïss II FES",
+               "MOBIDATA", 39960.0, datetime(2024, 6, 26, 14, 36, tzinfo=timezone.utc), tid=None, devis=10),
+        _award("29/2026", t_toners.title, "ELECTRO RISSANI", 49302.0, datetime(2026, 12, 17, 15, 40, tzinfo=timezone.utc), tid=428266),
+    ]
+    return buyer, t36, [t24, t32, t33, t34, t_toners, t_tools], awards
+
+
+def test_saiss_ii_golden_episode_chain_diffs_unit_rate_and_epistemic_tags():
+    buyer, t36, same_buyer_tenders, awards = _saiss_fixture()
+
+    ep = build_procurement_episode(
+        target_tender=t36,
+        buyer_name=buyer,
+        same_buyer_tenders=same_buyer_tenders,
+        same_buyer_awards=awards,
+    )
+
+    refs = [e["reference"] for e in ep["events"]]
+    # Full 10-event chronological chain present, unrelated same-buyer purchases excluded
+    assert refs == [
+        "19/2024", "68/2024", "22/2025", "49/2025", "03/2026",
+        "24/2026", "32/2026", "33/2026", "34/2026", "36/2026",
+    ]
+    assert "29/2026" not in refs
+    assert "31/2026" not in refs
+
+    by_ref = {e["reference"]: e for e in ep["events"]}
+    assert by_ref["24/2026"]["role"] == "cancelled_award"
+    assert by_ref["24/2026"]["stale_status_conflict"] is True
+    assert by_ref["24/2026"]["evidence_level"] == "missing_pdf"
+    assert by_ref["24/2026"]["internal_mismatches"], "Expected 6 agents x 5 mois = 30 vs qty 24 mismatch"
+
+    assert by_ref["32/2026"]["role"] == "cancellation_notice"
+    assert by_ref["32/2026"]["targets_ref"] == "24/2026"
+    assert by_ref["32/2026"]["evidence_level"] == "missing_pdf"
+    assert by_ref["32/2026"]["attachment_url"].endswith("/432157/57814706")
+
+    assert by_ref["33/2026"]["internal_mismatches"], "33/2026 still carried qty=24 mismatch"
+    assert any("24 → 30" in d for d in by_ref["34/2026"]["deltas"])
+    assert any("réécrit" in d or "ajusté" in d for d in by_ref["36/2026"]["deltas"])
+
+    upr = ep["unit_price_reference"]
+    assert upr is not None
+    assert upr["unit_rate_ttc"] == 2880.0
+    assert upr["projected_amount_ttc"] == 86400.0
+    assert upr["is_cancelled_reference"] is True
+
+    # Summary checks
+    s = ep["summary"]
+    assert s["show_panel"] is True
+    assert s["cancellation_count"] == 1
+    assert s["has_qty_change"] is True
+    assert s["stale_conflicts_count"] == 1
+    assert s["incumbent_winner"] == "GOLDEN YAKOUT"
+
+
+def test_verified_pdf_motive_upgrades_evidence_level():
+    buyer, t36, same_buyer_tenders, awards = _saiss_fixture()
+    ep = build_procurement_episode(
+        target_tender=t36,
+        buyer_name=buyer,
+        same_buyer_tenders=same_buyer_tenders,
+        same_buyer_awards=awards,
+        cached_pdf_motives={432157: "Erreur matérielle sur le nombre d'agents-mois (24 au lieu de 30)."},
+    )
+    by_ref = {e["reference"]: e for e in ep["events"]}
+    assert by_ref["32/2026"]["evidence_level"] == "verified_pdf"
+    assert by_ref["24/2026"]["evidence_level"] == "verified_pdf"
+    assert "Erreur matérielle" in by_ref["32/2026"]["motive_text"]
+
+
+def test_internal_qty_mismatch_helper():
+    assert detect_internal_qty_mismatch(24.0, "Agent x mois", "minimum 6 agents, durée de cinq mois")
+    assert not detect_internal_qty_mismatch(30.0, "Agent x mois", "minimum 6 agents, durée de cinq mois")
+    assert not detect_internal_qty_mismatch(24.0, "U", "minimum 6 agents, durée de cinq mois")
+
+
+def test_ai_runner_prompt_injects_episode_with_epistemic_guardrail():
+    buyer, t36, same_buyer_tenders, awards = _saiss_fixture()
+    ep = build_procurement_episode(
+        target_tender=t36,
+        buyer_name=buyer,
+        same_buyer_tenders=same_buyer_tenders,
+        same_buyer_awards=awards,
+    )
+    ep_txt = format_episode_for_ai_prompt(ep)
+    assert "EPISODE_HISTORIQUE" in ep_txt
+    assert "24 → 30" in ep_txt
+    assert "86\u202f400 DH" in ep_txt
+    assert "NE PAS inventer de motif" in ep_txt
+
+    payload, _ = build_api_analysis_payload(
+        tender=t36,
+        source_type="bdc",
+        ao_detail=None,
+        buyer_name=buyer,
+        dce_bundle=None,
+        similarity_data={},
+        profile=None,
+        target_margin_pct=20.0,
+        max_input_chars=12000,
+        episode_data=ep,
+    )
+    assert "EPISODE_HISTORIQUE" in payload
+    sys_inst = build_api_system_instruction()
+    assert "EPISODE_HISTORIQUE" in sys_inst
+    assert "missing_pdf" in sys_inst
+
+
+def test_cancellation_tracker_has_no_global_cross_buyer_fallback():
+    """Verify the unsafe global fallback on short refs across unrelated buyers was removed."""
+    import inspect
+    from src.engine.cancellation_tracker import reconcile_database_cancellations
+
+    src = inspect.getsource(reconcile_database_cancellations)
+    assert "Fallback to global reference match" not in src
+    assert "targets = []" in src

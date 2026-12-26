@@ -319,6 +319,9 @@ def build_api_system_instruction() -> str:
         "6. Donne 'basis' (<=12 mots) expliquant l'origine du prix. Ne calcule ni total, ni TVA, "
         "ni marge, ni verdict : le système les calcule en Python.\n"
         "7. Compare le marché au PROFIL fourni ; ne suppose aucun agrément absent du profil.\n"
+        "8. Si EPISODE_HISTORIQUE est présent : intègre les tours précédents, écarts de quantité, "
+        "prix unitaire projeté et risques d'annulation/titulaire sortant dans 'conflicts' et 'reasons'. "
+        "N'invente JAMAIS un motif d'annulation marqué 'Motif officiel NON LU' (evidence_level=missing_pdf).\n"
         "Réponds UNIQUEMENT en JSON valide conforme au schéma."
     )
 
@@ -358,6 +361,7 @@ def build_api_analysis_payload(
     profile: Optional[Any],
     target_margin_pct: float,
     max_input_chars: int,
+    episode_data: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str]:
     """Build compact Facts Block + cleaned targeted clauses (Schema v2). Returns `(user_text, dce_digest)`."""
     lines: List[str] = []
@@ -442,6 +446,17 @@ def build_api_analysis_payload(
     conflicts = _detect_ocr_year_conflicts(str(dl_raw or ""), raw_texts)
     if conflicts:
         lines.append("CONFLITS_OCR_DETECTES: " + " ; ".join(conflicts))
+
+    # Deterministic same-buyer Procurement Episode (prior rounds, cancellations, qty diffs, unit rates)
+    if episode_data:
+        try:
+            from src.engine.procurement_episode import format_episode_for_ai_prompt
+
+            ep_block = format_episode_for_ai_prompt(episode_data)
+            if ep_block:
+                lines.append(ep_block)
+        except Exception:
+            pass
 
     header_text = "\n".join(lines)
     remaining = max(1200, int(max_input_chars) - len(header_text) - 80)

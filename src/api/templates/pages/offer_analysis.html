@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261222d"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261226a"></script>
 {% endblock %}
 
 {% block content %}
@@ -386,6 +386,93 @@
 
                     <!-- TAB 1: SYNTHÈSE & 12 Q/R -->
                     <section x-show="activeTab === 'synthesis'" class="space-y-3">
+                        <!-- Compact Collapsed-by-Default Procurement Episode (AI Analysis context, zero crowding) -->
+                        <div x-show="procurementEpisode?.summary?.show_panel" x-cloak
+                             class="rounded-2xl border bg-slate-900/90 overflow-hidden transition-colors"
+                             :class="procurementEpisode?.summary?.cancellation_count ? 'border-rose-500/35' : 'border-slate-800'">
+                            <button type="button" @click="episodeExpanded = !episodeExpanded"
+                                    class="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-800/40 transition-colors">
+                                <div class="flex flex-wrap items-center gap-2 min-w-0">
+                                    <span class="text-xs font-bold text-slate-100">Historique du dossier</span>
+                                    <span class="text-[11px] font-mono text-slate-400 truncate"
+                                          x-text="procurementEpisode?.summary?.headline_fr || ''"></span>
+                                </div>
+                                <span class="text-[11px] font-semibold text-indigo-300 shrink-0"
+                                      x-text="episodeExpanded ? 'Masquer ▴' : 'Voir la chronologie ▾'"></span>
+                            </button>
+
+                            <div x-show="episodeExpanded" x-cloak class="border-t border-slate-800 p-3.5 space-y-2.5">
+                                <div x-show="procurementEpisode?.unit_price_reference?.note_fr"
+                                     class="px-3 py-2 rounded-xl border text-[11px] leading-snug"
+                                     :class="procurementEpisode?.unit_price_reference?.is_cancelled_reference ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'">
+                                    <span class="font-semibold">Repère unitaire : </span>
+                                    <span x-text="procurementEpisode?.unit_price_reference?.note_fr"></span>
+                                </div>
+
+                                <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
+                                    <table class="w-full text-[11px] text-left">
+                                        <thead class="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                                            <tr>
+                                                <th class="px-2.5 py-2 whitespace-nowrap">Date</th>
+                                                <th class="px-2.5 py-2 whitespace-nowrap">Réf</th>
+                                                <th class="px-2.5 py-2 whitespace-nowrap">Rôle</th>
+                                                <th class="px-2.5 py-2">Qté / Changements</th>
+                                                <th class="px-2.5 py-2 whitespace-nowrap text-right">Prix / Attributaire</th>
+                                                <th class="px-2.5 py-2 whitespace-nowrap">Preuve</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-800/80">
+                                            <template x-for="ev in (procurementEpisode?.events || [])" :key="ev.event_id">
+                                                <tr :class="ev.is_current ? 'bg-indigo-500/10' : ''">
+                                                    <td class="px-2.5 py-2 font-mono text-slate-400 whitespace-nowrap" x-text="ev.date_label"></td>
+                                                    <td class="px-2.5 py-2 font-mono whitespace-nowrap">
+                                                        <a x-show="ev.detail_url && !ev.is_current" :href="ev.detail_url" target="_blank" rel="noopener"
+                                                           class="text-cyan-300 hover:underline font-semibold" x-text="ev.reference"></a>
+                                                        <span x-show="!ev.detail_url || ev.is_current" class="text-slate-200 font-semibold" x-text="ev.reference"></span>
+                                                    </td>
+                                                    <td class="px-2.5 py-2 whitespace-nowrap">
+                                                        <span class="px-1.5 py-0.5 rounded border text-[10px] font-semibold"
+                                                              :class="{
+                                                                  'bg-rose-500/15 border-rose-500/35 text-rose-200': ev.role === 'cancellation_notice' || ev.role === 'cancelled_award',
+                                                                  'bg-emerald-500/15 border-emerald-500/35 text-emerald-200': ev.role === 'recurring_award',
+                                                                  'bg-indigo-500/15 border-indigo-500/35 text-indigo-200': ev.role === 'current_round',
+                                                                  'bg-amber-500/15 border-amber-500/35 text-amber-200': ev.role === 'infructueux_round',
+                                                                  'bg-slate-800 border-slate-700 text-slate-300': ev.role === 'withdrawn_round' || ev.role === 'active_round'
+                                                              }"
+                                                              x-text="ev.role_label"></span>
+                                                    </td>
+                                                    <td class="px-2.5 py-2 text-slate-200 max-w-xs space-y-0.5">
+                                                        <div x-show="ev.qty !== null" class="font-mono text-[10px] text-slate-300"
+                                                             x-text="ev.qty + ' ' + (ev.unit || '')"></div>
+                                                        <template x-for="d in (ev.deltas || [])" :key="d">
+                                                            <div class="text-[10px] text-cyan-200" x-text="'Δ ' + d"></div>
+                                                        </template>
+                                                        <template x-for="mm in (ev.internal_mismatches || [])" :key="mm">
+                                                            <div class="text-[10px] text-amber-300" x-text="'⚠ ' + mm"></div>
+                                                        </template>
+                                                        <div x-show="ev.motive_text" class="text-[10px] italic text-slate-400" x-text="ev.motive_text"></div>
+                                                    </td>
+                                                    <td class="px-2.5 py-2 text-right whitespace-nowrap">
+                                                        <div x-show="ev.amount_label" class="font-mono font-bold text-slate-100" x-text="ev.amount_label"></div>
+                                                        <div x-show="ev.winner_name" class="text-[10px] text-slate-400" x-text="ev.winner_name"></div>
+                                                        <span x-show="!ev.amount_label && !ev.winner_name" class="text-slate-600">—</span>
+                                                    </td>
+                                                    <td class="px-2.5 py-2 whitespace-nowrap text-[10px]">
+                                                        <a x-show="ev.evidence_level === 'missing_pdf' && ev.attachment_url"
+                                                           :href="ev.attachment_url" target="_blank" rel="noopener noreferrer"
+                                                           class="text-amber-300 hover:underline font-medium">PDF à lire ↗</a>
+                                                        <span x-show="ev.evidence_level === 'verified_pdf'" class="text-emerald-300">PDF lu</span>
+                                                        <span x-show="ev.evidence_level === 'verified_db'" class="text-slate-500">Base</span>
+                                                        <span x-show="ev.evidence_level === 'missing_pdf' && !ev.attachment_url" class="text-amber-300">Non lu</span>
+                                                    </td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Next 3 Urgent Actions -->
                         <div x-show="(summary.next_three_actions || []).length > 0"
                              class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">

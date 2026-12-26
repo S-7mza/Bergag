@@ -449,6 +449,15 @@ async def run_ai_auto_analysis(
     except Exception:
         similarity_data = {}
 
+    episode_data: Optional[Dict[str, Any]] = None
+    if source_type == "bdc":
+        try:
+            from src.engine.procurement_episode import load_procurement_episode
+
+            episode_data = await load_procurement_episode(session, t)
+        except Exception:
+            episode_data = None
+
     user_payload, dce_digest = build_api_analysis_payload(
         tender=t,
         source_type=source_type,
@@ -459,6 +468,7 @@ async def run_ai_auto_analysis(
         profile=active_profile,
         target_margin_pct=payload.target_margin_pct,
         max_input_chars=input_budget,
+        episode_data=episode_data,
     )
     content_hash = compute_content_hash(portal_id, dce_digest, resolved_profile_id, payload.target_margin_pct)
 
@@ -1018,12 +1028,32 @@ async def get_ai_v3_report(
     )
     run_row = (await session.execute(stmt)).scalar_one_or_none()
     evidence = await _load_evidence_overrides(session, tenant_id, portal_id)
+
+    procurement_episode: Optional[Dict[str, Any]] = None
+    try:
+        from src.engine.procurement_episode import load_procurement_episode
+
+        t_ep = (
+            await session.execute(
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.portal_id == portal_id)
+            )
+        ).scalar_one_or_none()
+        if t_ep is not None and (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "bdc":
+            ep = await load_procurement_episode(session, t_ep)
+            if (ep.get("summary") or {}).get("show_panel"):
+                procurement_episode = ep
+    except Exception:
+        procurement_episode = None
+
     if not run_row:
         return {
             "available": False,
             "portal_id": portal_id,
             "report": None,
             "evidence_overrides": evidence,
+            "procurement_episode": procurement_episode,
         }
     return {
         "available": True,
@@ -1034,6 +1064,7 @@ async def get_ai_v3_report(
         "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
         "report": run_row.result_json,
         "evidence_overrides": evidence,
+        "procurement_episode": procurement_episode,
     }
 
 

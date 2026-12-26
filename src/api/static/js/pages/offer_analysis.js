@@ -39,6 +39,8 @@ function offerAnalysisPage(portalId) {
 
         tender: null,
         report: null,
+        procurementEpisode: null,
+        episodeExpanded: false,
         runMeta: null,
         evidenceOverrides: {},
         priceEvidence: [],
@@ -90,6 +92,9 @@ function offerAnalysisPage(portalId) {
 
                 if (reportRes && reportRes.ok) {
                     const data = await reportRes.json();
+                    if (data && data.procurement_episode) {
+                        this.procurementEpisode = data.procurement_episode;
+                    }
                     if (data && data.available && data.report) {
                         this.report = data.report;
                         this.runMeta = {
@@ -103,6 +108,9 @@ function offerAnalysisPage(portalId) {
                             this.targetMarginPct = m;
                         }
                     }
+                }
+                if (!this.procurementEpisode && this.tender?.attribution_outcome?.procurement_episode) {
+                    this.procurementEpisode = this.tender.attribution_outcome.procurement_episode;
                 }
 
                 if (statusRes && statusRes.ok) {

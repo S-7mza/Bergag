@@ -20,12 +20,18 @@ CANCELLATION_TITLE_REGEX = re.compile(
 )
 
 TARGET_REF_PATTERNS = [
-    # 1. Standard: bon(s) de commande(s) / avis d'achat / consultation n° XX/YYYY
+    # 1. Standard: bon(s) de commande(s) / BC / avis d'achat / consultation (with or without N°)
     re.compile(
-        r"(?:bons?\s+de\s+commandes?|avis(?:\s+d[\'\u2019]achat)?|consultations?)\s*"
-        r"(?:sur\s+bons?\s+de\s+commandes?)?\s*"
-        r"(?:de\s+bons?\s+de\s+commandes?)?\s*"
-        r"(?:n[\xb0\xba\.]?\s*:?\s*|\s+n\s*[\xb0\xba\.]?\s*:?\s*)([A-Za-z0-9_\-\./]+)",
+        r"(?:bons?\s+de\s+commandes?|avis(?:\s+d[\'\u2019]achat)?|consultations?|\bb\.?c\.?\b)\s*"
+        r"(?:sur\s+(?:bons?\s+de\s+commandes?|\bb\.?c\.?\b))?\s*"
+        r"(?:de\s+(?:bons?\s+de\s+commandes?|\bb\.?c\.?\b))?\s*"
+        r"(?:n[\xb0\xba\.]?\s*:?\s*|\s+n\s*[\xb0\xba\.]?\s*:?\s*)([A-Za-z0-9_\-\./]*\d[A-Za-z0-9_\-\./]*)",
+        re.IGNORECASE
+    ),
+    # 1b. Without N° marker: "Bon de Commande 24/2026" or "BC 74/2026"
+    re.compile(
+        r"(?:bons?\s+de\s+commandes?|avis\s+d[\'\u2019]achat|\bb\.?c\.?\b)\s+"
+        r"([A-Za-z0-9_\-\./]*\d[A-Za-z0-9_\-\./]*)",
         re.IGNORECASE
     ),
     # 2. Annule et remplace avis d'achat XX/YYYY
@@ -171,17 +177,14 @@ async def reconcile_database_cancellations(session: AsyncSession) -> Dict[str, A
                     )
                 )
                 if t.buyer_id:
-                    # Prefer exact buyer match
+                    # Strictly scope cancellation propagation to the exact same buyer —
+                    # never fall back globally on short refs like '24/2026' across unrelated buyers.
                     buyer_target_stmt = target_stmt.where(Tender.buyer_id == t.buyer_id)
                     tgt_res = await session.execute(buyer_target_stmt)
                     targets = tgt_res.scalars().all()
-                    if not targets:
-                        # Fallback to global reference match
-                        tgt_res = await session.execute(target_stmt)
-                        targets = tgt_res.scalars().all()
                 else:
-                    tgt_res = await session.execute(target_stmt)
-                    targets = tgt_res.scalars().all()
+                    # Without buyer_id we cannot safely disambiguate short references across buyers.
+                    targets = []
 
                 for tgt in targets:
                     if is_replacement:

@@ -2582,6 +2582,16 @@ async def _build_tender_detail(
                         attribution_outcome = target_out
                 except Exception:
                     pass
+                try:
+                    from src.engine.procurement_episode import load_procurement_episode
+
+                    ep = await load_procurement_episode(session, t)
+                    if (ep.get("summary") or {}).get("show_panel"):
+                        target_out = attribution_outcome if isinstance(attribution_outcome, dict) else serialized_out
+                        target_out["procurement_episode"] = ep
+                        attribution_outcome = target_out
+                except Exception:
+                    pass
         except Exception:
             attribution_outcome = None
 
