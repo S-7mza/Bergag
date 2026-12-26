@@ -179,6 +179,17 @@ async def upsert_dce_chunks(
                 ),
                 {"tid": str(tid), "pid": int(portal_id)},
             )
+            try:
+                await embed_missing_dce_chunks(
+                    session,
+                    tenant_id=tid,
+                    portal_id=int(portal_id),
+                    limit=max(64, inserted),
+                    batch_size=32,
+                    auto_commit=False,
+                )
+            except Exception as emb_exc:
+                logger.debug("Auto-embedding new DCE chunks skipped: %s", type(emb_exc).__name__)
     return inserted
 
 
@@ -262,6 +273,7 @@ async def embed_missing_dce_chunks(
     portal_id: Optional[int] = None,
     limit: int = 128,
     batch_size: int = 32,
+    auto_commit: bool = True,
 ) -> int:
     """Backfill 768-dim L2-normalized vectors for un-embedded `dce_chunks` rows (Postgres only)."""
     if not _is_postgres(session):
@@ -300,7 +312,8 @@ async def embed_missing_dce_chunks(
                 {"vec": format_pgvector_literal(vec), "id": r["id"]},
             )
             updated += 1
-        await session.commit()
+        if auto_commit:
+            await session.commit()
     return updated
 
 
