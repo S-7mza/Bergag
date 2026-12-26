@@ -56,7 +56,7 @@ async def _offline_classifier(user_message: str, **kwargs: Any) -> GateDecision:
         return GateDecision(scope="in", intent="offer_qa", language="darija", script="latin", tier="tier0_continuation", confidence=0.95)
     if any(w in low for w in ("camera", "deepen this")):
         return GateDecision(scope="in", intent="offer_qa", language="en", script="latin", tier="tier0_continuation", confidence=0.95)
-    if any(w in low for w in ("pénalit", "penalit", "retenue", "plafond", "prix de référence", "moins.disant", "qui remporte")):
+    if any(w in low for w in ("pénalit", "penalit", "retenue", "plafond", "prix de référence", "moins-disant", "moins disant", "moins cher", "gagnant", "qui remporte")):
         return GateDecision(scope="in", intent="law_qa", language="fr", script="latin", tier="tier0_continuation", needs_law_search=True, confidence=0.9)
     if any(w in low for w in ("prix", "coût", "marge", "tva", "chiffre", "400 000", "965 000", "990 000")):
         return GateDecision(scope="in", intent="pricing", language="fr", script="latin", tier="tier0_continuation", confidence=0.9)
