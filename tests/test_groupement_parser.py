@@ -91,6 +91,18 @@ def test_parse_consortium_extracts_mandataire() -> None:
     assert res.members == ["ETAFAT", "PARERA"]
     assert res.mandataire == "ETAFAT"
 
+    # Real prod #250: 4 hyphen-separated parts, unclosed "(", guillemets, duplicate "Mandataire ETAFAT"
+    res250 = parse_consortium(
+        "Groupement conjoint (ETAFAT-GROUPE PAPERA-CONSULTING ENGINEERING DEVELOPMENT« ETAFAT INGENIERIE »-Mandataire ETAFAT"
+    )
+    assert res250.is_consortium is True
+    assert res250.mandataire == "ETAFAT"
+    assert res250.members == [
+        "ETAFAT",
+        "GROUPE PAPERA",
+        "CONSULTING ENGINEERING DEVELOPMENT ETAFAT INGENIERIE",
+    ]
+
 
 def test_split_multi_lot_summary_strips_lot_numbers_only_in_summary() -> None:
     assert split_multi_lot_summary("1 AGENTIS / 3 AGENTIS / 5 STERIFIL / 11 MEDICALEX") == [

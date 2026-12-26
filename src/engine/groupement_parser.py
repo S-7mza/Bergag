@@ -102,7 +102,7 @@ def strip_arabic_company_prefix(name: str) -> str:
 def _clean_text(raw: str) -> str:
     s = html.unescape(str(raw or ""))
     s = s.replace("’", "'").replace("`", "'").replace("–", "-").replace("—", "-")
-    s = re.sub(r"[«»“”\"]+", " ", s)
+    s = re.sub(r"<<|>>|[«»“”\"]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip(" .;,:-")
     return strip_arabic_company_prefix(s)
 
@@ -196,7 +196,7 @@ def _split_inside_consortium(body: str) -> List[str]:
                 refined_et = dash_parts
         elif "-" in only:
             hp_parts = [p.strip() for p in only.split("-") if p.strip()]
-            if len(hp_parts) == 2 and all(
+            if len(hp_parts) >= 2 and all(
                 len(_strip_accents_lower(p)) >= 4
                 and _strip_accents_lower(p) not in _HYPHEN_PLACE_SUFFIXES
                 for p in hp_parts
@@ -221,6 +221,12 @@ def parse_consortium(raw_name: str, *, force_flag: bool = False) -> ConsortiumPa
 
     body = cleaned[m.end():].strip() if has_prefix else cleaned
     body = _BODY_NOISE_PREFIX_RE.sub("", body).strip(" .;,:-/")
+    # Strip balanced or OCR-unclosed outer parens wrapping the consortium body: "(A-B-C)" or "(A-B-C"
+    if body.startswith("("):
+        if body.endswith(")"):
+            body = body[1:-1].strip()
+        elif body.count("(") == 1 and body.count(")") == 0:
+            body = body[1:].strip()
     if not body:
         return ConsortiumParseResult(is_consortium=False, members=[cleaned], reason="prefix_only")
 
@@ -234,12 +240,12 @@ def parse_consortium(raw_name: str, *, force_flag: bool = False) -> ConsortiumPa
         if not _is_valid_member(cm):
             continue
         k = _strip_accents_lower(re.sub(r"[^a-zA-Z0-9]+", "", cm))
+        if is_mand and mandataire is None:
+            mandataire = cm
         if k in seen:
             continue
         seen.add(k)
         members.append(cm)
-        if is_mand and mandataire is None:
-            mandataire = cm
 
     if len(members) >= 2:
         return ConsortiumParseResult(
