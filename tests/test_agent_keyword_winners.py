@@ -64,6 +64,10 @@ def test_term_matches_title_uses_word_boundaries():
 def test_extract_keyword_winner_terms_keeps_compound_products_and_drops_bare_digits():
     assert _extract_keyword_winner_terms("office 365") == ["office 365"]
     assert _extract_keyword_winner_terms("microsoft 365 and power bi 2026") == ["microsoft 365", "power bi"]
+    from src.engine.agent.orchestrator import _is_keyword_winners_query
+    darija_q = "chkoun homa l'charikat li rab7o sfa9at dyal Claude w ChatGPT w Gemini, w ch7al volume dyalhom?"
+    assert _is_keyword_winners_query(darija_q) is True
+    assert _extract_keyword_winner_terms(darija_q) == ["claude", "chatgpt", "gemini"]
 
 
 @pytest.mark.asyncio

@@ -177,6 +177,13 @@ _KW_STOPWORDS = frozenset({
     "concurrent", "concurrents", "attributaire", "attributaires", "vente", "vendent",
     "chiffre", "affaires", "marche", "marches", "publics", "gagnent", "gagne", "base",
     "donnees", "comme", "type", "domaine", "secteur", "bdc", "ao", "de", "du", "la", "le", "et", "ou", "en",
+    "volume", "volumes", "montant", "montants", "total", "totale", "ranked", "principaux",
+    "sans", "doublon", "doublons", "duplicate", "duplicates", "deduplique", "dedupliquee",
+    "dédupliqué", "dédupliquée", "affaires", "achats", "achat", "renouvellement", "renewal",
+    "abonnement", "abonnements", "chkoun", "chkon", "shkoun", "homa", "houma", "charikat",
+    "charika", "li", "rab7o", "rabho", "rebro", "daw", "sfa9at", "sfaqa", "safqa",
+    "dyal", "dial", "dyalhom", "dialhom", "ch7al", "chhal", "b7al", "bhal", "wa", "w", "f", "fi",
+    "mn", "men", "3la", "ila", "had", "hado", "hadchi",
 })
 
 _KW_SYNONYM_GROUPS = {
@@ -219,6 +226,7 @@ def _extract_keyword_winner_terms(query: str) -> List[str]:
     # 2. Keep quoted phrases intact; split the rest on punctuation/whitespace; drop pure numbers like "365"
     for part in re.findall(r'"([^"]+)"|([^,;|/\s]+)', remainder):
         phrase = (part[0] or part[1] or "").strip(" .?!:;()[]{}'\"`")
+        phrase = re.sub(r"^(?:[ldLD]['’]|(?:el|al|l)-)", "", phrase)
         if not phrase:
             continue
         low = phrase.lower()

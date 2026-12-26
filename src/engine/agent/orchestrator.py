@@ -126,6 +126,18 @@ def _is_similarity_query(user_message: str) -> bool:
     return bool(_SIMILARITY_HINT_RE.search(user_message or ""))
 
 
+_KEYWORD_WINNERS_INTENT_RE = re.compile(
+    r"\b(?:charikat|charika|companies|company|suppliers?|vendors?|resellers?|soci[ée]t[ée]s?|"
+    r"entreprises?|fournisseurs?|attributaires?|revendeurs?|who\s+won|qui\s+(?:a\s+gagn|gagnent|vend)|"
+    r"rab7o|rabho|li\s+daw|volume\s+dyalhom|total\s+sales|chiffre\s+d['’]affaires)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_keyword_winners_query(user_message: str) -> bool:
+    return bool(_KEYWORD_WINNERS_INTENT_RE.search(user_message or ""))
+
+
 _LAUNCH_ANALYSIS_RE = re.compile(
     r"(?:^\s*|\b)(?:lance[rz]?|lancer|d[ée]marre[rz]?|start|run|execute|ex[ée]cute[rz]?|dir|bda|bghit(?:\s+n?dir)?|شغل|دير|ابدا|ابدأ)\b"
     r".{0,24}\b(?:analyse|l['’]analyse|[ée]tude\s*ia|etude\s*ia|analysis|التحليل)\b",
@@ -456,7 +468,7 @@ def build_system_prompt(
         "- Do NOT repeat generic disclaimers in every reply (the UI already shows 'Indicatif') and do NOT lecture the user to complete their company profile unless a specific missing field genuinely blocks the requested answer.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
         "- Whenever ANY offer fact is missing from the summary/metadata, ALWAYS call `search_offer_documents` (attachments/OCR) BEFORE saying you don't know, don't have it, or telling the user to check the documents. For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. When the user writes in Darija or mentions a page/file (e.g. '2eme page', 'fo9Ach nlivrer'), call `search_offer_documents` with French procurement keywords (e.g. 'délai d'exécution livraison', 'garantie', 'fiche technique') or an empty query to read the full pages — NEVER claim you opened a PDF page in the browser if you only navigated to a web page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
-        "- Regardless of which page the user is currently on (and without requiring them to mention Radar or the analysis page), whenever a question touches buyers, competitors, awards, Art. 91 ceiling, seasonality, sectors, historical years, or existing AI analysis results, ALWAYS retrieve them first via `query_radar_data` / `get_radar_kpis` / `find_similar_offers_and_awards` / `get_v3_section` / `get_evidence_register` / `get_preparation_state` (whichever are available) BEFORE saying data is unavailable or directing the user to another page. Specifically, whenever asked for companies/suppliers/vendors/resellers selling or winning contracts for a product, software, AI tool, license, or service (and their sales/volumes), ALWAYS call `query_radar_data(view='keyword_winners', query='<focused product/brand/service keywords>')` FIRST — report the deduplicated winners, award counts, and `total_amount_ttc` returned (do NOT invent generic distributors like Disway unless returned by the tool, and do NOT cite the currently open offer's PDF unless the question is about that offer). If exact brand terms (e.g. 'claude gemini chatgpt copilot') return a small subset, you may run a second call with broader terms (e.g. 'licence license office 365 cloud') and clearly separate direct AI-brand sales from broader software/license sales.\n"
+        "- Regardless of which page the user is currently on (and without requiring them to mention Radar or the analysis page), whenever a question touches buyers, competitors, awards, Art. 91 ceiling, seasonality, sectors, historical years, or existing AI analysis results, ALWAYS retrieve them first via `query_radar_data` / `get_radar_kpis` / `find_similar_offers_and_awards` / `get_v3_section` / `get_evidence_register` / `get_preparation_state` (whichever are available) BEFORE saying data is unavailable or directing the user to another page. Whenever `KEYWORD_WINNERS_EXACT` is preloaded (or whenever asked for companies/suppliers/vendors/resellers/charikat selling or winning contracts for a product, software, AI tool, license, or service, with their sales/volumes), ALWAYS present the exact deduplicated winners returned by `query_radar_data(view='keyword_winners', query='<focused product/brand/service keywords>')` directly as a structured list or compact table (company name, award count, `total_amount_ttc` DH TTC, last date, and merged variants if any) FIRST — do NOT answer with vague categories, do NOT say 'no AI category exists' when real contracts are returned, do NOT invent generic distributors like Disway/Oddnet unless returned by the tool, and do NOT cite the currently open offer's PDF unless the question is about that offer. If exact brand terms (e.g. 'claude gemini chatgpt copilot') return a small subset, you may run a second call with broader terms (e.g. 'licence license office 365 cloud') and clearly separate direct AI-brand sales from broader software/license sales.\n"
         "- When the user asks to open/navigate to ANY page in Mostachar, ALWAYS call `navigate_to_page` so the app opens it directly.\n"
         f"{HOW_TO_TASK_MAP}\n"
         "- When the user asks to launch/start/run the offer analysis (including short follow-ups referring to a previous offer prompt), ALWAYS call `start_offer_analysis`. NEVER claim in prose that you launched the analysis unless that tool returned `status='TRIGGERED'`.\n"
@@ -1289,7 +1301,7 @@ async def run_agent_turn(
                 )
 
         async def _safe_preload(tool_name: str, args: Dict[str, Any], label: str) -> Optional[Dict[str, Any]]:
-            if thread.portal_id is None and tool_name not in ("search_law", "find_similar_offers_and_awards", "compute_reference_price"):
+            if thread.portal_id is None and tool_name not in ("search_law", "find_similar_offers_and_awards", "compute_reference_price", "query_radar_data"):
                 return None
             try:
                 async with _maybe_savepoint(session):
@@ -1349,7 +1361,22 @@ async def run_agent_turn(
                 await _safe_preload("compute_reference_price", _rp_inputs, "REFERENCE_PRICE_CALC")
         except Exception as _rp_exc:
             logger.debug("reference_price preload skipped: %s", _rp_exc)
-        if _is_similarity_query(_preload_q) and (
+        _kw_preload_hit = False
+        if gate.intent in ("radar_qa", "mixed") and _is_keyword_winners_query(_preload_q):
+            try:
+                from src.engine.agent.unified_tools import _extract_keyword_winner_terms
+                _kw_terms = _extract_keyword_winner_terms(_preload_q)
+                if _kw_terms:
+                    await _emit_status("keyword_winners", "Recherche des attributaires dédupliqués par mot-clé…")
+                    _kw_res = await _safe_preload(
+                        "query_radar_data",
+                        {"view": "keyword_winners", "query": " ".join(_kw_terms), "limit": 20},
+                        "KEYWORD_WINNERS_EXACT",
+                    )
+                    _kw_preload_hit = bool(isinstance(_kw_res, dict) and _kw_res.get("found"))
+            except Exception as _kw_exc:
+                logger.debug("keyword_winners preload skipped: %s", _kw_exc)
+        if not _kw_preload_hit and _is_similarity_query(_preload_q) and (
             "find_similar_offers_and_awards" in tool_names
             or gate.intent in ("offer_qa", "pricing", "radar_qa", "mixed")
         ):
