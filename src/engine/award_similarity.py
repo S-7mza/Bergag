@@ -188,6 +188,46 @@ def extract_meaningful_tokens(text: str, extra_texts: Optional[List[str]] = None
     return tokens
 
 
+_BUYER_BRANCH_TOKENS_RE = re.compile(r"\b(?:[1-9]\d*|i|ii|iii|iv|v|vi)\b")
+
+
+def _classify_buyer_relation(tender_buyer_norm: str, award_buyer_norm: str) -> Tuple[bool, bool]:
+    """
+    Distinguish true `same_buyer` matches from `peer_institution` matches (same type, different city/entity).
+    Prevents e.g. 'CITE UNIVERSITAIRE KENITRA 1' or 'CITE UNIVERSITAIRE SOUISSI 1 RABAT'
+    from matching 'CITE UNIVERSITAIRE SAISS II FES' just because they share 'cite' + 'universitaire'.
+    Returns (same_buyer, peer_institution).
+    """
+    a = (tender_buyer_norm or "").strip()
+    b = (award_buyer_norm or "").strip()
+    if not a or not b:
+        return False, False
+    if a == b:
+        return True, False
+
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    if len(shorter) >= 12 and shorter in longer:
+        extra = longer.replace(shorter, " ")
+        # Guard against branch/numeral suffix differences (e.g. 'SAISS' vs 'SAISS II', 'KENITRA' vs 'KENITRA 2')
+        if not _BUYER_BRANCH_TOKENS_RE.search(extra):
+            return True, False
+
+    toks_a = {t for t in a.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
+    toks_b = {t for t in b.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
+    if toks_a and toks_b:
+        inter = toks_a & toks_b
+        union = toks_a | toks_b
+        if len(inter) >= 3 and (len(inter) / len(union)) >= 0.70:
+            nums_a = set(_BUYER_BRANCH_TOKENS_RE.findall(a))
+            nums_b = set(_BUYER_BRANCH_TOKENS_RE.findall(b))
+            if nums_a == nums_b:
+                return True, False
+        if len(inter) >= 2:
+            return False, True
+
+    return False, False
+
+
 def extract_bigrams(tokens: List[str]) -> Set[str]:
     """Build adjacent token bigrams for phrase-level similarity."""
     if len(tokens) < 2:
@@ -260,23 +300,17 @@ class AwardSimilarityEngine:
         if not matched:
             return 0.0, False, []
 
-        # Compute same public buyer early so exact/bigram same-buyer repeats aren't dropped
-        # when all non-buyer words happen to be generic (e.g. "Assistance technique").
-        same_buyer = False
-        buyer_pts = 0.0
-        if tender_buyer_norm and award_buyer_norm:
-            if tender_buyer_norm == award_buyer_norm or (
-                len(tender_buyer_norm) >= 8
-                and (tender_buyer_norm in award_buyer_norm or award_buyer_norm in tender_buyer_norm)
-            ):
-                same_buyer = True
-                buyer_pts = 10.0
-            else:
-                b_toks_a = {t for t in tender_buyer_norm.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
-                b_toks_b = {t for t in award_buyer_norm.split() if len(t) >= 4 and t not in _FRENCH_PROCUREMENT_STOPWORDS}
-                if b_toks_a and b_toks_b and len(b_toks_a & b_toks_b) >= 2:
-                    same_buyer = True
-                    buyer_pts = 7.0
+        # Compute buyer relation early so exact/same-entity repeats aren't dropped
+        # when all non-buyer words happen to be generic (e.g. "Assistance technique"),
+        # while peer institutions (different city/entity sharing "cite universitaire")
+        # stay same_buyer=False and only get a small soft bonus.
+        same_buyer, is_peer_institution = _classify_buyer_relation(tender_buyer_norm, award_buyer_norm)
+        if same_buyer:
+            buyer_pts = 10.0 if tender_buyer_norm == award_buyer_norm else 9.0
+        elif is_peer_institution:
+            buyer_pts = 3.0
+        else:
+            buyer_pts = 0.0
 
         # Bigram phrase bonus (stemmed bigrams catch plural phrases too)
         tender_subject_bigrams = extract_bigrams([_stem_fr(t) for t in tender_subject_tokens])
@@ -480,11 +514,7 @@ class AwardSimilarityEngine:
                     # Compute same-buyer flag first so exact/near-exact same-buyer repeats
                     # (cos >= 0.90) are not trapped under the 74% cross-buyer vector cap.
                     award_buyer_norm = normalize_text(award.buyer_name_raw or "")
-                    if tender_buyer_norm and award_buyer_norm and (
-                        tender_buyer_norm == award_buyer_norm
-                        or (len(tender_buyer_norm) >= 8 and (tender_buyer_norm in award_buyer_norm or award_buyer_norm in tender_buyer_norm))
-                    ):
-                        same_buyer = True
+                    same_buyer, _ = _classify_buyer_relation(tender_buyer_norm, award_buyer_norm)
                     vec_cap = 92.0 if (same_buyer and float(cos_sim) >= 0.90) else 74.0
                     sim_pct = round(min(vec_cap, sem_pct), 1)
                     match_source = "vector"

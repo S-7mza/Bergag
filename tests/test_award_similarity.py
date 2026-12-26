@@ -681,3 +681,56 @@ def test_same_buyer_and_cosine_outrank_newer_capped_vector_matches():
     assert res["similar_awards"][0]["same_buyer"] is True
     assert res["similar_awards"][0]["similarity_pct"] > 74.0
 
+
+def test_peer_institutions_are_not_marked_same_buyer():
+    """
+    Other cities' Cités Universitaires share 'cite' + 'universitaire' but are NOT the same buyer.
+    They must not set same_buyer=True or bypass the generic-phrase gate to outrank Saïss II Fès history.
+    """
+    from src.engine.award_similarity import _classify_buyer_relation, normalize_text
+
+    fes = normalize_text("CITE UNIVERSITAIRE SAISS II FES")
+    rabat = normalize_text("CITE UNIVERSITAIRE SOUISSI 1 RABAT")
+    kenitra = normalize_text("CITE UNIVERSITAIRE KENITRA 2")
+    fes_same = normalize_text("Cité Universitaire Saïss II - Fès")
+
+    assert _classify_buyer_relation(fes, fes_same) == (True, False)
+    assert _classify_buyer_relation(fes, rabat) == (False, True)
+    assert _classify_buyer_relation(fes, kenitra) == (False, True)
+    # Branch numeral difference must not collapse two distinct sites into same_buyer
+    assert _classify_buyer_relation(normalize_text("CITE UNIVERSITAIRE KENITRA 1"), kenitra)[0] is False
+
+    title = "Assistance technique au profit de la cité universitaire saïss II FES"
+    same_24 = _make_award(reference="24/2026", title=title, buyer="CITE UNIVERSITAIRE SAISS II FES", winner="GOLDEN YAKOUT", amount_ttc=69120.0)
+    same_03 = _make_award(
+        reference="03/2026",
+        title="Assistance technique multiservice à l’administration de la cité universitaire SAISS II FES.",
+        buyer="CITE UNIVERSITAIRE SAISS II FES",
+        winner="GOLDEN YAKOUT",
+        amount_ttc=61200.0,
+    )
+    peer_rabat = _make_award(reference="16/2026", title="assistance technique", buyer="CITE UNIVERSITAIRE SOUISSI 1 RABAT", winner="Morocco innovation energie", amount_ttc=49968.0)
+
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title=title,
+        buyer_name="CITE UNIVERSITAIRE SAISS II FES",
+        line_item_titles=[],
+        candidates=[peer_rabat, same_03, same_24],
+        min_similarity=28.0,
+        limit=5,
+        tender_source_type="bdc",
+        cosine_sim_by_award_id={
+            str(same_24.id): 0.9228,
+            str(same_03.id): 0.87,
+            str(peer_rabat.id): 0.8415,
+        },
+    )
+
+    refs = [a["reference"] for a in res["similar_awards"]]
+    assert refs[:2] == ["24/2026", "03/2026"]
+    assert all(a["same_buyer"] is True for a in res["similar_awards"][:2])
+    if "16/2026" in refs:
+        rabat_hit = next(a for a in res["similar_awards"] if a["reference"] == "16/2026")
+        assert rabat_hit["same_buyer"] is False
+
+

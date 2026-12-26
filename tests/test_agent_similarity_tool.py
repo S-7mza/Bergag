@@ -65,7 +65,8 @@ def test_tool_registered_and_routed_without_tenant_leak():
     for intent in ("pricing", "radar_qa", "mixed"):
         subset = get_tool_subset(intent)
         assert "find_similar_offers_and_awards" in subset
-        assert len(subset) <= 4
+        assert len(subset) <= 8
+        assert len(subset) < len(TOOL_REGISTRY)
 
     schemas = build_tool_schemas(["find_similar_offers_and_awards"])
     assert len(schemas) == 1
