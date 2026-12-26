@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="offerAnalysisPage({{ portal_id }})" class="max-w-6xl mx-auto pb-24 sm:pb-10 space-y-3">
+<div x-data="offerAnalysisPage({{ portal_id }})" class="max-w-6xl mx-auto pb-24 sm:pb-10 space-y-3" style="padding-bottom: 9.5rem;">
     <!-- Loading -->
     <div x-show="loading" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-xs text-slate-400">
         Chargement du rapport d'analyse avant-vente #{{ portal_id }}...
@@ -67,7 +67,7 @@
 
                     <button type="button" x-show="report" @click="runAnalysis(true)" :disabled="running"
                             title="Relancer une nouvelle version sans écraser l'historique"
-                            class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap">
+                            class="mx-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap">
                         <span x-text="running ? 'Analyse…' : '↻ Relancer'"></span>
                     </button>
 
@@ -307,7 +307,7 @@
                                 <!-- Expandable secondary metadata (kept out of primary visual scan) -->
                                 <div>
                                     <button type="button" @click="metaOpen = !metaOpen"
-                                            class="text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline decoration-dotted">
+                                            class="min-h-[28px] inline-flex items-center text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline decoration-dotted">
                                         <span x-text="metaOpen ? 'Masquer les détails techniques' : 'Détails techniques de l’analyse'"></span>
                                     </button>
                                     <div x-show="metaOpen" x-cloak class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1234,5 +1234,23 @@
             </div>
         </div>
     </template>
+
+    <!-- Mobile Thumb-Zone Primary Next Step CTA (shown when populated report exists) -->
+    <div x-show="report && !running" x-cloak class="sm:hidden no-print analysis-mobile-cta">
+        <template x-if="!isHardNoGo">
+            <a :href="'/dossier/' + portalId + '/preparer'"
+               class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xl flex items-center justify-center gap-2">
+                <span>Préparer l'offre</span>
+                <span aria-hidden="true">→</span>
+            </a>
+        </template>
+        <template x-if="isHardNoGo">
+            <a href="/admin/profil-entreprise"
+               class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-xl flex items-center justify-center gap-2">
+                <span>Vérifier l'éligibilité</span>
+                <span aria-hidden="true">→</span>
+            </a>
+        </template>
+    </div>
 </div>
 {% endblock %}

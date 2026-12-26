@@ -1358,6 +1358,9 @@ table.feed-data-table th .feed-score-header {
         display: block;
         position: sticky;
         top: 4.5rem;
+        max-height: calc(100vh - 9.25rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
     .detail-inline-limits {
         display: none;
@@ -1568,6 +1571,52 @@ html.light .bg-emerald-500.text-slate-950:hover {
 .hub-span-all { grid-column: 1 / -1; }
 
 /* Clearance for fixed mobile Mostachar AI launcher bar & desktop floating pill */
+/* Fitts's Law & WCAG 2.5.8 micro-target & risky-gap fixes */
+.chip-remove-btn {
+    min-width: 24px;
+    min-height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: -4px;
+}
+.feed-thumb-desktop {
+    min-width: 28px;
+    min-height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.radar-scope-seg {
+    gap: 4px;
+}
+.radar-scope-seg button {
+    min-height: 28px;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+.analysis-mobile-cta {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(68px + max(0.5rem, env(safe-area-inset-bottom, 0px)));
+    z-index: 35;
+}
+.prep-dirty-save-bar {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 1.25rem;
+    z-index: 38;
+}
+@media (max-width: 639px) {
+    .prep-dirty-save-bar {
+        left: 12px;
+        right: 12px;
+        transform: none;
+        bottom: calc(134px + max(0.5rem, env(safe-area-inset-bottom, 0px)));
+    }
+}
 @media (max-width: 767px) {
     .doc-decision-bar {
         margin-bottom: 5.75rem !important;
@@ -1585,6 +1634,13 @@ html.light .bg-emerald-500.text-slate-950:hover {
     .app-feed-action {
         min-height: 44px !important;
         min-width: 44px !important;
+    }
+    /* Reduce Hard-zone ID on mobile detail/analysis/prep header actions */
+    .doc-toolbar a[data-smart-back],
+    .doc-toolbar button[title*="Étude"],
+    .doc-toolbar button[title*="post-mortem"],
+    .doc-toolbar button[title*="Ouvrir le rapport"] {
+        min-height: 36px;
     }
     /* Clear docked #bergag-agent-mobile-bar on /app when nav auto-hides on scroll */
     .app-scroll-reveal-pill {

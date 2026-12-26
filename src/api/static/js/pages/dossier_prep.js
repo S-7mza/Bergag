@@ -6,6 +6,11 @@ function dossierPrepPage(portalId) {
         portalId,
         loading: true,
         saving: false,
+        _savedSnapshot: '',
+        get isDirty() {
+            if (!this._savedSnapshot || this.loading) return false;
+            try { return JSON.stringify(this.prep) !== this._savedSnapshot; } catch (_) { return false; }
+        },
         analyzing: false,
         downloading: '',
         error: '',
@@ -109,6 +114,7 @@ function dossierPrepPage(portalId) {
                 this.aiConfigured = !!data.ai_configured;
                 this.prep = data.preparation || this.prep;
                 this.readiness = data.readiness || this.readiness;
+                try { this._savedSnapshot = JSON.stringify(this.prep); } catch (_) { this._savedSnapshot = ''; }
             } catch (e) {
                 this.error = 'Erreur réseau lors du chargement de la préparation.';
             } finally {
@@ -194,6 +200,7 @@ function dossierPrepPage(portalId) {
                 if (res.ok) {
                     this.prep = data.preparation;
                     this.readiness = data.readiness;
+                    try { this._savedSnapshot = JSON.stringify(this.prep); } catch (_) { this._savedSnapshot = ''; }
                     if (!silent) {
                         Alpine.store('app').showToast(data.message || 'Préparation enregistrée.', 'success');
                     }
@@ -378,6 +385,7 @@ function dossierPrepPage(portalId) {
                 if (data.mode === 'ai_applied') {
                     this.prep = data.preparation;
                     this.readiness = data.readiness;
+                    try { this._savedSnapshot = JSON.stringify(this.prep); } catch (_) { this._savedSnapshot = ''; }
                     Alpine.store('app').showToast(data.message || 'Analyse IA appliquée.', 'success');
                 } else {
                     this.extractionPrompt = data.prompt || '';
@@ -411,6 +419,7 @@ function dossierPrepPage(portalId) {
                 if (res.ok) {
                     this.prep = data.preparation;
                     this.readiness = data.readiness;
+                    try { this._savedSnapshot = JSON.stringify(this.prep); } catch (_) { this._savedSnapshot = ''; }
                     this.pastedJson = '';
                     this.showPromptModal = false;
                     Alpine.store('app').showToast(data.message || 'Exigences importées !', 'success');
@@ -432,6 +441,7 @@ function dossierPrepPage(portalId) {
                 if (res.ok) {
                     this.prep = data.preparation;
                     this.readiness = data.readiness;
+                    try { this._savedSnapshot = JSON.stringify(this.prep); } catch (_) { this._savedSnapshot = ''; }
                     Alpine.store('app').showToast('Préparation réinitialisée.', 'info');
                 } else {
                     Alpine.store('app').showToast(data.detail || `Erreur réinitialisation (HTTP ${res.status}).`, 'error');
