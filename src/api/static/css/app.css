@@ -1358,9 +1358,20 @@ table.feed-data-table th .feed-score-header {
         display: block;
         position: sticky;
         top: 4.5rem;
-        max-height: calc(100vh - 9.25rem);
-        overflow-y: auto;
-        overscroll-behavior: contain;
+    }
+    /* Keep desktop Mostachar AI launcher in the right gutter on 1280–1479px detail pages (0 overlap with .detail-rail at ANY scrollY) */
+    @media (max-width: 1479px) {
+        body:has(.detail-rail):not(.bergag-agent-docked) #bergag-agent-root > button[data-agent-open] {
+            right: 0.75rem !important;
+            width: 48px !important;
+            height: 48px !important;
+            min-width: 48px !important;
+            padding: 0 !important;
+            justify-content: center !important;
+        }
+        body:has(.detail-rail):not(.bergag-agent-docked) #bergag-agent-root > button[data-agent-open] > span:not(#bergag-agent-desktop-unread) {
+            display: none !important;
+        }
     }
     .detail-inline-limits {
         display: none;
@@ -1636,11 +1647,15 @@ html.light .bg-emerald-500.text-slate-950:hover {
         min-width: 44px !important;
     }
     /* Reduce Hard-zone ID on mobile detail/analysis/prep header actions */
-    .doc-toolbar a[data-smart-back],
-    .doc-toolbar button[title*="Étude"],
-    .doc-toolbar button[title*="post-mortem"],
-    .doc-toolbar button[title*="Ouvrir le rapport"] {
+    .doc-toolbar a,
+    .doc-toolbar button {
         min-height: 36px;
+        min-width: 36px;
+    }
+    /* Keep inline info icon compact WCAG 24x24 rather than inflating to 36px */
+    .doc-toolbar button[aria-label^="Explication"] {
+        min-height: 24px !important;
+        min-width: 24px !important;
     }
     /* Clear docked #bergag-agent-mobile-bar on /app when nav auto-hides on scroll */
     .app-scroll-reveal-pill {
