@@ -121,47 +121,41 @@ def detect_bpde_pages(
     if found:
         return found
 
-    # Scanned PDF fallback: read TOC/page hints from OCR text (e.g. "... BORDEREAU ... N°01 ... 10")
+    # Scanned PDF fallback: read TOC/page hints from OCR text (NEVER capture N°01/N°02 as page numbers!)
     ocr_s = str(ocr_text or "")
     if ocr_s:
+        # 1. Trailing printed page number right after "(Signature et cachet ...)" following a BPDE heading
         for m in re.finditer(
-            r"bordereau\s+des\s+prix[^\n]{0,220}?\b(\d{1,2})\s*$",
+            r"bordereau\s+des\s+prix.{0,2200}?\(\s*signature\s+et\s+cachet[^)]*\)\s*(\d{1,2})\b",
             ocr_s,
-            re.IGNORECASE | re.MULTILINE,
+            re.IGNORECASE | re.DOTALL,
         ):
             p = int(m.group(1))
-            if 1 <= p <= total and p not in found:
+            if 2 <= p <= total and p not in found:
                 found.append(p)
-        # Also catch trailing printed page number right after "(Signature et cachet ...)"
+        # 2. TOC entries (multi-line allowed), stripping "N°01" tokens before reading trailing page number
         if not found:
             for m in re.finditer(
-                r"bordereau\s+des\s+prix.{0,2200}?\(\s*signature\s+et\s+cachet[^)]*\)\s*(\d{1,2})\b",
+                r"bordereau\s+des\s+prix[^\n]*\n(?:[^\n]{4,180}\n)?[^\n]{4,180}",
                 ocr_s,
-                re.IGNORECASE | re.DOTALL,
+                re.IGNORECASE,
             ):
-                p = int(m.group(1))
-                if 1 <= p <= total and p not in found:
-                    found.append(p)
-        # Catch TOC two-line entries ("BORDEREAU ... N°01\nEntretien ... 10")
-        if not found:
-            for m in re.finditer(
-                r"bordereau\s+des\s+prix[^\n]*n[°oº]?\s*\d{1,2}[^\n]*\n[^\n]{5,180}?\b(\d{1,2})\s*$",
-                ocr_s,
-                re.IGNORECASE | re.MULTILINE,
-            ):
-                p = int(m.group(1))
-                if 1 <= p <= total and p not in found:
-                    found.append(p)
-            for m in re.finditer(
-                r"bordereau\s+des\s+prix[^\n]*\n[^\n]{5,180}\n[^\n]{5,120}?\b(\d{1,2})\s*$",
-                ocr_s,
-                re.IGNORECASE | re.MULTILINE,
-            ):
-                p = int(m.group(1))
-                if 1 <= p <= total and p not in found:
-                    found.append(p)
+                block = re.sub(r"\bn[°oº]\s*\d{1,2}\b", "", m.group(0), flags=re.IGNORECASE)
+                m_pg = re.search(r"(?:\.{2,}|\"|''|\s)(\d{1,2})\s*$", block)
+                if m_pg:
+                    p = int(m_pg.group(1))
+                    if 2 <= p <= total and p not in found:
+                        found.append(p)
+        # Expand +1 page offset (scanned Moroccan CPS often has a cover sheet so printed p.10 -> PDF p.11)
+        if found:
+            lo = max(1, min(found))
+            hi = min(total, max(found) + 1)
+            expanded = [p for p in range(lo, hi + 1)]
+            if len(expanded) <= cap:
+                found = expanded
+            elif max(found) + 1 <= total and max(found) + 1 not in found:
+                found.append(max(found) + 1)
 
-    # Last-resort heuristic: if still empty and PDF has pages, check last 4 non-cover pages? Better to return [] so UI asks user.
     return sorted(found[:cap])
 
 
@@ -198,8 +192,9 @@ _VISION_SYSTEM_PROMPT = (
     "Règles strictes :\n"
     "1. ZERO invention, ZERO déduction : si une quantité ou unité est vide, coupée, masquée par un tampon ou illisible, "
     "retourne null et status='illegible'.\n"
-    "2. Si le bordereau est numéroté (ex. BPDE N°01, N°02), utilise des références stables du type 'BPDE01-P1', 'BPDE02-P7' "
-    "(sinon 'BPDE-P1', 'BPDE-P2'...).\n"
+    "2. Si le bordereau est numéroté (ex. BPDE N°01, N°02), utilise 'ref' = '<tableau>-P<N° de prix>' "
+    "(ex. BPDE01-P1, BPDE01-P2, ..., BPDE02-P7). IMPORTANT : P<num> est le N° de LIGNE/PRIX dans le tableau, "
+    "JAMAIS le numéro de page PDF !\n"
     "3. Respecte exactement la colonne 'Quantité' (ne confonds jamais avec '6 fois par an' dans le texte de la désignation).\n"
     "4. Indique le numéro de page réel (tel que fourni dans la légende avant chaque image).\n"
     "Réponds UNIQUEMENT en JSON valide conforme au schéma :\n"
@@ -221,6 +216,28 @@ def _token_overlap(a: str, b: str) -> float:
     return len(ta & tb) / max(1, min(len(ta), len(tb)))
 
 
+def _normalize_vision_refs(vision_rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Repair Vision refs if the model accidentally put the PDF page number (e.g. BPDE01-P11) on every row."""
+    rows = [dict(r) for r in (vision_rows or []) if isinstance(r, dict)]
+    if not rows:
+        return []
+    # Group by prefix (e.g. BPDE01, BPDE02)
+    groups: Dict[str, List[int]] = {}
+    for idx, r in enumerate(rows):
+        ref = str(r.get("ref") or "").strip().upper()
+        m = re.match(r"^(BPDE\d*)-P?(\d+)$", ref)
+        prefix = m.group(1) if m else "BPDE"
+        groups.setdefault(prefix, []).append(idx)
+    for prefix, idxs in groups.items():
+        if len(idxs) >= 2:
+            raw_refs = {str(rows[i].get("ref") or "").strip().upper() for i in idxs}
+            # Duplicate ref across multiple rows (e.g. all BPDE01-P11) -> re-index sequentially P1..Pn
+            if len(raw_refs) < len(idxs):
+                for seq, i in enumerate(idxs, start=1):
+                    rows[i]["ref"] = f"{prefix}-P{seq}"
+    return rows
+
+
 def build_bpde_diff(
     current_lines: Sequence[Dict[str, Any]],
     vision_rows: Sequence[Dict[str, Any]],
@@ -230,7 +247,7 @@ def build_bpde_diff(
     cur_by_ref = {_norm_ref(c.get("ref")): c for c in cur_list if c.get("ref")}
     diff: List[Dict[str, Any]] = []
 
-    for vr in vision_rows or []:
+    for vr in _normalize_vision_refs(vision_rows):
         if not isinstance(vr, dict):
             continue
         v_ref = str(vr.get("ref") or "").strip()

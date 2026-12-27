@@ -80,3 +80,18 @@ async def test_extract_bpde_via_gemini_vision_uses_injected_caller():
     res = await extract_bpde_via_gemini_vision(page_images=[(10, b"png")], vision_caller=_fake_caller)
     assert res["pages_scanned"] == [10]
     assert res["rows"][0]["qty"] == 1
+
+
+def test_build_bpde_diff_repairs_duplicate_page_refs():
+    current = [
+        {"ref": "BPDE01-P1", "designation": "Entretien", "qty": None, "qty_ocr_status": "ambiguous"},
+        {"ref": "BPDE01-P2", "designation": "Etalonnage", "qty": None, "qty_ocr_status": "ambiguous"},
+    ]
+    vision = [
+        {"ref": "BPDE01-P11", "page": 11, "designation": "Entretien", "unit": "Intervention", "qty": 36, "status": "ok"},
+        {"ref": "BPDE01-P11", "page": 11, "designation": "Etalonnage", "unit": "Intervention", "qty": 6, "status": "ok"},
+    ]
+    diff = build_bpde_diff(current, vision)
+    assert [d["ref"] for d in diff] == ["BPDE01-P1", "BPDE01-P2"]
+    assert [d["vision_qty"] for d in diff] == [36.0, 6.0]
+    assert all(d["change_type"] == "fill_missing" for d in diff)
