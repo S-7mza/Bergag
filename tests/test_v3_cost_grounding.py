@@ -90,6 +90,46 @@ def test_saas_web_grounded_scales_monthly_to_annual_and_csp_band():
     assert "CSP" in gc.regime_labels[0]
 
 
+def test_real_copilot_423653_qty_and_monthly_note_regression():
+    """LLM default unit_multiplier=1.0 must never wipe BPDE qty=15, and parenthetical '/an' must not block '/mois'."""
+    line_items = [
+        {"item_order": 1, "designation": "Licences Microsoft 365 Copilot", "quantity": 15.0}
+    ]
+    plan = {
+        "lines": [
+            {
+                "item_order": 1,
+                "archetype": "SAAS_LICENSE",
+                "unit_multiplier": 1.0,
+                "billing_months": 12,
+                "web_price_period": None,
+            }
+        ],
+        "cps_terms": {"warranty_months": 12, "payment_days": 90, "requires_site_delivery": False},
+    }
+    evidence = [
+        {
+            "line_order": 1,
+            "supplier_name": "Microsoft",
+            "product_title": "Microsoft 365 Copilot",
+            "match_type": "exact",
+            "price_raw": 30.0,
+            "currency": "USD",
+            "tax_basis": "HT",
+            "price_ht_normalized": 300.0,
+            "verification_status": "GROUNDED_WEB",
+            "source_url": "https://www.microsoft.com/copilot",
+            "notes": "Prix public éditeur officiel de 30,00 USD par utilisateur/mois (soit 360,00 USD par utilisateur/an), hors taxes.",
+        }
+    ]
+    gc = compute_grounded_cost_scenarios(line_items=line_items, plan=plan, evidence_rows=evidence, source_type="bdc")
+    # 300 DH/mo × 12 months × 15 seats = 54,000 DH HT list price
+    assert gc.lines[0].quantity == 15.0
+    assert gc.direct_low_cost_ht == 45900.0   # -15% CSP
+    assert gc.direct_base_cost_ht == 51300.0  # -5%
+    assert gc.direct_high_cost_ht == 56700.0  # +5%
+
+
 def test_effort_wbs_2_regimes_and_moroccan_indirects():
     line_items = [
         {"item_order": 1, "designation": "Conception, réalisation et maintenance portail web", "quantity": 1}

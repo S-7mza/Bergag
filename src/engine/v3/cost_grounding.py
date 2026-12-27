@@ -343,9 +343,13 @@ def _detect_billing_period_multiplier(
         (web_price_period or "").lower() == "monthly"
         or any(tok in blob for tok in ("/mois", "par mois", "per month", "/month", "/mo", "mensuel", "user/month", "utilisateur/mois"))
     )
+    # Only treat as annual when it is NOT explicitly quoted per month (avoid parenthetical "(soit 360$/an)" canceling "30$/mois")
     is_annual_quote = (
         (web_price_period or "").lower() == "annual"
-        or any(tok in blob for tok in ("/an", "par an", "per year", "/year", "/yr", "annuel", "annual"))
+        or (
+            not is_monthly_quote
+            and any(tok in blob for tok in ("/an", "par an", "per year", "/year", "/yr", "annuel", "annual"))
+        )
     )
     if is_monthly_quote and not is_annual_quote:
         return months, f" × {months:g} mois"
@@ -423,7 +427,11 @@ def compute_grounded_cost_scenarios(
         archetype_counts[archetype] = archetype_counts.get(archetype, 0) + 1
 
         unit_mult = _safe_float(pl.get("unit_multiplier"), None)
-        eff_qty = unit_mult if (unit_mult is not None and unit_mult > 0) else qty
+        # Never let an LLM default unit_multiplier=1.0 wipe out a real BPDE quantity > 1
+        if unit_mult is not None and unit_mult > 0 and (qty <= 1.0 or unit_mult != 1.0):
+            eff_qty = unit_mult
+        else:
+            eff_qty = qty
 
         line_ev = list(ev_by_line.get(order) or [])
         if not line_ev and len(eff_items) == 1 and ev_unassigned:
