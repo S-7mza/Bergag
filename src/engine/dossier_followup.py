@@ -372,15 +372,26 @@ class DossierFollowupService:
         all_pids = [int(tender.portal_id)] + [int(p.portal_id) for p in peers]
         li_rows = (
             await session.execute(
-                select(LineItem.tender_id, LineItem.designation, LineItem.quantity, LineItem.unit)
+                select(
+                    LineItem.tender_id,
+                    LineItem.designation,
+                    LineItem.quantity,
+                    LineItem.unit,
+                    LineItem.technical_specs,
+                )
                 .where(LineItem.tender_id.in_(all_pids))
                 .order_by(LineItem.tender_id, LineItem.item_order)
             )
         ).all()
         li_by_pid: Dict[int, List[BdcLineItem]] = {}
-        for tid, desig, qty, unit in li_rows:
+        for tid, desig, qty, unit, specs in li_rows:
             li_by_pid.setdefault(int(tid), []).append(
-                BdcLineItem(designation=desig or "", quantity=qty, unit=unit)
+                BdcLineItem(
+                    designation=desig or "",
+                    quantity=qty,
+                    unit=unit,
+                    technical_specs=specs,
+                )
             )
 
         def _to_row(t_obj: Tender) -> BdcRelationRow:

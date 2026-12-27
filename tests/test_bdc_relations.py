@@ -219,3 +219,63 @@ def test_crawl_lag_margin_allows_repost_within_2h_of_last_seen():
     rel = classify_bdc_pair(a, b, buyer_name="ENSA")
     assert rel is not None
     assert rel["relation_kind"] == "relaunch_identical"
+
+
+def test_service_bdc_matches_technical_specs_and_links_cancellation_notice():
+    """Regression for #436688 (Cité Universitaire Saïss II Fès): scope moved from designation to technical_specs."""
+    buyer = "CITE UNIVERSITAIRE SAISS II FES"
+    old_scope = (
+        "Assistance au service des affaires estudiantines : Assurer l'accueil, le traitement des dossiers, "
+        "l'élaboration des cartes magnétiques, organiser le classement et l'archivage, assurer la gestion de base "
+        "de données. Coordination et suivi des activités organisées ; assister le centre médico-universitaire. "
+        "Assistance au service économique : préparation et insertion des avis d'achat et des appels d'offres ; "
+        "classement et archivage des dossiers ; organisation du bureau d'ordre économique ; suivi administratif "
+        "des paiements ; pilotage de l'organisation numérique et gestion des données du service. "
+        "Personnel qualifié et expérimenté disposant de diplômes en informatique."
+    )
+    expanded_specs = (
+        old_scope
+        + " Gestion des dossiers et archivage chronologique thématique physique et numérique des résidentes. "
+        "Production de supports tableaux de bord canevas fiches de suivi états statistiques périodiques notes de synthèse. "
+        "Préparation édition contrôle encodage suivi de remise des cartes magnétiques des étudiantes résidentes. "
+        "Appui logistique organisation réunions ateliers manifestations culturelles sportives scientifiques. "
+        "Suivi des bons de commande engagements facturation liquidations marchés publics tableaux de suivi budgétaire. "
+        "Maintenance préventive corrective parc informatique réseau local sauvegarde sécurité postes utilisateurs. "
+        "Communication institutionnelle mise à jour contenus numériques portail web messagerie professionnelle "
+        "assistance technique continue auprès des différents responsables administratifs techniques pédagogiques."
+    )
+    t_36 = BdcRelationRow(
+        436688, "36/2026", "Assistance technique au profit de la cité universitaire saïss II FES",
+        "active", _dt(26, 15, 20), _dt(28, 15, 30), _dt(26, 16, 16),
+        line_items=[
+            BdcLineItem(
+                designation="La présente prestation a pour objet la mise à disposition d'une équipe qualifiée :",
+                quantity=Decimal("30"),
+                unit="Agent x mois",
+                technical_specs=expanded_specs,
+            )
+        ],
+    )
+    t_34 = BdcRelationRow(
+        432258, "34/2026", "Assistance technique au profit de la cité universitaire saïss II FES",
+        "withdrawn", _dt(17, 8, 16), _dt(19, 12, 0), _dt(17, 9, 17),
+        line_items=[BdcLineItem(designation=old_scope, quantity=Decimal("30"), unit="Agent x mois", technical_specs=old_scope)],
+    )
+    t_24 = BdcRelationRow(
+        416584, "24/2026", "Assistance technique au profit de la cité universitaire saïss II FES",
+        "annule", _dt(3, 9, 59), _dt(5, 11, 0), None,
+        line_items=[BdcLineItem(designation=old_scope, quantity=Decimal("24"), unit="Agent x mois", technical_specs=old_scope)],
+    )
+    t_32_cancel = BdcRelationRow(
+        432157, "32/2026", "Décision d'Annulation du Bon de Commande 24/2026",
+        "annule", _dt(16, 15, 55), _dt(18, 16, 0), _dt(16, 15, 57),
+        line_items=[BdcLineItem(designation="l'annulation du Bon de commande N°24/2026 relatif à l'assistance technique.", quantity=Decimal("1"), unit="U")],
+    )
+
+    rels = classify_bdc_relations(t_36, [t_34, t_24, t_32_cancel], buyer_name=buyer, max_results=6)
+    by_id = {r["portal_id"]: r for r in rels}
+    assert 432258 in by_id and by_id[432258]["is_relaunch"] is True
+    assert 416584 in by_id and by_id[416584]["is_relaunch"] is True
+    assert by_id[416584]["relation_kind"] == "relaunch_adjusted"
+    assert 432157 in by_id and by_id[432157]["relation_kind"] == "cancellation_notice"
+    assert "24/2026" in by_id[432157]["diff_summary"]

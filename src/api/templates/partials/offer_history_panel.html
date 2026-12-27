@@ -194,8 +194,9 @@
                                       :class="{
                                           'bg-emerald-500/15 border-emerald-500/40 text-emerald-300': rel.is_relaunch && rel.is_newer && ['active', 'open'].includes(rel.status),
                                           'bg-indigo-500/15 border-indigo-500/35 text-indigo-300': rel.is_relaunch && !(rel.is_newer && ['active', 'open'].includes(rel.status)),
+                                          'bg-rose-500/15 border-rose-500/35 text-rose-200': rel.relation_kind === 'cancellation_notice',
                                           'bg-sky-500/15 border-sky-500/35 text-sky-300': rel.relation_kind === 'companion',
-                                          'bg-slate-800 border-slate-700 text-slate-300': !rel.is_relaunch && rel.relation_kind !== 'companion'
+                                          'bg-slate-800 border-slate-700 text-slate-300': !rel.is_relaunch && rel.relation_kind !== 'companion' && rel.relation_kind !== 'cancellation_notice'
                                       }"
                                       x-text="rel.relation_label"></span>
                                 <span class="text-slate-300" x-text="rel.reference"></span>

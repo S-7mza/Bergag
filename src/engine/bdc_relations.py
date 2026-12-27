@@ -102,6 +102,17 @@ class BdcLineItem:
     designation: str
     quantity: Optional[Decimal] = None
     unit: Optional[str] = None
+    technical_specs: Optional[str] = None
+
+
+def _line_match_text(item: BdcLineItem) -> str:
+    desig = (item.designation or "").strip()
+    specs = (item.technical_specs or "").strip()
+    if not specs or specs.lower() == desig.lower():
+        return desig
+    if not desig:
+        return specs
+    return f"{desig}\n{specs}"
 
 
 @dataclass(frozen=True)
@@ -208,7 +219,12 @@ def _line_pair_score(toks_a: Set[str], codes_a: Set[str], toks_b: Set[str], code
     # Require >= 2 shared tokens unless the line itself is a single specific word (e.g. "Déjeuner", "Disques")
     if len(shared) < 2 and max_sz > 2:
         return 0.0
-    return 0.65 * contain + 0.35 * jaccard
+    score = 0.65 * contain + 0.35 * jaccard
+    # Long prose service lines (e.g. 1-line assistance technique rewritten/expanded from 1.2k -> 4k chars)
+    # should score on containment when the shorter scope is clearly preserved inside the expanded rewrite.
+    if max_sz >= 30 and min_sz >= 15 and len(shared) >= 10 and contain >= 0.60:
+        return max(score, contain)
+    return score
 
 
 def match_line_items(
@@ -231,8 +247,8 @@ def match_line_items(
             "added_samples": [],
         }
 
-    e_feats = [_extract_line_tokens(it.designation) for it in earlier_items]
-    l_feats = [_extract_line_tokens(it.designation) for it in later_items]
+    e_feats = [_extract_line_tokens(_line_match_text(it)) for it in earlier_items]
+    l_feats = [_extract_line_tokens(_line_match_text(it)) for it in later_items]
 
     candidates: List[Tuple[float, int, int]] = []
     for i, (ta, ca) in enumerate(e_feats):
@@ -535,14 +551,73 @@ def classify_bdc_relations(
         "relaunch_adjusted": 1,
         "relaunch_reduced": 1,
         "relaunch_unverified": 2,
+        "cancellation_notice": 2,
         "companion": 3,
         "recurring_award": 4,
     }
     scored: List[Dict[str, Any]] = []
+    seen_pids: Set[int] = set()
     for cand in candidates:
         res = classify_bdc_pair(target, cand, buyer_name=buyer_name, max_relaunch_days=max_relaunch_days)
         if res is not None:
             scored.append(res)
+            seen_pids.add(int(res["portal_id"]))
+
+    # Attach standalone cancellation-decision notices (e.g. "Décision d'Annulation du Bon de Commande 24/2026")
+    # that explicitly reference target or any matched relaunch predecessor.
+    tracked_refs: Dict[str, str] = {}
+    if (target.reference or "").strip() and len((target.reference or "").strip()) >= 4:
+        tracked_refs[(target.reference or "").strip().lower()] = target.reference.strip()
+    for item in scored:
+        ref = (item.get("reference") or "").strip()
+        if ref and len(ref) >= 4:
+            tracked_refs[ref.lower()] = ref
+
+    if tracked_refs:
+        for cand in candidates:
+            if int(cand.portal_id) in seen_pids or int(cand.portal_id) == int(target.portal_id):
+                continue
+            cst = (cand.status or "").lower().strip()
+            title_l = _norm_ascii(cand.title or "")
+            if "annulation" not in title_l and cst not in ("annule", "annulé", "cancelled"):
+                continue
+            if "annul" not in title_l:
+                continue
+            matched_ref = None
+            for ref_low, ref_orig in tracked_refs.items():
+                if re.search(rf"(?<![a-z0-9]){re.escape(ref_low)}(?![a-z0-9])", title_l):
+                    matched_ref = ref_orig
+                    break
+            if not matched_ref:
+                continue
+            p_pub = _to_utc(cand.published_at)
+            p_dl = _to_utc(cand.deadline_at)
+            scored.append({
+                "portal_id": int(cand.portal_id),
+                "reference": cand.reference or f"#{cand.portal_id}",
+                "title": cand.title or "",
+                "status": cst,
+                "status_label": "Annulée" if cst in ("annule", "annulé", "cancelled") else (cst or "—"),
+                "date_label": p_pub.strftime("%d/%m/%Y") if p_pub else "",
+                "deadline_at": p_dl.strftime("%d/%m/%Y %H:%M") if p_dl else None,
+                "similarity_pct": 100,
+                "relation_kind": "cancellation_notice",
+                "relation_label": "Décision d'annulation liée",
+                "is_relaunch": False,
+                "is_newer": bool(
+                    _to_utc(cand.published_at)
+                    and _to_utc(target.published_at)
+                    and _to_utc(cand.published_at) > _to_utc(target.published_at)
+                ),
+                "diff_summary": f"Annule la consultation {matched_ref}",
+                "has_both_line_items": False,
+                "prev_in_next": 0.0,
+                "next_in_prev": 0.0,
+                "shared_brands": [],
+                "detail_url": f"/ao/{cand.portal_id}" if (cand.source_type or "bdc").lower() == "ao" else f"/avis/{cand.portal_id}",
+            })
+            seen_pids.add(int(cand.portal_id))
+
     scored.sort(
         key=lambda x: (
             kind_rank.get(x["relation_kind"], 9),
