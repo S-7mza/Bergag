@@ -1288,8 +1288,9 @@ def _read_offer_documents_sync(
             "matches": [],
         }
 
-    eff_k = max(1, min(8, int(top_k or 4)))
     q = (query or "").strip()
+    # Keep interactive search lean (<=8 chunks), but allow full-doc indexing when query is empty.
+    eff_k = max(1, min(8 if q else 60, int(top_k or 4)))
     matches: List[Dict[str, Any]] = []
     fallback_preview = False
 
