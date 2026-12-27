@@ -222,9 +222,28 @@ def test_resolve_authoritative_bpde_items_prefers_verified_multi_line_cps_over_g
     bl_txt = " ".join(str(v) for row in bl_wb.active.iter_rows(values_only=True) for v in row if v is not None)
     assert "Prise en charge des évolutions" in bl_txt
 
-    # Safety: never override real priced sourcing_items!
+    # Safety: never override real priced sourcing_items when bpde_overrides is NOT a larger verified multi-line CPS!
     priced_prep = {
         "sourcing_items": [{"item_order": 1, "designation": "Real quoted item", "quantity": 2.0, "buy_price_ht": 500.0}],
-        "analysis_meta": prep["analysis_meta"],
+        "analysis_meta": {
+            "bpde_overrides": [
+                {"ref": "BPDE-P1", "designation": "Unverified OCR row", "unit": "U", "qty": 1.0, "pu_ht": 100.0},
+            ]
+        },
     }
     assert resolve_authoritative_bpde_items(priced_prep)[0]["designation"] == "Real quoted item"
+
+    # Real prod #10001047944 case: 1 stale-priced portal summary row + 3 manual_user verified CPS rows -> MUST expand to 3!
+    stale_single_row_prep = {
+        "sourcing_items": [{"item_order": 1, "designation": "Generic (lot unique)", "unit": "F", "quantity": 1.0, "buy_price_ht": 312500.0, "sell_price_ht": 375000.0}],
+        "analysis_meta": {
+            "bpde_overrides": [
+                {"ref": "BPDE-P1", "designation": "Nouveau portail internet", "unit": "Ensemble", "qty": 1.0, "pu_ht": 165000.0, "source": "manual_user", "pu_source": "manual_quote"},
+                {"ref": "BPDE-P2", "designation": "Nouveau portail intranet", "unit": "Ensemble", "qty": 1.0, "pu_ht": 125000.0, "source": "manual_user", "pu_source": "manual_quote"},
+                {"ref": "BPDE-P3", "designation": "Prise en charge des évolutions", "unit": "Jours*Hommes", "qty": 100.0, "pu_ht": 3500.0, "source": "manual_user", "pu_source": "manual_quote"},
+            ]
+        },
+    }
+    exp_rows = resolve_authoritative_bpde_items(stale_single_row_prep)
+    assert len(exp_rows) == 3
+    assert normalize_financials(exp_rows)["total_sell_ht"] == 640000.0

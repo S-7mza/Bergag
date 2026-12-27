@@ -460,7 +460,20 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
         for it in s_items
         if isinstance(it, dict)
     )
-    if bpde_ovr and (not s_items or (len(s_items) == 1 and not has_priced_sourcing and len(bpde_ovr) >= 1)):
+    has_verified_bpde = any(
+        str(b.get("source") or "").lower() in ("manual_user", "vision_verified")
+        or str(b.get("pu_source") or "").lower() == "manual_quote"
+        for b in bpde_ovr
+    )
+    prefer_bpde = bool(
+        bpde_ovr
+        and (
+            not s_items
+            or (len(bpde_ovr) > len(s_items) and (has_verified_bpde or not has_priced_sourcing))
+            or (len(s_items) == 1 and not has_priced_sourcing)
+        )
+    )
+    if prefer_bpde:
         out: List[Dict[str, Any]] = []
         for idx, b in enumerate(bpde_ovr, start=1):
             qty = b.get("qty") if b.get("qty") is not None else b.get("quantity")
