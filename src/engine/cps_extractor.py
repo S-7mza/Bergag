@@ -95,10 +95,14 @@ class CPSDeterministicExtractor:
         cls,
         tender_data: Dict[str, Any],
         zip_path: Optional[Path] = None,
+        *,
+        allow_ocr: bool = False,
     ) -> CPSFindings:
         """
         Inspects every file inside the tender's cached .zip individually (RC, CPS, BPDE, Additif, Annexes)
         to extract blocking clauses, certifications, and flag scanned/unreadable documents.
+        Defaults to `allow_ocr=False` so HTTP API requests never block or SIGABRT Gunicorn workers on
+        multi-page scanned PDFs; pass `allow_ocr=True` only from background workers / CLI scripts.
         """
         portal_id = tender_data.get("portal_id")
         target_zip = zip_path or (ATTACHMENTS_DIR / f"tender_{portal_id}.zip" if portal_id else None)
@@ -108,7 +112,11 @@ class CPSDeterministicExtractor:
         try:
             from src.scraper.attachment_worker import AttachmentWorker
             worker = AttachmentWorker()
-            res = worker.extract_from_zip_bytes(target_zip.read_bytes(), archive_name=target_zip.name)
+            res = worker.extract_from_zip_bytes(
+                target_zip.read_bytes(),
+                archive_name=target_zip.name,
+                allow_ocr=allow_ocr,
+            )
         except Exception as e:
             logger.debug(f"Multi-file ZIP inspection fallback for #{portal_id}: {e}")
             return cls.extract(tender_data)
@@ -139,10 +147,10 @@ class CPSDeterministicExtractor:
         return findings
 
     @staticmethod
-    def get_cached_attachment_text(portal_id: int) -> str:
+    def get_cached_attachment_text(portal_id: int, *, allow_ocr: bool = False) -> str:
         """
         Returns cached extracted text for a tender's .zip archive if present on disk.
-        Extracts and caches on first hit if tender_{portal_id}.zip already exists.
+        Extracts digital text (never blocking OCR unless `allow_ocr=True`) and caches on first hit.
         """
         if not portal_id:
             return ""
@@ -159,9 +167,13 @@ class CPSDeterministicExtractor:
                 from src.scraper.attachment_worker import AttachmentWorker
 
                 worker = AttachmentWorker()
-                res = worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
+                res = worker.extract_from_zip_bytes(
+                    zip_path.read_bytes(),
+                    archive_name=zip_path.name,
+                    allow_ocr=allow_ocr,
+                )
                 text = (res.combined_text or "").strip()
-                if text:
+                if text and allow_ocr:
                     EXTRACTED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
                     txt_path.write_text(text, encoding="utf-8")
                 return text

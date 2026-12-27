@@ -66,7 +66,11 @@ function aoDetailPage(portalId) {
                 const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDefault) : (localStorage.getItem('bergag_selected_profile') || userDefault)) || 'all';
                 const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}&fast=1`);
                 if (!res.ok) {
-                    this.error = `Appel d'Offres #${this.portalId} introuvable ou accès restreint.`;
+                    if (res.status === 404 || res.status === 403 || res.status === 401) {
+                        this.error = `Appel d'Offres #${this.portalId} introuvable ou accès restreint.`;
+                    } else {
+                        this.error = `Erreur temporaire lors du chargement de l'AO #${this.portalId} (HTTP ${res.status}).`;
+                    }
                     this.loading = false;
                     this._stopLoadTimer();
                     return;
