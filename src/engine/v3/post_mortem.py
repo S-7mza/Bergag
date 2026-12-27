@@ -591,8 +591,8 @@ async def build_post_mortem_context_from_db(
         if outcome_row and outcome_row.awarded_amount_ttc is not None
         else None
     )
-    devis_count = getattr(outcome_row, "devis_received_count", None) if outcome_row else None
-    award_date = str(outcome_row.award_date)[:10] if outcome_row and outcome_row.award_date else None
+    devis_count = getattr(outcome_row, "devis_count", None) if outcome_row else None
+    award_date = str(outcome_row.awarded_at)[:10] if outcome_row and outcome_row.awarded_at else None
     cancellation_reason = getattr(outcome_row, "cancellation_reason", None) if outcome_row else None
     my_bid_ttc = (
         float(outcome_row.bid_amount_mad)
@@ -600,24 +600,39 @@ async def build_post_mortem_context_from_db(
         else None
     )
 
-    # Fallback to Award table by compound natural key if TenderOutcome missing winner/amount
-    if (not winner_name or awarded_ttc is None) and getattr(tender, "compound_key", None):
-        aw = (
-            await session.execute(
-                select(Award)
-                .where(Award.compound_key == tender.compound_key)
-                .order_by(desc(Award.award_date))
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+    # Fallback to Award table by compound_ref_key or tender_id if outcome fields missing
+    if not winner_name or awarded_ttc is None or devis_count is None:
+        aw = None
+        if outcome_row and getattr(outcome_row, "award_id", None):
+            aw = (
+                await session.execute(select(Award).where(Award.id == outcome_row.award_id))
+            ).scalar_one_or_none()
+        if aw is None and getattr(tender, "compound_ref_key", None):
+            aw = (
+                await session.execute(
+                    select(Award)
+                    .where(Award.compound_ref_key == tender.compound_ref_key)
+                    .order_by(desc(Award.published_at))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        if aw is None:
+            aw = (
+                await session.execute(
+                    select(Award)
+                    .where(Award.tender_id == portal_id)
+                    .order_by(desc(Award.published_at))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
         if aw is not None:
             winner_name = winner_name or getattr(aw, "winner_name", None)
-            if awarded_ttc is None and getattr(aw, "amount_mad", None) is not None:
-                awarded_ttc = float(aw.amount_mad)
+            if awarded_ttc is None and getattr(aw, "amount_ttc", None) is not None:
+                awarded_ttc = float(aw.amount_ttc)
             if devis_count is None and getattr(aw, "devis_received_count", None) is not None:
                 devis_count = int(aw.devis_received_count)
-            if not award_date and getattr(aw, "award_date", None):
-                award_date = str(aw.award_date)[:10]
+            if not award_date and getattr(aw, "published_at", None):
+                award_date = str(aw.published_at)[:10]
             if outcome_status in ("open", "active", "closed") and getattr(aw, "status", None):
                 outcome_status = _norm_status(aw.status)
 
@@ -695,13 +710,14 @@ async def build_post_mortem_context_from_db(
     winner_recent: List[Dict[str, Any]] = []
 
     buyer_id = getattr(tender, "buyer_id", None)
-    if buyer_id is not None:
+    clean_buyer_upper = (buyer_name or "").strip().upper()
+    if clean_buyer_upper and clean_buyer_upper != "ADMINISTRATION PUBLIQUE":
         try:
             buyer_total_awards = int(
                 (
                     await session.execute(
                         select(func.count(Award.id)).where(
-                            Award.buyer_id == buyer_id,
+                            func.upper(Award.buyer_name_raw) == clean_buyer_upper,
                             func.lower(Award.status).like("attribu%"),
                         )
                     )
@@ -716,30 +732,41 @@ async def build_post_mortem_context_from_db(
         try:
             w_rows = (
                 await session.execute(
-                    select(Award.reference, Award.amount_mad, Award.award_date, Award.buyer_id, Award.title)
+                    select(
+                        Award.reference,
+                        Award.amount_ttc,
+                        Award.published_at,
+                        Award.buyer_name_raw,
+                        Award.title_raw,
+                    )
                     .where(
                         func.upper(Award.winner_name) == clean_winner.upper(),
                         func.lower(Award.status).like("attribu%"),
                     )
-                    .order_by(desc(Award.award_date))
+                    .order_by(desc(Award.published_at))
                     .limit(100)
                 )
             ).all()
             winner_total_wins = len(w_rows)
-            w_amounts = [float(r.amount_mad) for r in w_rows if r.amount_mad is not None and float(r.amount_mad) > 0]
+            w_amounts = [float(r.amount_ttc) for r in w_rows if r.amount_ttc is not None and float(r.amount_ttc) > 0]
             if w_amounts:
                 _, winner_median_ticket, _ = _compute_percentiles(w_amounts)
-            if buyer_id is not None:
-                winner_buyer_wins = sum(1 for r in w_rows if r.buyer_id == buyer_id)
+            if clean_buyer_upper and clean_buyer_upper != "ADMINISTRATION PUBLIQUE":
+                winner_buyer_wins = sum(
+                    1 for r in w_rows if (r.buyer_name_raw or "").strip().upper() == clean_buyer_upper
+                )
                 if buyer_total_awards > 0:
                     winner_buyer_share = round((winner_buyer_wins / buyer_total_awards) * 100.0, 1)
             for r in w_rows[:5]:
                 winner_recent.append({
                     "reference": r.reference,
-                    "title": str(r.title or "")[:120],
-                    "amount_ttc": float(r.amount_mad) if r.amount_mad is not None else None,
-                    "award_date": str(r.award_date)[:10] if r.award_date else None,
-                    "same_buyer": bool(buyer_id is not None and r.buyer_id == buyer_id),
+                    "title": str(r.title_raw or "")[:120],
+                    "amount_ttc": float(r.amount_ttc) if r.amount_ttc is not None else None,
+                    "award_date": str(r.published_at)[:10] if r.published_at else None,
+                    "same_buyer": bool(
+                        clean_buyer_upper
+                        and (r.buyer_name_raw or "").strip().upper() == clean_buyer_upper
+                    ),
                 })
         except Exception as exc:
             logger.debug("Winner profile query skipped for %s: %s", clean_winner, exc)
