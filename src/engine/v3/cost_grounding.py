@@ -354,17 +354,14 @@ def _detect_billing_period_multiplier(
     if not months or months <= 0:
         return 1.0, ""
     blob = f"{notes or ''} {product_title or ''}".lower()
-    is_monthly_quote = (
-        (web_price_period or "").lower() == "monthly"
-        or any(tok in blob for tok in ("/mois", "par mois", "per month", "/month", "/mo", "mensuel", "user/month", "utilisateur/mois"))
+    explicit_monthly_note = any(
+        tok in blob for tok in ("/mois", "par mois", "per month", "/month", "/mo", "mensuel", "user/month", "utilisateur/mois")
     )
-    # Only treat as annual when it is NOT explicitly quoted per month (avoid parenthetical "(soit 360$/an)" canceling "30$/mois")
-    is_annual_quote = (
+    is_monthly_quote = explicit_monthly_note or (web_price_period or "").lower() == "monthly"
+    # Only treat as annual when the source text is NOT explicitly quoted per month
+    is_annual_quote = (not explicit_monthly_note) and (
         (web_price_period or "").lower() == "annual"
-        or (
-            not is_monthly_quote
-            and any(tok in blob for tok in ("/an", "par an", "per year", "/year", "/yr", "annuel", "annual"))
-        )
+        or any(tok in blob for tok in ("/an", "par an", "per year", "/year", "/yr", "annuel", "annual"))
     )
     if is_monthly_quote and not is_annual_quote:
         return months, f" × {months:g} mois"
