@@ -1947,6 +1947,8 @@ class BpdeOverrideItem(BaseModel):
     designation: Optional[str] = None
     unit: Optional[str] = None
     qty: Optional[float] = None
+    pu_ht: Optional[float] = None
+    pu_source: Optional[str] = None
     page: Optional[int] = None
     source: str = "manual_user"
     note: Optional[str] = None
@@ -2095,14 +2097,23 @@ async def save_bpde_overrides(
         if not ref_clean:
             continue
         src = "vision_ai" if "vision" in (it.source or "").lower() else "manual_user"
+        prev = by_key.get(_nref(ref_clean), {})
+        eff_pu = float(it.pu_ht) if it.pu_ht is not None else prev.get("pu_ht")
+        eff_pu_src = (
+            (it.pu_source or "manual_quote")
+            if it.pu_ht is not None
+            else prev.get("pu_source")
+        )
         entry: Dict[str, Any] = {
             "ref": ref_clean,
-            "designation": str(it.designation or "").strip()[:160] or by_key.get(_nref(ref_clean), {}).get("designation", ""),
-            "unit": str(it.unit or "").strip()[:32] or None,
-            "qty": float(it.qty) if it.qty is not None else None,
-            "page": int(it.page) if it.page is not None else None,
+            "designation": str(it.designation or "").strip()[:160] or prev.get("designation", ""),
+            "unit": str(it.unit or "").strip()[:32] or prev.get("unit"),
+            "qty": float(it.qty) if it.qty is not None else prev.get("qty"),
+            "pu_ht": round(float(eff_pu), 2) if eff_pu is not None else None,
+            "pu_source": eff_pu_src,
+            "page": int(it.page) if it.page is not None else prev.get("page"),
             "source": src,
-            "note": str(it.note or "").strip()[:160] or None,
+            "note": str(it.note or "").strip()[:160] or prev.get("note"),
             "verified_by": user.email,
             "verified_at": now_iso,
         }
@@ -2180,7 +2191,8 @@ async def save_bpde_overrides(
             q_s = f"{row['qty']:g}" if row.get("qty") is not None else "N/P"
             u_s = f" {row['unit']}" if row.get("unit") else ""
             p_s = f" (p.{row['page']})" if row.get("page") else ""
-            lines_txt.append(f"- {row['ref']}{p_s}: {row.get('designation') or ''} | Qté={q_s}{u_s} | Source={row.get('source')}")
+            pu_s = f" | PU HT={row['pu_ht']:,.2f} DH ({row.get('pu_source') or 'devis'})" if row.get("pu_ht") is not None else ""
+            lines_txt.append(f"- {row['ref']}{p_s}: {row.get('designation') or ''} | Qté={q_s}{u_s}{pu_s} | Source={row.get('source')}")
         summary_text = "\n".join(lines_txt)
         sha = hashlib.sha256(f"bpde_verified|{portal_id}|{summary_text}".encode("utf-8")).hexdigest()
 
@@ -2221,4 +2233,167 @@ async def save_bpde_overrides(
         "bpde_overrides": merged,
         "pricing_limits": new_pl,
         "rag_synced": rag_synced,
+    }
+
+
+@router.post("/api/tenders/{portal_id}/bpde/reprice")
+async def reprice_bpde_lines(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Re-run ONLY Stage 2 pricing over all verified BPDE rows (never overwrites user manual_quote prices)."""
+    import re as _re
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.pipeline import reprice_bpde_lines_with_stage2
+    from src.engine.v3.pricing_limits import compute_pricing_limits
+
+    tenant_id = user.tenant_id
+    t = (
+        await session.execute(
+            select(Tender).options(selectinload(Tender.buyer)).where(Tender.portal_id == int(portal_id))
+        )
+    ).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+    ao_det = (
+        await session.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))
+    ).scalar_one_or_none()
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    existing_ov = [x for x in (meta.get("bpde_overrides") or []) if isinstance(x, dict)]
+
+    latest_run = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.schema_version == "3.0",
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+    dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
+    base_gc = (latest_run.result_json or {}).get("grounded_cost") if (latest_run and isinstance(latest_run.result_json, dict)) else None
+    pre_pl = compute_pricing_limits(
+        source_type=str(getattr(t, "source_type", "ao") or "ao"),
+        title=str(getattr(t, "title", None) or ""),
+        main_category=str(getattr(t, "main_category", None) or ""),
+        ao_detail=ao_det,
+        dce_text=dce_t,
+        bpde_overrides=existing_ov or None,
+        grounded_cost=base_gc,
+    )
+    bpde_lines = list(pre_pl.get("bpde_lines") or [])
+    if not bpde_lines:
+        return {"success": False, "detail": "Aucune ligne BPDE extraite à chiffrer."}
+
+    buyer_name = (getattr(t.buyer, "official_name", None) if getattr(t, "buyer", None) else None) or "Administration publique"
+    ctx_parts = []
+    if pre_pl.get("payment_days"):
+        ctx_parts.append(f"paiement {pre_pl['payment_days']}j")
+    if pre_pl.get("warranty_months"):
+        ctx_parts.append(f"garantie {pre_pl['warranty_months']} mois")
+    if pre_pl.get("caution_definitive_pct"):
+        ctx_parts.append(f"caution def. {pre_pl['caution_definitive_pct']}%")
+    if pre_pl.get("retenue_garantie_pct"):
+        ctx_parts.append(f"retenue {pre_pl['retenue_garantie_pct']}%")
+    if pre_pl.get("penalty_per_day_mad"):
+        ctx_parts.append(f"pénalité {pre_pl['penalty_per_day_mad']} DH/j")
+
+    cfg = await load_ai_runtime_config(session)
+    try:
+        reprice_res = await reprice_bpde_lines_with_stage2(
+            bpde_lines=bpde_lines,
+            title=str(getattr(t, "title", None) or ""),
+            buyer_name=buyer_name,
+            estimation_mad_ttc=pre_pl.get("estimation_mad_ttc"),
+            contract_context=", ".join(ctx_parts),
+            config=cfg,
+        )
+    except Exception as exc:
+        logger.exception("BPDE reprice failed for #%s: %s", portal_id, exc)
+        return {"success": False, "detail": f"Chiffrage Stage 2 indisponible : {type(exc).__name__}."}
+
+    def _nref(v: Any) -> str:
+        return _re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    by_key: Dict[str, Dict[str, Any]] = {_nref(x.get("ref")): dict(x) for x in existing_ov if x.get("ref")}
+    line_map = {_nref(b.get("ref")): b for b in bpde_lines if b.get("ref")}
+    for est in reprice_res.get("line_estimates") or []:
+        k = _nref(est.get("ref"))
+        if k in by_key and by_key[k].get("pu_source") == "manual_quote" and by_key[k].get("pu_ht") is not None:
+            continue  # Never overwrite a real user supplier quote
+        base = by_key.get(k) or line_map.get(k) or {}
+        by_key[k] = {
+            "ref": base.get("ref") or est["ref"],
+            "designation": str(base.get("designation") or "")[:160],
+            "unit": base.get("unit"),
+            "qty": base.get("qty"),
+            "page": base.get("page"),
+            "source": base.get("verified_source") or base.get("source") or "ai_estimate",
+            "pu_ht": est["pu_ht"],
+            "pu_source": "ai_estimate",
+            "note": est.get("basis") or None,
+            "verified_by": user.email,
+            "verified_at": now_iso,
+        }
+    merged = list(by_key.values())
+    if prep is None:
+        meta["bpde_overrides"] = merged
+        prep = TenderPreparation(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            source_type=str(getattr(t, "source_type", "ao") or "ao"),
+            analysis_meta=meta,
+            updated_by=f"bpde_reprice:{user.email}",
+        )
+        session.add(prep)
+    else:
+        meta["bpde_overrides"] = merged
+        prep.analysis_meta = meta
+        prep.updated_by = f"bpde_reprice:{user.email}"
+        flag_modified(prep, "analysis_meta")
+
+    new_pl = compute_pricing_limits(
+        source_type=str(getattr(t, "source_type", "ao") or "ao"),
+        title=str(getattr(t, "title", None) or ""),
+        main_category=str(getattr(t, "main_category", None) or ""),
+        ao_detail=ao_det,
+        dce_text=dce_t,
+        bpde_overrides=merged,
+        grounded_cost=base_gc,
+    )
+    if latest_run is not None and isinstance(latest_run.result_json, dict):
+        rj = dict(latest_run.result_json)
+        rj["pricing_limits"] = new_pl
+        ca = dict(rj.get("commercial_analysis") or {})
+        ca["bpde_cost_rollup"] = new_pl.get("bpde_cost_rollup")
+        rj["commercial_analysis"] = ca
+        latest_run.result_json = rj
+        flag_modified(latest_run, "result_json")
+
+    await session.commit()
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "model": reprice_res.get("model"),
+        "cost_usd": round(float(reprice_res.get("cost_usd") or 0.0), 6),
+        "latency_ms": reprice_res.get("latency_ms"),
+        "lines_priced": len(reprice_res.get("line_estimates") or []),
+        "pricing_limits": new_pl,
     }

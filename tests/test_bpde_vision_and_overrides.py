@@ -95,3 +95,91 @@ def test_build_bpde_diff_repairs_duplicate_page_refs():
     assert [d["ref"] for d in diff] == ["BPDE01-P1", "BPDE01-P2"]
     assert [d["vision_qty"] for d in diff] == [36.0, 6.0]
     assert all(d["change_type"] == "fill_missing" for d in diff)
+
+
+def test_bpde_cost_rollup_flips_floor_only_when_all_user_quoted():
+    ocr_text = """
+BORDEREAU DES PRIX-DETAIL ESTIMATIF N°02
+Désignation de la prestation Unité Quantité
+1 Entretien systématique Intervention 10
+2 Fourniture kit U 1
+(Signature et cachet du concurrent)
+"""
+    # Partial quote -> NOT reliable break-even
+    pl_part = compute_pricing_limits(
+        source_type="ao",
+        title="Entretien ponts bascules",
+        main_category="Services",
+        ao_detail=SimpleNamespace(estimation_mad=563880.0, caution_provisoire_mad=14000.0),
+        dce_text=ocr_text,
+        bpde_overrides=[{"ref": "BPDE02-P1", "qty": 10, "pu_ht": 3000, "pu_source": "manual_quote", "source": "manual_user"}],
+    )
+    assert pl_part["economic_floor_reliable"] is False
+    assert pl_part["source_tags"]["economic_floor"] == "PARTIAL_BPDE_QUOTES"
+    assert pl_part["bpde_cost_rollup"]["purchase_total_ht"] == 30000.0
+
+    # Complete AI estimate -> indicative only (economic_floor_reliable stays False)
+    pl_ai = compute_pricing_limits(
+        source_type="ao",
+        title="Entretien ponts bascules",
+        main_category="Services",
+        ao_detail=SimpleNamespace(estimation_mad=563880.0, caution_provisoire_mad=14000.0),
+        dce_text=ocr_text,
+        bpde_overrides=[
+            {"ref": "BPDE02-P1", "qty": 10, "pu_ht": 3000, "pu_source": "ai_estimate", "source": "vision_ai"},
+            {"ref": "BPDE02-P2", "qty": 1, "pu_ht": 100000, "pu_source": "ai_estimate", "source": "vision_ai"},
+        ],
+    )
+    assert pl_ai["economic_floor_reliable"] is False
+    assert pl_ai["source_tags"]["economic_floor"] == "AI_BPDE_ESTIMATE"
+    assert pl_ai["bpde_cost_rollup"]["purchase_total_ht"] == 130000.0
+
+    # Complete user-quoted BPDE -> flips floor reliable + plots break_even_pct on bar!
+    pl_full = compute_pricing_limits(
+        source_type="ao",
+        title="Entretien ponts bascules",
+        main_category="Services",
+        ao_detail=SimpleNamespace(estimation_mad=563880.0, caution_provisoire_mad=14000.0),
+        dce_text=ocr_text,
+        bpde_overrides=[
+            {"ref": "BPDE02-P1", "qty": 10, "pu_ht": 20000, "pu_source": "manual_quote", "source": "manual_user"},
+            {"ref": "BPDE02-P2", "qty": 1, "pu_ht": 180000, "pu_source": "manual_quote", "source": "manual_user"},
+        ],
+    )
+    assert pl_full["economic_floor_reliable"] is True
+    assert pl_full["source_tags"]["economic_floor"] == "VERIFIED_BPDE_QUOTES"
+    assert pl_full["bar"]["break_even_pct"] is not None
+    assert pl_full["profitability_status"] == "VIABLE"
+
+
+@pytest.mark.asyncio
+async def test_reprice_bpde_lines_skips_user_quoted_rows():
+    from src.engine.v3.pipeline import reprice_bpde_lines_with_stage2
+
+    called_payloads = []
+
+    async def _fake_stage2(**kwargs):
+        called_payloads.append(kwargs["user_payload"])
+        return {
+            "model": "fake-s2",
+            "parsed": {"lines": [{"n": 2, "pu_ht_likely": 50000, "basis": "marché", "confidence": "moyenne", "needs_quote": True}]},
+            "input_tokens": 10,
+            "output_tokens": 10,
+            "cost_usd": 0.0001,
+            "latency_ms": 50,
+        }
+
+    res = await reprice_bpde_lines_with_stage2(
+        bpde_lines=[
+            {"ref": "BPDE01-P1", "designation": "Entretien", "unit": "Intervention", "qty": 36, "pu_ht": 1200, "pu_source": "manual_quote"},
+            {"ref": "BPDE01-P4", "designation": "Kit Mettler", "unit": "U", "qty": 1},
+        ],
+        title="Ponts bascules",
+        buyer_name="Casablanca Prestations",
+        config={},
+        stage_caller=_fake_stage2,
+    )
+    assert len(res["line_estimates"]) == 1
+    assert res["line_estimates"][0]["ref"] == "BPDE01-P4"
+    assert res["line_estimates"][0]["pu_ht"] == 50000.0
+    assert "BPDE01-P1" not in called_payloads[0]

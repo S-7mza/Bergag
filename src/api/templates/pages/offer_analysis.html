@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227l"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227m"></script>
 {% endblock %}
 
 {% block content %}
@@ -768,8 +768,9 @@
                                         <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Point mort coût</span>
                                         <span class="font-bold tabular-nums"
                                               :class="pricingLimits.economic_floor_reliable ? 'text-slate-900 dark:text-white' : 'text-amber-700 dark:text-amber-300'"
-                                              x-text="pricingLimits.economic_floor_reliable && pricingLimits.economic_break_even_ttc != null ? Math.round(pricingLimits.economic_break_even_ttc).toLocaleString('fr-FR') + ' DH TTC' : 'Devis requis'"></span>
-                                        <span class="block text-[9px] text-slate-500 dark:text-slate-400" x-text="pricingLimits.economic_floor_reliable ? 'Fiable' : ('Coût ' + (pricingLimits.cost_reliability || 'non fiable'))"></span>
+                                              x-text="pricingLimits.economic_floor_reliable && pricingLimits.economic_break_even_ttc != null ? Math.round(pricingLimits.economic_break_even_ttc).toLocaleString('fr-FR') + ' DH TTC' : (pricingLimits.bpde_cost_rollup?.break_even_ttc != null ? ('~' + Math.round(pricingLimits.bpde_cost_rollup.break_even_ttc).toLocaleString('fr-FR') + ' DH (est.)') : 'Devis requis')"></span>
+                                        <span class="block text-[9px] text-slate-500 dark:text-slate-400"
+                                              x-text="pricingLimits.source_tags?.economic_floor === 'VERIFIED_BPDE_QUOTES' ? 'Devis BPDE vérifiés' : (pricingLimits.source_tags?.economic_floor === 'AI_BPDE_ESTIMATE' ? ('Est. IA ' + pricingLimits.bpde_cost_rollup.priced_lines + '/' + pricingLimits.bpde_cost_rollup.total_lines + ' — à confirmer') : (pricingLimits.source_tags?.economic_floor === 'PARTIAL_BPDE_QUOTES' ? ('Partiel ' + pricingLimits.bpde_cost_rollup.priced_lines + '/' + pricingLimits.bpde_cost_rollup.total_lines + ' lignes') : (pricingLimits.economic_floor_reliable ? 'Fiable' : ('Coût ' + (pricingLimits.cost_reliability || 'non fiable')))))"></span>
                                     </div>
                                 </div>
 
@@ -844,9 +845,14 @@
                                                 <span x-text="bpdeVisionLoading ? 'Analyse PDF…' : 'Vérifier BPDE via Vision IA'"></span>
                                             </button>
                                             <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
+                                                    @click="bpdeOpen = true; repriceBpdeLines()" :disabled="bpdeRepricing"
+                                                    class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
+                                                <span x-text="bpdeRepricing ? 'Chiffrage…' : 'Re-chiffrer BPDE'"></span>
+                                            </button>
+                                            <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
                                                     @click="bpdeOpen = true; startBpdeEdit()"
                                                     class="px-2.5 py-1 rounded-md bg-analysis-card border hover:border-emerald-500/50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                                                    x-text="bpdeEditMode ? 'Annuler' : 'Modifier qtés'"></button>
+                                                    x-text="bpdeEditMode ? 'Annuler' : 'Modifier qtés / PU'"></button>
                                         </div>
                                     </div>
 
@@ -922,6 +928,8 @@
                                                     <th class="px-2.5 py-1.5">Désignation</th>
                                                     <th class="px-2.5 py-1.5 whitespace-nowrap">Unité</th>
                                                     <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Qté</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">PU achat HT</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Total HT</th>
                                                     <th class="px-2.5 py-1.5 whitespace-nowrap">Source</th>
                                                 </tr>
                                             </thead>
@@ -932,6 +940,11 @@
                                                         <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="bl.designation || '—'"></td>
                                                         <td class="px-2.5 py-1.5 font-mono whitespace-nowrap text-slate-500" x-text="bl.unit || '—'"></td>
                                                         <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold" x-text="bl.qty != null ? bl.qty : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums"
+                                                            :class="bl.pu_source === 'manual_quote' ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-amber-700 dark:text-amber-300'"
+                                                            x-text="bl.pu_ht != null ? (Math.round(bl.pu_ht).toLocaleString('fr-FR') + (bl.pu_source === 'ai_estimate' ? '*' : '')) : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold"
+                                                            x-text="bl.line_total_ht != null ? Math.round(bl.line_total_ht).toLocaleString('fr-FR') : '—'"></td>
                                                         <td class="px-2.5 py-1.5 whitespace-nowrap">
                                                             <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
                                                                   :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
@@ -940,7 +953,23 @@
                                                     </tr>
                                                 </template>
                                             </tbody>
+                                            <tfoot x-show="pricingLimits.bpde_cost_rollup?.purchase_total_ht != null" class="border-t bg-analysis-inset text-[10px] font-mono">
+                                                <tr>
+                                                    <td colspan="5" class="px-2.5 py-1.5 text-right text-slate-600 dark:text-slate-300">
+                                                        Achat HT (<span x-text="pricingLimits.bpde_cost_rollup?.priced_lines + '/' + pricingLimits.bpde_cost_rollup?.total_lines"></span> lignes)
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht != null"
+                                                              x-text="' · + BFR/caution/garantie ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+                                                    </td>
+                                                    <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white tabular-nums"
+                                                        x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ht || 0).toLocaleString('fr-FR') + ' HT'"></td>
+                                                    <td class="px-2.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
+                                                        x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ttc || 0).toLocaleString('fr-FR') + ' TTC'"></td>
+                                                </tr>
+                                            </tfoot>
                                         </table>
+                                        <p x-show="(pricingLimits.bpde_lines || []).some(b => b.pu_source === 'ai_estimate')" class="px-2.5 py-1 text-[9px] text-amber-700 dark:text-amber-300 font-mono border-t border-slate-500/15">
+                                            * Estimation IA indicative — cliquez « Modifier qtés / PU » pour saisir vos devis fournisseurs réels.
+                                        </p>
                                     </div>
 
                                     <!-- Inline Manual Edit Table -->
@@ -953,6 +982,7 @@
                                                         <th class="px-2 py-1">Désignation</th>
                                                         <th class="px-2 py-1">Unité</th>
                                                         <th class="px-2 py-1 text-right">Qté</th>
+                                                        <th class="px-2 py-1 text-right">PU achat HT</th>
                                                         <th class="px-2 py-1">Page</th>
                                                     </tr>
                                                 </thead>
@@ -963,6 +993,7 @@
                                                             <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="dr.designation"></td>
                                                             <td class="px-2 py-1"><input type="text" x-model="dr.unit" class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
                                                             <td class="px-2 py-1 text-right"><input type="number" step="any" x-model="dr.qty" class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
+                                                            <td class="px-2 py-1 text-right"><input type="number" step="any" placeholder="Devis HT" @input="dr.pu_source = 'manual_quote'" x-model="dr.pu_ht" class="w-24 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
                                                             <td class="px-2 py-1"><input type="number" min="1" x-model="dr.page" class="w-12 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
                                                         </tr>
                                                     </template>

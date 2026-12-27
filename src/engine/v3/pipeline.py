@@ -273,9 +273,25 @@ async def run_v3_analysis_pipeline(
     )
     s1_parsed = s1_res["parsed"]
 
-    # Feed normalized lines summary from Stage 1 (+ optional grounded cost/WBS v3.1) into Stage 2 pricing
+    # Feed normalized lines summary from Stage 1 (+ verified BPDE lines + optional grounded cost/WBS v3.1) into Stage 2 pricing
     norm_lines = json.dumps(s1_parsed.get("lines") or [], ensure_ascii=False)[:3000]
     s2_input = f"{facts_payload}\n\nLIGNES_NORMALISEES_STAGE1:\n{norm_lines}"
+    if bpde_overrides:
+        bpde_compact = json.dumps(
+            [
+                {
+                    "ref": b.get("ref"),
+                    "designation": b.get("designation"),
+                    "unit": b.get("unit"),
+                    "qty": b.get("qty"),
+                    "pu_ht_devis": b.get("pu_ht") if b.get("pu_source") == "manual_quote" else None,
+                }
+                for b in bpde_overrides[:40]
+                if isinstance(b, dict)
+            ],
+            ensure_ascii=False,
+        )[:4000]
+        s2_input += f"\n\nBPDE_VERIFIE_LIGNES:\n{bpde_compact}"
     if isinstance(grounded_cost, dict) and grounded_cost:
         gc_compact = json.dumps(grounded_cost, ensure_ascii=False)[:3500]
         s2_input += f"\n\nCOUTS_SOURCES_ET_WBS_V31:\n{gc_compact}"
@@ -371,6 +387,90 @@ async def run_v3_analysis_pipeline(
             "stage1": {"model": m1, "in": s1_res["input_tokens"], "out": s1_res["output_tokens"], "cost_usd": s1_res["cost_usd"], "latency_ms": s1_res["latency_ms"]},
             "stage2": {"model": m2, "in": s2_res["input_tokens"], "out": s2_res["output_tokens"], "cost_usd": s2_res["cost_usd"], "latency_ms": s2_res["latency_ms"]},
         },
+    }
+
+
+async def reprice_bpde_lines_with_stage2(
+    *,
+    bpde_lines: List[Dict[str, Any]],
+    title: str,
+    buyer_name: str,
+    estimation_mad_ttc: Optional[float] = None,
+    contract_context: str = "",
+    config: Dict[str, Any],
+    stage_caller: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    """Price ONLY unquoted verified BPDE rows using Stage 2 sourcing prompt (never overwrites user quotes)."""
+    caller = stage_caller or _call_gemini_stage
+    m2 = str(config.get("v3_stage2_model") or config.get("default_model") or "gemini-3.5-flash-lite")
+    timeout_s = int(config.get("timeout_s") or 45)
+    numbered = []
+    for idx, bl in enumerate(bpde_lines, start=1):
+        if not isinstance(bl, dict):
+            continue
+        numbered.append({
+            "n": idx,
+            "ref": bl.get("ref"),
+            "designation": str(bl.get("designation") or "")[:160],
+            "unit": bl.get("unit") or "U",
+            "qty": bl.get("qty"),
+            "existing_quote_pu_ht": bl.get("pu_ht") if bl.get("pu_source") == "manual_quote" else None,
+        })
+    to_price = [r for r in numbered if r["existing_quote_pu_ht"] is None and r.get("qty") is not None]
+    if not to_price:
+        return {"model": m2, "line_estimates": [], "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "latency_ms": 0}
+
+    prompt_payload = (
+        f"OBJET: {title}\n"
+        f"ACHETEUR: {buyer_name}\n"
+        f"ESTIMATION MO TTC (repère de cohérence uniquement, NE PAS copier): {estimation_mad_ttc or 'inconnue'}\n"
+        f"CONTRAINTES: {contract_context[:800]}\n\n"
+        f"LIGNES BPDE VERIFIEES A CHIFFRER (prix d'ACHAT unitaire HT marché marocain, hors marge, hors TVA):\n"
+        f"{json.dumps(to_price, ensure_ascii=False)}"
+    )
+    res = await caller(
+        system_instruction=build_stage2_pricing_system_prompt(),
+        user_payload=prompt_payload,
+        model=m2,
+        max_output_tokens=int(config.get("v3_max_output_tokens_stage2") or 2200),
+        temperature=0.1,
+        timeout_s=timeout_s,
+        config=config,
+    )
+    by_n = {r["n"]: r for r in to_price}
+    estimates: List[Dict[str, Any]] = []
+    for item in (res.get("parsed") or {}).get("lines") or []:
+        if not isinstance(item, dict):
+            continue
+        n = item.get("n")
+        if n not in by_n:
+            continue
+        likely = item.get("pu_ht_likely")
+        if likely is None:
+            continue
+        try:
+            pu_val = float(likely)
+        except (TypeError, ValueError):
+            continue
+        if pu_val < 0:
+            continue
+        estimates.append({
+            "ref": by_n[n]["ref"],
+            "pu_ht": round(pu_val, 2),
+            "pu_ht_min": item.get("pu_ht_min"),
+            "pu_ht_max": item.get("pu_ht_max"),
+            "pu_source": "ai_estimate",
+            "basis": str(item.get("basis") or "")[:100],
+            "confidence": str(item.get("confidence") or "faible"),
+            "needs_quote": bool(item.get("needs_quote", True)),
+        })
+    return {
+        "model": res.get("model") or m2,
+        "line_estimates": estimates,
+        "input_tokens": int(res.get("input_tokens") or 0),
+        "output_tokens": int(res.get("output_tokens") or 0),
+        "cost_usd": float(res.get("cost_usd") or 0.0),
+        "latency_ms": int(res.get("latency_ms") or 0),
     }
 
 

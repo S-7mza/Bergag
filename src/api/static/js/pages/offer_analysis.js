@@ -55,6 +55,7 @@ function offerAnalysisPage(portalId) {
         bpdeVisionLoading: false,
         bpdeVisionResult: null,
         bpdeSaving: false,
+        bpdeRepricing: false,
         bpdeEditMode: false,
         bpdeDraftRows: [],
         bpdeFeedback: '',
@@ -1704,6 +1705,8 @@ function offerAnalysisPage(portalId) {
                     designation: r.designation || '',
                     unit: r.unit || '',
                     qty: r.qty != null ? r.qty : '',
+                    pu_ht: r.pu_ht != null ? r.pu_ht : '',
+                    pu_source: r.pu_source || '',
                     page: r.page != null ? r.page : '',
                     qty_ocr_status: r.qty_ocr_status || '',
                     verified_source: r.verified_source || '',
@@ -1771,11 +1774,40 @@ function offerAnalysisPage(portalId) {
                     designation: r.designation,
                     unit: (r.unit || '').trim() || null,
                     qty: r.qty !== '' && r.qty != null ? Number(r.qty) : null,
+                    pu_ht: r.pu_ht !== '' && r.pu_ht != null ? Number(r.pu_ht) : null,
+                    pu_source: r.pu_ht !== '' && r.pu_ht != null ? (r.pu_source === 'ai_estimate' ? 'ai_estimate' : 'manual_quote') : null,
                     page: r.page !== '' && r.page != null ? Number(r.page) : null,
                     source: 'manual_user',
                 }));
             if (!items.length) return;
             await this._persistBpdeOverrides(items, 'manual');
+        },
+
+        async repriceBpdeLines() {
+            if (this.bpdeRepricing) return;
+            this.bpdeRepricing = true;
+            this.bpdeFeedback = '';
+            this.bpdeFeedbackIsError = false;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/reprice`, {});
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    this.bpdeFeedback = data?.detail || 'Re-chiffrage BPDE indisponible.';
+                    this.bpdeFeedbackIsError = true;
+                    return;
+                }
+                if (data.pricing_limits) {
+                    this.pricingLimits = data.pricing_limits;
+                }
+                const costStr = data.cost_usd != null ? ` ($${Number(data.cost_usd).toFixed(4)})` : '';
+                this.bpdeFeedback = `${data.lines_priced} ligne(s) BPDE chiffrée(s) via Stage 2${costStr}. Saisissez vos devis réels pour fiabiliser le point mort.`;
+                Alpine.store('app')?.showToast?.(this.bpdeFeedback, 'success');
+            } catch (err) {
+                this.bpdeFeedback = 'Erreur réseau pendant le re-chiffrage BPDE.';
+                this.bpdeFeedbackIsError = true;
+            } finally {
+                this.bpdeRepricing = false;
+            }
         },
 
         async _persistBpdeOverrides(items, origin) {

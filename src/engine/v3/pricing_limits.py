@@ -232,6 +232,73 @@ def _norm_pos(val: Optional[float], lo: float, hi: float) -> Optional[float]:
     return round(max(0.0, min(100.0, ((val - lo) / (hi - lo)) * 100.0)), 1)
 
 
+def compute_bpde_cost_rollup(
+    bpde_lines: List[Dict[str, Any]],
+    *,
+    tva_rate: float = 20.0,
+    payment_days: Optional[float] = None,
+    caution_provisoire_mad: Optional[float] = None,
+    warranty_months: Optional[float] = None,
+    retenue_garantie_pct: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Deterministically roll up per-line BPDE unit purchase costs (HT) + real CPS financing/warranty overhead."""
+    total_lines = len(bpde_lines)
+    priced_lines = 0
+    user_quoted_lines = 0
+    missing_qty_lines = 0
+    purchase_total_ht = 0.0
+
+    for bl in bpde_lines:
+        q = _to_float(bl.get("qty"))
+        pu = _to_float(bl.get("pu_ht"))
+        if q is None or q <= 0:
+            missing_qty_lines += 1
+            bl["line_total_ht"] = None
+            continue
+        if pu is not None and pu >= 0:
+            tot = round(q * pu, 2)
+            bl["line_total_ht"] = tot
+            purchase_total_ht += tot
+            priced_lines += 1
+            if str(bl.get("pu_source") or "").lower() == "manual_quote":
+                user_quoted_lines += 1
+        else:
+            bl["line_total_ht"] = None
+
+    purchase_total_ht = round(purchase_total_ht, 2)
+    complete = bool(total_lines > 0 and missing_qty_lines == 0 and priced_lines == total_lines and purchase_total_ht > 0)
+    all_user_quoted = bool(complete and user_quoted_lines == total_lines)
+
+    eff_pay_days = float(payment_days) if (payment_days is not None and payment_days > 0) else 90.0
+    eff_warr_m = float(warranty_months) if (warranty_months is not None and warranty_months > 0) else 12.0
+    # Transparent PME Moroccan financing / risk / warranty adders (HT)
+    bfr_ht = round(purchase_total_ht * 0.065 * (eff_pay_days / 365.0), 2) if purchase_total_ht > 0 else 0.0
+    caution_fee_ht = round(float(caution_provisoire_mad) * 0.015, 2) if (caution_provisoire_mad and purchase_total_ht > 0) else 0.0
+    warranty_reserve_pct = 0.03 if eff_warr_m >= 24.0 else 0.015
+    warranty_ht = round(purchase_total_ht * warranty_reserve_pct, 2) if purchase_total_ht > 0 else 0.0
+    overhead_ht = round(bfr_ht + caution_fee_ht + warranty_ht, 2)
+    break_even_ht = round(purchase_total_ht + overhead_ht, 2) if purchase_total_ht > 0 else None
+    break_even_ttc = round(break_even_ht * (1.0 + max(0.0, tva_rate) / 100.0), 2) if break_even_ht is not None else None
+
+    return {
+        "total_lines": total_lines,
+        "priced_lines": priced_lines,
+        "unpriced_lines": max(0, total_lines - priced_lines),
+        "user_quoted_lines": user_quoted_lines,
+        "missing_qty_lines": missing_qty_lines,
+        "purchase_total_ht": purchase_total_ht if priced_lines > 0 else None,
+        "bfr_financing_ht": bfr_ht if priced_lines > 0 else None,
+        "caution_fee_ht": caution_fee_ht if priced_lines > 0 else None,
+        "warranty_reserve_ht": warranty_ht if priced_lines > 0 else None,
+        "financing_overhead_ht": overhead_ht if priced_lines > 0 else None,
+        "break_even_ht": break_even_ht,
+        "break_even_ttc": break_even_ttc,
+        "retenue_garantie_pct_ref": retenue_garantie_pct,
+        "complete": complete,
+        "all_user_quoted": all_user_quoted,
+    }
+
+
 def compute_pricing_limits(
     *,
     source_type: str = "ao",
@@ -383,6 +450,90 @@ def compute_pricing_limits(
         else:
             price_nature = "unknown"
 
+    # ---- BPDE line merge & verified overrides (needed before Layer 2 economic break-even rollup) ----
+    llm_bpde_lines = [b for b in (ev.get("bpde_lines") or []) if isinstance(b, dict)]
+    det_bpde_lines = _extract_bpde_lines_deterministic(dce_s)
+    if len(det_bpde_lines) > len(llm_bpde_lines):
+        bpde_lines = [dict(b) for b in det_bpde_lines]
+        bpde_source = "DOCUMENT_REGEX"
+    elif llm_bpde_lines:
+        bpde_lines = [dict(b) for b in llm_bpde_lines]
+        bpde_source = "LLM_EVIDENCE"
+    else:
+        bpde_lines = []
+        bpde_source = "UNKNOWN"
+
+    overrides_applied = 0
+    ov_list = [o for o in (bpde_overrides or []) if isinstance(o, dict)]
+    if ov_list:
+        def _norm_bpde_ref(v: Any) -> str:
+            return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+        by_ref: Dict[str, int] = {_norm_bpde_ref(b.get("ref")): i for i, b in enumerate(bpde_lines) if b.get("ref")}
+        for ov in ov_list:
+            ov_ref = str(ov.get("ref") or "").strip()
+            if not ov_ref:
+                continue
+            ov_qty = _to_float(ov.get("qty"))
+            ov_unit = str(ov.get("unit") or "").strip() or None
+            ov_pu = _to_float(ov.get("pu_ht"))
+            ov_pu_src = str(ov.get("pu_source") or "").strip().lower() or None
+            if ov_pu is not None and not ov_pu_src:
+                ov_pu_src = "manual_quote"
+            ov_src = str(ov.get("source") or "manual_user").strip().lower()
+            ov_status = "verified_vision" if "vision" in ov_src else "verified_manual"
+            ov_page = ov.get("page")
+            ov_des = str(ov.get("designation") or "").strip()
+            key = _norm_bpde_ref(ov_ref)
+            if key in by_ref:
+                row = dict(bpde_lines[by_ref[key]])
+                if ov_des:
+                    row["designation"] = ov_des[:160]
+                if ov_unit is not None:
+                    row["unit"] = ov_unit
+                if ov_qty is not None:
+                    row["qty"] = ov_qty
+                    row["qty_ocr_status"] = ov_status
+                elif ov.get("status"):
+                    row["qty_ocr_status"] = str(ov.get("status"))
+                if ov_pu is not None:
+                    row["pu_ht"] = round(ov_pu, 2)
+                    row["pu_source"] = ov_pu_src
+                row["verified_source"] = ov_src
+                if ov_page is not None:
+                    row["page"] = ov_page
+                if ov.get("verified_at"):
+                    row["verified_at"] = ov.get("verified_at")
+                bpde_lines[by_ref[key]] = row
+            else:
+                new_row: Dict[str, Any] = {
+                    "ref": ov_ref,
+                    "designation": ov_des[:160],
+                    "unit": ov_unit,
+                    "qty": ov_qty,
+                    "qty_ocr_status": ov_status if ov_qty is not None else "missing_verify_pdf",
+                    "verified_source": ov_src,
+                    "page": ov_page,
+                    "verified_at": ov.get("verified_at"),
+                }
+                if ov_pu is not None:
+                    new_row["pu_ht"] = round(ov_pu, 2)
+                    new_row["pu_source"] = ov_pu_src
+                bpde_lines.append(new_row)
+                by_ref[key] = len(bpde_lines) - 1
+            overrides_applied += 1
+        if overrides_applied > 0:
+            bpde_source = "VERIFIED_OVERRIDE"
+
+    bpde_cost_rollup = compute_bpde_cost_rollup(
+        bpde_lines,
+        tva_rate=eff_tva,
+        payment_days=payment_days,
+        caution_provisoire_mad=caution_mad,
+        warranty_months=warranty_months,
+        retenue_garantie_pct=retenue_garantie_pct,
+    )
+
     # ---- Layer 2: Economic Break-Even Floor ----
     gc_base_ht = _to_float(gc.get("total_base_cost_ht"))
     gc_base_ttc = round(gc_base_ht * (1.0 + eff_tva / 100.0), 2) if (gc_base_ht and gc_base_ht > 0) else None
@@ -393,6 +544,18 @@ def compute_pricing_limits(
         and cost_rel in ("HIGH", "MEDIUM")
         and tri_status not in ("DIVERGENT_LOW", "DIVERGENT_HIGH")
     )
+    econ_floor_source = "GROUNDED_COST" if economic_floor_reliable else ("UNRELIABLE_" + cost_rel)
+    if bpde_cost_rollup["all_user_quoted"] and bpde_cost_rollup["break_even_ttc"] is not None:
+        gc_base_ht = bpde_cost_rollup["break_even_ht"]
+        gc_base_ttc = bpde_cost_rollup["break_even_ttc"]
+        cost_rel = "HIGH"
+        economic_floor_reliable = True
+        econ_floor_source = "VERIFIED_BPDE_QUOTES"
+    elif bpde_cost_rollup["complete"] and bpde_cost_rollup["break_even_ttc"] is not None:
+        # All lines priced (mix of AI estimates &/or quotes) -> show as indicative, never claim HIGH unless all quoted
+        econ_floor_source = "AI_BPDE_ESTIMATE"
+    elif (bpde_cost_rollup["priced_lines"] or 0) > 0:
+        econ_floor_source = "PARTIAL_BPDE_QUOTES"
 
     # ---- Layer 3: Market Comparable Band ----
     sim = similarity_data if isinstance(similarity_data, dict) else {}
@@ -461,71 +624,6 @@ def compute_pricing_limits(
                 target_high_ttc = round(min(hard_ceiling_ttc, (est_ttc or hard_ceiling_ttc) * 1.00), 2)
             target_label = "Mieux-disante : cibler autour du prix de référence (estimation + offres)"
 
-    # BPDE OCR missing/ambiguous qty alerts (merge deterministic regex extraction when richer than LLM recall)
-    llm_bpde_lines = [b for b in (ev.get("bpde_lines") or []) if isinstance(b, dict)]
-    det_bpde_lines = _extract_bpde_lines_deterministic(dce_s)
-    if len(det_bpde_lines) > len(llm_bpde_lines):
-        bpde_lines = [dict(b) for b in det_bpde_lines]
-        bpde_source = "DOCUMENT_REGEX"
-    elif llm_bpde_lines:
-        bpde_lines = [dict(b) for b in llm_bpde_lines]
-        bpde_source = "LLM_EVIDENCE"
-    else:
-        bpde_lines = []
-        bpde_source = "UNKNOWN"
-
-    # Apply verified Vision AI / manual user overrides on top of OCR/regex lines (single source of truth)
-    overrides_applied = 0
-    ov_list = [o for o in (bpde_overrides or []) if isinstance(o, dict)]
-    if ov_list:
-        def _norm_bpde_ref(v: Any) -> str:
-            return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
-
-        by_ref: Dict[str, int] = {_norm_bpde_ref(b.get("ref")): i for i, b in enumerate(bpde_lines) if b.get("ref")}
-        for ov in ov_list:
-            ov_ref = str(ov.get("ref") or "").strip()
-            if not ov_ref:
-                continue
-            ov_qty = _to_float(ov.get("qty"))
-            ov_unit = str(ov.get("unit") or "").strip() or None
-            ov_src = str(ov.get("source") or "manual_user").strip().lower()
-            ov_status = "verified_vision" if "vision" in ov_src else "verified_manual"
-            ov_page = ov.get("page")
-            ov_des = str(ov.get("designation") or "").strip()
-            key = _norm_bpde_ref(ov_ref)
-            if key in by_ref:
-                row = dict(bpde_lines[by_ref[key]])
-                if ov_des:
-                    row["designation"] = ov_des[:160]
-                if ov_unit is not None:
-                    row["unit"] = ov_unit
-                if ov_qty is not None:
-                    row["qty"] = ov_qty
-                    row["qty_ocr_status"] = ov_status
-                elif ov.get("status"):
-                    row["qty_ocr_status"] = str(ov.get("status"))
-                row["verified_source"] = ov_src
-                if ov_page is not None:
-                    row["page"] = ov_page
-                if ov.get("verified_at"):
-                    row["verified_at"] = ov.get("verified_at")
-                bpde_lines[by_ref[key]] = row
-            else:
-                bpde_lines.append({
-                    "ref": ov_ref,
-                    "designation": ov_des[:160],
-                    "unit": ov_unit,
-                    "qty": ov_qty,
-                    "qty_ocr_status": ov_status if ov_qty is not None else "missing_verify_pdf",
-                    "verified_source": ov_src,
-                    "page": ov_page,
-                    "verified_at": ov.get("verified_at"),
-                })
-                by_ref[key] = len(bpde_lines) - 1
-            overrides_applied += 1
-        if overrides_applied > 0:
-            bpde_source = "VERIFIED_OVERRIDE"
-
     bpde_missing_alerts: List[str] = []
     for bl in bpde_lines:
         st = str(bl.get("qty_ocr_status") or "").lower()
@@ -550,7 +648,7 @@ def compute_pricing_limits(
     source_tags = {
         "estimation": est_source,
         "thresholds": thresholds_source,
-        "economic_floor": "GROUNDED_COST" if economic_floor_reliable else ("UNRELIABLE_" + cost_rel),
+        "economic_floor": econ_floor_source,
         "payment_days": "DOCUMENT_OR_CPS" if payment_days is not None else "UNKNOWN",
         "warranty_months": "DOCUMENT_OR_CPS" if warranty_months is not None else "UNKNOWN",
         "retenue_garantie_pct": retenue_source,
@@ -600,6 +698,7 @@ def compute_pricing_limits(
         "comparable_p50_ttc": comp_p50,
         "comparable_p75_ttc": comp_p75,
         "bpde_lines": bpde_lines[:40],
+        "bpde_cost_rollup": bpde_cost_rollup,
         "bpde_missing_qty_alerts": bpde_missing_alerts[:12],
         "bpde_overrides_count": overrides_applied,
         "source_tags": source_tags,
