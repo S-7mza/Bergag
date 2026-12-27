@@ -213,3 +213,86 @@ def test_project_timeline_monotonic_order_challenges_and_t0_shift():
     assert sb["START_T0"]["certainty"] == "EXACT"
     assert sb["EXEC_END"]["date_iso"] > by_id["EXEC_END"]["date_iso"]
     assert sb["PAY_1"]["date_iso"] > by_id["PAY_1"]["date_iso"]
+
+
+def test_sdl_10001058064_art11_2_rc_art13_and_split_invoices():
+    """Verbatim CPS Art. 11.2, Art. 13 & RC Art. 13 fixes on #10001058064."""
+    from datetime import date
+
+    dce = (
+        "Durée d'une année. "
+        "ARTICLE 11.2 : Réception définitive. Après la réception provisoire de l'ensemble des interventions "
+        "durant l'année, il sera procédé à la réception définitive des prestations réalisées à la fin du marché. "
+        "ARTICLE 13 : MODALITES DE REGLEMENT. Le paiement sera effectué tous les six mois après dépôt d'une facture "
+        "dument valable accompagné d'un PV de réception. Le prestataire doit libeller deux factures séparées en 3 exemplaires. "
+        "La retenue de garantie est fixée à 7%. "
+        "RC ARTICLE 13 : DELAI DE VALIDITE DES 01118155 : Les soumissionnaires restent engagés par leurs offres "
+        "pendant quatre-vingt-dix (90) jours, à compter de la date d'ouverture des plis."
+    )
+    cal = compute_payment_calendar(
+        source_type="ao",
+        contract_total_ttc=524778.14,
+        cost_total_ht=317000.0,
+        dce_text=dce,
+        regulation_regime="internal_sdl",
+        payment_days_hint=180,
+        warranty_months=36,
+        retenue_garantie_pct=7.0,
+        caution_provisoire_mad=14000.0,
+        caution_definitive_pct=3.0,
+        deadline_at="2026-12-02 10:00:00+00:00",
+        published_at="2026-11-10",
+        visite_date="20/11/2026 10:00",
+        visite_obligatoire=True,
+        today=date(2026, 12, 27),
+    )
+    assert cal["conservation_ok"] is True
+    # CPS Art. 11.2 releases retenue at end of 12m market, NOT +36m hardware-only warranty
+    assert cal["retenue_release_months"] == 0
+    assert "Art. 11.2" in cal["retenue_release_note"]
+    assert cal["billing_split_note"] and "2 factures séparées" in cal["billing_split_note"]
+    # Buyer clarification added for 12m vs 36m kit warranty
+    assert any("12 m" in q and "36 m" in q for q in cal["buyer_questions"])
+
+    tl = cal["project_timeline"]
+    assert tl["offer_validity_days"] == 90
+    assert tl["reception_definitive_iso"] == tl["execution_end_iso"]
+    assert tl["first_invoice_day_from_t0"] == 180
+    assert tl["first_invoice_iso"] == "2027-07-30"
+    assert tl["first_payment_iso"] == "2027-10-28"
+    assert tl["billing_lag_note"] == "+30 j PV +60 j paie"
+    # No bogus 36-month lockup challenge or 3-year warranty bar
+    assert "LONG_RETENUE_LOCKUP" not in {c["code"] for c in tl["challenges"]}
+    assert not any(p["id"] == "warranty" for p in tl["phases"])
+    assert tl["last_payment_iso"] < "2028-06-01"
+
+
+def test_pricing_limits_payment_calendar_fixed_point_parity():
+    """compute_pricing_limits converges so payment_calendar.contract_total_ttc == recommended selling_price_ttc."""
+    from types import SimpleNamespace
+    from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+    from src.engine.v3.reconcile import validate_report_invariants
+
+    bpde_lines = [
+        {"ref": "BPDE01-P1", "designation": "Entretien pont bascule", "qty": 12, "unit": "Intervention", "qty_ocr_status": "verified_vision", "pu_ht": 15000.0, "pu_source": "ai_estimate"},
+        {"ref": "BPDE02-P1", "designation": "Etalonnage organisme agréé", "qty": 4, "unit": "Intervention", "qty_ocr_status": "verified_vision", "pu_ht": 30000.0, "pu_source": "ai_estimate"},
+    ]
+    pl = compute_pricing_limits(
+        source_type="ao",
+        ao_detail=SimpleNamespace(estimation_mad=563880.0, caution_provisoire_mad=14000.0, retenue_garantie_pct=7.0, visite_obligatoire=True, visite_date="20/11/2026 10:00"),
+        dce_text="Règlement des marchés de Casablanca Prestations. Durée d'une année. Paiement tous les six mois. Retenue de garantie fixée à 7%. Réception définitive à la fin du marché.",
+        llm_evidence={"bpde_lines": bpde_lines, "retenue_garantie_pct": 7.0, "payment_days": 180, "warranty_months": 36},
+        bpde_overrides=[
+            {"ref": "BPDE01-P1", "qty": 12, "pu_ht": 15000.0, "pu_source": "ai_estimate"},
+            {"ref": "BPDE02-P1", "qty": 4, "pu_ht": 30000.0, "pu_source": "ai_estimate"},
+        ],
+    )
+    ca = sync_commercial_analysis_from_bpde({"recommended_price": {"margin_pct": 25.0}}, pl)
+    pcal_tot = float(pl["payment_calendar"]["contract_total_ttc"])
+    sell_ttc = float(ca["recommended_price"]["selling_price_ttc"])
+    assert abs(pcal_tot - sell_ttc) <= 1.0, f"drift: pcal={pcal_tot} vs sell={sell_ttc}"
+
+    # Verify invariant catches drift
+    bad_pl = {**pl, "payment_calendar": {**pl["payment_calendar"], "contract_total_ttc": sell_ttc + 5735.62}}
+    issues = validate_report_invariants({"pricing_limits": bad_pl, "commercial_analysis": ca, "executive_summary": {"recommended_price_ttc": sell_ttc}})
+    assert any("payment_calendar_total_drift" in i for i in issues)

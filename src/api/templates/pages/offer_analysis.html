@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227t"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227u"></script>
 {% endblock %}
 
 {% block content %}
@@ -775,7 +775,8 @@
                                     <span class="px-1 rounded bg-emerald-500/20 text-[9px]">CASH</span>
                                 </div>
                                 <div class="text-base sm:text-lg font-extrabold text-emerald-700 dark:text-emerald-300 font-mono" x-text="computedTimeline?.first_payment_fr || (opportunity.payment_terms_days ? 'J+' + opportunity.payment_terms_days : '—')"></div>
-                                <div class="text-[10px] font-mono text-emerald-800/80 dark:text-emerald-200/80" x-text="computedTimeline?.first_payment_stress_fr ? ('Stress : ' + computedTimeline.first_payment_stress_fr) : (pricingLimits?.payment_calendar?.cadence_label || 'Voir calendrier')"></div>
+                                <div class="text-[10px] font-mono text-emerald-800/80 dark:text-emerald-200/80 leading-tight" x-text="computedTimeline?.first_invoice_fr && computedTimeline.first_invoice_fr !== '—' ? ('Fact. ' + computedTimeline.first_invoice_fr + (computedTimeline.billing_lag_note ? ' (' + computedTimeline.billing_lag_note + ')' : '')) : (pricingLimits?.payment_calendar?.cadence_label || 'Voir calendrier')"></div>
+                                <div class="text-[10px] font-mono text-emerald-800/70 dark:text-emerald-200/70" x-show="computedTimeline?.first_payment_stress_fr && computedTimeline.first_payment_stress_fr !== '—'" x-text="'Stress : ' + computedTimeline.first_payment_stress_fr"></div>
                             </button>
                             <button type="button" @click="activeTab = 'timeline'; timelineOpen = true" class="text-left p-3 rounded-xl bg-analysis-inset border hover:border-cyan-500/50 transition-colors space-y-0.5">
                                 <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Trésorerie (Pic BFR)</div>
@@ -1781,8 +1782,14 @@
                                                         <span class="px-1 rounded bg-emerald-500/20">CRITIQUE</span>
                                                     </div>
                                                     <div class="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 font-mono" x-text="computedTimeline.first_payment_fr"></div>
+                                                    <div class="text-[10px] font-mono text-emerald-900/85 dark:text-emerald-100/85 leading-tight"
+                                                         x-show="computedTimeline.first_invoice_fr && computedTimeline.first_invoice_fr !== '—'"
+                                                         x-text="'Facture : ' + computedTimeline.first_invoice_fr + (computedTimeline.first_invoice_day_from_t0 != null ? ' (J+' + computedTimeline.first_invoice_day_from_t0 + ')' : '') + (computedTimeline.billing_lag_note ? ' · ' + computedTimeline.billing_lag_note : '')"></div>
                                                     <div class="text-[10px] font-mono text-emerald-800/80 dark:text-emerald-200/80"
                                                          x-text="(computedTimeline.first_payment_amount_mad ? Math.round(computedTimeline.first_payment_amount_mad).toLocaleString('fr-FR') + ' DH · ' : '') + 'Stress : ' + computedTimeline.first_payment_stress_fr"></div>
+                                                    <div class="text-[9px] font-mono text-amber-800 dark:text-amber-200 leading-tight"
+                                                         x-show="pricingLimits.payment_calendar.billing_split_note"
+                                                         x-text="pricingLimits.payment_calendar.billing_split_note"></div>
                                                 </div>
 
                                                 <div class="rounded-xl bg-analysis-card border border-cyan-500/35 p-2.5 space-y-0.5">
@@ -1793,6 +1800,9 @@
                                                     <div class="text-sm font-bold text-cyan-700 dark:text-cyan-300 font-mono" x-text="computedTimeline.last_payment_fr"></div>
                                                     <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400"
                                                          x-text="'Pic BFR ' + Math.round(pricingLimits.payment_calendar.base?.peak_bfr_mad || 0).toLocaleString('fr-FR') + ' DH · Fin. ' + Math.round(pricingLimits.payment_calendar.base?.financing_cost_ht || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                                                    <div class="text-[9px] font-mono text-slate-500 dark:text-slate-400 leading-tight"
+                                                         x-show="pricingLimits.payment_calendar.retenue_release_note"
+                                                         x-text="pricingLimits.payment_calendar.retenue_release_note"></div>
                                                 </div>
                                             </div>
 
@@ -1852,7 +1862,7 @@
                                                                 <!-- Dominant Payment pill -->
                                                                 <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[9px] font-mono font-extrabold shadow-lg whitespace-nowrap border border-white/60 cursor-help"
                                                                      :style="`left:${Math.max(5, Math.min(95, pm.pos_pct))}%`"
-                                                                     :title="pm.label + ' — ' + pm.date_fr + ' (stress ' + pm.stress_date_fr + ') : ' + Math.round(pm.amount_mad || 0).toLocaleString('fr-FR') + ' DH'"
+                                                                     :title="pm.label + (pm.invoice_date_fr ? ' — Facture ' + pm.invoice_date_fr + ' → Cash ' : ' — ') + pm.date_fr + ' (stress ' + pm.stress_date_fr + ') : ' + Math.round(pm.amount_mad || 0).toLocaleString('fr-FR') + ' DH'"
                                                                      x-text="pm.short_label + ' · ' + Math.round((pm.amount_mad || 0)/1000) + 'k'"></div>
                                                             </div>
                                                         </template>

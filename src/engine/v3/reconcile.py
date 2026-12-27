@@ -413,6 +413,9 @@ def validate_report_invariants(report: Dict[str, Any]) -> List[str]:
             bfr_row = next((x for x in (ca.get("external_charges") or []) if isinstance(x, dict) and "bfr" in str(x.get("label") or "").lower()), None)
             if pcal_fin and bfr_row and not _close(bfr_row.get("amount_ht"), pcal_fin):
                 issues.append(f"bfr_parity_drift: external_charges={bfr_row.get('amount_ht')} vs payment_calendar={pcal_fin}")
+            pcal_tot = _to_float(pcal.get("contract_total_ttc"))
+            if pcal_tot is not None and sell_ttc is not None and abs(pcal_tot - sell_ttc) > 1.0:
+                issues.append(f"payment_calendar_total_drift: payment_calendar={pcal_tot} vs recommended_price={sell_ttc}")
 
     return issues
 

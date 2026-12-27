@@ -83,13 +83,19 @@ def build_project_timeline(
     pub_date = _parse_date(published_at)
     vis_date = _parse_date(visite_date)
 
-    # Offer validity (validité des offres) & notice period (préavis reconduction)
+    # Offer validity (validité des offres) — handle French word-numbers like "quatre-vingt-dix (90) jours"
     offer_validity_days = 60 if not is_bdc else 30
     offer_val_cert = "REGLE_LEGALE" if not is_bdc else "HYPOTHESE"
-    m_ov = re.search(r"validit[ée]\s+des\s+offres?.{0,80}?(\d{2,3})\s*jours?", dce_s, re.IGNORECASE | re.DOTALL)
+    m_ov = re.search(
+        r"validit[ée]\s+des\s+(?:offres?|01118155).{0,180}?(?:\(\s*(\d{2,3})\s*\)|\b(\d{2,3})\b)\s*jours?",
+        dce_s,
+        re.IGNORECASE | re.DOTALL,
+    )
     if m_ov:
-        offer_validity_days = max(15, min(180, int(m_ov.group(1))))
-        offer_val_cert = "PDF_VERBATIM"
+        ov_raw = m_ov.group(1) or m_ov.group(2)
+        if ov_raw:
+            offer_validity_days = max(15, min(180, int(ov_raw)))
+            offer_val_cert = "PDF_VERBATIM"
 
     notice_days = 60
     if re.search(r"pr[ée]avis\s+de\s+(?:trois|3)\s*mois", dce_s, re.IGNORECASE):
@@ -413,6 +419,19 @@ def build_project_timeline(
 
     first_pay = next((p for p in payment_nodes if p.get("type") == "invoice"), None)
     last_pay = payment_nodes[-1] if payment_nodes else None
+    val_d = int(payment_calendar.get("validation_delay_days") or 0)
+    pay_d = int(payment_calendar.get("payment_delay_after_invoice_days") or 0)
+    first_inv_day = None
+    if first_pay and first_pay.get("invoice_date_iso"):
+        inv_d = _parse_date(first_pay["invoice_date_iso"])
+        if inv_d is not None:
+            first_inv_day = (inv_d - t0_date).days
+    lag_parts = []
+    if val_d > 0:
+        lag_parts.append(f"+{val_d} j PV")
+    if pay_d > 0:
+        lag_parts.append(f"+{pay_d} j paie")
+    billing_lag_note = " ".join(lag_parts) if lag_parts else "Paiement immédiat"
 
     return {
         "anchor_deadline_iso": dl_date.isoformat(),
@@ -426,6 +445,10 @@ def build_project_timeline(
         "execution_end_fr": _fmt_fr(exec_end_date),
         "reception_definitive_iso": rec_def_date.isoformat(),
         "reception_definitive_fr": _fmt_fr(rec_def_date),
+        "first_invoice_iso": first_pay["invoice_date_iso"] if first_pay else None,
+        "first_invoice_fr": first_pay["invoice_date_fr"] if first_pay else "—",
+        "first_invoice_day_from_t0": first_inv_day,
+        "billing_lag_note": billing_lag_note,
         "first_payment_iso": first_pay["date_iso"] if first_pay else None,
         "first_payment_fr": first_pay["date_fr"] if first_pay else "—",
         "first_payment_stress_fr": first_pay["stress_date_fr"] if first_pay else "—",
@@ -764,9 +787,31 @@ def compute_payment_calendar(
     if m_av:
         av_pct = max(0.0, min(30.0, float(m_av.group(1).replace(",", "."))))
 
-    # Retenue release timing (tied to réception définitive / warranty end)
-    rel_months = int(warranty_months) if (warranty_months and warranty_months > 0) else (0 if is_bdc else 12)
-    retenue_release_day = exec_days + (rel_months * 30) if rg_pct > 0 else exec_days
+    # Retenue release timing: distinguish "réception définitive à la fin du marché" (annual end!)
+    # from equipment-only warranty (e.g. 36 months on Mettler kit, which does NOT delay the whole market's release).
+    _rec_def_at_market_end = bool(
+        re.search(
+            r"r[ée]ception\s+d[ée]finitive.{0,180}?fin\s+du\s+march[ée]",
+            dce_s,
+            re.IGNORECASE | re.DOTALL,
+        )
+    )
+    if rg_pct <= 0:
+        rel_months = 0
+        retenue_release_day = exec_days
+        rel_note = "Sans retenue de garantie"
+    elif _rec_def_at_market_end:
+        rel_months = 0
+        retenue_release_day = exec_days + val_days
+        rel_note = "À la fin du marché (CPS Art. 11.2 — garantie 3 ans = équipements seuls)"
+    elif warranty_months and warranty_months > 0:
+        rel_months = int(warranty_months)
+        retenue_release_day = exec_days + (rel_months * 30)
+        rel_note = f"Après garantie {rel_months} mois"
+    else:
+        rel_months = 0 if is_bdc else 12
+        retenue_release_day = exec_days + (rel_months * 30)
+        rel_note = "Fin de garantie contractuelle (12 mois par défaut)" if rel_months else "Fin de prestation"
 
     tranches = _build_tranches(cadence, exec_days)
     base_sim = _simulate_cashflow(
@@ -810,12 +855,18 @@ def compute_payment_calendar(
         buyer_questions.append("Confirmer la cadence de facturation (livraison unique, trimestrielle ou décomptes).")
     if rg_pct > 0 and not rg_subst:
         buyer_questions.append(f"La retenue de garantie ({rg_pct:g}%) peut-elle être remplacée par une caution bancaire ?")
+    if rg_pct > 0 and _rec_def_at_market_end and warranty_months and warranty_months >= 24:
+        buyer_questions.append(f"Confirmer la mainlevée de la retenue ({rg_pct:g}%) à la fin du marché (12 m) et non après la garantie kit ({int(warranty_months)} m).")
     if has_kits and has_recurring:
         buyer_questions.append("Les fournitures / kits sont-ils facturables dès livraison ou uniquement sur la facture périodique ?")
     if not is_bdc and not nantissement:
         buyer_questions.append("Le marché est-il éligible au nantissement / affacturage bancaire ?")
     if is_bdc and exec_tag == "HYPOTHESE":
         buyer_questions.append("Confirmer le délai exact d'exécution / livraison pour caler la date de facturation.")
+
+    billing_split_note: Optional[str] = None
+    if re.search(r"(?:deux|2)\s+factures?\s+s[ée]par[ée]es?", dce_s, re.IGNORECASE):
+        billing_split_note = "2 factures séparées / échéance (vérifier CPS — ex. par site)"
 
     cad_labels = {
         "single_delivery": "Facture unique",
@@ -830,6 +881,7 @@ def compute_payment_calendar(
         "regulation_regime": regulation_regime,
         "cadence": cadence,
         "cadence_label": cad_labels.get(cadence, cadence),
+        "billing_split_note": billing_split_note,
         "contract_total_ttc": _r2(tot_ttc),
         "cost_total_ht_basis": _r2(cost_ht),
         "execution_days": exec_days,
@@ -839,6 +891,7 @@ def compute_payment_calendar(
         "effective_stress_cash_days": stress_sim["first_payment_day"],
         "retenue_garantie_pct": rg_pct,
         "retenue_release_months": rel_months,
+        "retenue_release_note": rel_note,
         "retenue_substitution_allowed": rg_subst,
         "avance_pct": av_pct,
         "nantissement_allowed": nantissement,

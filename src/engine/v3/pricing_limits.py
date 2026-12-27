@@ -946,39 +946,45 @@ def compute_pricing_limits(
 
     cal_total_ttc = est_ttc
     if bpde_cost_rollup.get("complete") and bpde_cost_rollup.get("break_even_ht"):
-        cal_total_ttc = round((float(bpde_cost_rollup["break_even_ht"]) / 0.75) * (1.0 + eff_tva / 100.0), 2)
+        cal_total_ttc = round(round(float(bpde_cost_rollup["break_even_ht"]) / 0.75, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
     cal_cost_ht = _to_float(bpde_cost_rollup.get("purchase_total_ht")) or _to_float(gc_base_ht)
     _eff_vis_date = visite_date if visite_date is not None else (getattr(ao_detail, "visite_date", None) if ao_detail is not None else None)
     _eff_vis_obl = bool(visite_obligatoire) if visite_obligatoire is not None else bool(
         (getattr(ao_detail, "visite_obligatoire", False) if ao_detail is not None else False)
         or re.search(r"visite\s+des\s+lieux\s+(?:est\s+)?obligatoire", dce_s, re.IGNORECASE)
     )
-    payment_calendar = compute_payment_calendar(
-        source_type=source_type,
-        contract_total_ttc=cal_total_ttc,
-        cost_total_ht=cal_cost_ht,
-        dce_text=dce_s,
-        llm_payment_evidence=ev,
-        regulation_regime=reg_regime,
-        payment_days_hint=int(payment_days) if payment_days else None,
-        warranty_months=int(warranty_months) if warranty_months else None,
-        retenue_garantie_pct=retenue_garantie_pct,
-        caution_provisoire_mad=round(caution_mad, 2) if caution_mad else None,
-        caution_definitive_pct=caution_def_pct,
-        bpde_lines=bpde_lines[:40],
-        deadline_at=deadline_at,
-        published_at=published_at,
-        visite_date=_eff_vis_date,
-        visite_obligatoire=_eff_vis_obl,
-        contract_form=contract_form or None,
-        reconductible_max_years=int(recond_years) if recond_years else None,
-        penalty_per_day_mad=penalty_day_mad,
-        penalty_cap_pct=penalty_cap_pct,
-    )
 
-    # Single BFR source of truth: harmonize bpde_cost_rollup.bfr_financing_ht with Payment Calendar
-    _pcal_fin = _to_float(((payment_calendar.get("base") or {}).get("financing_cost_ht")))
-    if _pcal_fin is not None and _pcal_fin > 0 and bpde_cost_rollup.get("purchase_total_ht"):
+    def _run_pcal(_tot_ttc: Optional[float]) -> Dict[str, Any]:
+        return compute_payment_calendar(
+            source_type=source_type,
+            contract_total_ttc=_tot_ttc,
+            cost_total_ht=cal_cost_ht,
+            dce_text=dce_s,
+            llm_payment_evidence=ev,
+            regulation_regime=reg_regime,
+            payment_days_hint=int(payment_days) if payment_days else None,
+            warranty_months=int(warranty_months) if warranty_months else None,
+            retenue_garantie_pct=retenue_garantie_pct,
+            caution_provisoire_mad=round(caution_mad, 2) if caution_mad else None,
+            caution_definitive_pct=caution_def_pct,
+            bpde_lines=bpde_lines[:40],
+            deadline_at=deadline_at,
+            published_at=published_at,
+            visite_date=_eff_vis_date,
+            visite_obligatoire=_eff_vis_obl,
+            contract_form=contract_form or None,
+            reconductible_max_years=int(recond_years) if recond_years else None,
+            penalty_per_day_mad=penalty_day_mad,
+            penalty_cap_pct=penalty_cap_pct,
+        )
+
+    # Fixed-point convergence (max 2 extra passes): harmonize bpde_cost_rollup.bfr_financing_ht
+    # and payment_calendar.contract_total_ttc so there is zero circular drift vs recommended selling_price_ttc.
+    payment_calendar = _run_pcal(cal_total_ttc)
+    for _pass in range(2):
+        _pcal_fin = _to_float(((payment_calendar.get("base") or {}).get("financing_cost_ht")))
+        if not (_pcal_fin is not None and _pcal_fin > 0 and bpde_cost_rollup.get("purchase_total_ht")):
+            break
         _p_ht = float(bpde_cost_rollup["purchase_total_ht"])
         _c_ht = float(bpde_cost_rollup.get("caution_fee_ht") or 0.0)
         _w_ht = float(bpde_cost_rollup.get("warranty_reserve_ht") or 0.0)
@@ -991,6 +997,14 @@ def compute_pricing_limits(
         if bpde_cost_rollup.get("all_user_quoted"):
             gc_base_ht = _be_ht
             gc_base_ttc = bpde_cost_rollup["break_even_ttc"]
+        if bpde_cost_rollup.get("complete") and _be_ht > 0:
+            _recalc_ttc = round(round(_be_ht / 0.75, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
+            _prev_ttc = float(payment_calendar.get("contract_total_ttc") or 0.0)
+            if abs(_recalc_ttc - _prev_ttc) <= 0.50:
+                break
+            payment_calendar = _run_pcal(_recalc_ttc)
+        else:
+            break
 
     return {
         "regulation_regime": reg_regime,
