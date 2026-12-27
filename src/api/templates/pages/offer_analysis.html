@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227z"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227z2"></script>
 {% endblock %}
 
 {% block content %}
@@ -1086,6 +1086,10 @@
                                     <span x-show="canEditEvidence" class="text-[11px] text-emerald-300">
                                         ✓ Modifier un statut recalcule instantanément le verdict (0 coût IA)
                                     </span>
+                                    <a :href="'/api/dossier/' + portalId + '/preparer/download/pack_enveloppes_zip'"
+                                       class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold whitespace-nowrap">
+                                        ⬇ Pack ZIP par Enveloppes (1692-23)
+                                    </a>
                                     <button type="button"
                                             x-show="canEditEvidence"
                                             @click="verifyDocsWithPdfs()"
@@ -1094,6 +1098,31 @@
                                         <span x-text="verifyingDocs ? 'Vérification PDF &amp; vecteurs…' : '↻ Vérifier avec PDF &amp; vecteurs'"></span>
                                     </button>
                                 </div>
+                            </div>
+
+                            <!-- 3-Tier Filter Bar (Permanent Vault / Active Tender / External) -->
+                            <div x-show="documentation?.tier_summary" x-cloak class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <button type="button" @click="docTierFilter = 'all'"
+                                        class="px-2.5 py-1 rounded-lg border font-semibold transition"
+                                        :class="docTierFilter === 'all' ? 'bg-slate-200 text-slate-900 border-white' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'">
+                                    Tout
+                                </button>
+                                <button type="button" @click="docTierFilter = 'VAULT'"
+                                        class="px-2.5 py-1 rounded-lg border font-semibold transition"
+                                        :class="docTierFilter === 'VAULT' ? 'bg-indigo-500/30 text-indigo-100 border-indigo-400' : 'bg-slate-950 border-slate-800 text-indigo-300 hover:border-indigo-500/40'"
+                                        x-text="'🏛 Coffre permanent (' + (documentation.tier_summary?.vault_present || 0) + '/' + (documentation.tier_summary?.vault_total || 0) + ')'"></button>
+                                <button type="button" @click="docTierFilter = 'TENDER_GEN'"
+                                        class="px-2.5 py-1 rounded-lg border font-semibold transition"
+                                        :class="docTierFilter === 'TENDER_GEN' ? 'bg-emerald-500/30 text-emerald-100 border-emerald-400' : 'bg-slate-950 border-slate-800 text-emerald-300 hover:border-emerald-500/40'"
+                                        x-text="'📄 À générer pour ce marché (' + (documentation.tier_summary?.tender_gen_total || 0) + ')'"></button>
+                                <button type="button" @click="docTierFilter = 'EXTERNAL'"
+                                        class="px-2.5 py-1 rounded-lg border font-semibold transition"
+                                        :class="docTierFilter === 'EXTERNAL' ? 'bg-amber-500/30 text-amber-100 border-amber-400' : 'bg-slate-950 border-slate-800 text-amber-300 hover:border-amber-500/40'"
+                                        x-text="'🏦 Externe · Portail / Tiers (' + (documentation.tier_summary?.external_total || 0) + ')'"></button>
+                                <a href="/documents" target="_blank" rel="noopener"
+                                   class="ml-auto text-[10px] font-semibold text-indigo-300 hover:underline whitespace-nowrap">
+                                    Gérer mon Coffre →
+                                </a>
                             </div>
 
                             <!-- PDF & Vector Review Banner -->
@@ -1136,6 +1165,15 @@
                                                         <td class="px-3 py-2.5 space-y-1.5">
                                                             <div class="flex flex-wrap items-center gap-2">
                                                                 <span class="font-semibold text-slate-100" x-text="doc.document_name"></span>
+                                                                <span x-show="doc.tier_label" class="px-1.5 py-0.5 rounded border text-[9px] font-bold"
+                                                                      :class="tierBadgeClass(doc.tier)"
+                                                                      x-text="doc.tier_label"></span>
+                                                                <span x-show="doc.envelope_label" class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-slate-300 text-[9px] font-semibold"
+                                                                      x-text="doc.envelope_label"></span>
+                                                                <span x-show="doc.vault_status && doc.vault_status !== 'NOT_APPLICABLE'"
+                                                                      class="px-1.5 py-0.5 rounded border text-[9px] font-semibold"
+                                                                      :class="vaultBadgeClass(doc.vault_status)"
+                                                                      x-text="vaultBadgeLabel(doc.vault_status)"></span>
                                                                 <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[9px] font-bold">PDF</span>
                                                                 <button type="button"
                                                                         @click="toggleDocGuide(grp.key + '-' + dIdx)"
@@ -1157,13 +1195,18 @@
                                                                 <p class="text-slate-300"><strong class="text-cyan-300">Contenu requis :</strong> <span x-text="getDocGuide(doc).contents"></span></p>
                                                                 <p class="text-slate-300"><strong class="text-emerald-300">Comment préparer :</strong> <span x-text="getDocGuide(doc).how"></span></p>
                                                                 <p class="text-rose-200"><strong class="text-rose-300">Piège éliminatoire :</strong> <span x-text="getDocGuide(doc).trap"></span></p>
-                                                                <div x-show="getDocGuide(doc).templates.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
-                                                                    <span class="text-[10px] font-semibold text-slate-400">Modèles pré-remplis :</span>
+                                                                <p x-show="getDocGuide(doc).validity" class="text-amber-200"><strong class="text-amber-300">Validité :</strong> <span x-text="getDocGuide(doc).validity"></span></p>
+                                                                <div x-show="getDocGuide(doc).portal_url || getDocGuide(doc).templates.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
+                                                                    <span x-show="getDocGuide(doc).templates.length > 0" class="text-[10px] font-semibold text-slate-400">Modèles pré-remplis :</span>
                                                                     <template x-for="tpl in getDocGuide(doc).templates" :key="tpl.url">
                                                                         <a :href="tpl.url" target="_blank" rel="noopener"
                                                                            class="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1"
                                                                            x-text="'⬇ ' + tpl.label"></a>
                                                                     </template>
+                                                                    <a x-show="getDocGuide(doc).portal_url"
+                                                                       :href="getDocGuide(doc).portal_url" target="_blank" rel="noopener"
+                                                                       class="px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 text-[10px] font-bold inline-flex items-center gap-1"
+                                                                       x-text="'↗ ' + (getDocGuide(doc).portal_label || 'Portail officiel')"></a>
                                                                 </div>
                                                             </div>
                                                         </td>

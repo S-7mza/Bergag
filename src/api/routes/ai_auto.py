@@ -168,6 +168,37 @@ def _resolve_engine_version(
     return "v2"
 
 
+async def _load_vault_docs_summary(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+) -> List[Dict[str, Any]]:
+    """Load tenant's permanent Vault documents (CompanyDocument) for 3-tier register matching."""
+    try:
+        from src.models.documents_hub import CompanyDocument
+        rows = (
+            await session.execute(
+                select(
+                    CompanyDocument.document_type_code,
+                    CompanyDocument.title,
+                    CompanyDocument.expiry_date,
+                    CompanyDocument.verification_status,
+                ).where(CompanyDocument.tenant_id == tenant_id)
+            )
+        ).all()
+        return [
+            {
+                "document_type_code": r[0],
+                "title": r[1],
+                "expiry_date": r[2],
+                "verification_status": r[3],
+            }
+            for r in rows
+        ]
+    except Exception as exc:
+        logger.debug("Vault summary lookup skipped: %s", exc)
+        return []
+
+
 async def _load_evidence_overrides(
     session: AsyncSession,
     tenant_id: uuid.UUID,
@@ -1624,6 +1655,20 @@ async def get_ai_v3_report(
     except Exception:
         bpde_auto_eligible = False
 
+    # Enrich documentation register dynamically with 3-tier classification, accurate guides, templates & live Vault status
+    _report_out = dict(run_row.result_json) if isinstance(run_row.result_json, dict) else run_row.result_json
+    if isinstance(_report_out, dict) and isinstance(_report_out.get("documentation"), dict):
+        try:
+            from src.engine.compliance.registry_matcher import enrich_documentation_register_with_tiers
+            _vault_rows = await _load_vault_docs_summary(session, tenant_id)
+            _report_out["documentation"] = enrich_documentation_register_with_tiers(
+                _report_out.get("documentation"),
+                portal_id=int(portal_id),
+                vault_docs=_vault_rows,
+            )
+        except Exception as _rm_exc:
+            logger.debug("Documentation tier enrichment skipped for #%s: %s", portal_id, _rm_exc)
+
     return {
         "available": True,
         "portal_id": portal_id,
@@ -1633,7 +1678,7 @@ async def get_ai_v3_report(
         "analysis_mode": (run_row.result_json or {}).get("analysis_mode") or "pre_bid",
         "requested_mode": req_mode or None,
         "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
-        "report": run_row.result_json,
+        "report": _report_out,
         "evidence_overrides": evidence,
         "procurement_episode": procurement_episode,
         "is_post_mortem_eligible": post_mortem_eligible,
@@ -3283,6 +3328,16 @@ async def verify_documentation_with_pdfs_endpoint(
     flag_modified(latest_run, "result_json")
     await session.commit()
 
+    # Return dynamically enriched 3-tier + live Vault view
+    try:
+        from src.engine.compliance.registry_matcher import enrich_documentation_register_with_tiers
+        _v_rows = await _load_vault_docs_summary(session, tenant_id)
+        merged_doc_out = enrich_documentation_register_with_tiers(
+            merged_doc, portal_id=int(portal_id), vault_docs=_v_rows
+        )
+    except Exception:
+        merged_doc_out = merged_doc
+
     return {
         "success": True,
         "portal_id": int(portal_id),
@@ -3290,6 +3345,6 @@ async def verify_documentation_with_pdfs_endpoint(
         "documents_count": len(gdoc_res.get("documents") or []),
         "cost_usd": gdoc_res.get("cost_usd", 0.0),
         "latency_ms": gdoc_res.get("latency_ms", 0),
-        "vector_review": merged_doc.get("vector_review") or {},
-        "documentation": merged_doc,
+        "vector_review": merged_doc_out.get("vector_review") or {},
+        "documentation": merged_doc_out,
     }

@@ -904,6 +904,112 @@ async def download_preparation_document(
             ev_items = await _load_ev_items()
             content = generate_complete_bid_pack_zip(tender, state, company, final=final, include_internal=True, price_evidence=ev_items)
             media_type = "application/zip"
+        # --- Phase 1: Existing acquisition_service.py DOCX templates wired directly ---
+        elif doc_type in (
+            "procuration_docx",
+            "convention_groupement_docx",
+            "caution_banque_docx",
+            "reference_demande_docx",
+            "oem_demande_docx",
+            "agent_list_docx",
+        ):
+            from types import SimpleNamespace
+            from src.engine.compliance.acquisition_service import (
+                _build_agent_list_docx,
+                _build_bank_caution_request_docx,
+                _build_convention_groupement_docx,
+                _build_oem_authorization_request_docx,
+                _build_procuration_docx,
+                _build_technical_reference_request_docx,
+            )
+            entity_stub = SimpleNamespace(
+                legal_name=str(company.get("raison_social") or "[RAISON SOCIALE]"),
+                legal_form=str(company.get("forme_juridique") or "SARL"),
+                ice=str(company.get("ice") or ""),
+                rc=str(company.get("rc") or ""),
+                rc_ville=str(company.get("rc_ville") or ""),
+                cnss=str(company.get("cnss") or ""),
+                identifiant_fiscal=str(company.get("identifiant_fiscal") or ""),
+                patente=str(company.get("patente") or ""),
+                rib=str(company.get("rib") or ""),
+                address=str(company.get("adresse") or ""),
+                city=str(company.get("ville") or "Casablanca"),
+                representant_name=f"{company.get('prenom') or ''} {company.get('nom') or ''}".strip() or "[À COMPLÉTER]",
+                representant_qualite=str(company.get("representant_qualite") or "Gérant"),
+                representant_cin=str(company.get("representant_cin") or ""),
+                capital_mad=str(company.get("capital_mad") or ""),
+                banque_nom=str(company.get("banque_nom") or ""),
+                banque_agence=str(company.get("banque_agence") or ""),
+                bidder_type=str(company.get("statut_concurrent") or "standard"),
+            )
+            portal_ref = f"#{portal_id} ({getattr(tender, 'reference', '') or ''})".strip()
+            if doc_type == "procuration_docx":
+                fname = f"Procuration_Pouvoirs_{portal_id}.docx"
+                content = _build_procuration_docx(entity_stub)
+            elif doc_type == "convention_groupement_docx":
+                fname = f"Convention_Groupement_{portal_id}.docx"
+                content = _build_convention_groupement_docx(entity_stub, (), portal_ref)
+            elif doc_type == "caution_banque_docx":
+                fname = f"Demande_Caution_Provisoire_{portal_id}.docx"
+                content = _build_bank_caution_request_docx(entity_stub, portal_ref)
+            elif doc_type == "reference_demande_docx":
+                fname = f"Demande_Attestation_Reference_{portal_id}.docx"
+                content = _build_technical_reference_request_docx(entity_stub, portal_ref)
+            elif doc_type == "oem_demande_docx":
+                fname = f"Demande_Attestation_Editeur_OEM_{portal_id}.docx"
+                content = _build_oem_authorization_request_docx(entity_stub, portal_ref)
+            else:
+                fname = f"Liste_Nominative_Agents_{portal_id}.docx"
+                content = _build_agent_list_docx(entity_stub, (), portal_ref)
+            media_type = docx_mime
+        # --- Phase 2: Standalone 1-file-per-piece templates (Arrêté 1692-23 Art. 12) ---
+        elif doc_type in (
+            "etat_pieces_docx",
+            "tech_methodologie_docx",
+            "tech_planning_xlsx",
+            "tech_references_docx",
+            "tech_cvs_docx",
+            "tech_certifs_xlsx",
+            "demande_eclaircissements_docx",
+            "engagement_confidentialite_docx",
+            "caution_definitive_docx",
+            "assurance_execution_docx",
+            "bon_livraison_xlsx",
+            "facture_proforma_xlsx",
+            "pv_reception_docx",
+            "pack_enveloppes_zip",
+        ):
+            from src.engine.v3 import envelope_templates as et
+
+            if doc_type == "etat_pieces_docx":
+                fname, content, media_type = f"00_Etat_des_Pieces_{portal_id}.docx", et.generate_etat_pieces_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "tech_methodologie_docx":
+                fname, content, media_type = f"02_Env2_Piece1_Methodologie_{portal_id}.docx", et.generate_tech_methodologie_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "tech_planning_xlsx":
+                fname, content, media_type = f"02_Env2_Piece2_Planning_{portal_id}.xlsx", et.generate_tech_planning_xlsx(tender, state, company), xlsx_mime
+            elif doc_type == "tech_references_docx":
+                fname, content, media_type = f"02_Env2_Piece3_References_{portal_id}.docx", et.generate_tech_references_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "tech_cvs_docx":
+                fname, content, media_type = f"02_Env2_Piece5_Liste_CVs_{portal_id}.docx", et.generate_tech_cvs_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "tech_certifs_xlsx":
+                fname, content, media_type = f"02_Env2_Piece6_Certifications_{portal_id}.xlsx", et.generate_tech_certifs_xlsx(tender, state, company), xlsx_mime
+            elif doc_type == "demande_eclaircissements_docx":
+                fname, content, media_type = f"Demande_Eclaircissements_Art5_{portal_id}.docx", et.generate_demande_eclaircissements_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "engagement_confidentialite_docx":
+                fname, content, media_type = f"Engagement_Confidentialite_{portal_id}.docx", et.generate_engagement_confidentialite_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "caution_definitive_docx":
+                fname, content, media_type = f"Demande_Caution_Definitive_{portal_id}.docx", et.generate_caution_definitive_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "assurance_execution_docx":
+                fname, content, media_type = f"Demande_Assurances_{portal_id}.docx", et.generate_assurance_execution_docx(tender, state, company, final=final), docx_mime
+            elif doc_type == "bon_livraison_xlsx":
+                fname, content, media_type = f"Bon_de_Livraison_{portal_id}.xlsx", et.generate_bon_livraison_xlsx(tender, state, company), xlsx_mime
+            elif doc_type == "facture_proforma_xlsx":
+                fname, content, media_type = f"Facture_Conforme_{portal_id}.xlsx", et.generate_facture_proforma_xlsx(tender, state, company), xlsx_mime
+            elif doc_type == "pv_reception_docx":
+                fname, content, media_type = f"PV_Reception_{portal_id}.docx", et.generate_pv_reception_docx(tender, state, company, final=final), docx_mime
+            else:
+                fname, content = et.generate_envelope_pack_zip(tender, state, company, final=final)
+                media_type = "application/zip"
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 

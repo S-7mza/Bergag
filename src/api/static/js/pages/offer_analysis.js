@@ -103,6 +103,7 @@ function offerAnalysisPage(portalId) {
         // PDF & Vector Document Register verification state
         verifyingDocs: false,
         verifyDocsError: '',
+        docTierFilter: 'all',
         // Progressive disclosure toggles (simple view first!)
         pmDetailsOpen: false,
         simAdvancedOpen: false,
@@ -1146,6 +1147,19 @@ function offerAnalysisPage(portalId) {
         },
 
         getDocGuide(doc) {
+            // Prefer authoritative backend-matched 3-tier guide & templates (zero misleading fallback!)
+            if (doc && doc.guide && doc.guide.what) {
+                return {
+                    what: doc.guide.what,
+                    contents: doc.guide.contents || '',
+                    how: doc.guide.how || '',
+                    trap: doc.guide.trap || '',
+                    validity: doc.guide.validity || null,
+                    portal_url: doc.guide.portal_url || null,
+                    portal_label: doc.guide.portal_label || null,
+                    templates: Array.isArray(doc.templates) ? doc.templates : (Array.isArray(doc.guide.templates) ? doc.guide.templates : []),
+                };
+            }
             const name = String(doc?.document_name || '').toLowerCase();
             const pid = this.portalId;
             const dl = (type, label) => ({ url: `/api/dossier/${pid}/preparer/download/${type}`, label });
@@ -1205,12 +1219,35 @@ function offerAnalysisPage(portalId) {
                 };
             }
             return {
-                what: "Pièce requise pour sécuriser la conformité et l'évaluation de votre offre.",
+                what: "Pièce spécifique demandée dans les clauses du présent dossier.",
                 contents: "Vérifier l'intitulé exact, la forme exigée et les annexes éventuelles dans le RC / Avis d'achat.",
-                how: "Fournir un document PDF lisible, daté et signé par le représentant légal (ou cachet électronique selon mode de dépôt).",
+                how: "Fournir un document PDF lisible, daté et signé électroniquement (ou via le portail officiel si pièce dématérialisée).",
                 trap: "Document manquant, périmé, illisible ou non signé.",
-                templates: [dl('devis_pdf', 'Devis PDF'), dl('declaration_pdf', 'Déclaration PDF')],
+                templates: [],
             };
+        },
+
+        tierBadgeClass(tier) {
+            if (tier === 'VAULT') return 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200';
+            if (tier === 'TENDER_GEN') return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200';
+            return 'bg-amber-500/15 border-amber-500/40 text-amber-200';
+        },
+
+        vaultBadgeLabel(st) {
+            const map = {
+                PRESENT_VALID: '✓ Au Coffre',
+                EXPIRING_SOON: '⚠ Expire bientôt',
+                EXPIRED: '✕ Expiré au Coffre',
+                MISSING_IN_VAULT: 'Absent du Coffre',
+            };
+            return map[st] || '';
+        },
+
+        vaultBadgeClass(st) {
+            if (st === 'PRESENT_VALID') return 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+            if (st === 'EXPIRING_SOON') return 'bg-amber-500/15 border-amber-500/35 text-amber-300';
+            if (st === 'EXPIRED') return 'bg-rose-500/15 border-rose-500/35 text-rose-300';
+            return 'bg-slate-800/80 border-slate-700 text-slate-400';
         },
 
         get qaCategories() {
@@ -1230,12 +1267,14 @@ function offerAnalysisPage(portalId) {
 
         get docGroups() {
             const d = this.documentation;
+            const tf = this.docTierFilter || 'all';
+            const filt = (arr) => (arr || []).filter((it) => tf === 'all' || !it.tier || it.tier === tf);
             return [
-                { key: 'submission', title: '1. Pièces obligatoires au dépôt', tone: 'rose', items: d.submission_documents || [] },
-                { key: 'conditional', title: '2. Pièces d’éligibilité conditionnelles', tone: 'amber', items: d.conditional_eligibility_documents || [] },
-                { key: 'after_award', title: '3. Pièces après attribution', tone: 'cyan', items: d.after_award_documents || [] },
-                { key: 'execution', title: '4. Livraison, réception & paiement', tone: 'emerald', items: d.delivery_acceptance_payment_documents || [] },
-                { key: 'buyer', title: '5. Pièces acheteur / tiers', tone: 'slate', items: d.buyer_or_other_party_documents || [] },
+                { key: 'submission', title: '1. Pièces obligatoires au dépôt', tone: 'rose', items: filt(d.submission_documents) },
+                { key: 'conditional', title: '2. Pièces d’éligibilité conditionnelles', tone: 'amber', items: filt(d.conditional_eligibility_documents) },
+                { key: 'after_award', title: '3. Pièces après attribution', tone: 'cyan', items: filt(d.after_award_documents) },
+                { key: 'execution', title: '4. Livraison, réception & paiement', tone: 'emerald', items: filt(d.delivery_acceptance_payment_documents) },
+                { key: 'buyer', title: '5. Pièces acheteur / tiers', tone: 'slate', items: filt(d.buyer_or_other_party_documents) },
             ].filter((g) => g.items.length > 0);
         },
 
