@@ -2397,8 +2397,15 @@
                                         </span>
                                         <span class="text-slate-400" x-text="yt.count + ' ctr'"></span>
                                     </div>
-                                    <span class="block font-mono text-xs font-bold text-emerald-400 tabular-nums"
-                                          x-text="formatCompactMad(yt.total_mad)"></span>
+                                    <div class="flex items-center justify-between gap-1.5">
+                                        <span class="block font-mono text-xs font-bold tabular-nums"
+                                              :class="(yt.priced_count ?? yt.count) > 0 && (yt.total_mad || 0) > 0 ? 'text-emerald-400' : 'text-slate-400'"
+                                              x-text="(yt.count > 0 && (yt.priced_count ?? yt.count) === 0) ? 'N/P' : formatCompactMad(yt.total_mad)"></span>
+                                        <span x-show="yt.count > 0 && (yt.priced_count ?? yt.count) < yt.count"
+                                              :title="(yt.count - (yt.priced_count || 0)) + ' attribution(s) sans montant publié dans l’avis officiel'"
+                                              class="px-1 py-0 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-[9px] font-semibold whitespace-nowrap"
+                                              x-text="(yt.priced_count || 0) + '/' + yt.count + ' chiffrés'"></span>
+                                    </div>
                                 </button>
                             </template>
                         </div>
