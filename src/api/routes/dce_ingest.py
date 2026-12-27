@@ -202,8 +202,8 @@ async def ingest_dce_archive(
         await session.commit()
 
     try:
-        from src.ingestion.ao.dce_inbox import reclassify_ao_from_dce
-        await reclassify_ao_from_dce(int(ao_id), session=session, commit=True)
+        from src.api.routes.attachments import schedule_background_attachment_extraction
+        schedule_background_attachment_extraction(int(ao_id), cache_file, is_ao=True)
     except Exception:
         pass
 

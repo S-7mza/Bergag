@@ -258,7 +258,12 @@ def _archive_pdfs_already_cached(cache_file: Path) -> bool:
         return False
 
 
-def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) -> None:
+def schedule_background_attachment_extraction(
+    portal_id: int,
+    cache_file: Path,
+    *,
+    is_ao: bool = False,
+) -> None:
     """Kicks off single-flight background PDF/OCR extraction only if any PDF is not yet cached."""
     import asyncio
 
@@ -277,9 +282,21 @@ def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) 
             if not already_done:
                 def _extract_sync():
                     worker = AttachmentWorker()
-                    worker.extract_from_zip_bytes(cache_file.read_bytes(), archive_name=cache_file.name)
+                    res = worker.extract_from_zip_bytes(cache_file.read_bytes(), archive_name=cache_file.name)
+                    combined = (res.combined_text or "").strip()
+                    if combined:
+                        txt_dir = Path("data/attachments/extracted")
+                        txt_dir.mkdir(parents=True, exist_ok=True)
+                        (txt_dir / f"{int(portal_id)}.txt").write_text(combined, encoding="utf-8")
 
                 await asyncio.to_thread(_extract_sync)
+
+            if is_ao:
+                try:
+                    from src.ingestion.ao.dce_inbox import reclassify_ao_from_dce
+                    await reclassify_ao_from_dce(int(portal_id), commit=True)
+                except Exception as cls_err:
+                    logger.debug(f"Background AO reclassify skipped for #{portal_id}: {cls_err}")
 
             # Immediately index & auto-embed into `dce_chunks` so the agent doesn't wait for first chat
             try:
@@ -477,17 +494,21 @@ async def upload_tender_attachment_archive(
     t_source = getattr(t, "source_type", "bdc") or "bdc"
     portal_direct_url = None
     if t_source == "ao":
-        try:
-            from src.ingestion.ao.dce_inbox import reclassify_ao_from_dce
-            await reclassify_ao_from_dce(int(portal_id), session=session, commit=True)
-        except Exception:
-            pass
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        if ao_row:
+            from datetime import datetime as _dt, timezone as _tz
+            ao_row.dce_status = "downloaded_cached"
+            ao_row.dce_file_size = int(total_written)
+            ao_row.dce_last_error = None
+            ao_row.dce_updated_at = _dt.now(_tz.utc)
+            await session.commit()
         portal_direct_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
     elif t.attachment_url:
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}"
 
-    schedule_background_attachment_extraction(portal_id, cache_file)
+    # NEVER block the HTTP upload response on synchronous Tesseract OCR of scanned AO PDFs.
+    # Background task extracts + caches text, reclassifies AO contract type, and indexes dce_chunks.
+    schedule_background_attachment_extraction(portal_id, cache_file, is_ao=(t_source == "ao"))
     ft = create_file_access_token(user.email, user.role, portal_id)
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url, file_token=ft)
 

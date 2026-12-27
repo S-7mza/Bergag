@@ -312,12 +312,14 @@ async def reclassify_ao_from_dce(
     from src.engine.cps_extractor import CPSDeterministicExtractor
 
     async def _run(sess: AsyncSession) -> Optional[Dict[str, Any]]:
+        import asyncio as _asyncio
+
         tender = (await sess.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
         ao_row = (await sess.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))).scalar_one_or_none()
         if not tender or not ao_row:
             return None
 
-        findings = CPSDeterministicExtractor.extract_multi_file_findings({
+        snapshot = {
             "portal_id": int(portal_id),
             "source_type": "ao",
             "title": tender.title,
@@ -328,8 +330,31 @@ async def reclassify_ao_from_dce(
                 "mode_passation_raw": getattr(ao_row, "mode_passation_raw", None),
                 "lots": ao_row.lots or [],
             },
-        })
-        dce_text = CPSDeterministicExtractor.get_cached_attachment_text(int(portal_id))
+        }
+        # Prefer cached extracted text if already written; run ZIP extraction off the event loop
+        # and NEVER invoke extract_from_zip_bytes twice for the same scanned archive.
+        cached_txt_path = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+        cached_txt = ""
+        if cached_txt_path.exists():
+            try:
+                cached_txt = cached_txt_path.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                cached_txt = ""
+
+        if cached_txt.strip():
+            findings = await _asyncio.to_thread(
+                CPSDeterministicExtractor.extract,
+                snapshot,
+                attachment_text=cached_txt,
+            )
+            dce_text = cached_txt
+        else:
+            findings = await _asyncio.to_thread(
+                CPSDeterministicExtractor.extract_multi_file_findings,
+                snapshot,
+            )
+            dce_text = findings.cps_excerpt or ""
+
         cls_info = findings.ao_classification or classify_ao_contract(
             title=tender.title or "",
             procedure_raw=getattr(ao_row, "procedure_label", None),
@@ -351,6 +376,8 @@ async def reclassify_ao_from_dce(
         ao_row.is_offre_spontanee = bool(cls_info["is_offre_spontanee"])
         ao_row.ao_type_tags = cls_info["ao_type_tags"]
         ao_row.ao_type_meta = cls_info["ao_type_meta"]
+        if (cls_info.get("ao_type_meta") or {}).get("dce_verified"):
+            ao_row.dce_status = "parsed"
 
         merged_cache = {**load_ao_extra_cache(int(portal_id)), **cls_info}
         save_ao_extra_cache(int(portal_id), merged_cache)
