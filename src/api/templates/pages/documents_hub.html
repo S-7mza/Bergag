@@ -85,6 +85,55 @@
                 </button>
             </div>
         </div>
+        <!-- Phase 4: Permanent 7-Item Starter Vault Checklist (Reusable across all AO & BDC) -->
+        <div x-show="readiness.starter_vault && (readiness.starter_vault.total_count || 0) > 0" x-cloak
+             class="rounded-2xl bg-slate-900/80 border border-indigo-500/30 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h2 class="text-sm font-bold text-white">🏛 Socle permanent du Coffre (Réutilisable sur tout AO &amp; BDC)</h2>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                              :class="(readiness.starter_vault?.ready_count || 0) >= (readiness.starter_vault?.total_count || 7) ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/40'"
+                              x-text="(readiness.starter_vault?.ready_count || 0) + ' / ' + (readiness.starter_vault?.total_count || 7) + ' prêtes'"></span>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-0.5">Préparez ces 7 pièces une seule fois : elles seront détectées automatiquement en vert dans chaque fiche d'analyse AO/BDC.</p>
+                </div>
+                <div class="w-36 h-2 rounded-full bg-slate-800 overflow-hidden shrink-0">
+                    <div class="h-full transition-all duration-300"
+                         :class="(readiness.starter_vault?.pct || 0) >= 100 ? 'bg-emerald-400' : 'bg-indigo-400'"
+                         :style="'width:' + (readiness.starter_vault?.pct || 0) + '%'"></div>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                <template x-for="st in (readiness.starter_vault?.items || [])" :key="st.document_type_code">
+                    <div class="rounded-xl p-3 border flex flex-col justify-between gap-2"
+                         :class="st.state === 'ready' ? 'bg-emerald-950/30 border-emerald-500/35' : st.state === 'pending_review' ? 'bg-sky-950/25 border-sky-500/35' : st.state === 'expiring' ? 'bg-amber-950/25 border-amber-500/35' : st.state === 'expired' ? 'bg-rose-950/25 border-rose-500/40' : 'bg-slate-950/70 border-slate-800'">
+                        <div class="space-y-1">
+                            <div class="flex items-start justify-between gap-2">
+                                <span class="font-semibold text-slate-100 leading-snug" x-text="st.label"></span>
+                                <span class="shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold"
+                                      :class="st.state === 'ready' ? 'bg-emerald-500/20 text-emerald-300' : st.state === 'pending_review' ? 'bg-sky-500/20 text-sky-200' : st.state === 'expiring' ? 'bg-amber-500/20 text-amber-200' : st.state === 'expired' ? 'bg-rose-500/20 text-rose-200' : 'bg-slate-800 text-slate-400'"
+                                      x-text="st.state === 'ready' ? '✓ Prête' : st.state === 'pending_review' ? 'À valider' : st.state === 'expiring' ? 'Expire bientôt' : st.state === 'expired' ? '✕ Expirée' : 'Manquante'"></span>
+                            </div>
+                            <p class="text-[11px] text-slate-400" x-text="st.validity + ' · ' + st.hint"></p>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 pt-1">
+                            <a x-show="st.portal_url" :href="st.portal_url" target="_blank" rel="noopener"
+                               class="text-[10px] font-semibold text-sky-300 hover:underline truncate"
+                               x-text="'↗ ' + (st.portal_label || 'Portail')"></a>
+                            <span x-show="!st.portal_url" class="text-[10px] text-slate-500">Pièce interne / Coffre</span>
+                            <button type="button"
+                                    x-show="$store.app?.currentUser?.role !== 'viewer'"
+                                    @click="openUploadModal(st.document_type_code, st.document_id || '')"
+                                    class="shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-bold border transition"
+                                    :class="st.state === 'ready' ? 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white' : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/30'"
+                                    x-text="st.state === 'ready' ? 'Remplacer' : st.state === 'expired' ? 'Renouveler' : 'Téléverser'"></button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
         <!-- Quick Drag & Drop Bulk Upload Banner when vault is empty or low -->
         <div x-show="$store.app?.currentUser?.role !== 'viewer'"
              @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="handleBulkDrop($event)"

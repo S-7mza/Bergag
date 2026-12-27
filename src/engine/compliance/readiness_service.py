@@ -133,6 +133,8 @@ async def compute_company_readiness(
             rule_by_doc_type[rl.document_type_code] = rl
 
     present_doc_types = set()
+    best_by_code: Dict[str, Dict[str, Any]] = {}
+    _rank = {"compliant": 4, "awaiting_verification": 3, "expiring_before_required_stage": 2, "max_age_exceeded": 1, "expired": 1}
     for d in docs:
         present_doc_types.add((d.entity_id, d.document_type_code))
         matched_rule = rule_by_doc_type.get(d.document_type_code)
@@ -152,6 +154,15 @@ async def compute_company_readiness(
             today=ref_today,
         )
         due = d.expiry_date or d.next_review_date or d.required_renewal_date
+        prev_b = best_by_code.get(d.document_type_code)
+        if prev_b is None or _rank.get(ev.status, 0) > _rank.get(prev_b["status"], 0):
+            best_by_code[d.document_type_code] = {
+                "document_id": str(d.id),
+                "title": d.title,
+                "status": ev.status,
+                "due_date": due.isoformat() if due else None,
+                "days_remaining": ev.days_remaining,
+            }
         rule_sectors = list(matched_rule.sectors or ["*"]) if matched_rule else ["*"]
         item = {
             "kind": "document",
@@ -290,6 +301,50 @@ async def compute_company_readiness(
     total_tracked = max(1, counts["valid_verified"] + counts["expired"] + counts["awaiting_verification"] + counts["missing_baseline"])
     readiness_score = round((counts["valid_verified"] / total_tracked) * 100.0, 1)
 
+    # Phase 4: Permanent 7-item starter Vault checklist (reusable across every AO & BDC)
+    starter_defs = [
+        ("statuts_societe", "Statuts enregistrés de la société", "Permanent (MAJ si modification)", None, None, "À scanner en PDF lisible depuis vos originaux."),
+        ("procuration_pouvoirs", "PV de nomination / Procuration", "Permanent (MAJ si changement gérant)", None, None, "Prouve le pouvoir de signature électronique."),
+        ("rc_modele_9", "Registre de Commerce (Modèle 9)", "Recommandé < 3 mois", "https://www.directinfo.ma", "DirectInfo / OMPIC", "Extrait récent du Tribunal de Commerce."),
+        ("attestation_fiscale", "Attestation de régularité fiscale", "Valable < 1 an (alerte J-30)", "https://www.tax.gov.ma", "Portail DGI / Simpl", "Exigée avant attribution (Art. 43)."),
+        ("attestation_cnss", "Attestation CNSS", "Valable < 1 an (alerte J-30)", "https://www.damancom.ma", "Portail Damancom", "Exigée avant attribution (Art. 43)."),
+        ("rib", "RIB bancaire cacheté", "Permanent (MAJ si changement banque)", None, None, "Vérifier exacte concordance avec Acte d'engagement."),
+        ("esign_certificate_meta", "Certificat signature électronique", "Renouvelable 1–3 ans", "https://www.marchespublics.gov.ma", "Tester e-Sign", "Indispensable pour déposer sur le portail."),
+    ]
+    starter_items: List[Dict[str, Any]] = []
+    starter_ready = 0
+    for code, label, validity, p_url, p_label, hint in starter_defs:
+        hit = best_by_code.get(code)
+        st = "missing"
+        if hit:
+            if hit["status"] in ("compliant", "awaiting_verification"):
+                st = "ready" if hit["status"] == "compliant" else "pending_review"
+                starter_ready += 1
+            elif hit["status"] == "expiring_before_required_stage":
+                st = "expiring"
+                starter_ready += 1
+            else:
+                st = "expired"
+        starter_items.append({
+            "document_type_code": code,
+            "label": label,
+            "validity": validity,
+            "portal_url": p_url,
+            "portal_label": p_label,
+            "hint": hint,
+            "state": st,
+            "document_id": hit["document_id"] if hit else None,
+            "due_date": hit["due_date"] if hit else None,
+            "days_remaining": hit["days_remaining"] if hit else None,
+        })
+    starter_total = len(starter_items)
+    starter_vault = {
+        "ready_count": starter_ready,
+        "total_count": starter_total,
+        "pct": round((starter_ready / starter_total) * 100.0) if starter_total else 0,
+        "items": starter_items,
+    }
+
     return {
         "entity": {
             "id": str(entity.id),
@@ -304,4 +359,5 @@ async def compute_company_readiness(
         "critical_by_phase": critical_by_phase,
         "queues": queues,
         "calendar_events": calendar_events[:40],
+        "starter_vault": starter_vault,
     }
