@@ -90,9 +90,9 @@
                  x-text="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concSub"></div>
         </div>
 
-        <!-- 4. Exigences & Risques (Multi-file RC / CPS / BPDE / Additifs) -->
+        <!-- 4. Exigences & Risques (Multi-file RC / CPS / BPDE / Additifs — also shown as post-mortem on closed/withdrawn tenders) -->
         <div class="rounded-xl border p-2.5 space-y-0.5"
-             :class="isClosedTender
+             :class="(isClosedTender && parseDecisionNote(tender).vigilances.length === 0 && parseDecisionNote(tender).unreadableFiles.length === 0)
                  ? 'bg-slate-900/70 border-slate-700/80 text-slate-200'
                  : {
                      'bg-rose-950/20 border-rose-500/40 text-rose-200': requirementGatesSummary(tender).tone === 'danger',
@@ -101,11 +101,17 @@
                      'bg-emerald-950/15 border-emerald-500/30 text-emerald-200': requirementGatesSummary(tender).tone === 'ok'
                  }">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
-                 x-text="isClosedTender ? '4. Pièces (Archive)' : '4. Exigences &amp; Risques'"></div>
+                 x-text="isClosedTender
+                     ? ((parseDecisionNote(tender).vigilances.length > 0 || parseDecisionNote(tender).unreadableFiles.length > 0) ? '4. Exigences (Archive)' : '4. Pièces (Archive)')
+                     : '4. Exigences &amp; Risques'"></div>
             <div class="font-bold leading-snug"
-                 x-text="isClosedTender ? (tender.cached_zip_available || tender.attachment_available ? 'Dossier archivé disponible' : 'Sans archive DCE') : requirementGatesSummary(tender).title"></div>
+                 x-text="(isClosedTender && parseDecisionNote(tender).vigilances.length === 0 && parseDecisionNote(tender).unreadableFiles.length === 0)
+                     ? (tender.cached_zip_available || tender.attachment_available ? 'Dossier archivé disponible' : 'Sans archive DCE')
+                     : requirementGatesSummary(tender).title"></div>
             <div class="text-[10px] opacity-80 truncate"
-                 x-text="isClosedTender ? 'Consulter le bloc pièces ci-dessous' : requirementGatesSummary(tender).sub"></div>
+                 x-text="(isClosedTender && parseDecisionNote(tender).vigilances.length === 0 && parseDecisionNote(tender).unreadableFiles.length === 0)
+                     ? 'Consulter le bloc pièces ci-dessous'
+                     : requirementGatesSummary(tender).sub"></div>
         </div>
     </div>
 
@@ -116,8 +122,8 @@
         <span x-text="'Pièce(s) non lue(s) automatiquement (scan) : ' + parseDecisionNote(tender).unreadableFiles.slice(0, 3).join(', ')"></span>
     </div>
 
-    <!-- Compact Critical Red Flags List (Only if any) -->
-    <ul x-show="!isClosedTender && limitsExpanded && parseDecisionNote(tender).vigilances.length"
+    <!-- Compact Critical Red Flags List (Only if any — kept visible on closed/withdrawn tenders for post-mortem analysis) -->
+    <ul x-show="limitsExpanded && parseDecisionNote(tender).vigilances.length"
         class="space-y-1 pt-2 border-t border-slate-800/70 text-[11px]">
         <template x-for="(vig, vidx) in parseDecisionNote(tender).vigilances" :key="'limvig-' + vidx">
             <li class="flex items-start gap-2"
