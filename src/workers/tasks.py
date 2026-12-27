@@ -2262,6 +2262,7 @@ async def task_evaluate_document_readiness(
     """
     import uuid
     from sqlalchemy import select
+    from src.config.settings import settings
     from src.database.session import async_session_factory
     from src.engine.compliance.notification_service import evaluate_tenant_document_notifications
     from src.models.tenant import Tenant
@@ -2308,6 +2309,7 @@ async def task_evaluate_document_readiness(
 
 async def task_dispatch_due_reminders(ctx, send_emails: bool = True):
     """Scheduled every 15 minutes: reschedules prorogated reminders and dispatches due `dossier_reminders`."""
+    from src.config.settings import settings
     from src.database.session import async_session_factory
     from src.engine.compliance.reminder_dispatcher import dispatch_due_dossier_reminders
 

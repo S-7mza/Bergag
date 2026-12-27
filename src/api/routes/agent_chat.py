@@ -201,7 +201,6 @@ async def get_agent_health(
 async def transcribe_agent_dictation(
     audio: UploadFile = File(...),
     lang: str = Form("auto"),
-    session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Any:
     """Transcribe dictated audio (Darija / French / Arabic / code-switching) into text."""
@@ -215,9 +214,11 @@ async def transcribe_agent_dictation(
     )
 
     tenant_id = _resolve_tenant_uuid(user)
-    await _ensure_agent_enabled(session, user, tenant_id)
+    is_super = bool(getattr(user, "is_platform_admin", False))
 
     if not (settings.gemini_api_key or "").strip():
+        async with tenant_db_session(tenant_id, is_platform_admin=is_super) as session:
+            await _ensure_agent_enabled(session, user, tenant_id)
         return JSONResponse(
             status_code=503,
             content={
@@ -227,17 +228,19 @@ async def transcribe_agent_dictation(
             },
         )
 
-    cfg = await load_ai_runtime_config(session)
-    is_super = bool(getattr(user, "is_platform_admin", False))
-    try:
-        budget = await check_agent_daily_budget(
-            session,
-            tenant_id=tenant_id,
-            daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
-            is_platform_admin=is_super,
-        )
-    except Exception:
-        budget = {"allowed": True}
+    # Acquire & release DB session BEFORE uploading/transcribing audio with Gemini.
+    async with tenant_db_session(tenant_id, is_platform_admin=is_super) as session:
+        await _ensure_agent_enabled(session, user, tenant_id)
+        cfg = await load_ai_runtime_config(session)
+        try:
+            budget = await check_agent_daily_budget(
+                session,
+                tenant_id=tenant_id,
+                daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+                is_platform_admin=is_super,
+            )
+        except Exception:
+            budget = {"allowed": True}
     if not budget.get("allowed", True):
         return JSONResponse(
             status_code=429,

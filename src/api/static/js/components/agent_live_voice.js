@@ -1354,7 +1354,15 @@
             setVoicePhase(isMuted ? "muted" : "listening");
           }
         }
+      } else if (msg.type === "go_away") {
+        setVoiceStatus(msg.message || "Reconnexion vocale…");
+        setAvatarState("is-thinking");
       } else if (msg.type === "error") {
+        if (msg.recoverable && reconnectAttempts < MAX_RECONNECTS) {
+          setVoiceStatus(msg.message || "Reconnexion vocale…");
+          setAvatarState("is-thinking");
+          return;
+        }
         userStopped = true;
         const baseMsg = msg.message || "Session vocale interrompue.";
         const fullMsg = msg.detail ? `${baseMsg}\n(${msg.detail})` : baseMsg;

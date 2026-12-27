@@ -636,6 +636,9 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     active_proposal_hash: Optional[str] = None
     unclear_confirm_attempts = 0
     bg_tasks: Set[asyncio.Task[Any]] = set()
+    cancelled_tool_call_ids: Set[str] = set()
+    tool_send_lock = asyncio.Lock()
+    LIVE_TOOL_TIMEOUT_SECONDS = 10.0
     turn_started_at = started_at
     # Session-scoped memory for numbered navigation ("open result #6") and factual summaries ("ملخص").
     last_search_results: List[Dict[str, Any]] = []
@@ -940,12 +943,27 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
                             go_away = getattr(resp, "go_away", None)
                             if go_away is not None:
+                                time_left = str(getattr(go_away, "time_left", "") or "")[:32] or None
                                 logger.warning("[LiveVoice][diag] go_away portal=%s detail=%s", portal_id, str(go_away)[:180])
+                                try:
+                                    await websocket.send_json({
+                                        "type": "go_away",
+                                        "reconnect": True,
+                                        "time_left": time_left,
+                                        "message": "Rotation serveur — reconnexion vocale en cours…",
+                                    })
+                                except Exception:
+                                    pass
+                                closed.set()
+                                return
                             vad_sig = getattr(resp, "voice_activity_detection_signal", None) or getattr(resp, "voice_activity", None)
                             if vad_sig is not None:
                                 logger.info("[LiveVoice][diag] vad portal=%s sig=%s", portal_id, str(vad_sig)[:120])
                             tc_cancel = getattr(resp, "tool_call_cancellation", None)
                             if tc_cancel is not None:
+                                for cid in (getattr(tc_cancel, "ids", None) or []):
+                                    if cid:
+                                        cancelled_tool_call_ids.add(str(cid))
                                 logger.info("[LiveVoice][diag] tool_call_cancelled portal=%s detail=%s", portal_id, str(tc_cancel)[:160])
 
                             sc = getattr(resp, "server_content", None)
@@ -1062,16 +1080,21 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
                             tc = getattr(resp, "tool_call", None)
                             if tc and getattr(tc, "function_calls", None):
-                                fn_responses = []
-                                for fc in tc.function_calls:
+                                _batch_fcs = list(tc.function_calls)
+
+                                async def _run_one_fc(fc: Any) -> Optional[Any]:
+                                    nonlocal active_proposal_id, active_proposal_hash, unclear_confirm_attempts
+                                    nonlocal corrected_user_text, correction_reason
                                     fname = str(getattr(fc, "name", "") or "")
                                     fargs = dict(getattr(fc, "args", None) or {})
                                     fcid = getattr(fc, "id", None)
+                                    if fcid and str(fcid) in cancelled_tool_call_ids:
+                                        return None
                                     if fname == "correct_user_transcript":
                                         corr_txt = str(fargs.get("corrected_text") or "").strip()[:1000]
                                         corr_rsn = str(fargs.get("reason") or "").strip()[:200] or None
                                         orig_txt = user_buf.strip()
-                                        if corr_txt and corr_txt != orig_txt:
+                                        if corr_txt and corr_txt != orig_txt and not closed.is_set():
                                             corrected_user_text = corr_txt
                                             correction_reason = corr_rsn
                                             await websocket.send_json({
@@ -1080,30 +1103,22 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                                 "corrected": corr_txt,
                                                 "reason": corr_rsn,
                                             })
-                                        fn_responses.append(
-                                            types.FunctionResponse(
-                                                id=fcid,
-                                                name=fname,
-                                                response={"result": {"ok": True, "status": "applied_to_transcript"}},
-                                            )
+                                        return types.FunctionResponse(
+                                            id=fcid,
+                                            name=fname,
+                                            response={"result": {"ok": True, "status": "applied_to_transcript"}},
                                         )
-                                        continue
                                     if fname == "set_voice_preference":
                                         req_v = str(fargs.get("voice_or_gender") or "")
                                         new_voice = resolve_requested_voice(req_v)
                                         session_events["actions_executed"].append(f"Changement de voix → {new_voice}")
-                                        await websocket.send_json({
-                                            "type": "set_voice",
-                                            "voice": new_voice,
-                                        })
-                                        fn_responses.append(
-                                            types.FunctionResponse(
-                                                id=fcid,
-                                                name=fname,
-                                                response={"result": {"ok": True, "voice": new_voice, "status": "switching"}},
-                                            )
+                                        if not closed.is_set():
+                                            await websocket.send_json({"type": "set_voice", "voice": new_voice})
+                                        return types.FunctionResponse(
+                                            id=fcid,
+                                            name=fname,
+                                            response={"result": {"ok": True, "voice": new_voice, "status": "switching"}},
                                         )
-                                        continue
                                     if fname == "open_search_result":
                                         try:
                                             idx_1 = int(fargs.get("index") or 0)
@@ -1114,50 +1129,44 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             url_picked = str(picked.get("url") or "")
                                             if url_picked.startswith("/"):
                                                 session_events["actions_executed"].append(f"Ouverture résultat #{idx_1}: {picked.get('title') or url_picked}")
-                                                await websocket.send_json({
-                                                    "type": "navigate",
-                                                    "url": url_picked,
-                                                    "label": f"#{idx_1} · {str(picked.get('title') or '')[:60]}",
-                                                })
-                                                fn_responses.append(
-                                                    types.FunctionResponse(
-                                                        id=fcid,
-                                                        name=fname,
-                                                        response={"result": {"ok": True, "status": "navigating", "url": url_picked, "title": picked.get("title")}},
-                                                    )
+                                                if not closed.is_set():
+                                                    await websocket.send_json({
+                                                        "type": "navigate",
+                                                        "url": url_picked,
+                                                        "label": f"#{idx_1} · {str(picked.get('title') or '')[:60]}",
+                                                    })
+                                                return types.FunctionResponse(
+                                                    id=fcid,
+                                                    name=fname,
+                                                    response={"result": {"ok": True, "status": "navigating", "url": url_picked, "title": picked.get("title")}},
                                                 )
-                                                continue
                                         session_events["failures"].append(f"Résultat #{idx_1} introuvable ({len(last_search_results)} affichés)")
-                                        fn_responses.append(
-                                            types.FunctionResponse(
-                                                id=fcid,
-                                                name=fname,
-                                                response={"result": {"ok": False, "error": f"Aucun résultat #{idx_1} disponible ({len(last_search_results)} affiché(s))."}},
-                                            )
+                                        return types.FunctionResponse(
+                                            id=fcid,
+                                            name=fname,
+                                            response={"result": {"ok": False, "error": f"Aucun résultat #{idx_1} disponible ({len(last_search_results)} affiché(s))."}},
                                         )
-                                        continue
                                     if fname == "get_session_summary":
-                                        fn_responses.append(
-                                            types.FunctionResponse(
-                                                id=fcid,
-                                                name=fname,
-                                                response={"result": {"ok": True, "events": {k: v[-8:] for k, v in session_events.items()}}},
-                                            )
+                                        return types.FunctionResponse(
+                                            id=fcid,
+                                            name=fname,
+                                            response={"result": {"ok": True, "events": {k: v[-8:] for k, v in session_events.items()}}},
                                         )
-                                        continue
                                     if fname == "copy_conversation":
                                         session_events["actions_executed"].append("Copie de la conversation")
-                                        await websocket.send_json({"type": "copy_conversation"})
-                                        fn_responses.append(
-                                            types.FunctionResponse(
-                                                id=fcid,
-                                                name=fname,
-                                                response={"result": {"ok": True, "status": "copied_to_clipboard"}},
-                                            )
+                                        if not closed.is_set():
+                                            await websocket.send_json({"type": "copy_conversation"})
+                                        return types.FunctionResponse(
+                                            id=fcid,
+                                            name=fname,
+                                            response={"result": {"ok": True, "status": "copied_to_clipboard"}},
                                         )
-                                        continue
                                     session_events["tools_called"].append(fname)
-                                    await websocket.send_json({"type": "tool_start", "name": fname})
+                                    if not closed.is_set():
+                                        try:
+                                            await websocket.send_json({"type": "tool_start", "name": fname})
+                                        except Exception:
+                                            pass
                                     tool_t0 = time.monotonic()
                                     logger.info("[LiveVoice][tool] start portal=%s tool=%s", portal_id, fname)
                                     try:
@@ -1178,12 +1187,12 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                                 is_platform_admin=is_super,
                                                 radar_context=radar_context,
                                             ),
-                                            timeout=15.0,
+                                            timeout=LIVE_TOOL_TIMEOUT_SECONDS,
                                         )
                                     except asyncio.TimeoutError:
                                         out = {
                                             "ok": False,
-                                            "error": f"Tool '{fname}' timed out after 15s.",
+                                            "error": f"Tool '{fname}' timed out after {int(LIVE_TOOL_TIMEOUT_SECONDS)}s.",
                                             "summary": "Délai dépassé",
                                             "card": None,
                                             "citations": [],
@@ -1194,23 +1203,26 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                         "[LiveVoice][tool] done portal=%s tool=%s ok=%s ms=%d",
                                         portal_id, fname, bool(out.get("ok")), int((time.monotonic() - tool_t0) * 1000.0),
                                     )
-                                    for prop in (out.get("pending_proposals") or []):
-                                        if isinstance(prop, dict) and prop.get("id"):
-                                            active_proposal_id = str(prop["id"])
-                                            active_proposal_hash = prop.get("readback_hash")
-                                            unclear_confirm_attempts = 0
-                                            await websocket.send_json({"type": "action_proposed", "proposal": prop})
-                                    for uact in (out.get("pending_ui_actions") or []):
-                                        if isinstance(uact, dict):
-                                            await websocket.send_json({"type": "ui_action", "action": uact})
-                                    if out.get("ok") and fname == "navigate_to_page" and (out.get("result") or {}).get("url"):
-                                        nav_res = out["result"]
-                                        session_events["actions_executed"].append(f"Navigation → {nav_res.get('label') or nav_res['url']}")
-                                        await websocket.send_json({
-                                            "type": "navigate",
-                                            "url": nav_res["url"],
-                                            "label": nav_res.get("label") or nav_res["url"],
-                                        })
+                                    if fcid and str(fcid) in cancelled_tool_call_ids:
+                                        return None
+                                    if not closed.is_set():
+                                        for prop in (out.get("pending_proposals") or []):
+                                            if isinstance(prop, dict) and prop.get("id"):
+                                                active_proposal_id = str(prop["id"])
+                                                active_proposal_hash = prop.get("readback_hash")
+                                                unclear_confirm_attempts = 0
+                                                await websocket.send_json({"type": "action_proposed", "proposal": prop})
+                                        for uact in (out.get("pending_ui_actions") or []):
+                                            if isinstance(uact, dict):
+                                                await websocket.send_json({"type": "ui_action", "action": uact})
+                                        if out.get("ok") and fname == "navigate_to_page" and (out.get("result") or {}).get("url"):
+                                            nav_res = out["result"]
+                                            session_events["actions_executed"].append(f"Navigation → {nav_res.get('label') or nav_res['url']}")
+                                            await websocket.send_json({
+                                                "type": "navigate",
+                                                "url": nav_res["url"],
+                                                "label": nav_res.get("label") or nav_res["url"],
+                                            })
                                     card_to_emit = out.get("card")
                                     if card_to_emit and card_to_emit.get("kind") == "offer_summary":
                                         card_pid = card_to_emit.get("portal_id") or portal_id
@@ -1234,24 +1246,43 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                         session_events["failures"].append(f"{fname}: {out.get('error') or 'failed'}")
                                     if out.get("citations"):
                                         turn_citations.extend(out["citations"])
-                                    await websocket.send_json({
-                                        "type": "tool_result",
-                                        "name": fname,
-                                        "ok": bool(out.get("ok")),
-                                        "summary": out.get("summary"),
-                                        "card": card_to_emit,
-                                        "citations": out.get("citations") or [],
-                                    })
+                                    if not closed.is_set():
+                                        try:
+                                            await websocket.send_json({
+                                                "type": "tool_result",
+                                                "name": fname,
+                                                "ok": bool(out.get("ok")),
+                                                "summary": out.get("summary"),
+                                                "card": card_to_emit,
+                                                "citations": out.get("citations") or [],
+                                            })
+                                        except Exception:
+                                            pass
                                     payload = out.get("result") if out.get("ok") else {"error": out.get("error")}
                                     safe_payload = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
-                                    fn_responses.append(
-                                        types.FunctionResponse(
-                                            id=fcid,
-                                            name=fname,
-                                            response={"result": safe_payload},
-                                        )
+                                    return types.FunctionResponse(
+                                        id=fcid,
+                                        name=fname,
+                                        response={"result": safe_payload},
                                     )
-                                await live_session.send_tool_response(function_responses=fn_responses)
+
+                                async def _dispatch_tool_calls(fcs: List[Any]) -> None:
+                                    try:
+                                        results = await asyncio.gather(*[_run_one_fc(fc) for fc in fcs], return_exceptions=True)
+                                        fn_responses = [
+                                            r for r in results
+                                            if r is not None and not isinstance(r, BaseException)
+                                        ]
+                                        if fn_responses and not closed.is_set():
+                                            async with tool_send_lock:
+                                                if not closed.is_set():
+                                                    await live_session.send_tool_response(function_responses=fn_responses)
+                                    except Exception as tc_exc:
+                                        logger.warning("[LiveVoice][tool] batch failed portal=%s: %s: %s", portal_id, type(tc_exc).__name__, str(tc_exc)[:180])
+
+                                t_tools = asyncio.create_task(_dispatch_tool_calls(_batch_fcs))
+                                bg_tasks.add(t_tools)
+                                t_tools.add_done_callback(bg_tasks.discard)
                         if not yielded_any:
                             await asyncio.sleep(0.05)
                 except Exception as exc:
@@ -1261,7 +1292,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                         payload: Dict[str, Any] = {
                             "type": "error",
                             "code": "STREAM_ERROR",
-                            "message": "La connexion vocale a été interrompue. Recliquez sur le micro pour reprendre.",
+                            "recoverable": True,
+                            "message": "Connexion vocale momentanément interrompue — reconnexion…",
                         }
                         if is_super:
                             payload["detail"] = err_s
