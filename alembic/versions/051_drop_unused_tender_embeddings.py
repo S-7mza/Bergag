@@ -5,7 +5,7 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "051_drop_unused_tender_embeddings"
+revision = "051_drop_tender_embeddings"
 down_revision = "050_tender_attachment_jobs"
 branch_labels = None
 depends_on = None
