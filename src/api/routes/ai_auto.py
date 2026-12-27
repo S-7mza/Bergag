@@ -811,6 +811,7 @@ async def run_ai_auto_analysis(
                             evidence_rows=_ev_rows,
                             config=cfg,
                             source_type=source_type,
+                            title=str(getattr(t, "title", None) or ""),
                             web_queries_executed=_w_exec,
                             web_queries_cached=_w_cached,
                         ).model_dump()

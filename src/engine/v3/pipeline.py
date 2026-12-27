@@ -381,6 +381,7 @@ async def run_v3_post_mortem_pipeline(
                 evidence_rows=ev_rows,
                 config=config,
                 source_type=str(getattr(ctx, "source_type", "bdc") or "bdc"),
+                title=str(getattr(ctx, "title", "") or ""),
                 tva_rate=float(getattr(ctx, "tva_rate", 20.0) or 20.0),
                 comparable_p25_ttc=getattr(ctx, "comparable_p25_ttc", None),
                 comparable_p50_ttc=getattr(ctx, "comparable_p50_ttc", None),

@@ -327,15 +327,30 @@ def _infer_line_archetype_heuristic(text: str) -> str:
     return "SKU_HARDWARE"
 
 
+_DURATION_MONTHS_RE = re.compile(r"\b(\d{1,2})\s*mois\b", re.IGNORECASE)
+
+
+def _extract_months_from_text(text: str) -> Optional[float]:
+    m = _DURATION_MONTHS_RE.search(text or "")
+    if m:
+        val = int(m.group(1))
+        if 1 <= val <= 60:
+            return float(val)
+    return None
+
+
 def _detect_billing_period_multiplier(
     *,
     notes: Optional[str],
     product_title: Optional[str],
     web_price_period: Optional[str],
     billing_months: Optional[float],
+    fallback_text: str = "",
 ) -> Tuple[float, str]:
     """Scale monthly SaaS unit price to annual/multi-month contract when clearly indicated."""
     months = _safe_float(billing_months, None)
+    if not months or months <= 0:
+        months = _extract_months_from_text(fallback_text)
     if not months or months <= 0:
         return 1.0, ""
     blob = f"{notes or ''} {product_title or ''}".lower()
@@ -363,6 +378,7 @@ def compute_grounded_cost_scenarios(
     evidence_rows: Optional[List[Dict[str, Any]]] = None,
     config: Optional[Dict[str, Any]] = None,
     source_type: str = "bdc",
+    title: str = "",
     tva_rate: float = 20.0,
     comparable_p25_ttc: Optional[float] = None,
     comparable_p50_ttc: Optional[float] = None,
@@ -513,6 +529,7 @@ def compute_grounded_cost_scenarios(
                         product_title=ev.get("product_title"),
                         web_price_period=pl.get("web_price_period"),
                         billing_months=pl.get("billing_months"),
+                        fallback_text=f"{title} {desig}",
                     )
                     if p_txt and not period_suffix:
                         period_suffix = p_txt

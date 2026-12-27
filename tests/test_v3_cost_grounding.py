@@ -129,6 +129,17 @@ def test_real_copilot_423653_qty_and_monthly_note_regression():
     assert gc.direct_base_cost_ht == 51300.0  # -5%
     assert gc.direct_high_cost_ht == 56700.0  # +5%
 
+    # Even if LLM sets billing_months=None, title fallback detects "12 mois"
+    plan["lines"][0]["billing_months"] = None
+    gc2 = compute_grounded_cost_scenarios(
+        line_items=line_items,
+        plan=plan,
+        evidence_rows=evidence,
+        source_type="bdc",
+        title="Acquisition de licences Microsoft 365 Copilot pour une durée de 12 mois",
+    )
+    assert gc2.direct_base_cost_ht == 51300.0
+
 
 def test_effort_wbs_2_regimes_and_moroccan_indirects():
     line_items = [
