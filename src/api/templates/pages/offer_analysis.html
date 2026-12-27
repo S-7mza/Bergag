@@ -730,6 +730,139 @@
                             <span x-text="decision.one_sentence_recommendation"></span>
                         </div>
 
+                        <!-- Always-visible 4-layer Pricing Limits & Corridor Card (Report View) -->
+                        <template x-if="pricingLimits">
+                            <div x-data="{ bpdeOpen: false }" class="rounded-xl bg-analysis-inset border border-emerald-500/35 p-3.5 sm:p-4 space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-xs font-bold text-slate-900 dark:text-white">Limites de Prix &amp; Corridor</span>
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
+                                              x-text="pricingLimits.thresholds_source === 'DOCUMENT_EXPLICIT' ? 'Seuils explicites RC/CPS' : (pricingLimits.regulation_regime === 'internal_sdl' ? 'Règlement interne SDL (indicatif)' : 'Décret 2-22-431 · Art. 44')"></span>
+                                        <span x-show="pricingLimits.estimation_scope && pricingLimits.estimation_scope !== 'unknown'"
+                                              class="px-2 py-0.5 rounded-full text-[10px] font-mono border border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-300"
+                                              x-text="(pricingLimits.estimation_scope === 'annual' ? 'Base annuelle' : pricingLimits.estimation_scope) + (pricingLimits.reconductible_max_years ? ' · reconductible ' + pricingLimits.reconductible_max_years + ' ans' : '')"></span>
+                                    </div>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                                          :class="pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-200' : (pricingLimits.profitability_status === 'VIABLE' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200')"
+                                          x-text="pricingLimits.profitability_status === 'NEEDS_QUOTES' ? 'Devis fournisseur requis' : (pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'ALERTE : coût > plafond' : (pricingLimits.profitability_status === 'TIGHT' ? 'Marge serrée' : 'Zone viable'))"></span>
+                                </div>
+
+                                <!-- 4 key bounds -->
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Plancher (<span x-text="pricingLimits.abnormally_low_pct + '%'"></span>)</span>
+                                        <span class="font-bold text-amber-700 dark:text-amber-300 tabular-nums" x-text="pricingLimits.legal_low_ttc != null ? Math.round(pricingLimits.legal_low_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
+                                        <span x-show="pricingLimits.hard_floor_driver" class="block text-[9px] text-slate-500 dark:text-slate-400 truncate" x-text="pricingLimits.hard_floor_driver === 'ECONOMIC_BREAK_EVEN' ? 'Driver : coût réel' : 'Driver : seuil bas'"></span>
+                                    </div>
+                                    <div class="rounded-lg bg-analysis-card border border-emerald-500/35 px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Estimation MO</span>
+                                        <span class="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="pricingLimits.estimation_mad_ttc != null ? Math.round(pricingLimits.estimation_mad_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
+                                        <span x-show="pricingLimits.estimation_mad_ht != null" class="block text-[9px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="Math.round(pricingLimits.estimation_mad_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+                                    </div>
+                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400" x-text="pricingLimits.bdc_cap_applied ? 'Plafond BDC Art. 91' : ('Plafond (+' + pricingLimits.excessive_high_pct + '%)')"></span>
+                                        <span class="font-bold text-rose-700 dark:text-rose-300 tabular-nums" x-text="pricingLimits.hard_ceiling_ttc != null ? Math.round(pricingLimits.hard_ceiling_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
+                                        <span x-show="pricingLimits.target_zone_low_ttc != null && pricingLimits.target_zone_high_ttc != null" class="block text-[9px] text-cyan-700 dark:text-cyan-300 tabular-nums" x-text="'Cible : ' + Math.round(pricingLimits.target_zone_low_ttc/1000) + 'k–' + Math.round(pricingLimits.target_zone_high_ttc/1000) + 'k'"></span>
+                                    </div>
+                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Point mort coût</span>
+                                        <span class="font-bold tabular-nums"
+                                              :class="pricingLimits.economic_floor_reliable ? 'text-slate-900 dark:text-white' : 'text-amber-700 dark:text-amber-300'"
+                                              x-text="pricingLimits.economic_floor_reliable && pricingLimits.economic_break_even_ttc != null ? Math.round(pricingLimits.economic_break_even_ttc).toLocaleString('fr-FR') + ' DH TTC' : 'Devis requis'"></span>
+                                        <span class="block text-[9px] text-slate-500 dark:text-slate-400" x-text="pricingLimits.economic_floor_reliable ? 'Fiable' : ('Coût ' + (pricingLimits.cost_reliability || 'non fiable'))"></span>
+                                    </div>
+                                </div>
+
+                                <!-- Visual horizontal corridor bar -->
+                                <template x-if="pricingLimits?.bar?.legal_low_pct != null && pricingLimits?.bar?.legal_ceiling_pct != null">
+                                    <div class="space-y-1.5">
+                                        <div class="relative h-3.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                            <div class="absolute inset-y-0 bg-emerald-500/25 border-x border-emerald-500/60"
+                                                 :style="`left:${pricingLimits.bar.legal_low_pct}%;width:${Math.max(4, pricingLimits.bar.legal_ceiling_pct - pricingLimits.bar.legal_low_pct)}%`"
+                                                 title="Corridor légal / indicatif"></div>
+                                            <div x-show="pricingLimits.bar.target_low_pct != null && pricingLimits.bar.target_high_pct != null"
+                                                 class="absolute inset-y-0 bg-cyan-500/45"
+                                                 :style="`left:${pricingLimits.bar.target_low_pct}%;width:${Math.max(3, (pricingLimits.bar.target_high_pct || 0) - (pricingLimits.bar.target_low_pct || 0))}%`"
+                                                 title="Zone cible recommandée"></div>
+                                            <div x-show="pricingLimits.bar.estimation_pct != null"
+                                                 class="absolute inset-y-0 w-1 bg-slate-900 dark:bg-white shadow"
+                                                 :style="`left:${pricingLimits.bar.estimation_pct}%`"
+                                                 title="Estimation MO TTC"></div>
+                                            <div x-show="pricingLimits.bar.break_even_pct != null"
+                                                 class="absolute inset-y-0 w-1 bg-amber-500"
+                                                 :style="`left:${pricingLimits.bar.break_even_pct}%`"
+                                                 title="Point mort économique TTC"></div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400">
+                                            <span x-text="pricingLimits.target_zone_label"></span>
+                                            <span class="font-mono flex flex-wrap items-center gap-2">
+                                                <span><i class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 mr-1"></i>Corridor</span>
+                                                <span><i class="inline-block w-2 h-2 rounded-sm bg-cyan-500/60 mr-1"></i>Cible</span>
+                                                <span><i class="inline-block w-1.5 h-2.5 bg-slate-900 dark:bg-white mr-1"></i>Est. MO</span>
+                                                <span x-show="pricingLimits.bar.break_even_pct != null"><i class="inline-block w-1.5 h-2.5 bg-amber-500 mr-1"></i>Point mort</span>
+                                            </span>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <p x-show="pricingLimits.regulation_note" class="text-[11px] text-cyan-800 dark:text-cyan-200 bg-cyan-500/10 border border-cyan-500/30 rounded-lg px-2.5 py-1.5" x-text="pricingLimits.regulation_note"></p>
+
+                                <!-- Contractual terms strip -->
+                                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                                    <span x-show="pricingLimits.payment_days != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Paiement : ' + pricingLimits.payment_days + ' j'"></span>
+                                    <span x-show="pricingLimits.warranty_months != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Garantie : ' + pricingLimits.warranty_months + ' mois'"></span>
+                                    <span x-show="pricingLimits.caution_provisoire_mad != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Caution prov. : ' + Math.round(pricingLimits.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' + (pricingLimits.caution_pct_of_estimation != null ? ' (' + pricingLimits.caution_pct_of_estimation + '%)' : '')"></span>
+                                    <span x-show="pricingLimits.caution_definitive_pct != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Caution déf. : ' + pricingLimits.caution_definitive_pct + '%'"></span>
+                                    <span x-show="pricingLimits.retenue_garantie_pct != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Retenue garantie : ' + pricingLimits.retenue_garantie_pct + '%'"></span>
+                                    <span x-show="pricingLimits.penalty_per_day_mad != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Pénalité : ' + Math.round(pricingLimits.penalty_per_day_mad).toLocaleString('fr-FR') + ' DH/j' + (pricingLimits.penalty_cap_pct != null ? ' (max ' + pricingLimits.penalty_cap_pct + '%)' : '')"></span>
+                                    <span x-show="pricingLimits.price_nature && pricingLimits.price_nature !== 'unknown'" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Prix : ' + pricingLimits.price_nature"></span>
+                                </div>
+
+                                <!-- BPDE OCR missing/ambiguous alerts & collapsible BPDE lines table -->
+                                <div x-show="(pricingLimits.bpde_missing_qty_alerts || []).length > 0" class="space-y-1 pt-2 border-t border-slate-500/20">
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                        Quantités BPDE à vérifier sur PDF (<span x-text="(pricingLimits.bpde_missing_qty_alerts || []).length"></span>)
+                                    </div>
+                                    <template x-for="(ma, midx) in (pricingLimits.bpde_missing_qty_alerts || [])" :key="'rpt-bpma-' + midx">
+                                        <div class="text-[10px] text-amber-800 dark:text-amber-200 font-mono" x-text="'• ' + ma"></div>
+                                    </template>
+                                </div>
+
+                                <div x-show="(pricingLimits.bpde_lines || []).length > 0" class="pt-1">
+                                    <button type="button" @click="bpdeOpen = !bpdeOpen"
+                                            class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline">
+                                        <span x-text="bpdeOpen ? 'Masquer les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▴' : 'Voir les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▾'"></span>
+                                    </button>
+                                    <div x-show="bpdeOpen" x-cloak class="mt-2 overflow-x-auto rounded-lg border bg-analysis-card">
+                                        <table class="w-full text-[11px] text-left">
+                                            <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                <tr>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Réf</th>
+                                                    <th class="px-2.5 py-1.5">Désignation</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Qté</th>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Statut OCR</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody class="divide-y divide-slate-500/15">
+                                                <template x-for="(bl, bidx) in (pricingLimits.bpde_lines || [])" :key="'rpt-bl-' + bidx">
+                                                    <tr>
+                                                        <td class="px-2.5 py-1.5 font-mono whitespace-nowrap" x-text="bl.ref || '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="bl.designation || '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums" x-text="bl.qty != null ? bl.qty : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 whitespace-nowrap">
+                                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
+                                                                  :class="bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'"
+                                                                  x-text="bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')"></span>
+                                                        </td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+
                         <!-- Grouped Executive Financial Dashboard (3 coherent groups + formula tooltips) -->
                         <div class="ms-kpi-grid">
                             <!-- Group 1: Prix & Coût -->
