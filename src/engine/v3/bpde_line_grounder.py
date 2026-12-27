@@ -427,3 +427,129 @@ async def analyze_bpde_line_from_pdfs(
         "source_files": sorted({str(e.get("file") or "") for e in (excerpts or []) if e.get("file")}),
     }
     return compute_line_plan_totals(clean_plan, qty=qty, tjm_grid=tjm_grid)
+
+
+async def analyze_all_bpde_lines_from_pdfs(
+    *,
+    dce_bundle: Optional[Dict[str, Any]],
+    bpde_lines: List[Dict[str, Any]],
+    existing_plans: Optional[Dict[str, Any]] = None,
+    title: str = "",
+    config: Optional[Dict[str, Any]] = None,
+    max_lines: int = 6,
+    force: bool = False,
+    stage_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    """Analyze up to `max_lines` BPDE lines in parallel against REAL DCE PDF excerpts.
+
+    Skips lines already cached in `existing_plans` (unless `force=True`).
+    Never fails the parent pipeline: per-line exceptions are logged and skipped safely.
+    """
+    plans_out: Dict[str, Dict[str, Any]] = {
+        _norm_ref(k): v
+        for k, v in (existing_plans or {}).items()
+        if isinstance(v, dict) and _norm_ref(k)
+    }
+    valid_lines = [b for b in (bpde_lines or []) if isinstance(b, dict) and _norm_ref(b.get("ref"))]
+    if not valid_lines or not ((dce_bundle or {}).get("files_included") or []):
+        return plans_out, {"analyzed": 0, "cached": len(plans_out), "cost_usd": 0.0, "latency_ms": 0}
+
+    to_run: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
+    cached_hits = 0
+    for b in valid_lines[:max_lines]:
+        rk = _norm_ref(b.get("ref"))
+        if not force and rk in plans_out:
+            cached_hits += 1
+            continue
+        ev = extract_bpde_line_pdf_evidence(
+            dce_bundle,
+            ref=str(b.get("ref")),
+            designation=str(b.get("designation") or b.get("ref")),
+            unit=b.get("unit"),
+            qty=_safe_float(b.get("qty"), 1.0),
+        )
+        if not (ev.get("excerpts") or []):
+            continue
+        to_run.append((rk, b, ev))
+
+    if not to_run:
+        return plans_out, {"analyzed": 0, "cached": cached_hits, "cost_usd": 0.0, "latency_ms": 0}
+
+    t0 = time.perf_counter()
+
+    async def _one(rk: str, b: Dict[str, Any], ev: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
+        try:
+            qty = float(_safe_float(b.get("qty"), 1.0) or 1.0)
+            p = await analyze_bpde_line_from_pdfs(
+                ref=str(b.get("ref")),
+                designation=str(b.get("designation") or b.get("ref")),
+                unit=b.get("unit"),
+                qty=qty,
+                excerpts=ev.get("excerpts") or [],
+                title=title,
+                config=config,
+                stage_caller=stage_caller,
+            )
+            return rk, p
+        except Exception as exc:
+            logger.warning("Auto BPDE line PDF analysis skipped for %s: %s", b.get("ref"), exc)
+            return rk, None
+
+    results = await asyncio.gather(*(_one(rk, b, ev) for rk, b, ev in to_run))
+    analyzed = 0
+    tot_cost = 0.0
+    for rk, p in results:
+        if p is not None:
+            plans_out[rk] = p
+            analyzed += 1
+            tot_cost += float(p.get("cost_usd") or 0.0)
+
+    return plans_out, {
+        "analyzed": analyzed,
+        "cached": cached_hits,
+        "cost_usd": round(tot_cost, 6),
+        "latency_ms": int((time.perf_counter() - t0) * 1000),
+    }
+
+
+def attach_bpde_line_plans_to_grounded_cost(
+    grounded_cost: Optional[Dict[str, Any]],
+    bpde_line_plans: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Enrich `grounded_cost.lines` with real PDF-grounded `wbs_tasks`, `scope_summary`, `requirements`, and gaps."""
+    if not isinstance(grounded_cost, dict) or not isinstance(bpde_line_plans, dict) or not bpde_line_plans:
+        return grounded_cost
+    norm_plans = {_norm_ref(k): v for k, v in bpde_line_plans.items() if isinstance(v, dict)}
+    lines = list(grounded_cost.get("lines") or [])
+    if not lines:
+        return grounded_cost
+
+    updated_lines: List[Dict[str, Any]] = []
+    for ln in lines:
+        if not isinstance(ln, dict):
+            updated_lines.append(ln)
+            continue
+        rk = _norm_ref(ln.get("ref") or "")
+        pl = norm_plans.get(rk)
+        if not pl:
+            updated_lines.append(ln)
+            continue
+        merged = dict(ln)
+        merged["wbs_tasks"] = list(pl.get("wbs_tasks") or merged.get("wbs_tasks") or [])
+        merged["pdf_scope_summary"] = pl.get("scope_summary") or ""
+        merged["pdf_requirements"] = list(pl.get("requirements") or [])
+        merged["pdf_hidden_cost_flags"] = list(pl.get("hidden_cost_flags") or [])
+        merged["pdf_missing_from_pdf"] = list(pl.get("missing_from_pdf") or [])
+        merged["pdf_confidence"] = pl.get("confidence")
+        merged["pdf_source_files"] = list(pl.get("source_files") or [])
+        merged["pdf_pu_ht_base"] = pl.get("pu_ht_base")
+        merged["pdf_unit_estimate_ht"] = pl.get("unit_estimate_ht")
+        merged["pdf_total_jh_base"] = pl.get("total_jh_base")
+        if merged["wbs_tasks"] and merged.get("archetype") in ("AI_BPDE_ESTIMATE", "SKU_HARDWARE", None, ""):
+            merged["archetype"] = str(pl.get("archetype") or "EFFORT_WBS")
+        updated_lines.append(merged)
+
+    out = dict(grounded_cost)
+    out["lines"] = updated_lines
+    return out
+

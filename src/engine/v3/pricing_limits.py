@@ -219,6 +219,14 @@ def sync_grounded_cost_from_bpde(
     caution_ht = float(rollup.get("caution_fee_ht") or 0.0)
     warr_ht = float(rollup.get("warranty_reserve_ht") or 0.0)
 
+    # Preserve any previously attached PDF-grounded line details (WBS tasks, cited requirements, missing gaps)
+    prev_by_ref: Dict[str, Dict[str, Any]] = {}
+    for _pln in (gc.get("lines") or []):
+        if isinstance(_pln, dict) and _pln.get("ref"):
+            _pk = re.sub(r"[^A-Z0-9]", "", str(_pln["ref"]).upper())
+            if _pk:
+                prev_by_ref[_pk] = _pln
+
     new_lines: List[Dict[str, Any]] = []
     d_low = d_base = d_high = 0.0
     for idx, b in enumerate(bpde_lines, start=1):
@@ -233,13 +241,15 @@ def sync_grounded_cost_from_bpde(
         d_base += l_base
         d_high += l_high
         is_quoted = str(b.get("pu_source") or "").lower() == "manual_quote"
-        new_lines.append({
+        _prev_ln = prev_by_ref.get(re.sub(r"[^A-Z0-9]", "", str(b.get("ref") or "").upper()), {})
+        _kept_wbs = list(_prev_ln.get("wbs_tasks") or [])
+        _entry: Dict[str, Any] = {
             "item_order": idx,
             "ref": b.get("ref"),
             "designation": str(b.get("designation") or ""),
             "quantity": q,
             "unit": _clean_bpde_unit(b.get("unit"), b.get("designation")),
-            "archetype": "VERIFIED_BPDE_QUOTE" if is_quoted else "AI_BPDE_ESTIMATE",
+            "archetype": "VERIFIED_BPDE_QUOTE" if is_quoted else ("EFFORT_WBS" if _kept_wbs else "AI_BPDE_ESTIMATE"),
             "evidence_tier": "SUPPLIER_QUOTE" if is_quoted else "AI_BPDE_ESTIMATE",
             "low_cost_ht": l_low,
             "base_cost_ht": l_base,
@@ -248,9 +258,23 @@ def sync_grounded_cost_from_bpde(
             "price_confidence_level": "HIGH" if is_quoted else "MEDIUM",
             "price_confidence_score": 90 if is_quoted else 58,
             "price_confidence_label_fr": "Devis vérifié" if is_quoted else "Estimation IA à confirmer",
-            "wbs_tasks": [],
-            "web_sources": [],
-        })
+            "wbs_tasks": _kept_wbs,
+            "web_sources": list(_prev_ln.get("web_sources") or []),
+        }
+        for _pf in (
+            "pdf_scope_summary",
+            "pdf_requirements",
+            "pdf_hidden_cost_flags",
+            "pdf_missing_from_pdf",
+            "pdf_confidence",
+            "pdf_source_files",
+            "pdf_pu_ht_base",
+            "pdf_unit_estimate_ht",
+            "pdf_total_jh_base",
+        ):
+            if _prev_ln.get(_pf) is not None:
+                _entry[_pf] = _prev_ln[_pf]
+        new_lines.append(_entry)
 
     tot_low = round(d_low + overhead_ht, 2)
     tot_base = round(d_base + overhead_ht, 2)

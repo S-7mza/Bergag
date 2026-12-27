@@ -687,6 +687,32 @@ function offerAnalysisPage(portalId) {
                 archetype_overrides: archOv,
             };
             this.activePresetCode = 'baseline';
+            // Auto-hydrate pre-analyzed PDF line plans from grounded_cost so simulator opens pre-filled (0 extra clicks!)
+            const hydrated = { ...this.bpdeSimPlansByRef };
+            for (const ln of (gc.lines || [])) {
+                const ref = String(ln?.ref || '').trim();
+                if (!ref || hydrated[ref]) continue;
+                if ((ln?.wbs_tasks?.length > 0) || ln?.pdf_scope_summary || (ln?.pdf_requirements?.length > 0)) {
+                    hydrated[ref] = {
+                        ref,
+                        designation: ln.designation,
+                        unit: ln.unit,
+                        qty: ln.quantity,
+                        archetype: ln.archetype || 'EFFORT_WBS',
+                        scope_summary: ln.pdf_scope_summary || '',
+                        requirements: ln.pdf_requirements || [],
+                        wbs_tasks: JSON.parse(JSON.stringify(ln.wbs_tasks || [])),
+                        hidden_cost_flags: ln.pdf_hidden_cost_flags || [],
+                        missing_from_pdf: ln.pdf_missing_from_pdf || [],
+                        confidence: ln.pdf_confidence || 'MEDIUM',
+                        source_files: ln.pdf_source_files || [],
+                        pu_ht_base: ln.pdf_pu_ht_base ?? null,
+                        unit_estimate_ht: ln.pdf_unit_estimate_ht || {},
+                        total_jh_base: ln.pdf_total_jh_base ?? 0,
+                    };
+                }
+            }
+            this.bpdeSimPlansByRef = hydrated;
         },
 
         applySimPreset(preset) {

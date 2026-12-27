@@ -940,7 +940,43 @@ async def run_ai_auto_analysis(
                 "profile_name": (getattr(active_profile, "name", None) or getattr(active_profile, "profile_id", None)) if active_profile else None,
                 "target_margin_pct": payload.target_margin_pct,
             }
-            if v3_res.get("bpde_overrides_merged") or v3_res.get("bpde_auto_meta"):
+            # Auto-run per-BPDE PDF-grounded breakdown right after OCR & Vision BPDE are finalized!
+            _bpde_line_plans_merged: Dict[str, Any] = {}
+            _bpde_line_metrics: Dict[str, Any] = {}
+            _bpde_lines_now = list(((report_v3.get("pricing_limits") or {}).get("bpde_lines")) or [])
+            if _bpde_lines_now and ((dce_bundle or {}).get("files_included") or []):
+                try:
+                    from src.engine.v3.bpde_line_grounder import (
+                        analyze_all_bpde_lines_from_pdfs,
+                        attach_bpde_line_plans_to_grounded_cost,
+                    )
+                    _existing_lp = {}
+                    if '_pr_run' in locals() and _pr_run and isinstance(_pr_run.analysis_meta, dict):
+                        _existing_lp = _pr_run.analysis_meta.get("bpde_line_plans") or {}
+                    _full_dce_for_bpde = dce_bundle
+                    _zip_p_lp = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+                    if _zip_p_lp.exists() and source_type == "ao":
+                        _full_dce_for_bpde = await asyncio.to_thread(
+                            extract_dce_texts_for_prompt, _zip_p_lp, max_chars=80000, source_type=source_type
+                        )
+                    _bpde_line_plans_merged, _bpde_line_metrics = await analyze_all_bpde_lines_from_pdfs(
+                        dce_bundle=_full_dce_for_bpde,
+                        bpde_lines=_bpde_lines_now,
+                        existing_plans=_existing_lp,
+                        title=str(getattr(t, "title", None) or ""),
+                        config=cfg,
+                        max_lines=6,
+                    )
+                    if _bpde_line_plans_merged:
+                        report_v3["grounded_cost"] = attach_bpde_line_plans_to_grounded_cost(
+                            report_v3.get("grounded_cost"),
+                            _bpde_line_plans_merged,
+                        )
+                        stage_metrics_store["bpde_line_pdf"] = _bpde_line_metrics
+                except Exception as _blp_exc:
+                    logger.warning("Auto per-BPDE PDF analysis skipped for #%s: %s", portal_id, _blp_exc)
+
+            if v3_res.get("bpde_overrides_merged") or v3_res.get("bpde_auto_meta") or _bpde_line_plans_merged:
                 try:
                     from sqlalchemy.orm.attributes import flag_modified as _fm_bpde
                     from src.models.preparation import TenderPreparation as _TPAuto
@@ -954,6 +990,8 @@ async def run_ai_auto_analysis(
                         _meta_auto["bpde_overrides"] = v3_res["bpde_overrides_merged"]
                     if v3_res.get("bpde_auto_meta"):
                         _meta_auto["bpde_auto_meta"] = v3_res["bpde_auto_meta"]
+                    if _bpde_line_plans_merged:
+                        _meta_auto["bpde_line_plans"] = _bpde_line_plans_merged
                     if _pr_auto is None:
                         session.add(_TPAuto(
                             tenant_id=tenant_id,
@@ -988,8 +1026,8 @@ async def run_ai_auto_analysis(
                 input_tokens=int(v3_res["input_tokens"] or 0) + int(prebid_cg_metrics.get("in") or 0),
                 output_tokens=int(v3_res["output_tokens"] or 0) + int(prebid_cg_metrics.get("out") or 0),
                 thinking_tokens=v3_res["thinking_tokens"],
-                cost_usd=round(float(v3_res["cost_usd"] or 0.0) + float(prebid_cg_metrics.get("cost_usd") or 0.0), 6),
-                latency_ms=int(v3_res["latency_ms"] or 0) + int(prebid_cg_metrics.get("latency_ms") or 0),
+                cost_usd=round(float(v3_res["cost_usd"] or 0.0) + float(prebid_cg_metrics.get("cost_usd") or 0.0) + float(_bpde_line_metrics.get("cost_usd") or 0.0), 6),
+                latency_ms=int(v3_res["latency_ms"] or 0) + int(prebid_cg_metrics.get("latency_ms") or 0) + int(_bpde_line_metrics.get("latency_ms") or 0),
                 status="ok",
                 counted=True,
                 content_hash=content_hash,
@@ -2727,6 +2765,32 @@ async def auto_verify_reprice_bpde_endpoint(
         if (new_pl.get("bpde_cost_rollup") or {}).get("complete"):
             rj["commercial_analysis"] = sync_commercial_analysis_from_bpde(rj.get("commercial_analysis"), new_pl)
             rj["grounded_cost"] = sync_grounded_cost_from_bpde(rj.get("grounded_cost"), new_pl)
+        # Auto-analyze newly discovered BPDE lines against the real PDFs so simulator opens pre-filled!
+        _auto_bpde_lines = list(new_pl.get("bpde_lines") or [])
+        if _auto_bpde_lines and zip_path.exists():
+            try:
+                from src.engine.v3.bpde_line_grounder import (
+                    analyze_all_bpde_lines_from_pdfs,
+                    attach_bpde_line_plans_to_grounded_cost,
+                )
+                _dce_auto_b = await asyncio.to_thread(
+                    extract_dce_texts_for_prompt, zip_path, max_chars=80000, source_type=src_type
+                )
+                _lp_auto, _ = await analyze_all_bpde_lines_from_pdfs(
+                    dce_bundle=_dce_auto_b,
+                    bpde_lines=_auto_bpde_lines,
+                    existing_plans=meta.get("bpde_line_plans") if isinstance(meta.get("bpde_line_plans"), dict) else {},
+                    title=str(getattr(t, "title", None) or ""),
+                    config=cfg,
+                    max_lines=6,
+                )
+                if _lp_auto:
+                    meta["bpde_line_plans"] = _lp_auto
+                    prep.analysis_meta = meta
+                    flag_modified(prep, "analysis_meta")
+                    rj["grounded_cost"] = attach_bpde_line_plans_to_grounded_cost(rj.get("grounded_cost"), _lp_auto)
+            except Exception as _lp_exc:
+                logger.warning("Auto BPDE line PDF analysis after Vision skipped for #%s: %s", portal_id, _lp_exc)
         rj = reconcile_v3_report(rj, new_pl)
         reconciled_report = rj
         updated_ca = rj.get("commercial_analysis")
