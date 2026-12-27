@@ -30,7 +30,7 @@ from src.engine.doc_generator import (
     generate_devis_docx,
     generate_devis_xlsx,
 )
-from src.engine.bid_prep import normalize_financials
+from src.engine.bid_prep import normalize_financials, resolve_authoritative_bpde_items
 from src.engine.money import amount_to_french_words, format_mad
 
 
@@ -80,11 +80,7 @@ def _add_signature_box(doc: Document, company: Dict[str, Any], label: str = "Sig
 
 
 def _get_bpde_lines(prep: Dict[str, Any]) -> List[Dict[str, Any]]:
-    items = list(prep.get("sourcing_items") or [])
-    if items:
-        return items
-    # Fallback to pricing_limits bpde_lines when sourcing_items is empty
-    return list(((prep.get("analysis_meta") or {}).get("bpde_overrides")) or [])
+    return resolve_authoritative_bpde_items(prep)
 
 
 def _ref_slug(tender: Any) -> str:
@@ -385,7 +381,7 @@ def generate_caution_definitive_docx(
     _apply_docx_draft_watermark(doc, final)
     _add_company_header(doc, company, "DEMANDE DE CAUTIONNEMENT DÉFINITIF (3%) & MAINLEVÉE")
     _tender_summary_block(doc, tender)
-    items = list(prep.get("sourcing_items") or [])
+    items = _get_bpde_lines(prep)
     fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
     ttc = float(fin.get("total_sell_ttc") or 0.0)
     caut_def = round(ttc * 0.03, 2) if ttc > 0 else 0.0
@@ -463,12 +459,13 @@ def generate_facture_proforma_xlsx(tender: Any, prep: Dict[str, Any], company: D
         c = ws.cell(row=6, column=col_idx)
         c.fill = _HEADER_FILL
         c.font = _HEADER_FONT
-    items = list(prep.get("sourcing_items") or [])
+    items = _get_bpde_lines(prep)
     fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
+    computed = fin.get("computed_lines") or []
     row_num = 7
-    for idx, it in enumerate(items, start=1):
-        qty = float(it.get("quantity") or 1)
-        pu = float(it.get("sell_unit_ht") or it.get("unit_sell_ht") or 0)
+    for idx, it in enumerate(computed or items, start=1):
+        qty = float(it.get("quantity") if it.get("quantity") is not None else 1)
+        pu = float(it.get("effective_unit_sell_ht") or it.get("unit_sell_ht") or it.get("sell_price_ht") or it.get("sell_unit_ht") or 0)
         tva = float(it.get("tva_rate") if it.get("tva_rate") is not None else 20)
         ws.append([it.get("item_order") or idx, it.get("designation") or "", it.get("unit") or "U", qty, pu, tva, f"=D{row_num}*E{row_num}"])
         row_num += 1

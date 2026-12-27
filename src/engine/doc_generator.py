@@ -29,6 +29,7 @@ from src.engine.bid_prep import (
     detect_rc_language_requirement,
     get_consultation_mode,
     normalize_financials,
+    resolve_authoritative_bpde_items,
     resolve_cached_dce_zip,
     validate_document_fields,
 )
@@ -246,7 +247,7 @@ def generate_devis_xlsx(
         cell.font = white_bold
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    items = _filter_items_for_lot(list(prep.get("sourcing_items") or []), lot_num)
+    items = _filter_items_for_lot(resolve_authoritative_bpde_items(prep), lot_num)
     fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
     computed = fin.get("computed_lines") or []
     row_idx = start_row + 1
@@ -330,7 +331,7 @@ def generate_internal_pricing_xlsx(
         cell.font = white_bold
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    items = list(prep.get("sourcing_items") or [])
+    items = resolve_authoritative_bpde_items(prep)
     fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
     computed = fin.get("computed_lines") or []
     row_idx = start_row + 1
@@ -443,7 +444,7 @@ def generate_devis_docx(
     _tender_summary_block(doc, tender)
     doc.add_paragraph("")
 
-    items = _filter_items_for_lot(list(prep.get("sourcing_items") or []), lot_num)
+    items = _filter_items_for_lot(resolve_authoritative_bpde_items(prep), lot_num)
     fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
     computed = fin.get("computed_lines") or []
 
@@ -593,7 +594,7 @@ def generate_acte_engagement_docx(
     _tender_summary_block(doc, tender)
     doc.add_paragraph("")
 
-    items = _filter_items_for_lot(list(prep.get("sourcing_items") or []), lot_num)
+    items = _filter_items_for_lot(resolve_authoritative_bpde_items(prep), lot_num)
     fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
     ttc = fin["total_sell_ttc"]
     ht = fin["total_sell_ht"]
@@ -707,7 +708,7 @@ def generate_dossier_technique_docx(
     else:
         doc.add_paragraph("Moyens logistiques et outillages standards de l'entreprise mobilisés.")
 
-    items = prep.get("sourcing_items") or []
+    items = resolve_authoritative_bpde_items(prep)
     doc.add_heading(f"4. Matrice de Conformité au CPS ({len(items)})", level=2)
     if items:
         t_it = doc.add_table(rows=1, cols=4)

@@ -160,3 +160,71 @@ def test_envelope_pack_zip_contains_all_separate_files_per_arrete_1692_23():
     assert "04_Apres_Attribution_Execution/Bon_de_Livraison_97-2026.xlsx" in names
     assert "04_Apres_Attribution_Execution/Facture_Conforme_97-2026.xlsx" in names
     assert "04_Apres_Attribution_Execution/PV_Reception_97-2026.docx" in names
+
+
+def test_resolve_authoritative_bpde_items_prefers_verified_multi_line_cps_over_generic_lot_row():
+    from openpyxl import load_workbook
+    from docx import Document
+    from src.engine.bid_prep import normalize_financials, resolve_authoritative_bpde_items
+    from src.engine.doc_generator import generate_acte_engagement_docx, generate_devis_xlsx
+
+    prep = {
+        "sourcing_items": [
+            {
+                "item_order": 1,
+                "designation": "Refonte portails Internet et Intranet (lot unique)",
+                "unit": "F",
+                "quantity": 1.0,
+                "buy_price_ht": 0.0,
+                "sell_price_ht": None,
+            }
+        ],
+        "analysis_meta": {
+            "bpde_overrides": [
+                {"ref": "BPDE-P1", "designation": "Nouveau portail internet", "unit": "Ensemble", "qty": 1.0, "pu_ht": 165000.0},
+                {"ref": "BPDE-P2", "designation": "Nouveau portail intranet", "unit": "Ensemble", "qty": 1.0, "pu_ht": 125000.0},
+                {"ref": "BPDE-P3", "designation": "Prise en charge des évolutions", "unit": "Jours*Hommes", "qty": 100.0, "pu_ht": 3500.0},
+            ]
+        },
+    }
+    rows = resolve_authoritative_bpde_items(prep)
+    assert len(rows) == 3
+    assert [r["designation"] for r in rows] == [
+        "Nouveau portail internet",
+        "Nouveau portail intranet",
+        "Prise en charge des évolutions",
+    ]
+    fin = normalize_financials(rows, analysis_meta=prep["analysis_meta"])
+    assert fin["total_sell_ht"] == 640000.0
+    assert fin["total_tva_mad"] == 128000.0
+    assert fin["total_sell_ttc"] == 768000.0
+
+    # Verify Devis XLSX contains all 3 buyer rows (not the 1 generic row)
+    wb = load_workbook(io.BytesIO(generate_devis_xlsx(_sample_tender(), prep, _sample_company(), final=False)))
+    all_text = " ".join(str(v) for row in wb.active.iter_rows(values_only=True) for v in row if v is not None)
+    assert "Nouveau portail internet" in all_text
+    assert "Nouveau portail intranet" in all_text
+    assert "Prise en charge des évolutions" in all_text
+    assert "lot unique" not in all_text.lower()
+
+    # Verify Acte d'engagement reflects 768 000 DH TTC (in French words)
+    acte_doc = Document(io.BytesIO(generate_acte_engagement_docx(_sample_tender(), prep, _sample_company(), final=False)))
+    acte_txt = "\n".join(p.text for p in acte_doc.paragraphs)
+    assert "SEPT CENT SOIXANTE-HUIT MILLE DIRHAMS" in acte_txt
+
+    # Verify Facture XLSX & BL XLSX contain all 3 lines and exact PU HT
+    inv_wb = load_workbook(io.BytesIO(et.generate_facture_proforma_xlsx(_sample_tender(), prep, _sample_company())))
+    inv_txt = " ".join(str(v) for row in inv_wb.active.iter_rows(values_only=True) for v in row if v is not None)
+    assert "165000" in inv_txt and "125000" in inv_txt and "3500" in inv_txt
+    assert "640000" in inv_txt and "768000" in inv_txt
+
+    bl_wb = load_workbook(io.BytesIO(et.generate_bon_livraison_xlsx(_sample_tender(), prep, _sample_company())))
+    bl_txt = " ".join(str(v) for row in bl_wb.active.iter_rows(values_only=True) for v in row if v is not None)
+    assert "Prise en charge des évolutions" in bl_txt
+
+    # Safety: never override real priced sourcing_items!
+    priced_prep = {
+        "sourcing_items": [{"item_order": 1, "designation": "Real quoted item", "quantity": 2.0, "buy_price_ht": 500.0}],
+        "analysis_meta": prep["analysis_meta"],
+    }
+    assert resolve_authoritative_bpde_items(priced_prep)[0]["designation"] == "Real quoted item"

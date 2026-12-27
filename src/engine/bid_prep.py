@@ -441,6 +441,63 @@ def normalize_financials(
     return compute_financials(sourcing_items, analysis_meta=analysis_meta)
 
 
+def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Return authoritative buyer BPDE rows for official financial & execution exports.
+
+    Many AO portals publish only 1 generic lot summary row in `sourcing_items`, while the real
+    multi-line CPS bordereau lives in `analysis_meta["bpde_overrides"]`. When `sourcing_items`
+    is empty or just 1 unpriced summary row and `bpde_overrides` contains verified buyer lines,
+    prefer the exact CPS/Vision `bpde_overrides` rows (never collapsing or adding WBS sub-tasks).
+    """
+    if not isinstance(prep, dict):
+        return []
+    s_items = list(prep.get("sourcing_items") or [])
+    meta = prep.get("analysis_meta") if isinstance(prep.get("analysis_meta"), dict) else {}
+    bpde_ovr = [b for b in (meta.get("bpde_overrides") or []) if isinstance(b, dict) and (b.get("designation") or b.get("ref"))]
+
+    has_priced_sourcing = any(
+        float(it.get("buy_price_ht") or 0.0) > 0 or float(it.get("sell_price_ht") or 0.0) > 0
+        for it in s_items
+        if isinstance(it, dict)
+    )
+    if bpde_ovr and (not s_items or (len(s_items) == 1 and not has_priced_sourcing and len(bpde_ovr) >= 1)):
+        out: List[Dict[str, Any]] = []
+        for idx, b in enumerate(bpde_ovr, start=1):
+            qty = b.get("qty") if b.get("qty") is not None else b.get("quantity")
+            try:
+                qty_f = float(qty) if qty is not None else 1.0
+            except (TypeError, ValueError):
+                qty_f = 1.0
+            pu = b.get("pu_ht")
+            try:
+                pu_f = float(pu) if pu is not None else 0.0
+            except (TypeError, ValueError):
+                pu_f = 0.0
+            tva = b.get("tva_rate")
+            try:
+                tva_f = float(tva) if tva is not None else 20.0
+            except (TypeError, ValueError):
+                tva_f = 20.0
+            out.append({
+                "id": str(b.get("ref") or f"bpde-{idx}"),
+                "ref": str(b.get("ref") or f"P{idx}"),
+                "item_order": idx,
+                "designation": str(b.get("designation") or b.get("ref") or f"Prix {idx}"),
+                "specs": str(b.get("specs") or ""),
+                "unit": str(b.get("unit") or "U"),
+                "quantity": qty_f if qty_f > 0 else 1.0,
+                "buy_price_ht": 0.0,
+                "sell_price_ht": round(pu_f, 2),
+                "margin_pct": 0.0,
+                "tva_rate": tva_f,
+                "source_mode": "bpde_verified",
+                "lot_num": b.get("lot_num"),
+                "proof_doc": "Conforme au CPS / BPDE",
+            })
+        return out
+    return s_items
+
+
 def sync_pricing_override_to_sourcing(
     sourcing_items: List[Dict[str, Any]],
     pricing_override: Optional[Dict[str, Any]],
