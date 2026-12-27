@@ -976,6 +976,51 @@ async def run_ai_auto_analysis(
                 except Exception as _blp_exc:
                     logger.warning("Auto per-BPDE PDF analysis skipped for #%s: %s", portal_id, _blp_exc)
 
+            # Auto-verify required documents against full PDFs (RC Art. 9/10/15, Avis, CPS) & vector chunks
+            _zip_p_docs = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+            if _zip_p_docs.exists() and ((dce_bundle or {}).get("files_included") or []):
+                try:
+                    from src.engine.agent.dce_store import (
+                        get_indexed_dce_chunks,
+                        index_cached_tender_into_dce_chunks,
+                    )
+                    from src.engine.v3.document_grounder import (
+                        apply_grounded_documents_to_register,
+                        ground_required_documents_from_pdfs,
+                    )
+                    _idx_chunks = await get_indexed_dce_chunks(session, tenant_id=tenant_id, portal_id=int(portal_id))
+                    _full_dce_docs = await asyncio.to_thread(
+                        extract_dce_texts_for_prompt, _zip_p_docs, max_chars=200000, source_type=source_type
+                    )
+                    _zip_names_chk = {str(f.get("filename") or "") for f in (_full_dce_docs.get("files_included") or []) if f.get("filename")}
+                    _vec_names_chk = {str(c.get("file_name") or "") for c in (_idx_chunks or []) if c.get("file_name")}
+                    if _zip_names_chk - _vec_names_chk:
+                        await index_cached_tender_into_dce_chunks(
+                            session, portal_id=int(portal_id), tenant_id=tenant_id, max_chunks=250, auto_commit=False
+                        )
+                        _idx_chunks = await get_indexed_dce_chunks(session, tenant_id=tenant_id, portal_id=int(portal_id))
+                    _gdoc_res = await ground_required_documents_from_pdfs(
+                        source_type=source_type,
+                        title=str(getattr(t, "title", None) or ""),
+                        dce_bundle=_full_dce_docs,
+                        indexed_chunks=_idx_chunks,
+                        config=cfg,
+                    )
+                    if _gdoc_res.get("documents"):
+                        report_v3["documentation"] = apply_grounded_documents_to_register(
+                            report_v3.get("documentation"),
+                            _gdoc_res,
+                            evidence_overrides=evidence_overrides,
+                        )
+                        stage_metrics_store["documentation_pdf_verify"] = {
+                            "documents": len(_gdoc_res.get("documents") or []),
+                            "cost_usd": _gdoc_res.get("cost_usd", 0.0),
+                            "latency_ms": _gdoc_res.get("latency_ms", 0),
+                            "vector_review": _gdoc_res.get("vector_review") or {},
+                        }
+                except Exception as _gdoc_exc:
+                    logger.warning("Auto PDF document verification skipped for #%s: %s", portal_id, _gdoc_exc)
+
             if v3_res.get("bpde_overrides_merged") or v3_res.get("bpde_auto_meta") or _bpde_line_plans_merged:
                 try:
                     from sqlalchemy.orm.attributes import flag_modified as _fm_bpde
@@ -3164,4 +3209,87 @@ async def analyze_bpde_line_endpoint(
         "portal_id": int(portal_id),
         "evidence": ev,
         "plan": plan,
+    }
+
+
+@router.post("/api/tenders/{portal_id}/documentation/verify-pdfs")
+async def verify_documentation_with_pdfs_endpoint(
+    portal_id: int,
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Re-index missing ZIP PDFs (e.g., RC) into dce_chunks, verify required docs against PDFs & vectors, and persist."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.engine.agent.dce_store import (
+        get_indexed_dce_chunks,
+        index_cached_tender_into_dce_chunks,
+    )
+    from src.engine.v3.document_grounder import (
+        apply_grounded_documents_to_register,
+        ground_required_documents_from_pdfs,
+    )
+
+    tenant_id = _resolve_tenant_uuid(user)
+    t = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(status_code=404, detail="Offre introuvable")
+    latest_run = await _latest_ok_run(session, tenant_id, int(portal_id))
+    if latest_run is None or not isinstance(latest_run.result_json, dict):
+        raise HTTPException(status_code=404, detail="Aucune analyse IA trouvée pour ce dossier.")
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+    if not zip_path.exists():
+        raise HTTPException(status_code=404, detail="Archive DCE/pièces jointes absente du cache.")
+
+    src_type = str(getattr(t, "source_type", None) or "ao").lower()
+    cfg = await load_ai_runtime_config(session)
+    dce_bundle = await asyncio.to_thread(
+        extract_dce_texts_for_prompt, zip_path, max_chars=200000, source_type=src_type
+    )
+    zip_names = {str(f.get("filename") or "") for f in (dce_bundle.get("files_included") or []) if f.get("filename")}
+    idx_chunks = await get_indexed_dce_chunks(session, tenant_id=tenant_id, portal_id=int(portal_id))
+    vec_names = {str(c.get("file_name") or "") for c in (idx_chunks or []) if c.get("file_name")}
+
+    reindexed = 0
+    if zip_names - vec_names:
+        reindexed = int(
+            await index_cached_tender_into_dce_chunks(
+                session, portal_id=int(portal_id), tenant_id=tenant_id, max_chunks=250, auto_commit=False
+            )
+        )
+        idx_chunks = await get_indexed_dce_chunks(session, tenant_id=tenant_id, portal_id=int(portal_id))
+
+    try:
+        gdoc_res = await ground_required_documents_from_pdfs(
+            source_type=src_type,
+            title=str(getattr(t, "title", None) or ""),
+            dce_bundle=dce_bundle,
+            indexed_chunks=idx_chunks,
+            config=cfg,
+        )
+    except Exception as exc:
+        logger.exception("PDF documentation verification failed for #%s: %s", portal_id, exc)
+        raise HTTPException(status_code=502, detail=f"Vérification documentaire PDF indisponible : {type(exc).__name__}")
+
+    ev_overrides = await _load_evidence_overrides(session, tenant_id, int(portal_id))
+    rj = dict(latest_run.result_json or {})
+    merged_doc = apply_grounded_documents_to_register(
+        rj.get("documentation"),
+        gdoc_res,
+        evidence_overrides=ev_overrides,
+    )
+    rj["documentation"] = merged_doc
+    latest_run.result_json = rj
+    flag_modified(latest_run, "result_json")
+    await session.commit()
+
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "reindexed_chunks": reindexed,
+        "documents_count": len(gdoc_res.get("documents") or []),
+        "cost_usd": gdoc_res.get("cost_usd", 0.0),
+        "latency_ms": gdoc_res.get("latency_ms", 0),
+        "vector_review": merged_doc.get("vector_review") or {},
+        "documentation": merged_doc,
     }

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227y"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227z"></script>
 {% endblock %}
 
 {% block content %}
@@ -1082,9 +1082,39 @@
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-4">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <h2 class="text-sm font-bold text-white">📑 Registre Documentaire Interactif (4+1 Catégories)</h2>
-                                <span x-show="canEditEvidence" class="text-[11px] text-emerald-300">
-                                    ✓ Modifier un statut recalcule instantanément le verdict (0 coût IA)
-                                </span>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span x-show="canEditEvidence" class="text-[11px] text-emerald-300">
+                                        ✓ Modifier un statut recalcule instantanément le verdict (0 coût IA)
+                                    </span>
+                                    <button type="button"
+                                            x-show="canEditEvidence"
+                                            @click="verifyDocsWithPdfs()"
+                                            :disabled="verifyingDocs"
+                                            class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold disabled:opacity-60">
+                                        <span x-text="verifyingDocs ? 'Vérification PDF &amp; vecteurs…' : '↻ Vérifier avec PDF &amp; vecteurs'"></span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- PDF & Vector Review Banner -->
+                            <div x-show="documentation?.vector_review?.verified_against_pdfs || documentation?.envelopes_summary || verifyDocsError"
+                                 x-cloak
+                                 class="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] space-y-1">
+                                <p x-show="verifyDocsError" class="text-rose-300 font-semibold" x-text="verifyDocsError"></p>
+                                <div x-show="documentation?.vector_review?.verified_against_pdfs" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
+                                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold"
+                                          x-text="'✓ Vérifié sur PDF &amp; vecteurs · ' + (documentation.pdf_grounded_count || 0) + ' pièces extraites'"></span>
+                                    <span x-text="'Paragraphes indexés : ' + (documentation.vector_review.total_chunks_in_vectors || 0) + ' (RC : ' + (documentation.vector_review.rc_chunks_count || 0) + ', CPS : ' + (documentation.vector_review.cps_chunks_count || 0) + ', Avis : ' + (documentation.vector_review.avis_chunks_count || 0) + ')'"></span>
+                                    <span x-show="(documentation.vector_review.missing_from_vectors || []).length > 0"
+                                          class="text-amber-300 font-semibold"
+                                          x-text="'⚠ Non indexé dans les vecteurs : ' + (documentation.vector_review.missing_from_vectors || []).join(', ')"></span>
+                                </div>
+                                <p x-show="documentation?.envelopes_summary" class="text-slate-400">
+                                    <strong class="text-slate-200">Enveloppes :</strong> <span x-text="documentation.envelopes_summary"></span>
+                                </p>
+                                <p x-show="documentation?.electronic_signature_rule" class="text-slate-400">
+                                    <strong class="text-slate-200">Signature électronique :</strong> <span x-text="documentation.electronic_signature_rule"></span>
+                                </p>
                             </div>
 
                             <template x-for="grp in docGroups" :key="grp.key">
@@ -1106,11 +1136,20 @@
                                                         <td class="px-3 py-2.5 space-y-1.5">
                                                             <div class="flex flex-wrap items-center gap-2">
                                                                 <span class="font-semibold text-slate-100" x-text="doc.document_name"></span>
+                                                                <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[9px] font-bold">PDF</span>
                                                                 <button type="button"
                                                                         @click="toggleDocGuide(grp.key + '-' + dIdx)"
                                                                         class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-[10px] font-semibold whitespace-nowrap">
                                                                     <span x-text="expandedDocGuide[grp.key + '-' + dIdx] ? '▾ Masquer guide' : 'ℹ️ Guide &amp; modèle'"></span>
                                                                 </button>
+                                                            </div>
+                                                            <div x-show="doc.legal_article || doc.source_document || doc.evidence_quote"
+                                                                 class="text-[10px] text-slate-400 space-y-0.5">
+                                                                <div class="flex flex-wrap items-center gap-x-2">
+                                                                    <span x-show="doc.legal_article" class="text-cyan-300/90 font-medium" x-text="doc.legal_article"></span>
+                                                                    <span x-show="doc.source_document" x-text="'· ' + doc.source_document"></span>
+                                                                </div>
+                                                                <p x-show="doc.evidence_quote" class="italic text-slate-500" x-text="'« ' + doc.evidence_quote + ' »'"></p>
                                                             </div>
                                                             <div x-show="expandedDocGuide[grp.key + '-' + dIdx]" x-cloak
                                                                  class="mt-1.5 p-2.5 rounded-xl bg-slate-950 border border-indigo-500/30 text-[11px] space-y-1.5">

@@ -1265,9 +1265,24 @@ def _read_offer_documents_sync(
     skipped_members: List[Dict[str, Any]] = []
     total_uncompressed = 0
     seen_members = 0
+
+    def _member_sort_key(info: zipfile.ZipInfo) -> tuple[int, str]:
+        nm = Path(info.filename).name.lower()
+        if re.search(r"(?:^|[^a-z0-9])(additif|rectificatif|modificatif|erratum)(?:$|[^a-z0-9])", nm):
+            return (0, nm)
+        if re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement)(?:$|[^a-z0-9])", nm):
+            return (1, nm)
+        if re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", nm):
+            return (2, nm)
+        if re.search(r"(?:^|[^a-z0-9])(avis)(?:$|[^a-z0-9])", nm):
+            return (3, nm)
+        if re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|cahier|charge|prescription|technique|descriptif)(?:$|[^a-z0-9])", nm):
+            return (4, nm)
+        return (5, nm)
+
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            for info in zf.infolist():
+            for info in sorted(zf.infolist(), key=_member_sort_key):
                 member = info.filename
                 if member.startswith("__MACOSX") or member.endswith(".DS_Store") or member.endswith("/"):
                     continue
@@ -1350,8 +1365,9 @@ def _read_offer_documents_sync(
         }
 
     q = (query or "").strip()
-    # Keep interactive search lean (<=8 chunks), but allow full-doc indexing when query is empty.
-    eff_k = max(1, min(8 if q else 60, int(top_k or 4)))
+    # Keep interactive search lean (<=8 chunks), but allow full-doc indexing (<=250 chunks) when query is empty
+    # so large AO ZIPs never silently drop RC / CPS / Avis pages.
+    eff_k = max(1, min(8 if q else 250, int(top_k or 4)))
     matches: List[Dict[str, Any]] = []
     fallback_preview = False
 

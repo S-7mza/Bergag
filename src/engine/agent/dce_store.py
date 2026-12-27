@@ -198,7 +198,7 @@ async def index_cached_tender_into_dce_chunks(
     *,
     portal_id: int,
     tenant_id: Optional[Any] = None,
-    max_chunks: int = 60,
+    max_chunks: int = 250,
     auto_commit: bool = True,
 ) -> int:
     """Read extracted text from `data/attachments/tender_{portal_id}.zip` and upsert+embed into `dce_chunks`.

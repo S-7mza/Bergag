@@ -100,6 +100,9 @@ function offerAnalysisPage(portalId) {
         bpdeSimDraftPuHt: '',
         bpdeSimDraftNote: '',
         bpdeSimValidating: false,
+        // PDF & Vector Document Register verification state
+        verifyingDocs: false,
+        verifyDocsError: '',
         // Progressive disclosure toggles (simple view first!)
         pmDetailsOpen: false,
         simAdvancedOpen: false,
@@ -1478,6 +1481,10 @@ function offerAnalysisPage(portalId) {
             const map = {
                 BIDDER: 'Votre entreprise',
                 BUYER: 'Acheteur public',
+                SUPPLIER: 'Fournisseur',
+                MANUFACTURER: 'Fabricant / Éditeur',
+                PARTNER: 'Partenaire / Sous-traitant',
+                AUTHORITY: 'Administration / Acheteur',
                 BIDDER_AND_BUYER: 'Vous & Acheteur',
                 BIDDER_OR_PARTNER: 'Vous ou partenaire',
                 SUPPLIER_OR_MANUFACTURER: 'Fournisseur / Fabricant',
@@ -1485,6 +1492,30 @@ function offerAnalysisPage(portalId) {
                 PRE_SALES: 'Avant-vente',
             };
             return map[String(p || '').toUpperCase()] || (p || '—');
+        },
+
+        async verifyDocsWithPdfs() {
+            if (this.verifyingDocs) return;
+            this.verifyingDocs = true;
+            this.verifyDocsError = '';
+            try {
+                const res = await fetch(`/api/tenders/${this.portalId}/documentation/verify-pdfs`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) {
+                    this.verifyDocsError = data.detail || 'Impossible de vérifier les documents avec les PDF.';
+                    return;
+                }
+                if (this.report && data.documentation) {
+                    this.report = { ...this.report, documentation: data.documentation };
+                }
+            } catch (e) {
+                this.verifyDocsError = 'Erreur réseau lors de la vérification PDF.';
+            } finally {
+                this.verifyingDocs = false;
+            }
         },
 
         reqStatusLabel(s) {
