@@ -2310,6 +2310,7 @@ async def save_bpde_overrides(
         grounded_cost=base_gc,
         deadline_at=getattr(t, "deadline_at", None) if t else None,
         published_at=getattr(t, "published_at", None) if t else None,
+        target_margin_pct=(((latest_run.result_json or {}).get("commercial_analysis") or {}).get("recommended_price") or {}).get("margin_pct") if (latest_run and isinstance(latest_run.result_json, dict)) else None,
     )
     updated_ca = None
     reconciled_report = None
@@ -2541,6 +2542,7 @@ async def reprice_bpde_lines(
         grounded_cost=base_gc,
         deadline_at=getattr(t, "deadline_at", None) if t else None,
         published_at=getattr(t, "published_at", None) if t else None,
+        target_margin_pct=(((latest_run.result_json or {}).get("commercial_analysis") or {}).get("recommended_price") or {}).get("margin_pct") if (latest_run and isinstance(latest_run.result_json, dict)) else None,
     )
     updated_ca = None
     reconciled_report = None
@@ -2655,6 +2657,7 @@ async def auto_verify_reprice_bpde_endpoint(
         grounded_cost=rj_base.get("grounded_cost"),
         deadline_at=getattr(t, "deadline_at", None),
         published_at=getattr(t, "published_at", None),
+        target_margin_pct=((rj_base.get("commercial_analysis") or {}).get("recommended_price") or {}).get("margin_pct"),
     )
     if not force and not (needs_auto_bpde_vision(pre_pl, source_type=src_type) or needs_auto_bpde_reprice(pre_pl, source_type=src_type)):
         return {"success": True, "triggered": False, "skipped": True, "reason": "already_complete"}
@@ -2714,6 +2717,7 @@ async def auto_verify_reprice_bpde_endpoint(
         grounded_cost=rj_base.get("grounded_cost"),
         deadline_at=getattr(t, "deadline_at", None),
         published_at=getattr(t, "published_at", None),
+        target_margin_pct=((rj_base.get("commercial_analysis") or {}).get("recommended_price") or {}).get("margin_pct"),
     )
     updated_ca = None
     reconciled_report = None

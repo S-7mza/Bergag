@@ -380,6 +380,7 @@ async def run_v3_analysis_pipeline(
                 is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
                 deadline_at=getattr(tender, "deadline_at", None),
                 published_at=getattr(tender, "published_at", None),
+                target_margin_pct=target_margin_pct,
             )
             # Auto-run surgical BPDE Vision + Stage 2 Reprice when OCR missed/degraded BPDE rows
             _bpde_auto_meta: Optional[Dict[str, Any]] = None
@@ -448,6 +449,7 @@ async def run_v3_analysis_pipeline(
                             is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
                             deadline_at=getattr(tender, "deadline_at", None),
                             published_at=getattr(tender, "published_at", None),
+                            target_margin_pct=target_margin_pct,
                         )
             built["report"]["pricing_limits"] = _pl_out
             if (_pl_out.get("bpde_cost_rollup") or {}).get("complete"):

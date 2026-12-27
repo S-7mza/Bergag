@@ -598,6 +598,7 @@ def compute_pricing_limits(
     published_at: Any = None,
     visite_date: Any = None,
     visite_obligatoire: Optional[bool] = None,
+    target_margin_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compute transparent, provenance-tagged pricing limits (HT & TTC) with zero hidden defaults."""
     ev = llm_evidence if isinstance(llm_evidence, dict) else {}
@@ -954,9 +955,14 @@ def compute_pricing_limits(
     # ---- Universal Payment & Cashflow Calendar (AO & BDC, zero LLM math) ----
     from src.engine.v3.payment_calendar import compute_payment_calendar
 
+    _eff_margin = _to_float(target_margin_pct)
+    if _eff_margin is None or not (0.0 <= _eff_margin < 80.0):
+        _eff_margin = 25.0
+    _m_denom = max(0.20, 1.0 - _eff_margin / 100.0)
+
     cal_total_ttc = est_ttc
     if bpde_cost_rollup.get("complete") and bpde_cost_rollup.get("break_even_ht"):
-        cal_total_ttc = round(round(float(bpde_cost_rollup["break_even_ht"]) / 0.75, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
+        cal_total_ttc = round(round(float(bpde_cost_rollup["break_even_ht"]) / _m_denom, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
     cal_cost_ht = _to_float(bpde_cost_rollup.get("purchase_total_ht")) or _to_float(gc_base_ht)
     _eff_vis_date = visite_date if visite_date is not None else (getattr(ao_detail, "visite_date", None) if ao_detail is not None else None)
     _eff_vis_obl = bool(visite_obligatoire) if visite_obligatoire is not None else bool(
@@ -1008,7 +1014,7 @@ def compute_pricing_limits(
             gc_base_ht = _be_ht
             gc_base_ttc = bpde_cost_rollup["break_even_ttc"]
         if bpde_cost_rollup.get("complete") and _be_ht > 0:
-            _recalc_ttc = round(round(_be_ht / 0.75, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
+            _recalc_ttc = round(round(_be_ht / _m_denom, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
             _prev_ttc = float(payment_calendar.get("contract_total_ttc") or 0.0)
             if abs(_recalc_ttc - _prev_ttc) <= 0.50:
                 break
