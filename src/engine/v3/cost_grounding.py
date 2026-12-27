@@ -244,6 +244,8 @@ class WebSourceRef(BaseModel):
     source_domain: Optional[str] = None
     verification_status: str = "SNIPPET_ONLY"
     match_type: str = "unknown"
+    is_international_fallback: bool = False
+    source_country: Optional[str] = None
 
 
 class GroundedLineCost(BaseModel):
@@ -259,6 +261,8 @@ class GroundedLineCost(BaseModel):
     wbs_tasks: List[WbsTask] = Field(default_factory=list)
     web_sources: List[WebSourceRef] = Field(default_factory=list)
     web_query_used: Optional[str] = None
+    is_international_fallback: bool = False
+    source_country_note: Optional[str] = None
 
 
 class IndirectCostsBreakdown(BaseModel):
@@ -654,6 +658,19 @@ def compute_grounded_cost_scenarios(
                 base_l = round(med_unit * eff_qty * base_mult, 2)
                 high_l = round(med_unit * eff_qty * high_mult, 2)
                 tier = "WEB_GROUNDED" if any(r.verification_status == "GROUNDED_WEB" for r in refs) else "COMPARABLE_IMPLIED"
+                intl_refs = [r for r in refs if r.is_international_fallback]
+                is_intl_line = len(intl_refs) == len(refs) and len(refs) > 0
+                intl_note: Optional[str] = None
+                if is_intl_line:
+                    countries = sorted({r.source_country for r in intl_refs if r.source_country})
+                    c_lbl = ", ".join(countries) if countries else "l'étranger"
+                    intl_note = (
+                        f"Aucun prix public trouvé au Maroc — référence issue de : {c_lbl} "
+                        "(hors transport international, douane et frais d'importation)."
+                    )
+                f_note = f"Prix web médian {med_unit:,.2f} DH HT{period_suffix} × {eff_qty:g} ({disc_txt})"
+                if intl_note:
+                    f_note = f"{f_note} — {intl_note}"
                 gline = GroundedLineCost(
                     item_order=order,
                     designation=desig[:220],
@@ -663,9 +680,11 @@ def compute_grounded_cost_scenarios(
                     low_cost_ht=low_l,
                     base_cost_ht=base_l,
                     high_cost_ht=high_l,
-                    formula_note=f"Prix web médian {med_unit:,.2f} DH HT{period_suffix} × {eff_qty:g} ({disc_txt})",
+                    formula_note=f_note,
                     web_sources=refs,
                     web_query_used=str(pl.get("web_query") or "") or None,
+                    is_international_fallback=is_intl_line,
+                    source_country_note=intl_note,
                 )
 
         if gline is None and archetype == "EFFORT_WBS" and isinstance(pl.get("wbs_tasks"), list) and pl.get("wbs_tasks"):
@@ -1058,18 +1077,28 @@ def compute_scenario_fit_and_breakeven(
     }
 
 
+_INTL_NOTE_RE = re.compile(r"\[Source internationale\s*:\s*([^—\]]+?)(?:\s*—|\])", re.IGNORECASE)
+
+
 def _to_web_source_ref(ev: Dict[str, Any], scaled_unit_ht: Optional[float]) -> WebSourceRef:
+    notes_txt = str(ev.get("notes") or "")
+    m_intl = _INTL_NOTE_RE.search(notes_txt)
+    cur = str(ev.get("currency") or "MAD").upper()
+    is_intl = bool(m_intl) or (cur != "MAD")
+    src_country = m_intl.group(1).strip() if m_intl else (cur if cur != "MAD" else "Maroc")
     return WebSourceRef(
         supplier_name=str(ev.get("supplier_name") or "Source web"),
         product_title=ev.get("product_title"),
         price_raw=_safe_float(ev.get("price_raw")),
-        currency=str(ev.get("currency") or "MAD"),
+        currency=cur,
         tax_basis=str(ev.get("tax_basis") or "UNKNOWN"),
         unit_ht_mad=round(scaled_unit_ht, 2) if scaled_unit_ht is not None else None,
         source_url=ev.get("source_url"),
         source_domain=ev.get("source_domain"),
         verification_status=str(ev.get("verification_status") or "SNIPPET_ONLY"),
         match_type=str(ev.get("match_type") or "unknown"),
+        is_international_fallback=is_intl,
+        source_country=src_country,
     )
 
 
@@ -1094,6 +1123,7 @@ async def extract_cost_grounding_plan(
             {
                 "item_order": li.get("item_order") or (i + 1),
                 "designation": str(li.get("designation") or "")[:350],
+                "technical_specs": str(li.get("technical_specs") or "")[:240] or None,
                 "quantity": li.get("quantity"),
                 "unit": li.get("unit"),
             }
@@ -1156,10 +1186,10 @@ async def ground_top_lines_via_web(
     if not allow_web or max_queries <= 0:
         return all_rows, web_executed, web_cached
 
+    # Deduplicate identical queries within a run so multi-line tenders never burn slots on repeats
+    executed_by_query: Dict[str, List[Dict[str, Any]]] = {}
     plan_lines = list(plan.get("lines") or [])
     for pl in plan_lines:
-        if web_executed >= max_queries:
-            break
         if not isinstance(pl, dict):
             continue
         arch = str(pl.get("archetype") or "").upper()
@@ -1174,6 +1204,17 @@ async def ground_top_lines_via_web(
             lo = 1
         if lo in cached_lines:
             continue
+        q_key = query.lower()
+        if q_key in executed_by_query:
+            # Reuse cloned evidence rows mapped to this line_order (0 extra web calls!)
+            for ev in executed_by_query[q_key]:
+                cloned = {**ev, "line_order": lo}
+                all_rows.append(cloned)
+            cached_lines.add(lo)
+            web_cached += 1
+            continue
+        if web_executed >= max_queries:
+            break
 
         try:
             res = await asyncio.wait_for(
@@ -1193,6 +1234,7 @@ async def ground_top_lines_via_web(
                 timeout=30,
             )
             new_items = list(res.get("items") or [])
+            executed_by_query[q_key] = new_items
             all_rows.extend(new_items)
             cached_lines.add(lo)
             web_executed += 1

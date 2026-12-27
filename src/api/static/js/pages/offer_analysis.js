@@ -371,13 +371,21 @@ function offerAnalysisPage(portalId) {
             return m[String(pr?.code || '').toLowerCase()] || pr?.description || '';
         },
 
+        get pmInternationalFallbackNote() {
+            const lines = this.report?.cost_audit?.grounded_cost?.lines || [];
+            const noteLine = lines.find((l) => l && l.is_international_fallback && l.source_country_note);
+            return noteLine ? noteLine.source_country_note : null;
+        },
+
         get pmMarketGauge() {
             const bm = this.report?.market_benchmarks || {};
             const p25 = Number(bm.p25_ttc || 0);
             const p50 = Number(bm.p50_ttc || 0);
             const p75 = Number(bm.p75_ttc || 0);
             const won = Number(this.report?.awarded_amount_ttc || 0);
-            const ours = Number(this.report?.cost_audit?.our_floor_ttc || 0);
+            const rel = String(this.report?.cost_audit?.reliability || '').toUpperCase();
+            // Never plot a garbage UNRELIABLE cost pin (e.g. 9 720 DH office-box guess) on the market gauge
+            const ours = rel === 'UNRELIABLE' ? 0 : Number(this.report?.cost_audit?.our_floor_ttc || 0);
             if (!(p25 > 0 && p75 > p25 && won > 0)) return null;
             const lo = Math.min(p25, won, ours > 0 ? ours : won) * 0.85;
             const hi = Math.max(p75, won, ours > 0 ? ours : won) * 1.08;

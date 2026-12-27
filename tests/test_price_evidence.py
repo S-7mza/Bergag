@@ -180,7 +180,7 @@ def test_price_research_candidate_models_and_503_error_mapping(monkeypatch):
     from src.database.session import get_db_session
 
     cands = pr._build_price_research_candidate_models("gemini-3.5-flash-lite", "gemini-2.5-flash-lite")
-    assert cands == ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    assert cands == ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.6-flash"]
 
     import src.api.routes.price_evidence as pe_route
 

@@ -42,13 +42,14 @@ _VALID_SOURCE_KINDS = {
 }
 
 PRICE_RESEARCH_SYSTEM_PROMPT = """Tu es un acheteur-sourcing au Maroc.
-Utilise Google Search pour rechercher le prix actuel au Maroc (MAD) de la référence produit demandée.
+Utilise Google Search pour rechercher le prix actuel de la référence produit demandée en 2 étapes :
+1. PRIORITÉ MAROC : Cherche d'abord la référence exacte + "Maroc" + "MAD"/"DH" auprès de distributeurs / revendeurs marocains (`market_scope: "morocco"`, `source_country: "Maroc"`).
+2. FALLBACK INTERNATIONAL (OBLIGATOIRE si aucun prix public n'existe au Maroc, ex: consommables médicaux, matériel industriel, réactifs, équipements B2B) : Cherche le prix public chez des distributeurs / fabricants internationaux en `USD` ou `EUR` (`market_scope: "international_fallback"`, `source_country`: pays exact ex. `"États-Unis"`, `"France"`, `"Allemagne"`, `"Inde"`).
 Règles strictes :
-1. Cherche la référence exacte + "Maroc" + "MAD" ou "DH" et des distributeurs / revendeurs marocains indépendants.
-2. Sépare clairement les correspondances "exact" des "equivalent".
-3. Indique HT / TTC / UNKNOWN exactement tel qu'affiché (ne suppose jamais HT si non précisé).
-4. Ne fabrique JAMAIS de prix, fournisseur, disponibilité ni URL. Si une info manque, mets null / "unknown".
-5. Retourne UNIQUEMENT un JSON valide :
+- Sépare clairement "exact" (même marque/format/quantité par boîte) de "equivalent".
+- Indique `currency` (`MAD|EUR|USD`) et `tax_basis` (`HT|TTC|UNKNOWN`) exactement tel qu'affiché.
+- Ne fabrique JAMAIS de prix, fournisseur ni URL.
+- Retourne UNIQUEMENT un JSON valide :
 {
   "offers": [
     {
@@ -59,6 +60,8 @@ Règles strictes :
       "price_raw": number_or_null,
       "currency": "MAD|EUR|USD",
       "tax_basis": "HT|TTC|UNKNOWN",
+      "market_scope": "morocco|international_fallback",
+      "source_country": "Maroc|États-Unis|France|...",
       "availability": "in_stock|on_order|out_of_stock|unknown",
       "delivery_included": true_or_false_or_null,
       "source_url": "https://...",
@@ -167,7 +170,11 @@ def _parse_json_object(raw_text: str) -> Dict[str, Any]:
 
 
 def _extract_grounding_urls(response: Any) -> Set[str]:
-    """Extract real verified URLs from Gemini `grounding_metadata.grounding_chunks`."""
+    """Extract real verified URLs and domains from Gemini `grounding_metadata.grounding_chunks`.
+
+    Note: Google Search wraps URIs in `vertexaisearch.cloud.google.com/grounding-api-redirect/...`
+    and puts the actual source domain (e.g. `medelem.com`) inside `web.title`.
+    """
     urls: Set[str] = set()
     candidates = getattr(response, "candidates", None) or []
     for cand in candidates:
@@ -178,8 +185,14 @@ def _extract_grounding_urls(response: Any) -> Set[str]:
         for ch in chunks:
             web = getattr(ch, "web", None)
             uri = getattr(web, "uri", None) if web is not None else None
+            title = getattr(web, "title", None) if web is not None else None
             if uri and str(uri).startswith(("http://", "https://")):
                 urls.add(str(uri).strip())
+            # Also record real domain when title is a bare hostname (e.g. "medelem.com")
+            if title:
+                t_clean = str(title).strip().lower()
+                if re.match(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$", t_clean):
+                    urls.add(f"https://{t_clean}/")
     return urls
 
 
@@ -191,11 +204,12 @@ def _url_matches_grounding(candidate_url: Optional[str], grounding_urls: Set[str
         return False
     if cand in {u.rstrip("/") for u in grounding_urls}:
         return True
-    # Also accept exact domain match when Google Search wraps redirects (vertexaisearch redirect URIs)
-    cand_host = _extract_domain(cand)
+    # Match exact or bare-subdomain host against grounding URIs & decoded web.title domains
+    cand_host = (_extract_domain(cand) or "").removeprefix("www.")
     if cand_host:
         for gu in grounding_urls:
-            if _extract_domain(gu) == cand_host:
+            gu_host = (_extract_domain(gu) or "").removeprefix("www.")
+            if gu_host and (gu_host == cand_host or gu_host.endswith("." + cand_host) or cand_host.endswith("." + gu_host)):
                 return True
     return False
 
@@ -255,11 +269,21 @@ def sanitize_grounded_offers(
             tax_basis=tax_basis,
             fx_to_mad=fx_to_mad,
         )
-        notes_raw = (str(item.get("notes") or "")[:520]) or ""
+        notes_raw = (str(item.get("notes") or "")[:440]) or ""
+        market_scope = str(item.get("market_scope") or "").strip().lower()
+        source_country = str(item.get("source_country") or "").strip()[:64]
+        is_intl = market_scope == "international_fallback" or (
+            currency != "MAD" and source_country.lower() not in ("", "maroc", "morocco")
+        ) or (currency != "MAD")
+        prefixes: List[str] = []
+        if is_intl:
+            country_lbl = source_country or ("international (" + currency + ")")
+            prefixes.append(f"[Source internationale : {country_lbl} — hors transport, douane et frais d'importation]")
         if fx_to_mad and currency != "MAD" and norm_ht is not None:
             rate = fx_to_mad.get(currency)
-            fx_tag = f"[FX {currency}->MAD @ {float(rate):.2f}]"
-            notes_raw = f"{fx_tag} {notes_raw}".strip()
+            prefixes.append(f"[FX {currency}->MAD @ {float(rate):.2f}]")
+        if prefixes:
+            notes_raw = (" ".join(prefixes) + " " + notes_raw).strip()
         cleaned.append({
             "query_ref": query_ref[:255],
             "supplier_name": supplier,
@@ -322,12 +346,12 @@ def _build_price_research_candidate_models(
     model: Optional[str],
     fallback_model: Optional[str] = None,
 ) -> List[str]:
-    """Return deduplicated Gemini model candidates ordered primary -> fallback -> stable 2.5 defaults."""
+    """Return deduplicated Gemini model candidates ordered primary -> fallback -> live defaults."""
     raw = [
         (model or "").strip(),
         (fallback_model or "").strip(),
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
     ]
     out: List[str] = []
     for m in raw:
@@ -403,8 +427,11 @@ async def _default_gemini_google_search_caller(
         )
         if is_saas
         else (
-            f"Recherche le prix actuel au Maroc (MAD) pour : {query_ref}\n"
-            "Cherche aussi la fiche technique officielle si disponible. Retourne le JSON strict."
+            f"Recherche le prix actuel pour : {query_ref}\n"
+            "Cherche d'abord au Maroc (MAD). Si aucun prix public n'existe au Maroc, cherche chez des distributeurs/fabricants internationaux (USD ou EUR) "
+            "en renseignant `market_scope: \"international_fallback\"` et `source_country` (ex: États-Unis, France, Inde). "
+            "Si le prix n'est pas étiqueté HT ou TTC, indique `tax_basis: \"HT\"` seulement pour les tarifs B2B/catalogue HT ou `\"UNKNOWN\"`. "
+            "Retourne le JSON strict."
         )
     )
     candidates = _build_price_research_candidate_models(model, fallback_model)[:3]

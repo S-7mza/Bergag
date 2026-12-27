@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227d"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227e"></script>
 {% endblock %}
 
 {% block content %}
@@ -361,6 +361,13 @@
                         <div class="rounded-xl bg-analysis-inset border-l-4 border-indigo-500 border p-3.5 space-y-1">
                             <div class="text-sm font-bold text-slate-900 dark:text-white" x-text="report.headline_verdict?.label || 'Ce qu\'il faut retenir'"></div>
                             <p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed" x-text="report.headline_verdict?.summary"></p>
+                        </div>
+
+                        <!-- International Source Fallback Disclosure (no public price found in Morocco) -->
+                        <div x-show="pmInternationalFallbackNote" x-cloak
+                             class="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                            <span class="shrink-0">🌍</span>
+                            <span x-text="pmInternationalFallbackNote"></span>
                         </div>
 
                         <!-- Visual Market Price Gauge (Pure HTML/Tailwind) -->
@@ -727,6 +734,11 @@
                                                     </template>
                                                 </tbody>
                                             </table>
+                                        </div>
+                                    </template>
+                                    <template x-if="gl.source_country_note">
+                                        <div class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+                                            🌍 <span x-text="gl.source_country_note"></span>
                                         </div>
                                     </template>
                                     <template x-if="gl.web_sources?.length">

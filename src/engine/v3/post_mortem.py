@@ -813,14 +813,21 @@ async def build_post_mortem_context_from_db(
         )
     )
     raw_est_lines = est.get("line_estimates") or est.get("lines") or []
+    orm_specs_by_order = {
+        int(getattr(it, "item_order", None) or i): str(
+            getattr(it, "technical_specs", None) or getattr(it, "description", None) or ""
+        ).strip()[:240]
+        for i, it in enumerate(line_items_orm, start=1)
+    }
     compact_lines = [
         {
-            "item_order": ln.get("item_order") or ln.get("key") or i,
+            "item_order": int(ln.get("item_order") or ln.get("key") or i),
             "designation": str(ln.get("designation") or "")[:240],
+            "technical_specs": str(ln.get("technical_specs") or orm_specs_by_order.get(int(ln.get("item_order") or ln.get("key") or i), "")).strip()[:240] or None,
             "quantity": float(ln["quantity"]) if ln.get("quantity") is not None else 1.0,
             "unit": ln.get("unit"),
             "unit_cost_ht": float(ln["unit_cost_ht"]) if ln.get("unit_cost_ht") is not None else None,
-            "needs_source": bool(ln.get("needs_source") or ln.get("price_status") == "needs_source"),
+            "needs_source": bool(ln.get("needs_source") or str(ln.get("price_status") or "").lower() == "needs_source"),
         }
         for i, ln in enumerate(raw_est_lines[:25], start=1)
         if isinstance(ln, dict)
@@ -830,6 +837,7 @@ async def build_post_mortem_context_from_db(
             {
                 "item_order": int(getattr(it, "item_order", None) or i),
                 "designation": str(getattr(it, "designation", None) or "")[:240],
+                "technical_specs": orm_specs_by_order.get(int(getattr(it, "item_order", None) or i)) or None,
                 "quantity": float(getattr(it, "quantity", 1) or 1),
                 "unit": getattr(it, "unit", None),
                 "unit_cost_ht": None,

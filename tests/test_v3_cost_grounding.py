@@ -280,6 +280,83 @@ def test_percentile_band_label_prevents_p25_p50_confusion():
     assert "P50" not in econ.comparable_percentile_band_label
     assert "P25" not in econ.comparable_percentile_band_label
 
+
+def test_vertex_redirect_domain_match_and_international_source_country_note():
+    from types import SimpleNamespace
+
+    # Simulate Gemini grounding chunk with Vertex redirect URI + real domain in web.title
+    fake_resp = SimpleNamespace(
+        candidates=[
+            SimpleNamespace(
+                grounding_metadata=SimpleNamespace(
+                    grounding_chunks=[
+                        SimpleNamespace(
+                            web=SimpleNamespace(
+                                uri="https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ123",
+                                title="medelem.com",
+                            )
+                        )
+                    ]
+                )
+            )
+        ]
+    )
+    urls = pr._extract_grounding_urls(fake_resp)
+    cleaned = pr.sanitize_grounded_offers(
+        [
+            {
+                "supplier_name": "MedElem",
+                "product_title": "Fujifilm DI-HL 8x10 (150 sheets)",
+                "match_type": "exact",
+                "price_raw": 95.0,
+                "currency": "USD",
+                "tax_basis": "HT",
+                "market_scope": "international_fallback",
+                "source_country": "États-Unis",
+                "source_url": "https://www.medelem.com/fujifilm-di-hl-8x10",
+            }
+        ],
+        urls,
+        query_ref="FUJIFILM 8x10 150 films",
+        fx_to_mad={"MAD": 1.0, "USD": 10.0, "EUR": 10.8},
+    )
+    assert cleaned[0]["verification_status"] == "GROUNDED_WEB"
+    assert cleaned[0]["price_ht_normalized"] == 950.0
+    assert "Source internationale : États-Unis" in (cleaned[0]["notes"] or "")
+
+    gc = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Films FUJIFILM 8x10", "quantity": 30}],
+        plan={"lines": [{"item_order": 1, "archetype": "SKU_HARDWARE"}]},
+        evidence_rows=cleaned,
+        source_type="bdc",
+    )
+    assert gc.overall_evidence_tier == "WEB_GROUNDED"
+    assert gc.lines[0].is_international_fallback is True
+    assert "États-Unis" in (gc.lines[0].source_country_note or "")
+    assert "transport" in (gc.lines[0].source_country_note or "").lower()
+
+
+def test_medical_boite_never_uses_110dh_office_box_heuristic():
+    from types import SimpleNamespace
+    from src.engine.cost_estimator import CostEstimator
+
+    est = CostEstimator.estimate_tender(
+        portal_id=434764,
+        source_type="bdc",
+        title="ACHAT DE FOURNITURE POUR LE MATÉRIEL MÉDICO-TECHNIQUE DU SERVICE DE RADIOLOGIE",
+        line_items=[
+            SimpleNamespace(
+                item_order=1,
+                designation="Films (boîte de 150 films) pour radio-standard FUJIFILM",
+                technical_specs="Dimensions : 8 × 10 inch",
+                quantity=30,
+                unit="BOITE",
+            )
+        ],
+    )
+    assert est["line_estimates"][0]["price_status"] == "NEEDS_SOURCE"
+    assert est["base_cost_ht"] == 0.0
+
     ind = compute_moroccan_indirects_ht(
         direct_base_cost_ht=100000.0,
         source_type="ao",

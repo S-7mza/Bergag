@@ -275,6 +275,18 @@ def _estimate_line_with_trace(
         hit, field = _find_in_fields(("cable", "connecteur", "rj45"), desig_norm, specs_clean, title_norm, allow_title=allow_title_for_products)
         if hit:
             return _estimated_result(750.0, 1400.0, 2600.0, "Rouleau / Boîte Câblage", "medium", "Bobine / boîte câblage réseau", pricing_basis=basis, match_trace={"field": field, "rule": "2_pack_cable", "keyword": hit})
+        # Never price medical, radiology, surgical, or laboratory packs as generic 110 DH office boxes!
+        med_hit, med_field = _find_in_fields(
+            ("medical", "medico", "radio", "film", "fujifilm", "carestream", "agfa", "laboratoire", "reactif", "chirurg", "dentaire", "sterilis", "seringue", "gant", "diagnostic", "biolog", "echograph", "hospitalier", "pharmaceut"),
+            desig_norm, specs_clean, title_norm, allow_title=True,
+        )
+        if med_hit:
+            return _needs_source_result(
+                category="Consommable médical / labo (À sourcer)",
+                rationale="Boîte médicale / radiologie / laboratoire — prix variable selon marque et format, devis ou recherche web requis",
+                pricing_basis=basis,
+                match_trace={"field": med_field, "rule": "2_pack_medical_needs_source", "keyword": med_hit},
+            )
         return _estimated_result(45.0, 110.0, 280.0, "Fournitures / Boîtes", "low", "Conditionnement consommable (boîte/ramette)", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "2_pack_default", "keyword": unit_raw})
 
     # 3. Time-based services (J/H, mois, an)
