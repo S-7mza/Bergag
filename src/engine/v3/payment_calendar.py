@@ -261,15 +261,26 @@ def build_project_timeline(
     stress_by_lbl = {e.get("label"): e.get("cash_day") for e in stress_events}
 
     payment_nodes: List[Dict[str, Any]] = []
+    inv_seq = 0
     for idx, ev in enumerate(base_events, start=1):
         c_day = int(ev.get("cash_day") or 0)
         s_day = int(stress_by_lbl.get(ev.get("label"), c_day + _STRESS_EXTRA_DAYS))
         c_date = t0_date + timedelta(days=c_day)
         s_date = t0_date + timedelta(days=s_day)
         inv_date = t0_date + timedelta(days=int(ev.get("invoice_day") or 0))
+        ev_type = ev.get("type")
+        if ev_type == "invoice":
+            inv_seq += 1
+            short_lbl = f"P{inv_seq}"
+        elif ev_type == "avance":
+            short_lbl = "Avance"
+        elif ev_type == "retenue_release":
+            short_lbl = f"Ret. {rg_pct:g}%"
+        else:
+            short_lbl = f"P{idx}"
         node = {
             "id": f"PAY_{idx}",
-            "type": ev.get("type"),
+            "type": ev_type,
             "date_iso": c_date.isoformat(),
             "date_fr": _fmt_fr(c_date),
             "invoice_date_iso": inv_date.isoformat(),
@@ -279,11 +290,7 @@ def build_project_timeline(
             "day_from_t0": c_day,
             "stress_day_from_t0": s_day,
             "label": ev.get("label"),
-            "short_label": (
-                f"Ret. {rg_pct:g}%"
-                if ev.get("type") == "retenue_release"
-                else ("Avance" if ev.get("type") == "avance" else f"P{idx}")
-            ),
+            "short_label": short_lbl,
             "category": "PAYMENT",
             "criticality": "CRITICAL",
             "certainty": pay_cert,
@@ -327,13 +334,56 @@ def build_project_timeline(
     span_end = max(all_dates) + timedelta(days=15) if all_dates else ref_today + timedelta(days=180)
     total_days = max(1, (span_end - span_start).days)
 
+    _short_by_id = {
+        "PUB": "Avis",
+        "VISITE": "Visite",
+        "DEADLINE": "Dépôt",
+        "AWARD": "Attrib.",
+        "CAUTION_DEF": "Caution",
+        "START_T0": "T0 (OS)",
+        "RENEWAL_NOTICE": "Préavis",
+        "EXEC_END": "Fin exéc.",
+        "REC_DEF": "Réc. déf.",
+    }
     for m in milestones:
         md = _parse_date(m["date_iso"]) or span_start
         m["pos_pct"] = _pos_pct(md, span_start, total_days)
         m["is_past"] = md < ref_today
+        if not m.get("short_label"):
+            m["short_label"] = _short_by_id.get(m.get("id") or "", str(m.get("label") or "")[:12])
         if m.get("stress_date_iso"):
             sd = _parse_date(m["stress_date_iso"]) or md
             m["stress_pos_pct"] = _pos_pct(sd, span_start, total_days)
+
+    # Assign 2 non-overlapping vertical lanes for non-payment milestones
+    _last_lane_pct = [-999.0, -999.0]
+    for m in milestones:
+        if m.get("category") == "PAYMENT":
+            continue
+        px = float(m.get("pos_pct") or 0.0)
+        if px - _last_lane_pct[0] >= 11.0:
+            m["lane"] = 0
+            _last_lane_pct[0] = px
+        elif px - _last_lane_pct[1] >= 11.0:
+            m["lane"] = 1
+            _last_lane_pct[1] = px
+        else:
+            pick = 0 if _last_lane_pct[0] <= _last_lane_pct[1] else 1
+            m["lane"] = pick
+            _last_lane_pct[pick] = px
+
+    # Build aligned cumulative cashflow curve on the exact same timeline span
+    bfr_curve: List[Dict[str, Any]] = []
+    _m_curve = (payment_calendar.get("base") or {}).get("monthly_curve") or []
+    if _m_curve:
+        bfr_curve.append({"pos_pct": _pos_pct(t0_date, span_start, total_days), "date_fr": _fmt_fr(t0_date), "cumulative_mad": 0.0})
+        for mc in _m_curve:
+            md = t0_date + timedelta(days=int(mc.get("month") or 0) * 30)
+            bfr_curve.append({
+                "pos_pct": _pos_pct(md, span_start, total_days),
+                "date_fr": _fmt_fr(md),
+                "cumulative_mad": round(float(mc.get("cumulative_mad") or 0.0), 2),
+            })
 
     phases = [
         {
@@ -467,6 +517,7 @@ def build_project_timeline(
         "phases": phases,
         "milestones": milestones,
         "payment_milestones": payment_nodes,
+        "bfr_curve": bfr_curve,
         "challenges": challenges,
     }
 
@@ -498,12 +549,12 @@ def _extract_execution_days(dce_s: str, *, is_bdc: bool) -> Tuple[int, str, Opti
             if 1 <= d <= 1095:
                 return d, "PDF_VERBATIM", m_d.group(0).strip()[:120]
         m_m = re.search(
-            r"d[ée]lai\s+(?:d['’]ex[ée]cution|de\s+livraison)[^.\n]{0,50}?(\d{1,2})\s*mois",
+            r"d[ée]lai\s+(?:d['’]ex[ée]cution|de\s+livraison)[^.\n]{0,60}?(?:\(\s*(\d{1,2})\s*\)|\b(\d{1,2})\b)\s*mois",
             dce_s,
             re.IGNORECASE,
         )
         if m_m:
-            mo = int(m_m.group(1))
+            mo = int(m_m.group(1) or m_m.group(2))
             if 1 <= mo <= 36:
                 return mo * 30, "PDF_VERBATIM", m_m.group(0).strip()[:120]
         if re.search(r"dur[ée]e\s+d['’]une\s+ann[ée]e|global\s+annuel", dce_s, re.IGNORECASE):
@@ -523,13 +574,13 @@ def _detect_cadence(
         return raw_c, "PDF_VERBATIM", str(llm_ev.get("cadence_quote") or "")[:120] or None
 
     if dce_s:
-        if re.search(r"tous\s+les\s+(?:six|6)\s+mois|semestriel(?:le)?|par\s+semestre", dce_s, re.IGNORECASE):
+        if re.search(r"tous\s+les\s+(?:six|6)\s+mois|par\s+semestre|(?:factur\w*|paiement|r[èe]glement|d[ée]compte\w*|acompte\w*).{0,40}semestriel", dce_s, re.IGNORECASE | re.DOTALL):
             return "semi_annual", "PDF_VERBATIM", "Facturation semestrielle (tous les 6 mois)"
-        if re.search(r"tous\s+les\s+(?:trois|3)\s+mois|trimestriel(?:le)?|par\s+trimestre", dce_s, re.IGNORECASE):
+        if re.search(r"tous\s+les\s+(?:trois|3)\s+mois|par\s+trimestre|(?:factur\w*|paiement|r[èe]glement|d[ée]compte\w*|acompte\w*).{0,40}trimestriel", dce_s, re.IGNORECASE | re.DOTALL):
             return "quarterly", "PDF_VERBATIM", "Facturation trimestrielle (tous les 3 mois)"
-        if re.search(r"facturation\s+mensuelle|tous\s+les\s+mois|d[ée]compte(?:s)?\s+mensuel", dce_s, re.IGNORECASE):
+        if re.search(r"(?:factur\w*|paiement|r[èe]glement|d[ée]compte\w*|acompte\w*).{0,40}mensuel|tous\s+les\s+mois", dce_s, re.IGNORECASE | re.DOTALL):
             return "monthly", "PDF_VERBATIM", "Facturation / décompte mensuel"
-        if re.search(r"par\s+tranche|par\s+phase|par\s+livrable|d[ée]comptes?\s+provisoires?", dce_s, re.IGNORECASE):
+        if re.search(r"(?:paiement|r[èe]glement|factur\w*|acompte\w*|d[ée]compte\w*).{0,60}(?:par\s+tranche|par\s+phase|par\s+livrable|d[ée]comptes?\s+provisoires?)", dce_s, re.IGNORECASE | re.DOTALL):
             return "milestone", "PDF_VERBATIM", "Paiement par décompte / livrable"
 
     if payment_days_hint == 180:
@@ -549,12 +600,10 @@ def _build_tranches(cadence: str, exec_days: int) -> List[Tuple[str, int, int, f
             ("Facture Semestre 2 (S2)", 180, 360, 0.5),
         ]
     if cadence == "quarterly":
-        return [
-            ("Facture Trimestre 1 (T1)", 0, 90, 0.25),
-            ("Facture Trimestre 2 (T2)", 90, 180, 0.25),
-            ("Facture Trimestre 3 (T3)", 180, 270, 0.25),
-            ("Facture Trimestre 4 (T4)", 270, 360, 0.25),
-        ]
+        n = 4 if exec_days >= 300 else max(1, min(4, int(round(exec_days / 90.0)) or 1))
+        w = 1.0 / n
+        step = max(30, int(round(exec_days / n)))
+        return [(f"Facture Trimestre {i + 1} (T{i + 1})", i * step, min(exec_days, (i + 1) * step) if i == n - 1 else (i + 1) * step, w) for i in range(n)]
     if cadence == "monthly":
         n = max(1, min(12, int(round(exec_days / 30.0)) or 12))
         w = 1.0 / n

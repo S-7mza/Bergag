@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227v"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227w"></script>
 {% endblock %}
 
 {% block content %}
@@ -1809,80 +1809,151 @@
                                                 </div>
                                             </div>
 
-                                            <!-- Sophisticated Multi-Track Visual Gantt Timeline -->
-                                            <div class="rounded-xl bg-slate-950 text-slate-100 border border-slate-800 p-3 space-y-2.5">
-                                                <!-- Legend -->
-                                                <div class="flex flex-wrap items-center justify-between gap-2 text-[9px] font-mono text-slate-400">
-                                                    <span class="uppercase tracking-wider font-bold text-slate-200">Frise Maîtresse · Paiements en priorité</span>
-                                                    <div class="flex flex-wrap items-center gap-3">
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-400 mr-1 align-middle"></i>Paiement (Base)</span>
-                                                        <span><i class="inline-block w-3 h-1 bg-amber-400/70 mr-1 align-middle"></i>Slip +60j</span>
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-400 mr-1 align-middle"></i>Éliminatoire</span>
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-500/70 mr-1 align-middle"></i>Exécution</span>
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-500/70 mr-1 align-middle"></i>Garantie / Retenue</span>
+                                            <!-- Executive Dual-Theme 4-Track Master Gantt Timeline -->
+                                            <div class="rounded-xl bg-white dark:bg-[#0f172a] text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700/80 shadow-sm p-3 sm:p-4 space-y-3 overflow-x-auto">
+                                                <div class="min-w-[680px] space-y-3">
+                                                    <!-- Header + Full Explicit Legend -->
+                                                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700/70">
+                                                        <div class="flex items-center gap-2">
+                                                            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">Frise Maîtresse · Projet &amp; Trésorerie</span>
+                                                            <span class="text-[10px] font-mono text-slate-500 dark:text-slate-400">Cliquez un jalon pour filtrer le détail</span>
+                                                        </div>
+                                                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                                                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#f59e0b"></span>Attente</span>
+                                                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#0284c7"></span>Exécution</span>
+                                                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#7c3aed"></span>Garantie</span>
+                                                            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#059669"></span>Paiement</span>
+                                                            <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded-sm inline-block" style="background:#f59e0b;opacity:.75"></span>Slip +60j</span>
+                                                            <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rotate-45 inline-block" style="background:#e11d48"></span>Éliminatoire</span>
+                                                            <span class="inline-flex items-center gap-1"><span class="w-0.5 h-3 inline-block" style="background:#ef4444"></span>Auj.</span>
+                                                        </div>
                                                     </div>
-                                                </div>
 
-                                                <!-- Axis ticks -->
-                                                <div class="relative h-4 border-b border-slate-800">
-                                                    <template x-for="(tk, tki) in computedTimeline.axis_ticks" :key="'ax-' + tki">
-                                                        <span class="absolute top-0 text-[9px] font-mono text-slate-400 -translate-x-1/2 whitespace-nowrap"
-                                                              :class="tki === 0 ? 'translate-x-0' : (tki === computedTimeline.axis_ticks.length - 1 ? '-translate-x-full' : '')"
-                                                              :style="`left:${tk.pct}%`"
-                                                              x-text="tk.label"></span>
-                                                    </template>
-                                                </div>
-
-                                                <!-- Track 1: Phases -->
-                                                <div class="relative h-6 rounded bg-slate-900 overflow-hidden">
-                                                    <template x-for="ph in computedTimeline.phases" :key="'ph-' + ph.id">
-                                                        <div class="absolute inset-y-0.5 rounded flex items-center justify-center text-[9px] font-mono font-semibold truncate px-1"
-                                                             :class="ph.color === 'amber' ? 'bg-amber-500/30 border border-amber-400/50 text-amber-200' : (ph.color === 'blue' ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100' : 'bg-violet-500/30 border border-violet-400/50 text-violet-100')"
-                                                             :style="`left:${ph.start_pct}%;width:${ph.width_pct}%`"
-                                                             :title="ph.label"
-                                                             x-text="ph.width_pct > 14 ? ph.label : ''"></div>
-                                                    </template>
-                                                    <div x-show="computedTimeline.today_pct != null"
-                                                         class="absolute inset-y-0 w-0.5 bg-white/80"
-                                                         :style="`left:${computedTimeline.today_pct}%`"
-                                                         title="Aujourd'hui"></div>
-                                                </div>
-
-                                                <!-- Track 2: DOMINANT PAYMENT TRACK -->
-                                                <div class="space-y-1">
-                                                    <div class="text-[9px] font-mono uppercase tracking-wider text-emerald-300 font-bold">Flux de paiement (priorité critique)</div>
-                                                    <div class="relative h-10 rounded bg-emerald-950/35 border border-emerald-500/25">
-                                                        <div x-show="computedTimeline.today_pct != null"
-                                                             class="absolute inset-y-0 w-px border-l border-dashed border-white/50"
-                                                             :style="`left:${computedTimeline.today_pct}%`"></div>
-                                                        <template x-for="pm in computedTimeline.payment_milestones" :key="'gpm-' + pm.id">
-                                                            <div>
-                                                                <!-- Stress +60j connector -->
-                                                                <div x-show="pm.stress_pos_pct != null && pm.stress_pos_pct > pm.pos_pct"
-                                                                     class="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-r bg-amber-400/45 border-r border-amber-300"
-                                                                     :style="`left:${pm.pos_pct}%;width:${Math.max(1, pm.stress_pos_pct - pm.pos_pct)}%`"
-                                                                     :title="'Stress +60j : ' + pm.stress_date_fr"></div>
-                                                                <!-- Dominant Payment pill -->
-                                                                <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[9px] font-mono font-extrabold shadow-lg whitespace-nowrap border border-white/60 cursor-help"
-                                                                     :style="`left:${Math.max(5, Math.min(95, pm.pos_pct))}%`"
-                                                                     :title="pm.label + (pm.invoice_date_fr ? ' — Facture ' + pm.invoice_date_fr + ' → Cash ' : ' — ') + pm.date_fr + ' (stress ' + pm.stress_date_fr + ') : ' + Math.round(pm.amount_mad || 0).toLocaleString('fr-FR') + ' DH'"
-                                                                     x-text="pm.short_label + ' · ' + Math.round((pm.amount_mad || 0)/1000) + 'k'"></div>
-                                                            </div>
-                                                        </template>
+                                                    <!-- Axis row -->
+                                                    <div class="grid grid-cols-[118px_1fr] gap-2.5 items-end">
+                                                        <div class="text-[9px] font-mono uppercase text-slate-400 dark:text-slate-500">Horizon</div>
+                                                        <div class="relative h-4 border-b border-slate-300 dark:border-slate-700">
+                                                            <template x-for="(tk, tki) in computedTimeline.axis_ticks" :key="'ax-' + tki">
+                                                                <span class="absolute bottom-0.5 text-[10px] font-mono font-semibold text-slate-600 dark:text-slate-300 -translate-x-1/2 whitespace-nowrap"
+                                                                      :class="tki === 0 ? '!translate-x-0' : (tki === computedTimeline.axis_ticks.length - 1 ? '!-translate-x-full' : '')"
+                                                                      :style="`left:${tk.pct}%`"
+                                                                      x-text="tk.label"></span>
+                                                            </template>
+                                                        </div>
                                                     </div>
-                                                </div>
 
-                                                <!-- Track 3: Non-payment key milestones -->
-                                                <div class="relative h-6 rounded bg-slate-900/70">
-                                                    <div x-show="computedTimeline.today_pct != null"
-                                                         class="absolute inset-y-0 w-px border-l border-dashed border-white/40"
-                                                         :style="`left:${computedTimeline.today_pct}%`"></div>
-                                                    <template x-for="om in computedTimeline.other_milestones" :key="'gom-' + om.id">
-                                                        <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-sm rotate-45 border cursor-help"
-                                                             :class="om.category === 'ELIMINATION' ? 'bg-rose-400 border-rose-100' : (om.category === 'CONTRACT_RENEWAL' ? 'bg-amber-400 border-amber-100' : (om.category === 'GUARANTEE' ? 'bg-violet-400 border-violet-100' : 'bg-sky-400 border-sky-100'))"
-                                                             :style="`left:${Math.max(1.5, Math.min(98.5, om.pos_pct))}%`"
-                                                             :title="om.label + ' — ' + om.date_fr + ' (' + om.certainty + ')'"></div>
-                                                    </template>
+                                                    <!-- Track 1: Phases (Always crisp height & visible colors in light + dark) -->
+                                                    <div class="grid grid-cols-[118px_1fr] gap-2.5 items-center">
+                                                        <div class="text-[10px] font-semibold text-slate-700 dark:text-slate-200 leading-tight">
+                                                            <div>Phases</div>
+                                                            <div class="text-[9px] font-normal text-slate-400">Durée du marché</div>
+                                                        </div>
+                                                        <div class="relative h-8 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/60 overflow-hidden">
+                                                            <template x-for="tk in computedTimeline.axis_ticks" :key="'g1-' + tk.pct">
+                                                                <div class="absolute inset-y-0 w-px bg-slate-200/80 dark:bg-slate-700/50" :style="`left:${tk.pct}%`"></div>
+                                                            </template>
+                                                            <template x-for="ph in computedTimeline.phases" :key="'ph-' + ph.id">
+                                                                <div class="absolute top-1 bottom-1 rounded-md flex items-center justify-center text-[10px] font-mono font-bold truncate px-1.5 shadow-sm"
+                                                                     :style="`left:${ph.start_pct}%;width:${ph.width_pct}%;background:${ph.color === 'amber' ? '#fef3c7' : (ph.color === 'blue' ? '#e0f2fe' : '#ede9fe')};border:1px solid ${ph.color === 'amber' ? '#f59e0b' : (ph.color === 'blue' ? '#0284c7' : '#7c3aed')};color:${ph.color === 'amber' ? '#92400e' : (ph.color === 'blue' ? '#075985' : '#5b21b6')}`"
+                                                                     :title="ph.label"
+                                                                     x-text="ph.width_pct > 13 ? ph.label : (ph.width_pct > 6 ? ph.days + 'j' : '')"></div>
+                                                            </template>
+                                                            <div x-show="computedTimeline.today_pct != null"
+                                                                 class="absolute inset-y-0 w-0.5 z-10"
+                                                                 :style="`left:${computedTimeline.today_pct}%;background:#ef4444`"
+                                                                 title="Aujourd'hui"></div>
+                                                        </div>
+                                                    </div>
+
+                                                    <!-- Track 2: DOMINANT PAYMENT TRACK (2 staggered lanes + exact cash dates) -->
+                                                    <div class="grid grid-cols-[118px_1fr] gap-2.5 items-center">
+                                                        <div class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 leading-tight">
+                                                            <div>Paiements</div>
+                                                            <div class="text-[9px] font-normal text-emerald-600/80 dark:text-emerald-400/80">Cash net + date</div>
+                                                        </div>
+                                                        <div class="relative rounded-lg border border-emerald-300/80 dark:border-emerald-700/60"
+                                                             :style="`height:${(computedTimeline.payment_milestones || []).some(p => p.lane === 1) ? 88 : 54}px;background:rgba(16,185,129,0.06)`">
+                                                            <template x-for="tk in computedTimeline.axis_ticks" :key="'g2-' + tk.pct">
+                                                                <div class="absolute inset-y-0 w-px bg-emerald-200/60 dark:bg-emerald-900/40" :style="`left:${tk.pct}%`"></div>
+                                                            </template>
+                                                            <div x-show="computedTimeline.today_pct != null"
+                                                                 class="absolute inset-y-0 w-px border-l border-dashed border-rose-500/80 z-10"
+                                                                 :style="`left:${computedTimeline.today_pct}%`"></div>
+                                                            <template x-for="pm in computedTimeline.payment_milestones" :key="'gpm-' + pm.id">
+                                                                <div class="absolute -translate-x-1/2 z-20"
+                                                                     :style="`left:${Math.max(7, Math.min(93, pm.pos_pct))}%;top:${pm.lane === 1 ? '46px' : '6px'}`">
+                                                                    <!-- Stress +60j bar extending right -->
+                                                                    <div x-show="pm.stress_pos_pct != null && pm.stress_pos_pct > pm.pos_pct"
+                                                                         class="absolute top-2.5 h-2 rounded-r pointer-events-none"
+                                                                         :style="`left:50%;width:${Math.max(12, Math.round((pm.stress_pos_pct - pm.pos_pct) * 6.2))}px;background:rgba(245,158,11,0.55);border-right:2px solid #d97706`"
+                                                                         :title="'Stress +60j : ' + pm.stress_date_fr"></div>
+                                                                    <button type="button"
+                                                                            @click="focusTimelineMilestone(pm.id)"
+                                                                            class="relative flex flex-col items-center group focus:outline-none"
+                                                                            :title="pm.label + (pm.invoice_date_fr ? ' — Facture ' + pm.invoice_date_fr + ' → Cash ' : ' — ') + pm.date_fr + ' (stress ' + pm.stress_date_fr + ') : ' + Math.round(pm.amount_mad || 0).toLocaleString('fr-FR') + ' DH'">
+                                                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold whitespace-nowrap shadow-sm border transition-transform group-hover:scale-105"
+                                                                              :style="selectedTimelineId === pm.id ? 'background:#065f46;color:#ffffff;border-color:#10b981' : (pm.type === 'avance' ? 'background:#0d9488;color:#ffffff;border-color:#0f766e' : (pm.type === 'retenue_release' ? 'background:#4f46e5;color:#ffffff;border-color:#4338ca' : 'background:#059669;color:#ffffff;border-color:#047857'))"
+                                                                              x-text="pm.short_label + ' · ' + Math.round((pm.amount_mad || 0)/1000).toLocaleString('fr-FR') + 'k'"></span>
+                                                                        <span class="mt-0.5 text-[9px] font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap bg-white/85 dark:bg-slate-900/85 px-1 rounded"
+                                                                              x-text="pm.short_date_fr"></span>
+                                                                    </button>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </div>
+
+                                                    <!-- Track 3: Non-payment key milestones (2 staggered labeled lanes) -->
+                                                    <div class="grid grid-cols-[118px_1fr] gap-2.5 items-center">
+                                                        <div class="text-[10px] font-semibold text-slate-700 dark:text-slate-200 leading-tight">
+                                                            <div>Jalons clés</div>
+                                                            <div class="text-[9px] font-normal text-slate-400">Avis, Dépôt, OS, Réc.</div>
+                                                        </div>
+                                                        <div class="relative h-[68px] rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/60">
+                                                            <template x-for="tk in computedTimeline.axis_ticks" :key="'g3-' + tk.pct">
+                                                                <div class="absolute inset-y-0 w-px bg-slate-200/80 dark:bg-slate-700/50" :style="`left:${tk.pct}%`"></div>
+                                                            </template>
+                                                            <div x-show="computedTimeline.today_pct != null"
+                                                                 class="absolute inset-y-0 w-px border-l border-dashed border-rose-500/80 z-10"
+                                                                 :style="`left:${computedTimeline.today_pct}%`"></div>
+                                                            <template x-for="om in computedTimeline.other_milestones" :key="'gom-' + om.id">
+                                                                <button type="button"
+                                                                        @click="focusTimelineMilestone(om.id)"
+                                                                        class="absolute -translate-x-1/2 flex flex-col items-center z-20 group focus:outline-none"
+                                                                        :style="`left:${Math.max(4, Math.min(96, om.pos_pct))}%;top:${om.lane === 1 ? '35px' : '4px'}`"
+                                                                        :title="om.label + ' — ' + om.date_fr + ' (' + om.certainty + ')'">
+                                                                    <span class="w-2.5 h-2.5 rounded-sm rotate-45 border transition-transform group-hover:scale-125"
+                                                                          :style="`background:${om.category === 'ELIMINATION' ? '#e11d48' : (om.category === 'CONTRACT_RENEWAL' ? '#d97706' : (om.category === 'GUARANTEE' ? '#7c3aed' : '#0284c7'))};border-color:${om.category === 'ELIMINATION' ? '#881337' : (om.category === 'CONTRACT_RENEWAL' ? '#92400e' : (om.category === 'GUARANTEE' ? '#4c1d95' : '#075985'))}`"></span>
+                                                                    <span class="mt-0.5 text-[8.5px] font-mono font-bold whitespace-nowrap leading-none px-0.5 rounded bg-white/80 dark:bg-slate-900/80"
+                                                                          :style="`color:${om.category === 'ELIMINATION' ? '#be123c' : (om.category === 'CONTRACT_RENEWAL' ? '#b45309' : (om.category === 'GUARANTEE' ? '#6d28d9' : '#0369a1'))}`"
+                                                                          x-text="om.short_label + ' ' + om.short_date_fr"></span>
+                                                                </button>
+                                                            </template>
+                                                        </div>
+                                                    </div>
+
+                                                    <!-- Track 4: Aligned Cumulative Cashflow (BFR) Sparkline -->
+                                                    <div x-show="computedTimeline.bfr_svg" class="grid grid-cols-[118px_1fr] gap-2.5 items-center">
+                                                        <div class="text-[10px] font-semibold text-cyan-800 dark:text-cyan-300 leading-tight">
+                                                            <div>Trésorerie BFR</div>
+                                                            <div class="text-[9px] font-mono font-bold"
+                                                                 :class="(computedTimeline.bfr_svg?.peak_mad || 0) < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'"
+                                                                 x-text="'Creux ' + Math.round((computedTimeline.bfr_svg?.peak_mad || 0)/1000).toLocaleString('fr-FR') + 'k DH'"></div>
+                                                        </div>
+                                                        <div class="relative h-[58px] rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60 overflow-hidden">
+                                                            <svg viewBox="0 0 1000 60" preserveAspectRatio="none" class="w-full h-full">
+                                                                <line x1="0" :y1="computedTimeline.bfr_svg?.zero_y || 30" x2="1000" :y2="computedTimeline.bfr_svg?.zero_y || 30" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 3" />
+                                                                <path :d="computedTimeline.bfr_svg?.area_d || ''" fill="#06b6d4" fill-opacity="0.16" />
+                                                                <path :d="computedTimeline.bfr_svg?.line_d || ''" fill="none" stroke="#0891b2" stroke-width="2" stroke-linejoin="round" />
+                                                            </svg>
+                                                            <div x-show="computedTimeline.bfr_svg && computedTimeline.bfr_svg.peak_mad < 0"
+                                                                 class="absolute bottom-0.5 text-[8.5px] font-mono font-bold text-rose-700 dark:text-rose-300 bg-white/90 dark:bg-slate-900/90 px-1 rounded border border-rose-300/70 -translate-x-1/2 whitespace-nowrap"
+                                                                 :style="`left:${Math.max(10, Math.min(90, computedTimeline.bfr_svg?.peak_x_pct || 20))}%`"
+                                                                 x-text="'Pic BFR : ' + Math.round(computedTimeline.bfr_svg?.peak_mad || 0).toLocaleString('fr-FR') + ' DH (' + (computedTimeline.bfr_svg?.peak_date_fr || '') + ')'"></div>
+                                                            <div x-show="computedTimeline.today_pct != null"
+                                                                 class="absolute inset-y-0 w-px border-l border-dashed border-rose-500/80"
+                                                                 :style="`left:${computedTimeline.today_pct}%`"></div>
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             </div>
 
@@ -1941,7 +2012,8 @@
                                                     </thead>
                                                     <tbody class="divide-y divide-slate-500/15">
                                                         <template x-for="ms in filteredTimelineMilestones" :key="'row-' + ms.id">
-                                                            <tr :class="ms.category === 'PAYMENT' ? 'bg-emerald-500/8' : (ms.category === 'ELIMINATION' ? 'bg-rose-500/5' : '')">
+                                                            <tr :id="'tl-row-' + ms.id"
+                                                                :class="selectedTimelineId === ms.id ? 'ring-2 ring-inset ring-emerald-500 bg-emerald-500/15' : (ms.category === 'PAYMENT' ? 'bg-emerald-500/8' : (ms.category === 'ELIMINATION' ? 'bg-rose-500/5' : ''))">
                                                                 <td class="px-2.5 py-1.5 font-mono font-bold whitespace-nowrap" :class="ms.category === 'PAYMENT' ? 'text-emerald-700 dark:text-emerald-300' : ''" x-text="ms.date_fr"></td>
                                                                 <td class="px-2.5 py-1.5 text-right font-mono text-[10px] text-slate-500 whitespace-nowrap" x-text="(ms.day_from_t0 >= 0 ? 'J+' : 'J') + ms.day_from_t0"></td>
                                                                 <td class="px-2.5 py-1.5 whitespace-nowrap">

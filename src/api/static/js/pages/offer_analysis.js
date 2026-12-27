@@ -67,6 +67,7 @@ function offerAnalysisPage(portalId) {
         avisVisionResult: null,
         timelineFilter: 'all',
         timelineT0Override: '',
+        selectedTimelineId: null,
         timelineOpen: true,
         timelineLedgerTab: 'calendar', // 'calendar' | 'cashflow'
         activeLens: (typeof localStorage !== 'undefined' && localStorage.getItem('ms_analysis_lens')) || 'all',
@@ -1976,23 +1977,96 @@ function offerAnalysisPage(portalId) {
             const totalDays = Math.max(1, diffDays(spanEnd, spanStart));
             const pct = (iso) => Math.round(Math.max(0, Math.min(100, (diffDays(iso, spanStart) / totalDays) * 100)) * 10) / 10;
 
+            const shortById = {
+                PUB: 'Avis',
+                VISITE: 'Visite',
+                DEADLINE: 'Dépôt',
+                AWARD: 'Attrib.',
+                CAUTION_DEF: 'Caution',
+                START_T0: 'T0 (OS)',
+                RENEWAL_NOTICE: 'Préavis',
+                EXEC_END: 'Fin exéc.',
+                REC_DEF: 'Réc. déf.',
+            };
+            const fmtShortFr = (iso) => {
+                if (!iso) return '';
+                const p = iso.split('-');
+                if (p.length !== 3) return iso;
+                const ms = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+                return `${Number(p[2])} ${ms[Math.max(0, Math.min(11, Number(p[1]) - 1))]}`;
+            };
             const milestones = shiftMs.map(m => ({
                 ...m,
+                short_label: m.short_label || shortById[m.id] || String(m.label || '').slice(0, 12),
+                short_date_fr: fmtShortFr(m.date_iso),
                 pos_pct: pct(m.date_iso),
                 stress_pos_pct: m.stress_date_iso ? pct(m.stress_date_iso) : null,
             }));
             const paymentNodes = milestones.filter(m => m.category === 'PAYMENT');
             const otherNodes = milestones.filter(m => m.category !== 'PAYMENT');
-            const firstPay = paymentNodes.find(p => p.type === 'invoice') || paymentNodes[0] || null;
-            const lastPay = paymentNodes.length ? paymentNodes[paymentNodes.length - 1] : null;
+            // Recompute 2 non-overlapping lanes for payment pills (in case dense monthly/quarterly) & non-payment milestones
+            const assignLanes = (arr, gap) => {
+                const last = [-999, -999];
+                return arr.map(item => {
+                    const px = Number(item.pos_pct || 0);
+                    let lane = 0;
+                    if (px - last[0] >= gap) { lane = 0; }
+                    else if (px - last[1] >= gap) { lane = 1; }
+                    else { lane = last[0] <= last[1] ? 0 : 1; }
+                    last[lane] = px;
+                    return { ...item, lane };
+                });
+            };
+            const paymentNodesLaned = assignLanes(paymentNodes, 13);
+            const otherNodesLaned = assignLanes(otherNodes, 12);
+
+            const firstPay = paymentNodesLaned.find(p => p.type === 'invoice') || paymentNodesLaned[0] || null;
+            const lastPay = paymentNodesLaned.length ? paymentNodesLaned[paymentNodesLaned.length - 1] : null;
             const dlIso = base.anchor_deadline_iso;
+            const dzDays = Math.max(0, diffDays(startIso, dlIso));
+            const exDays = Math.max(1, diffDays(endIso, startIso));
             const phases = [
-                { id: 'dead_zone', label: `Zone morte (${Math.max(0, diffDays(startIso, dlIso))} j)`, color: 'amber', start_pct: pct(dlIso), width_pct: Math.max(1.5, pct(startIso) - pct(dlIso)) },
-                { id: 'execution', label: 'Exécution', color: 'blue', start_pct: pct(startIso), width_pct: Math.max(2.0, pct(endIso) - pct(startIso)) },
+                { id: 'dead_zone', label: `Attente (${dzDays} j)`, color: 'amber', start_pct: pct(dlIso), width_pct: Math.max(2.0, pct(startIso) - pct(dlIso)), days: dzDays },
+                { id: 'execution', label: `Exécution (${exDays} j)`, color: 'blue', start_pct: pct(startIso), width_pct: Math.max(2.5, pct(endIso) - pct(startIso)), days: exDays },
             ];
             if (recIso && recIso > endIso) {
-                phases.push({ id: 'warranty', label: 'Garantie & Retenue', color: 'violet', start_pct: pct(endIso), width_pct: Math.max(2.0, pct(recIso) - pct(endIso)) });
+                const wDays = Math.max(1, diffDays(recIso, endIso));
+                phases.push({ id: 'warranty', label: `Garantie & Retenue (${Math.round(wDays / 30)} m)`, color: 'violet', start_pct: pct(endIso), width_pct: Math.max(2.5, pct(recIso) - pct(endIso)), days: wDays });
             }
+
+            // Build aligned BFR cashflow SVG (viewBox 1000 x 60) on the exact same timeline X-axis
+            const curveRaw = Array.isArray(this.pricingLimits?.payment_calendar?.base?.monthly_curve)
+                ? this.pricingLimits.payment_calendar.base.monthly_curve
+                : [];
+            let bfrSvg = null;
+            if (curveRaw.length > 0 && startIso) {
+                const pts = [{ x: pct(startIso) * 10, val: 0, date_fr: fmtShortFr(startIso) }];
+                curveRaw.forEach(mc => {
+                    const iso = addDays(startIso, Number(mc.month || 0) * 30);
+                    pts.push({ x: pct(iso) * 10, val: Number(mc.cumulative_mad || 0), date_fr: fmtShortFr(iso) });
+                });
+                const vals = pts.map(p => p.val);
+                const minV = Math.min(0, ...vals);
+                const maxV = Math.max(1, ...vals);
+                const spanV = Math.max(1, maxV - minV);
+                const mapY = (v) => Math.round((54 - ((v - minV) / spanV) * 46) * 10) / 10;
+                const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${mapY(p.val)}`).join(' ');
+                const zeroY = mapY(0);
+                const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(1)},${zeroY} L${pts[0].x.toFixed(1)},${zeroY} Z`;
+                let peakPt = pts[0];
+                pts.forEach(p => { if (p.val < peakPt.val) peakPt = p; });
+                bfrSvg = {
+                    line_d: lineD,
+                    area_d: areaD,
+                    zero_y: zeroY,
+                    min_mad: minV,
+                    max_mad: maxV,
+                    peak_x_pct: Math.round((peakPt.x / 10) * 10) / 10,
+                    peak_mad: peakPt.val,
+                    peak_date_fr: peakPt.date_fr,
+                };
+            }
+
             const todayIso = base.today_iso;
             const todayPct = (todayIso >= spanStart && todayIso <= spanEnd) ? pct(todayIso) : null;
             const axisTicks = [0, 0.25, 0.5, 0.75, 1].map(f => {
@@ -2021,13 +2095,24 @@ function offerAnalysisPage(portalId) {
                 last_payment_fr: lastPay ? lastPay.date_fr : '—',
                 last_payment_amount_mad: lastPay ? lastPay.amount_mad : null,
                 milestones,
-                payment_milestones: paymentNodes,
-                other_milestones: otherNodes,
+                payment_milestones: paymentNodesLaned,
+                other_milestones: otherNodesLaned,
                 phases,
+                bfr_svg: bfrSvg,
                 axis_ticks: axisTicks,
                 today_pct: todayPct,
-                dead_zone_days: Math.max(0, diffDays(startIso, dlIso)),
+                dead_zone_days: dzDays,
             };
+        },
+
+        focusTimelineMilestone(id) {
+            this.selectedTimelineId = id;
+            this.timelineLedgerTab = 'calendar';
+            this.timelineFilter = 'all';
+            this.$nextTick(() => {
+                const el = document.getElementById('tl-row-' + id);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
         },
 
         setLens(lens) {

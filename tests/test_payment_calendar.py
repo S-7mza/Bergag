@@ -296,3 +296,44 @@ def test_pricing_limits_payment_calendar_fixed_point_parity():
     bad_pl = {**pl, "payment_calendar": {**pl["payment_calendar"], "contract_total_ttc": sell_ttc + 5735.62}}
     issues = validate_report_invariants({"pricing_limits": bad_pl, "commercial_analysis": ca, "executive_summary": {"recommended_price_ttc": sell_ttc}})
     assert any("payment_calendar_total_drift" in i for i in issues)
+
+
+def test_execution_months_parens_cadence_guard_and_timeline_labels():
+    """Fixes for #10001047944: six (06) mois -> 180j, confidentiality 'trimestrielle' != quarterly billing, Avance -> P1 (not P2), labeled lanes & bfr_curve."""
+    from datetime import date
+    from src.engine.v3.payment_calendar import _extract_execution_days, _detect_cadence
+
+    dce = (
+        "Délai d’exécution : Le délai d’exécution est de six (06) mois pour chacun des 2 portails. "
+        "Fournir sur base trimestrielle, un engagement du respect des clauses de confidentialités et des obligations de sécurité. "
+        "Une avance de 10% est accordée. Retenue de garantie fixée à 7%."
+    )
+    ed, etag, _ = _extract_execution_days(dce, is_bdc=False)
+    assert ed == 180
+    assert etag == "PDF_VERBATIM"
+
+    cad, _, _ = _detect_cadence(dce, is_bdc=False, llm_ev={}, payment_days_hint=None)
+    assert cad == "single_delivery"  # NOT false-positive "quarterly" from confidentiality clause!
+
+    cal = compute_payment_calendar(
+        source_type="ao",
+        contract_total_ttc=6049378.50,
+        cost_total_ht=3950000.0,
+        dce_text=dce,
+        regulation_regime="decree_2_22_431",
+        retenue_garantie_pct=7.0,
+        caution_provisoire_mad=60000.0,
+        caution_definitive_pct=3.0,
+        deadline_at="2027-02-10 10:00:00+00:00",
+        published_at="2026-12-25",
+        today=date(2026, 12, 27),
+    )
+    tl = cal["project_timeline"]
+    shorts = [p["short_label"] for p in tl["payment_milestones"]]
+    assert shorts[0] == "Avance"
+    assert shorts[1] == "P1"  # Never skips P1!
+    assert len(tl["bfr_curve"]) >= 4
+    for m in tl["milestones"]:
+        if m["category"] != "PAYMENT":
+            assert m.get("short_label")
+            assert m.get("lane") in (0, 1)
