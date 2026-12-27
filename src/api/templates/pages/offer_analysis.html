@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227k"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227l"></script>
 {% endblock %}
 
 {% block content %}
@@ -828,19 +828,101 @@
                                     </template>
                                 </div>
 
-                                <div x-show="(pricingLimits.bpde_lines || []).length > 0" class="pt-1">
-                                    <button type="button" @click="bpdeOpen = !bpdeOpen"
-                                            class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline">
-                                        <span x-text="bpdeOpen ? 'Masquer les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▴' : 'Voir les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▾'"></span>
-                                    </button>
-                                    <div x-show="bpdeOpen" x-cloak class="mt-2 overflow-x-auto rounded-lg border bg-analysis-card">
+                                <div x-show="(pricingLimits.bpde_lines || []).length > 0 || true" class="pt-1 space-y-2">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <button type="button" @click="bpdeOpen = !bpdeOpen"
+                                                x-show="(pricingLimits.bpde_lines || []).length > 0"
+                                                class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline">
+                                            <span x-text="bpdeOpen ? 'Masquer les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▴' : 'Voir les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▾'"></span>
+                                        </button>
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <input type="text" x-model="bpdePagesSpec" placeholder="Pages (auto)"
+                                                   title="Optionnel : numéros de pages PDF du BPDE, ex. 10,11"
+                                                   class="w-24 px-2 py-1 rounded-md bg-analysis-card border text-[10px] font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400">
+                                            <button type="button" @click="runBpdeVisionVerify()" :disabled="bpdeVisionLoading"
+                                                    class="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
+                                                <span x-text="bpdeVisionLoading ? 'Analyse PDF…' : 'Vérifier BPDE via Vision IA'"></span>
+                                            </button>
+                                            <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
+                                                    @click="bpdeOpen = true; startBpdeEdit()"
+                                                    class="px-2.5 py-1 rounded-md bg-analysis-card border hover:border-emerald-500/50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                                    x-text="bpdeEditMode ? 'Annuler' : 'Modifier qtés'"></button>
+                                        </div>
+                                    </div>
+
+                                    <p x-show="bpdeFeedback" x-cloak
+                                       class="text-[11px] rounded-lg px-2.5 py-1.5 border"
+                                       :class="bpdeFeedbackIsError ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-200'"
+                                       x-text="bpdeFeedback"></p>
+
+                                    <!-- Vision IA Side-by-Side Diff Preview (Confirm before save) -->
+                                    <div x-show="bpdeVisionResult" x-cloak class="rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2.5 space-y-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
+                                                Diff Vision IA — <span x-text="bpdeVisionResult?.pdf_file"></span>
+                                                (p.<span x-text="(bpdeVisionResult?.pages_scanned || []).join(', ')"></span>)
+                                            </div>
+                                            <div class="flex items-center gap-1.5">
+                                                <button type="button" @click="saveBpdeVisionDiff()" :disabled="bpdeSaving"
+                                                        class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold">
+                                                    <span x-text="bpdeSaving ? 'Enregistrement…' : 'Confirmer &amp; Enregistrer'"></span>
+                                                </button>
+                                                <button type="button" @click="bpdeVisionResult = null"
+                                                        class="px-2 py-1 rounded-md border bg-analysis-card text-[10px] text-slate-600 dark:text-slate-300">Fermer</button>
+                                            </div>
+                                        </div>
+                                        <div class="overflow-x-auto rounded border bg-analysis-card">
+                                            <table class="w-full text-[11px] text-left">
+                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                    <tr>
+                                                        <th class="px-2 py-1">OK</th>
+                                                        <th class="px-2 py-1">Réf</th>
+                                                        <th class="px-2 py-1">Page</th>
+                                                        <th class="px-2 py-1">Désignation</th>
+                                                        <th class="px-2 py-1 text-right">OCR</th>
+                                                        <th class="px-2 py-1 text-right">Vision (édit.)</th>
+                                                        <th class="px-2 py-1">Unité</th>
+                                                        <th class="px-2 py-1">Diff</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-500/15">
+                                                    <template x-for="(d, didx) in (bpdeVisionResult?.diff || [])" :key="'vd-' + didx">
+                                                        <tr>
+                                                            <td class="px-2 py-1"><input type="checkbox" x-model="d.apply" class="accent-emerald-600"></td>
+                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="d.ref"></td>
+                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="d.page ? 'p.' + d.page : '—'"></td>
+                                                            <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="d.designation"></td>
+                                                            <td class="px-2 py-1 text-right font-mono text-slate-500" x-text="d.old_qty != null ? d.old_qty : '—'"></td>
+                                                            <td class="px-2 py-1 text-right">
+                                                                <input type="number" step="any" x-model="d.edit_qty"
+                                                                       class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]">
+                                                            </td>
+                                                            <td class="px-2 py-1">
+                                                                <input type="text" x-model="d.edit_unit"
+                                                                       class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]">
+                                                            </td>
+                                                            <td class="px-2 py-1 whitespace-nowrap">
+                                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
+                                                                      :class="d.change_type === 'fill_missing' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (d.change_type === 'update_qty' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300' : 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300')"
+                                                                      x-text="d.change_type === 'fill_missing' ? 'Manquant complété' : (d.change_type === 'update_qty' ? 'Qté modifiée' : (d.change_type === 'still_missing' ? 'Illisible / vide' : (d.change_type === 'new_row' ? 'Nouvelle ligne' : 'Identique')))"></span>
+                                                            </td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    <!-- Existing / Editable BPDE lines table -->
+                                    <div x-show="bpdeOpen && !bpdeEditMode" x-cloak class="mt-2 overflow-x-auto rounded-lg border bg-analysis-card">
                                         <table class="w-full text-[11px] text-left">
                                             <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
                                                 <tr>
                                                     <th class="px-2.5 py-1.5 whitespace-nowrap">Réf</th>
                                                     <th class="px-2.5 py-1.5">Désignation</th>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Unité</th>
                                                     <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Qté</th>
-                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Statut OCR</th>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Source</th>
                                                 </tr>
                                             </thead>
                                             <tbody class="divide-y divide-slate-500/15">
@@ -848,16 +930,53 @@
                                                     <tr>
                                                         <td class="px-2.5 py-1.5 font-mono whitespace-nowrap" x-text="bl.ref || '—'"></td>
                                                         <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="bl.designation || '—'"></td>
-                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums" x-text="bl.qty != null ? bl.qty : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 font-mono whitespace-nowrap text-slate-500" x-text="bl.unit || '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold" x-text="bl.qty != null ? bl.qty : '—'"></td>
                                                         <td class="px-2.5 py-1.5 whitespace-nowrap">
                                                             <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
-                                                                  :class="bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'"
-                                                                  x-text="bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')"></span>
+                                                                  :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
+                                                                  x-text="bl.qty_ocr_status === 'verified_vision' ? ('Vision IA' + (bl.page ? ' p.' + bl.page : '')) : (bl.qty_ocr_status === 'verified_manual' ? 'Corrigé manuel' : (bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')))"></span>
                                                         </td>
                                                     </tr>
                                                 </template>
                                             </tbody>
                                         </table>
+                                    </div>
+
+                                    <!-- Inline Manual Edit Table -->
+                                    <div x-show="bpdeOpen && bpdeEditMode" x-cloak class="mt-2 space-y-2 rounded-lg border border-emerald-500/35 bg-analysis-card p-2">
+                                        <div class="overflow-x-auto">
+                                            <table class="w-full text-[11px] text-left">
+                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                    <tr>
+                                                        <th class="px-2 py-1">Réf</th>
+                                                        <th class="px-2 py-1">Désignation</th>
+                                                        <th class="px-2 py-1">Unité</th>
+                                                        <th class="px-2 py-1 text-right">Qté</th>
+                                                        <th class="px-2 py-1">Page</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-500/15">
+                                                    <template x-for="(dr, drIdx) in bpdeDraftRows" :key="'dr-' + drIdx">
+                                                        <tr>
+                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="dr.ref"></td>
+                                                            <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="dr.designation"></td>
+                                                            <td class="px-2 py-1"><input type="text" x-model="dr.unit" class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
+                                                            <td class="px-2 py-1 text-right"><input type="number" step="any" x-model="dr.qty" class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
+                                                            <td class="px-2 py-1"><input type="number" min="1" x-model="dr.page" class="w-12 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div class="flex justify-end gap-2">
+                                            <button type="button" @click="bpdeEditMode = false"
+                                                    class="px-2.5 py-1 rounded-md border text-[10px] text-slate-600 dark:text-slate-300">Annuler</button>
+                                            <button type="button" @click="saveBpdeManualEdits()" :disabled="bpdeSaving"
+                                                    class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold">
+                                                <span x-text="bpdeSaving ? 'Enregistrement…' : 'Enregistrer corrections'"></span>
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             </div>

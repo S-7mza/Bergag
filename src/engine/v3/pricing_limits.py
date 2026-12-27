@@ -240,6 +240,7 @@ def compute_pricing_limits(
     ao_detail: Optional[Any] = None,
     dce_text: str = "",
     llm_evidence: Optional[Dict[str, Any]] = None,
+    bpde_overrides: Optional[List[Dict[str, Any]]] = None,
     grounded_cost: Optional[Dict[str, Any]] = None,
     similarity_data: Optional[Dict[str, Any]] = None,
     tva_rate: float = 20.0,
@@ -464,22 +465,80 @@ def compute_pricing_limits(
     llm_bpde_lines = [b for b in (ev.get("bpde_lines") or []) if isinstance(b, dict)]
     det_bpde_lines = _extract_bpde_lines_deterministic(dce_s)
     if len(det_bpde_lines) > len(llm_bpde_lines):
-        bpde_lines = det_bpde_lines
+        bpde_lines = [dict(b) for b in det_bpde_lines]
         bpde_source = "DOCUMENT_REGEX"
     elif llm_bpde_lines:
-        bpde_lines = llm_bpde_lines
+        bpde_lines = [dict(b) for b in llm_bpde_lines]
         bpde_source = "LLM_EVIDENCE"
     else:
         bpde_lines = []
         bpde_source = "UNKNOWN"
+
+    # Apply verified Vision AI / manual user overrides on top of OCR/regex lines (single source of truth)
+    overrides_applied = 0
+    ov_list = [o for o in (bpde_overrides or []) if isinstance(o, dict)]
+    if ov_list:
+        def _norm_bpde_ref(v: Any) -> str:
+            return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+        by_ref: Dict[str, int] = {_norm_bpde_ref(b.get("ref")): i for i, b in enumerate(bpde_lines) if b.get("ref")}
+        for ov in ov_list:
+            ov_ref = str(ov.get("ref") or "").strip()
+            if not ov_ref:
+                continue
+            ov_qty = _to_float(ov.get("qty"))
+            ov_unit = str(ov.get("unit") or "").strip() or None
+            ov_src = str(ov.get("source") or "manual_user").strip().lower()
+            ov_status = "verified_vision" if "vision" in ov_src else "verified_manual"
+            ov_page = ov.get("page")
+            ov_des = str(ov.get("designation") or "").strip()
+            key = _norm_bpde_ref(ov_ref)
+            if key in by_ref:
+                row = dict(bpde_lines[by_ref[key]])
+                if ov_des:
+                    row["designation"] = ov_des[:160]
+                if ov_unit is not None:
+                    row["unit"] = ov_unit
+                if ov_qty is not None:
+                    row["qty"] = ov_qty
+                    row["qty_ocr_status"] = ov_status
+                elif ov.get("status"):
+                    row["qty_ocr_status"] = str(ov.get("status"))
+                row["verified_source"] = ov_src
+                if ov_page is not None:
+                    row["page"] = ov_page
+                if ov.get("verified_at"):
+                    row["verified_at"] = ov.get("verified_at")
+                bpde_lines[by_ref[key]] = row
+            else:
+                bpde_lines.append({
+                    "ref": ov_ref,
+                    "designation": ov_des[:160],
+                    "unit": ov_unit,
+                    "qty": ov_qty,
+                    "qty_ocr_status": ov_status if ov_qty is not None else "missing_verify_pdf",
+                    "verified_source": ov_src,
+                    "page": ov_page,
+                    "verified_at": ov.get("verified_at"),
+                })
+                by_ref[key] = len(bpde_lines) - 1
+            overrides_applied += 1
+        if overrides_applied > 0:
+            bpde_source = "VERIFIED_OVERRIDE"
+
     bpde_missing_alerts: List[str] = []
     for bl in bpde_lines:
         st = str(bl.get("qty_ocr_status") or "").lower()
-        if st in ("missing_verify_pdf", "missing", "ambiguous") or bl.get("qty") is None:
+        if st in ("verified_vision", "verified_manual") and bl.get("qty") is not None:
+            continue
+        if st in ("missing_verify_pdf", "missing", "ambiguous", "illegible") or bl.get("qty") is None:
             reason = "quantité ambiguë (colonne OCR décalée)" if st == "ambiguous" else "quantité à vérifier sur PDF"
             bpde_missing_alerts.append(f"{bl.get('ref') or 'BPDE'} — {str(bl.get('designation') or '')[:60]} ({reason})")
+    # Suppress generic Stage 1 "BPDE manquant" note once verified overrides cover the table
     for mf in (ev.get("missing_or_ambiguous_fields") or [])[:6]:
         ms = str(mf or "").strip()
+        if overrides_applied > 0 and not bpde_missing_alerts and re.search(r"\bbpde\b", ms, re.IGNORECASE):
+            continue
         if ms and ms not in bpde_missing_alerts:
             bpde_missing_alerts.append(ms)
 
@@ -540,8 +599,9 @@ def compute_pricing_limits(
         "comparable_p25_ttc": comp_p25,
         "comparable_p50_ttc": comp_p50,
         "comparable_p75_ttc": comp_p75,
-        "bpde_lines": bpde_lines[:25],
-        "bpde_missing_qty_alerts": bpde_missing_alerts[:8],
+        "bpde_lines": bpde_lines[:40],
+        "bpde_missing_qty_alerts": bpde_missing_alerts[:12],
+        "bpde_overrides_count": overrides_applied,
         "source_tags": source_tags,
         "is_closed_pending_award": bool(is_closed_pending_award),
         "bar": {

@@ -239,6 +239,7 @@ async def run_v3_analysis_pipeline(
     evidence_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
     hub_compliance_matrix: Optional[Dict[str, Any]] = None,
     grounded_cost: Optional[Dict[str, Any]] = None,
+    bpde_overrides: Optional[List[Dict[str, Any]]] = None,
     stage_caller: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Execute full Stage 0 → 1 → 2 → 3 → 4 pipeline and return validated v3.0 report + token totals."""
@@ -350,6 +351,7 @@ async def run_v3_analysis_pipeline(
                 ao_detail=ao_detail,
                 dce_text=_dce_txt_all,
                 llm_evidence=s1_parsed.get("pricing_limits_evidence"),
+                bpde_overrides=bpde_overrides,
                 grounded_cost=grounded_cost,
                 similarity_data=similarity_data,
                 is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),

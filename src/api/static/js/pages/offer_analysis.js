@@ -50,6 +50,16 @@ function offerAnalysisPage(portalId) {
         pricingLimits: null,
         procurementEpisode: null,
 
+        // BPDE Vision AI verify & manual override state
+        bpdePagesSpec: '',
+        bpdeVisionLoading: false,
+        bpdeVisionResult: null,
+        bpdeSaving: false,
+        bpdeEditMode: false,
+        bpdeDraftRows: [],
+        bpdeFeedback: '',
+        bpdeFeedbackIsError: false,
+
         // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
         simParams: {
             tjm_grid_ht: { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 },
@@ -1682,6 +1692,121 @@ function offerAnalysisPage(portalId) {
                     Alpine.store('app')?.showToast?.('Référence prix supprimée.', 'success');
                 }
             } catch {}
+        },
+
+        startBpdeEdit() {
+            this.bpdeEditMode = !this.bpdeEditMode;
+            this.bpdeFeedback = '';
+            if (this.bpdeEditMode) {
+                const rows = Array.isArray(this.pricingLimits?.bpde_lines) ? this.pricingLimits.bpde_lines : [];
+                this.bpdeDraftRows = rows.map(r => ({
+                    ref: r.ref || '',
+                    designation: r.designation || '',
+                    unit: r.unit || '',
+                    qty: r.qty != null ? r.qty : '',
+                    page: r.page != null ? r.page : '',
+                    qty_ocr_status: r.qty_ocr_status || '',
+                    verified_source: r.verified_source || '',
+                }));
+            }
+        },
+
+        async runBpdeVisionVerify() {
+            if (this.bpdeVisionLoading) return;
+            this.bpdeVisionLoading = true;
+            this.bpdeFeedback = '';
+            this.bpdeFeedbackIsError = false;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/vision-verify`, {
+                    pages: (this.bpdePagesSpec || '').trim() || null,
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    this.bpdeFeedback = data?.detail || 'Vérification Vision IA impossible.';
+                    this.bpdeFeedbackIsError = true;
+                    return;
+                }
+                data.diff = (data.diff || []).map(d => ({
+                    ...d,
+                    edit_qty: d.vision_qty != null ? d.vision_qty : (d.old_qty != null ? d.old_qty : ''),
+                    edit_unit: d.vision_unit || '',
+                    apply: d.vision_qty != null && d.change_type !== 'match',
+                }));
+                this.bpdeVisionResult = data;
+                this.bpdeFeedback = `${data.pdf_file} — page(s) ${(data.pages_scanned || []).join(', ')} analysée(s) (${data.cost_usd != null ? '$' + Number(data.cost_usd).toFixed(4) : 'ok'}). Vérifiez puis confirmez.`;
+            } catch (err) {
+                this.bpdeFeedback = 'Erreur réseau pendant la vérification Vision IA.';
+                this.bpdeFeedbackIsError = true;
+            } finally {
+                this.bpdeVisionLoading = false;
+            }
+        },
+
+        async saveBpdeVisionDiff() {
+            if (!this.bpdeVisionResult || this.bpdeSaving) return;
+            const selected = (this.bpdeVisionResult.diff || []).filter(d => d.apply);
+            if (!selected.length) {
+                this.bpdeFeedback = 'Sélectionnez au moins une ligne à appliquer.';
+                this.bpdeFeedbackIsError = true;
+                return;
+            }
+            const items = selected.map(d => ({
+                ref: d.ref,
+                designation: d.designation,
+                unit: (d.edit_unit || '').trim() || null,
+                qty: d.edit_qty !== '' && d.edit_qty != null ? Number(d.edit_qty) : null,
+                page: d.page != null ? Number(d.page) : null,
+                source: 'vision_ai',
+                note: d.note || null,
+            }));
+            await this._persistBpdeOverrides(items, 'vision');
+        },
+
+        async saveBpdeManualEdits() {
+            if (this.bpdeSaving) return;
+            const items = (this.bpdeDraftRows || [])
+                .filter(r => (r.ref || '').trim())
+                .map(r => ({
+                    ref: r.ref,
+                    designation: r.designation,
+                    unit: (r.unit || '').trim() || null,
+                    qty: r.qty !== '' && r.qty != null ? Number(r.qty) : null,
+                    page: r.page !== '' && r.page != null ? Number(r.page) : null,
+                    source: 'manual_user',
+                }));
+            if (!items.length) return;
+            await this._persistBpdeOverrides(items, 'manual');
+        },
+
+        async _persistBpdeOverrides(items, origin) {
+            this.bpdeSaving = true;
+            this.bpdeFeedback = '';
+            this.bpdeFeedbackIsError = false;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/overrides`, { items });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    this.bpdeFeedback = data?.detail || 'Erreur lors de la sauvegarde BPDE.';
+                    this.bpdeFeedbackIsError = true;
+                    return;
+                }
+                if (data.pricing_limits) {
+                    this.pricingLimits = data.pricing_limits;
+                }
+                if (origin === 'vision') {
+                    this.bpdeVisionResult = null;
+                } else {
+                    this.bpdeEditMode = false;
+                }
+                const ragTxt = data.rag_synced ? ' + synchronisé Chat Agent (RAG)' : '';
+                this.bpdeFeedback = `${data.overrides_count} correction(s) BPDE enregistrée(s)${ragTxt}.`;
+                Alpine.store('app')?.showToast?.(this.bpdeFeedback, 'success');
+            } catch (err) {
+                this.bpdeFeedback = 'Erreur réseau lors de la sauvegarde BPDE.';
+                this.bpdeFeedbackIsError = true;
+            } finally {
+                this.bpdeSaving = false;
+            }
         },
     };
 }

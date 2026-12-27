@@ -868,6 +868,21 @@ async def run_ai_auto_analysis(
                     }
                 except Exception as _cg_exc:
                     logger.warning(f"Pre-bid grounded cost skipped for #{portal_id}: {_cg_exc}")
+            # Load any verified Vision/manual BPDE overrides so re-runs preserve user corrections
+            _bpde_overrides_run: List[Dict[str, Any]] = []
+            try:
+                from src.models.preparation import TenderPreparation as _TP
+                _pr_run = (
+                    await session.execute(
+                        select(_TP).where(_TP.tenant_id == tenant_id, _TP.portal_id == portal_id)
+                    )
+                ).scalar_one_or_none()
+                if _pr_run and isinstance(_pr_run.analysis_meta, dict):
+                    _bpde_overrides_run = [
+                        x for x in (_pr_run.analysis_meta.get("bpde_overrides") or []) if isinstance(x, dict)
+                    ]
+            except Exception:
+                _bpde_overrides_run = []
             try:
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
@@ -882,6 +897,7 @@ async def run_ai_auto_analysis(
                     evidence_overrides=evidence_overrides,
                     hub_compliance_matrix=hub_matrix,
                     grounded_cost=prebid_grounded_cost,
+                    bpde_overrides=_bpde_overrides_run or None,
                 )
             except Exception as exc:
                 logger.exception(f"V3 analysis pipeline failed for #{portal_id}: {exc}")
@@ -1358,8 +1374,24 @@ async def get_ai_v3_report(
                 prebid_corridor = compute_ao_prebid_corridor(
                     t_ep, ao_det, outcome=out_row, awards_count=awards_cnt, dce_text=_dce_txt
                 )
+            _bpde_overrides_get: List[Dict[str, Any]] = []
+            try:
+                from src.models.preparation import TenderPreparation as _TPGet
+                _pr_get = (
+                    await session.execute(
+                        select(_TPGet).where(_TPGet.tenant_id == tenant_id, _TPGet.portal_id == portal_id)
+                    )
+                ).scalar_one_or_none()
+                if _pr_get and isinstance(_pr_get.analysis_meta, dict):
+                    _bpde_overrides_get = [
+                        x for x in (_pr_get.analysis_meta.get("bpde_overrides") or []) if isinstance(x, dict)
+                    ]
+            except Exception:
+                _bpde_overrides_get = []
             _existing_pl = (run_row.result_json or {}).get("pricing_limits") if run_row else None
-            if isinstance(_existing_pl, dict):
+            if isinstance(_existing_pl, dict) and not _bpde_overrides_get:
+                pricing_limits = _existing_pl
+            elif isinstance(_existing_pl, dict) and _bpde_overrides_get and int(_existing_pl.get("bpde_overrides_count") or 0) == len(_bpde_overrides_get):
                 pricing_limits = _existing_pl
             else:
                 _txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
@@ -1377,6 +1409,7 @@ async def get_ai_v3_report(
                     main_category=str(getattr(t_ep, "main_category", None) or ""),
                     ao_detail=ao_det,
                     dce_text=_dce_t,
+                    bpde_overrides=_bpde_overrides_get or None,
                     grounded_cost=(run_row.result_json or {}).get("grounded_cost") if run_row else None,
                     similarity_data=_sim_pl,
                     is_closed_pending_award=closed_pending_award,
@@ -1902,3 +1935,290 @@ async def update_default_tjm_grid(
     }
     await save_ai_runtime_config(session, {"tjm_grid_ht": grid}, updated_by_email=user.email)
     return {"success": True, "tjm_grid_ht": grid}
+
+
+class BpdeVisionVerifyRequest(BaseModel):
+    pages: Optional[str] = Field(default=None, description="Optional page spec, e.g. '10,11' or '10-12'")
+    filename_hint: Optional[str] = None
+
+
+class BpdeOverrideItem(BaseModel):
+    ref: str
+    designation: Optional[str] = None
+    unit: Optional[str] = None
+    qty: Optional[float] = None
+    page: Optional[int] = None
+    source: str = "manual_user"
+    note: Optional[str] = None
+
+
+class BpdeOverridesSaveRequest(BaseModel):
+    items: List[BpdeOverrideItem] = Field(default_factory=list)
+    replace_all: bool = False
+
+
+@router.post("/api/tenders/{portal_id}/bpde/vision-verify")
+async def verify_bpde_with_vision(
+    portal_id: int,
+    payload: BpdeVisionVerifyRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """On-demand surgical Gemini Vision check on targeted BPDE PDF pages (preview/diff only, no DB write)."""
+    from src.engine.v3.bpde_vision import (
+        build_bpde_diff,
+        detect_bpde_pages,
+        extract_bpde_via_gemini_vision,
+        get_pdf_page_count,
+        parse_pages_spec,
+        pick_bpde_pdf_from_zip,
+        render_pdf_pages_png,
+    )
+    from src.engine.v3.pricing_limits import compute_pricing_limits
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+    if not zip_path.exists():
+        return {
+            "success": False,
+            "reason": "no_zip",
+            "detail": "Archive DCE (.ZIP) introuvable sur le serveur. Importez le DCE avant la vérification Vision IA.",
+        }
+    try:
+        pdf_name, pdf_bytes = await asyncio.to_thread(
+            pick_bpde_pdf_from_zip, zip_path, payload.filename_hint
+        )
+        total_pages = await asyncio.to_thread(get_pdf_page_count, pdf_bytes)
+        txt_path = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+        ocr_txt = txt_path.read_text(encoding="utf-8", errors="ignore") if txt_path.exists() else ""
+
+        pages = parse_pages_spec(payload.pages, total_pages)
+        if not pages:
+            pages = await asyncio.to_thread(detect_bpde_pages, pdf_bytes, ocr_text=ocr_txt, max_pages=4)
+        if not pages:
+            return {
+                "success": False,
+                "reason": "pages_not_found",
+                "pdf_file": pdf_name,
+                "total_pages": total_pages,
+                "detail": (
+                    f"Pages BPDE non détectées automatiquement dans « {pdf_name} » ({total_pages} pages). "
+                    "Indiquez les numéros de pages exacts (ex. 10,11)."
+                ),
+            }
+        page_images = await asyncio.to_thread(render_pdf_pages_png, pdf_bytes, pages, dpi=180)
+        cfg = await load_ai_runtime_config(session)
+        vision_res = await extract_bpde_via_gemini_vision(
+            page_images=page_images,
+            model=str(cfg.get("v3_stage1_model") or cfg.get("default_model") or "gemini-2.5-flash-lite"),
+            config=cfg,
+            timeout_s=int(cfg.get("timeout_s") or 45),
+        )
+    except Exception as exc:
+        logger.exception("BPDE Vision verify failed for #%s: %s", portal_id, exc)
+        return {
+            "success": False,
+            "reason": "vision_error",
+            "detail": f"Vérification Vision IA indisponible : {type(exc).__name__}.",
+        }
+
+    # Compare against current pricing_limits.bpde_lines (if saved) or deterministic regex extraction
+    tenant_id = user.tenant_id
+    run_row = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.schema_version == "3.0",
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    current_lines: List[Dict[str, Any]] = []
+    if run_row and isinstance(run_row.result_json, dict):
+        current_lines = list(((run_row.result_json.get("pricing_limits") or {}).get("bpde_lines")) or [])
+    if not current_lines:
+        pl_tmp = compute_pricing_limits(source_type="ao", dce_text=ocr_txt)
+        current_lines = list(pl_tmp.get("bpde_lines") or [])
+
+    diff = build_bpde_diff(current_lines, vision_res.get("rows") or [])
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "pdf_file": pdf_name,
+        "total_pages": total_pages,
+        "pages_scanned": vision_res.get("pages_scanned") or pages,
+        "rows": vision_res.get("rows") or [],
+        "diff": diff,
+        "model": vision_res.get("model"),
+        "cost_usd": vision_res.get("cost_usd"),
+        "latency_ms": vision_res.get("latency_ms"),
+    }
+
+
+@router.post("/api/tenders/{portal_id}/bpde/overrides")
+async def save_bpde_overrides(
+    portal_id: int,
+    payload: BpdeOverridesSaveRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Persist verified Vision/manual BPDE corrections into analysis_meta, pricing_limits, and RAG dce_chunks."""
+    import hashlib
+    import re as _re
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.pricing_limits import compute_pricing_limits
+
+    tenant_id = user.tenant_id
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    existing = [] if payload.replace_all else [x for x in (meta.get("bpde_overrides") or []) if isinstance(x, dict)]
+
+    def _nref(v: Any) -> str:
+        return _re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+    by_key: Dict[str, Dict[str, Any]] = {_nref(x.get("ref")): dict(x) for x in existing if x.get("ref")}
+    for it in payload.items:
+        ref_clean = str(it.ref or "").strip()[:40]
+        if not ref_clean:
+            continue
+        src = "vision_ai" if "vision" in (it.source or "").lower() else "manual_user"
+        entry: Dict[str, Any] = {
+            "ref": ref_clean,
+            "designation": str(it.designation or "").strip()[:160] or by_key.get(_nref(ref_clean), {}).get("designation", ""),
+            "unit": str(it.unit or "").strip()[:32] or None,
+            "qty": float(it.qty) if it.qty is not None else None,
+            "page": int(it.page) if it.page is not None else None,
+            "source": src,
+            "note": str(it.note or "").strip()[:160] or None,
+            "verified_by": user.email,
+            "verified_at": now_iso,
+        }
+        by_key[_nref(ref_clean)] = entry
+    merged = list(by_key.values())
+
+    if prep is None:
+        meta["bpde_overrides"] = merged
+        prep = TenderPreparation(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            source_type="ao",
+            analysis_meta=meta,
+            updated_by=f"bpde:{user.email}",
+        )
+        session.add(prep)
+    else:
+        meta["bpde_overrides"] = merged
+        prep.analysis_meta = meta
+        prep.updated_by = f"bpde:{user.email}"
+        flag_modified(prep, "analysis_meta")
+
+    # Immediately recompute pricing_limits (0 LLM calls) and persist onto latest v3 run if present
+    t = (
+        await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))
+    ).scalar_one_or_none()
+    ao_det = (
+        await session.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))
+    ).scalar_one_or_none()
+    latest_run = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.schema_version == "3.0",
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+    dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
+    base_gc = (latest_run.result_json or {}).get("grounded_cost") if (latest_run and isinstance(latest_run.result_json, dict)) else None
+    new_pl = compute_pricing_limits(
+        source_type=str(getattr(t, "source_type", "ao") or "ao") if t else "ao",
+        title=str(getattr(t, "title", None) or "") if t else "",
+        main_category=str(getattr(t, "main_category", None) or "") if t else "",
+        ao_detail=ao_det,
+        dce_text=dce_t,
+        bpde_overrides=merged,
+        grounded_cost=base_gc,
+    )
+    if latest_run is not None and isinstance(latest_run.result_json, dict):
+        rj = dict(latest_run.result_json)
+        rj["pricing_limits"] = new_pl
+        latest_run.result_json = rj
+        flag_modified(latest_run, "result_json")
+
+    await session.commit()
+
+    # Sync a verified BPDE summary chunk into dce_chunks (+ pgvector embedding) so Chat Agent RAG finds it immediately
+    rag_synced = False
+    try:
+        from sqlalchemy import delete as _sa_delete
+        from src.models.agent import DceChunk
+        from src.engine.agent.dce_store import upsert_dce_chunks
+
+        lines_txt = [
+            f"BPDE vérifié (source de vérité prioritaire sur OCR brut) — {len(merged)} ligne(s), MAJ {now_iso[:10]} par {user.email}:"
+        ]
+        for row in merged:
+            q_s = f"{row['qty']:g}" if row.get("qty") is not None else "N/P"
+            u_s = f" {row['unit']}" if row.get("unit") else ""
+            p_s = f" (p.{row['page']})" if row.get("page") else ""
+            lines_txt.append(f"- {row['ref']}{p_s}: {row.get('designation') or ''} | Qté={q_s}{u_s} | Source={row.get('source')}")
+        summary_text = "\n".join(lines_txt)
+        sha = hashlib.sha256(f"bpde_verified|{portal_id}|{summary_text}".encode("utf-8")).hexdigest()
+
+        await session.execute(
+            _sa_delete(DceChunk).where(
+                DceChunk.tenant_id == tenant_id,
+                DceChunk.portal_id == int(portal_id),
+                DceChunk.source_trust == "user_verified",
+                DceChunk.file_name == "BPDE_VERIFIE_UTILISATEUR.md",
+            )
+        )
+        await session.commit()
+        ins = await upsert_dce_chunks(
+            session,
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            chunks=[{
+                "file_name": "BPDE_VERIFIE_UTILISATEUR.md",
+                "page": int(next((r["page"] for r in merged if r.get("page")), 1)),
+                "chunk_idx": 0,
+                "sha256": sha,
+                "source_trust": "user_verified",
+                "language": "fr",
+                "ocr_confidence": 1.0,
+                "needs_vision_fallback": False,
+                "text": summary_text,
+            }],
+        )
+        await session.commit()
+        rag_synced = ins > 0
+    except Exception as rag_exc:
+        logger.warning("BPDE RAG sync skipped for #%s: %s", portal_id, rag_exc)
+
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "overrides_count": len(merged),
+        "bpde_overrides": merged,
+        "pricing_limits": new_pl,
+        "rag_synced": rag_synced,
+    }

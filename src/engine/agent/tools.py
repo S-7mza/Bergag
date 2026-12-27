@@ -648,7 +648,49 @@ async def _tool_get_preparation_state(ctx: ToolContext, args: OfferIdArgs) -> Di
     except Exception as exc:
         logger.debug("Annexe A simulation unavailable for portal_id=%s: %s", args.portal_id, type(exc).__name__)
 
-    if prep is None and annexe_a is None:
+    bpde_overrides = [x for x in (meta.get("bpde_overrides") or []) if isinstance(x, dict)]
+    pricing_limits_summary = None
+    try:
+        from src.models.ai_auto import AiAnalysisRun
+
+        ar = (
+            await ctx.session.execute(
+                select(AiAnalysisRun)
+                .where(
+                    AiAnalysisRun.tenant_id == ctx.tenant_id,
+                    AiAnalysisRun.portal_id == args.portal_id,
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.schema_version == "3.0",
+                )
+                .order_by(AiAnalysisRun.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        pl = (ar.result_json or {}).get("pricing_limits") if (ar and isinstance(ar.result_json, dict)) else None
+        if isinstance(pl, dict):
+            pricing_limits_summary = {
+                "regulation_regime": pl.get("regulation_regime"),
+                "thresholds_source": pl.get("thresholds_source"),
+                "estimation_mad_ttc": pl.get("estimation_mad_ttc"),
+                "estimation_mad_ht": pl.get("estimation_mad_ht"),
+                "legal_low_ttc": pl.get("legal_low_ttc"),
+                "legal_ceiling_ttc": pl.get("legal_ceiling_ttc"),
+                "hard_floor_ttc": pl.get("hard_floor_ttc"),
+                "hard_ceiling_ttc": pl.get("hard_ceiling_ttc"),
+                "profitability_status": pl.get("profitability_status"),
+                "payment_days": pl.get("payment_days"),
+                "warranty_months": pl.get("warranty_months"),
+                "caution_provisoire_mad": pl.get("caution_provisoire_mad"),
+                "caution_definitive_pct": pl.get("caution_definitive_pct"),
+                "retenue_garantie_pct": pl.get("retenue_garantie_pct"),
+                "penalty_per_day_mad": pl.get("penalty_per_day_mad"),
+                "bpde_overrides_count": pl.get("bpde_overrides_count"),
+                "bpde_missing_qty_alerts": (pl.get("bpde_missing_qty_alerts") or [])[:8],
+            }
+    except Exception:
+        pricing_limits_summary = None
+
+    if prep is None and annexe_a is None and not pricing_limits_summary and not bpde_overrides:
         return {"found": False, "portal_id": args.portal_id}
     ref = f"prep:{args.portal_id}"
     ctx.retrieved_source_refs.add(ref)
@@ -661,6 +703,8 @@ async def _tool_get_preparation_state(ctx: ToolContext, args: OfferIdArgs) -> Di
         "sourcing_items_count": len((prep.sourcing_items or []) if prep is not None else []),
         "notes_preview": ((prep.notes or "")[:300]) if prep is not None else "",
         "annexe_a_simulation": annexe_a,
+        "bpde_overrides": bpde_overrides[:40],
+        "pricing_limits_summary": pricing_limits_summary,
     }
 
 
