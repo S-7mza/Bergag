@@ -213,10 +213,14 @@ class PostMortemContext(BaseModel):
     # Linked procurement episode (relances / cancellations)
     episode_summary: Optional[Dict[str, Any]] = None
 
+    # Unified Grounded Costing & WBS Summary (v3.1)
+    grounded_cost: Optional[Dict[str, Any]] = None
+
 
 class PostMortemEconomics(BaseModel):
-    cost_reliability: str  # HIGH | MEDIUM | UNRELIABLE
+    cost_reliability: str  # HIGH | MEDIUM | LOW_HEURISTIC | UNRELIABLE
     cost_reliability_reason: str
+    evidence_tier: str = "NONE"  # USER_QUOTE | WEB_GROUNDED | CPS_WBS_ESTIMATE | COMPARABLE_IMPLIED | REGEX_HEURISTIC | NONE
     awarded_amount_ttc: Optional[float] = None
     awarded_amount_ht: Optional[float] = None
     tva_rate: float = 20.0
@@ -231,6 +235,7 @@ class PostMortemEconomics(BaseModel):
     ao_gap_vs_estimation_pct: Optional[float] = None
     margin_sensitivity: List[MarginScenario] = Field(default_factory=list)
     signals: List[DeterministicSignal] = Field(default_factory=list)
+    grounded_cost: Optional[Dict[str, Any]] = None
 
 
 def _classify_margin_band(gross_margin_pct: Optional[float]) -> str:
@@ -257,22 +262,43 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
         else (round(awarded_ttc / tva_mult, 2) if awarded_ttc is not None else None)
     )
 
-    our_cost_ht = float(ctx.our_total_cost_ht) if (ctx.our_total_cost_ht and ctx.our_total_cost_ht > 0) else None
+    # Use grounded driver-based costs when provided (v3.1)
+    gc = ctx.grounded_cost if isinstance(ctx.grounded_cost, dict) else None
+    gc_tier = str(gc.get("overall_evidence_tier") or "NONE").upper() if gc else "NONE"
+    gc_low = float(gc["total_low_cost_ht"]) if (gc and gc.get("total_low_cost_ht") and float(gc["total_low_cost_ht"]) > 0) else None
+    gc_base = float(gc["total_base_cost_ht"]) if (gc and gc.get("total_base_cost_ht") and float(gc["total_base_cost_ht"]) > 0) else None
+    gc_high = float(gc["total_high_cost_ht"]) if (gc and gc.get("total_high_cost_ht") and float(gc["total_high_cost_ht"]) > 0) else None
+    gc_labels = tuple(gc.get("regime_labels") or ()) if gc else ()
+    has_grounded_override = bool(gc and gc_base is not None and gc_tier in ("USER_QUOTE", "WEB_GROUNDED", "CPS_WBS_ESTIMATE"))
+
+    our_cost_ht = (
+        gc_base
+        if has_grounded_override
+        else (float(ctx.our_total_cost_ht) if (ctx.our_total_cost_ht and ctx.our_total_cost_ht > 0) else None)
+    )
     our_floor_ttc = (
-        float(ctx.our_floor_ttc)
-        if (ctx.our_floor_ttc and ctx.our_floor_ttc > 0)
-        else (round(our_cost_ht * tva_mult, 2) if our_cost_ht is not None else None)
+        round(our_cost_ht * tva_mult, 2)
+        if (has_grounded_override and our_cost_ht is not None)
+        else (
+            float(ctx.our_floor_ttc)
+            if (ctx.our_floor_ttc and ctx.our_floor_ttc > 0)
+            else (round(our_cost_ht * tva_mult, 2) if our_cost_ht is not None else None)
+        )
     )
     our_rec_ttc = (
-        float(ctx.our_recommended_bid_ttc)
-        if (ctx.our_recommended_bid_ttc and ctx.our_recommended_bid_ttc > 0)
-        else None
+        round(our_floor_ttc * (1.0 + float(ctx.our_target_margin_pct or 25.0) / 100.0), 2)
+        if (has_grounded_override and our_floor_ttc is not None)
+        else (
+            float(ctx.our_recommended_bid_ttc)
+            if (ctx.our_recommended_bid_ttc and ctx.our_recommended_bid_ttc > 0)
+            else None
+        )
     )
 
     signals: List[DeterministicSignal] = []
 
     # 1. Audit cost baseline reliability FIRST
-    is_user_override = ctx.estimation_source == "user_override"
+    is_user_override = (ctx.estimation_source == "user_override") or (gc_tier == "USER_QUOTE")
     needs_source_lines = sum(1 for ln in ctx.line_items if ln.get("needs_source"))
     all_lines_needs_source = bool(ctx.line_items) and needs_source_lines == len(ctx.line_items)
     raw_markup_pct: Optional[float] = None
@@ -281,10 +307,22 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
     is_absurd_ratio = (
         raw_markup_pct is not None
         and not is_user_override
+        and not has_grounded_override
         and (raw_markup_pct > 300.0 or raw_markup_pct < -90.0)
     )
 
-    if (
+    if has_grounded_override:
+        evidence_tier = gc_tier
+        if gc_tier == "USER_QUOTE":
+            cost_reliability = "HIGH"
+            cost_reason = "Coût basé sur devis fournisseur / saisie manuelle (base fiable)."
+        elif gc_tier == "WEB_GROUNDED":
+            cost_reliability = "MEDIUM"
+            cost_reason = "Coût sourcé via recherche web vérifiée (normalisé MAD HT) + coûts indirects Maroc."
+        else:
+            cost_reliability = "MEDIUM"
+            cost_reason = "Coût estimé par décomposition WBS (JH × grille TJM Maroc) à partir des pièces DCE/CPS + coûts indirects."
+    elif (
         not ctx.is_priceable
         or ctx.has_unquantified_lots
         or our_cost_ht is None
@@ -292,6 +330,7 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
         or (all_lines_needs_source and not is_user_override)
         or is_absurd_ratio
     ):
+        evidence_tier = "NONE"
         cost_reliability = "UNRELIABLE"
         if is_absurd_ratio and raw_markup_pct is not None:
             cost_reason = (
@@ -311,19 +350,22 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
             detail=cost_reason,
         ))
     elif is_user_override:
+        evidence_tier = "USER_QUOTE"
         cost_reliability = "HIGH"
         cost_reason = "Coût de revient saisi / sourcé par votre équipe (base fiable)."
     elif needs_source_lines > 0:
-        cost_reliability = "MEDIUM"
+        evidence_tier = "REGEX_HEURISTIC"
+        cost_reliability = "LOW_HEURISTIC"
         cost_reason = (
-            f"Estimation mixte ({needs_source_lines}/{len(ctx.line_items)} poste(s) à sourcer) — "
-            "interpréter les marges avec prudence."
+            f"Estimation heuristique brute et mixte ({needs_source_lines}/{len(ctx.line_items)} poste(s) à sourcer) — "
+            "non sourcée, ne permet pas de conclure sur la viabilité réelle du marché."
         )
     else:
-        cost_reliability = "MEDIUM"
+        evidence_tier = "REGEX_HEURISTIC"
+        cost_reliability = "LOW_HEURISTIC"
         cost_reason = (
-            f"Coût estimé automatiquement ({ctx.estimation_source}) — "
-            "sensibilité -20% / +20% calculée pour encadrer l'incertitude."
+            f"Estimation heuristique brute ({ctx.estimation_source}) — non sourcée via devis, web ou WBS CPS. "
+            "Sensibilité -20% / +20% purement indicative."
         )
 
     # 2. Comparable corridor position (Annexe B)
@@ -388,12 +430,22 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
 
     if cost_reliability != "UNRELIABLE" and awarded_ht is not None and our_cost_ht is not None and our_cost_ht > 0:
         gap_vs_our_cost_ht_dh = round(awarded_ht - our_cost_ht, 2)
-        for label, mult in (
-            ("Coût -20% (Tier-1 / Stock)", 0.8),
-            ("Coût Base (Notre chiffrage)", 1.0),
-            ("Coût +20% (Conservateur)", 1.2),
-        ):
-            assumed_cost = round(our_cost_ht * mult, 2)
+        if has_grounded_override and gc_low is not None and gc_base is not None and gc_high is not None:
+            l_low = gc_labels[0] if len(gc_labels) >= 3 else "Régime optimisé"
+            l_base = gc_labels[1] if len(gc_labels) >= 3 else "Régime réaliste"
+            l_high = gc_labels[2] if len(gc_labels) >= 3 else "Régime conservateur"
+            triplets = (
+                (l_low, round(gc_low / gc_base, 2), round(gc_low, 2)),
+                (l_base, 1.0, round(gc_base, 2)),
+                (l_high, round(gc_high / gc_base, 2), round(gc_high, 2)),
+            )
+        else:
+            triplets = (
+                ("Coût -20% (Tier-1 / Stock)", 0.8, round(our_cost_ht * 0.8, 2)),
+                ("Coût Base (Notre chiffrage)", 1.0, round(our_cost_ht, 2)),
+                ("Coût +20% (Conservateur)", 1.2, round(our_cost_ht * 1.2, 2)),
+            )
+        for label, mult, assumed_cost in triplets:
             margin_dh = round(awarded_ht - assumed_cost, 2)
             gross_margin_pct = round((margin_dh / awarded_ht) * 100.0, 1) if awarded_ht > 0 else None
             markup_pct = round((margin_dh / assumed_cost) * 100.0, 1) if assumed_cost > 0 else None
@@ -520,9 +572,19 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
             ),
         ))
 
+    # Signal 9: TRIANGULATION_MISMATCH (bottom-up vs Annexe B P25-P75 > 35%)
+    if gc and gc.get("triangulation_status") in ("DIVERGENT_LOW", "DIVERGENT_HIGH") and gc.get("triangulation_note"):
+        signals.append(DeterministicSignal(
+            code="TRIANGULATION_MISMATCH",
+            severity="medium",
+            label="Écart triangulation Annexe B",
+            detail=str(gc["triangulation_note"]),
+        ))
+
     return PostMortemEconomics(
         cost_reliability=cost_reliability,
         cost_reliability_reason=cost_reason,
+        evidence_tier=evidence_tier,
         awarded_amount_ttc=awarded_ttc,
         awarded_amount_ht=awarded_ht,
         tva_rate=tva,
@@ -537,6 +599,7 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
         ao_gap_vs_estimation_pct=ao_gap_vs_est,
         margin_sensitivity=sensitivity,
         signals=signals,
+        grounded_cost=gc,
     )
 
 
@@ -904,6 +967,7 @@ def assemble_post_mortem_report(
     # Deterministic cost audit block (Python values always win)
     cost_audit = {
         "reliability": econ.cost_reliability,
+        "evidence_tier": econ.evidence_tier,
         "reason": econ.cost_reliability_reason,
         "estimation_source": ctx.estimation_source,
         "our_total_cost_ht": econ.our_total_cost_ht,
@@ -911,6 +975,7 @@ def assemble_post_mortem_report(
         "our_recommended_bid_ttc": econ.our_recommended_bid_ttc,
         "audit_notes": [str(n) for n in (cost_audit_llm.get("audit_notes") or [])][:5],
         "suspected_overestimated_lines": [str(n) for n in (cost_audit_llm.get("suspected_overestimated_lines") or [])][:5],
+        "grounded_cost": econ.grounded_cost,
     }
 
     headline_verdict = {

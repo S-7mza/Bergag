@@ -656,6 +656,9 @@ async def run_ai_auto_analysis(
                 pm_res = await run_v3_post_mortem_pipeline(
                     ctx=pm_ctx,
                     config=cfg,
+                    session=session,
+                    tenant_id=tenant_id,
+                    user_email=user.email,
                 )
             except Exception as exc:
                 logger.exception(f"V3 post-mortem pipeline failed for #{portal_id}: {exc}")
@@ -776,6 +779,43 @@ async def run_ai_auto_analysis(
                 )
             except Exception as _hub_exc:
                 logger.debug(f"Documents Hub match skipped during V3 run for #{portal_id}: {_hub_exc}")
+            prebid_grounded_cost = None
+            if bool(cfg.get("cost_grounding_enabled", True)):
+                try:
+                    from src.engine.v3.cost_grounding import (
+                        compute_grounded_cost_scenarios,
+                        ground_top_lines_via_web,
+                    )
+                    _li_dicts = [
+                        {
+                            "item_order": getattr(it, "item_order", i + 1),
+                            "designation": str(getattr(it, "designation", None) or ""),
+                            "quantity": float(getattr(it, "quantity", 1) or 1),
+                            "unit": getattr(it, "unit", None),
+                        }
+                        for i, it in enumerate(getattr(t, "line_items", None) or [])
+                    ]
+                    _ev_rows, _w_exec, _w_cached = await ground_top_lines_via_web(
+                        session,
+                        tenant_id=tenant_id,
+                        portal_id=portal_id,
+                        plan={"lines": []},
+                        line_items=_li_dicts,
+                        config={**cfg, "price_research_enabled": False},  # Pre-Bid reuses cached evidence here (0 extra latency)
+                        created_by_email=user.email,
+                    )
+                    if _ev_rows:
+                        prebid_grounded_cost = compute_grounded_cost_scenarios(
+                            line_items=_li_dicts,
+                            plan={"lines": []},
+                            evidence_rows=_ev_rows,
+                            config=cfg,
+                            source_type=source_type,
+                            web_queries_executed=_w_exec,
+                            web_queries_cached=_w_cached,
+                        ).model_dump()
+                except Exception as _cg_exc:
+                    logger.debug(f"Pre-bid grounded cost skipped for #{portal_id}: {_cg_exc}")
             try:
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
@@ -789,6 +829,7 @@ async def run_ai_auto_analysis(
                     config=cfg,
                     evidence_overrides=evidence_overrides,
                     hub_compliance_matrix=hub_matrix,
+                    grounded_cost=prebid_grounded_cost,
                 )
             except Exception as exc:
                 logger.exception(f"V3 analysis pipeline failed for #{portal_id}: {exc}")

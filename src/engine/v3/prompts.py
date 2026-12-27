@@ -422,8 +422,10 @@ def build_post_mortem_system_prompt() -> str:
         "1. ZÉRO DÉRIVE AVANT-VENTE : Ce marché est CLÔTURÉ. Ne produis AUCUN verdict GO/NO-GO, aucun conseil de dépôt, "
         "aucune checklist administrative de soumission, ni aucun compte à rebours de date limite.\n"
         "2. ORDRE DE DIAGNOSTIC (WATERFALL OBLIGATOIRE) :\n"
-        "   (a) Auditer d'abord la fiabilité de notre coût initial (si `cost_reliability == UNRELIABLE` ou signal "
-        "`POSSIBLE_OUR_COST_INFLATED`, le dire en premier — ne jamais affirmer que le gagnant vend à perte si notre coût est douteux).\n"
+        "   (a) Auditer d'abord la fiabilité de notre coût initial (si `cost_reliability == UNRELIABLE`, `LOW_HEURISTIC` ou signal "
+        "`POSSIBLE_OUR_COST_INFLATED`, le dire en premier — ne JAMAIS écrire « confirmant que le marché est viable » ni que "
+        "le gagnant vend à perte sur une simple heuristique `LOW_HEURISTIC` non sourcée ! Appuie-toi en priorité sur `evidence_tier` : "
+        "`USER_QUOTE` > `WEB_GROUNDED` > `CPS_WBS_ESTIMATE` > `REGEX_HEURISTIC`).\n"
         "   (b) Analyser les leviers techniques / équivalences (« ou équivalent », gamme alternative, remises volume/Tier-1).\n"
         "   (c) Analyser les avantages structurels (titulaire récurrent chez l'acheteur, proximité, amortissement de coûts fixes).\n"
         "   (d) Analyser les stratégies commerciales possibles (prise de référence / attestation de référence par un nouvel entrant, "
@@ -514,6 +516,7 @@ def build_post_mortem_user_payload(ctx: Any, econ: Any) -> str:
         },
         "deterministic_economics": {
             "cost_reliability": econ_d.get("cost_reliability"),
+            "evidence_tier": econ_d.get("evidence_tier"),
             "cost_reliability_reason": econ_d.get("cost_reliability_reason"),
             "estimation_source": ctx_d.get("estimation_source"),
             "our_total_cost_ht": econ_d.get("our_total_cost_ht"),
@@ -524,6 +527,7 @@ def build_post_mortem_user_payload(ctx: Any, econ: Any) -> str:
             "gap_vs_my_bid_ttc_pct": econ_d.get("gap_vs_my_bid_ttc_pct"),
             "margin_sensitivity": econ_d.get("margin_sensitivity"),
             "signals": econ_d.get("signals"),
+            "grounded_cost": econ_d.get("grounded_cost"),
         },
         "market_benchmarks": {
             "comparable_count": ctx_d.get("comparable_count"),

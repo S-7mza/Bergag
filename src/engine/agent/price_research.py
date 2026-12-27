@@ -27,6 +27,7 @@ from src.models.price_evidence import SupplierPriceEvidence
 logger = logging.getLogger(__name__)
 
 DEFAULT_VAT_RATE = 0.20
+DEFAULT_FX_TO_MAD: Dict[str, float] = {"MAD": 1.0, "USD": 10.0, "EUR": 10.8}
 
 _VALID_MATCH_TYPES = {"exact", "equivalent", "unknown"}
 _VALID_TAX_BASES = {"HT", "TTC", "UNKNOWN"}
@@ -68,13 +69,45 @@ Règles strictes :
 }"""
 
 
+SAAS_PRICE_RESEARCH_SYSTEM_PROMPT = """Tu es un acheteur IT / Cloud au Maroc.
+Utilise Google Search pour trouver le prix public officiel (éditeur ou partenaire CSP/revendeur au Maroc) de la licence logicielle / abonnement Cloud demandé.
+Règles strictes :
+1. Cherche d'abord le prix officiel par utilisateur/mois ou /an (ex: microsoft.com, adobe.com, cloud.google.com) et les offres de revendeurs au Maroc si disponibles.
+2. Précise la devise exacte affichée (`MAD`, `EUR` ou `USD`) et `tax_basis` (`HT`, `TTC` ou `UNKNOWN`).
+3. Dans `notes`, indique impérativement l'unité de facturation (ex: "par utilisateur/mois, facturation annuelle").
+4. Ne fabrique JAMAIS de prix ni d'URL. Retourne UNIQUEMENT un JSON valide :
+{
+  "offers": [
+    {
+      "supplier_name": "string",
+      "product_title": "string",
+      "model_ref": "string|null",
+      "match_type": "exact|equivalent|unknown",
+      "price_raw": number_or_null,
+      "currency": "MAD|EUR|USD",
+      "tax_basis": "HT|TTC|UNKNOWN",
+      "availability": "in_stock|on_order|out_of_stock|unknown",
+      "delivery_included": true_or_false_or_null,
+      "source_url": "https://...",
+      "source_kind": "authorized_distributor|moroccan_retailer|manufacturer_datasheet|marketplace|google_search_snippet",
+      "notes": "string|null"
+    }
+  ]
+}"""
+
+
 def normalize_price_ht(
     price_raw: Optional[float],
     currency: str = "MAD",
     tax_basis: str = "UNKNOWN",
     vat_rate: float = DEFAULT_VAT_RATE,
+    fx_to_mad: Optional[Dict[str, float]] = None,
 ) -> Optional[float]:
-    """Deterministic HT normalization in MAD only (never mixes unknown VAT or foreign currencies)."""
+    """Deterministic HT normalization in MAD.
+
+    Without `fx_to_mad`, foreign currencies return None (strict backwards compatibility).
+    With `fx_to_mad`, USD/EUR prices are deterministically converted to MAD HT.
+    """
     if price_raw is None:
         return None
     try:
@@ -83,8 +116,18 @@ def normalize_price_ht(
         return None
     if val <= 0:
         return None
-    if (currency or "").upper() != "MAD":
-        return None
+    cur = (currency or "").upper()
+    if cur != "MAD":
+        if not fx_to_mad:
+            return None
+        rate = fx_to_mad.get(cur)
+        try:
+            rate_f = float(rate) if rate is not None else 0.0
+        except (TypeError, ValueError):
+            rate_f = 0.0
+        if rate_f <= 0:
+            return None
+        val = val * rate_f
     basis = (tax_basis or "UNKNOWN").upper()
     if basis == "HT":
         return round(val, 2)
@@ -162,6 +205,7 @@ def sanitize_grounded_offers(
     grounding_urls: Set[str],
     *,
     query_ref: str,
+    fx_to_mad: Optional[Dict[str, float]] = None,
 ) -> List[Dict[str, Any]]:
     """Cross-verify model JSON offers against real Google Search grounding URLs."""
     cleaned: List[Dict[str, Any]] = []
@@ -205,7 +249,17 @@ def sanitize_grounded_offers(
             eff_domain = None
             verification = "SNIPPET_ONLY"
 
-        norm_ht = normalize_price_ht(price_val, currency=currency, tax_basis=tax_basis)
+        norm_ht = normalize_price_ht(
+            price_val,
+            currency=currency,
+            tax_basis=tax_basis,
+            fx_to_mad=fx_to_mad,
+        )
+        notes_raw = (str(item.get("notes") or "")[:520]) or ""
+        if fx_to_mad and currency != "MAD" and norm_ht is not None:
+            rate = fx_to_mad.get(currency)
+            fx_tag = f"[FX {currency}->MAD @ {float(rate):.2f}]"
+            notes_raw = f"{fx_tag} {notes_raw}".strip()
         cleaned.append({
             "query_ref": query_ref[:255],
             "supplier_name": supplier,
@@ -222,7 +276,7 @@ def sanitize_grounded_offers(
             "source_domain": eff_domain,
             "source_kind": source_kind,
             "verification_status": verification,
-            "notes": (str(item.get("notes") or "")[:600]) or None,
+            "notes": (notes_raw[:600]) or None,
         })
     return cleaned
 
@@ -329,6 +383,7 @@ async def _default_gemini_google_search_caller(
     query_ref: str,
     fallback_model: Optional[str] = None,
     timeout_s: int = 25,
+    mode: str = "sku",
 ) -> Dict[str, Any]:
     """Live Gemini call with native `google_search` grounding, safe thinking_config, and 503/429 model fallback."""
     from google import genai
@@ -339,9 +394,18 @@ async def _default_gemini_google_search_caller(
     if not key:
         raise RuntimeError("GEMINI_API_KEY non configurée.")
 
+    is_saas = (mode or "sku").lower() == "saas"
+    sys_prompt = SAAS_PRICE_RESEARCH_SYSTEM_PROMPT if is_saas else PRICE_RESEARCH_SYSTEM_PROMPT
     prompt = (
-        f"Recherche le prix actuel au Maroc (MAD) pour : {query_ref}\n"
-        "Cherche aussi la fiche technique officielle si disponible. Retourne le JSON strict."
+        (
+            f"Recherche le prix public officiel (éditeur USD/EUR ou revendeur Maroc MAD) pour la licence / abonnement : {query_ref}\n"
+            "Précise le prix unitaire par utilisateur/mois ou /an et HT/TTC. Retourne le JSON strict."
+        )
+        if is_saas
+        else (
+            f"Recherche le prix actuel au Maroc (MAD) pour : {query_ref}\n"
+            "Cherche aussi la fiche technique officielle si disponible. Retourne le JSON strict."
+        )
     )
     candidates = _build_price_research_candidate_models(model, fallback_model)[:3]
     client = genai.Client(api_key=key)
@@ -350,7 +414,7 @@ async def _default_gemini_google_search_caller(
     try:
         for idx, attempt_model in enumerate(candidates):
             cfg_kwargs: Dict[str, Any] = {
-                "system_instruction": PRICE_RESEARCH_SYSTEM_PROMPT,
+                "system_instruction": sys_prompt,
                 "tools": [types.Tool(google_search=types.GoogleSearch())],
                 "temperature": 0.1,
                 "max_output_tokens": 1600,
@@ -454,18 +518,23 @@ async def run_and_store_price_research(
     fallback_model: Optional[str] = None,
     created_by_email: Optional[str] = None,
     search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
+    fx_to_mad: Optional[Dict[str, float]] = None,
+    mode: str = "sku",
 ) -> Dict[str, Any]:
     """Run Gemini `google_search`, drop ungrounded URLs, normalize HT, and persist rows."""
     caller = search_caller or _default_gemini_google_search_caller
     caller_kwargs: Dict[str, Any] = {"model": model, "query_ref": query_ref}
-    if caller is _default_gemini_google_search_caller and fallback_model:
-        caller_kwargs["fallback_model"] = fallback_model
+    if caller is _default_gemini_google_search_caller:
+        if fallback_model:
+            caller_kwargs["fallback_model"] = fallback_model
+        caller_kwargs["mode"] = mode
     raw = await caller(**caller_kwargs)
     grounding_urls = set(raw.get("grounding_urls") or set())
     sanitized = sanitize_grounded_offers(
         list(raw.get("offers") or []),
         grounding_urls,
         query_ref=query_ref,
+        fx_to_mad=fx_to_mad,
     )
 
     saved: List[Dict[str, Any]] = []

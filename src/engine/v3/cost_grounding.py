@@ -1,0 +1,906 @@
+"""Unified Grounded Costing & WBS Engine (Mostachar v3.1).
+
+Shared by both Pre-Bid Analysis and Post-Mortem Forensics.
+Core invariant: *LLM decomposes & sources, Python calculates.*
+
+5-Tier Cost Provenance Hierarchy:
+  1. USER_QUOTE         (HIGH)         — Written quote / user pricing override
+  2. WEB_GROUNDED       (HIGH/MEDIUM)  — Verified Google Search URL (FX-normalized to MAD HT)
+  3. CPS_WBS_ESTIMATE   (MEDIUM)       — Explicit tasks × JH × Moroccan TJM from read DCE PDFs
+  4. COMPARABLE_IMPLIED (LOW_MEDIUM)   — Back-calculated from Annexe B / prior award
+  5. REGEX_HEURISTIC    (LOW_HEURISTIC)— Legacy auto_specs_heuristic (never definitive!)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import statistics
+import time
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.engine.agent.price_research import (
+    DEFAULT_FX_TO_MAD,
+    list_price_evidence,
+    run_and_store_price_research,
+)
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MOROCCAN_TJM_GRID_HT: Dict[str, float] = {
+    "junior": 2200.0,
+    "confirmed": 3200.0,
+    "senior": 4200.0,
+    "lead": 5000.0,
+}
+
+# Provenance priority ranking (higher = more trustworthy)
+EVIDENCE_TIER_RANK: Dict[str, int] = {
+    "USER_QUOTE": 5,
+    "WEB_GROUNDED": 4,
+    "CPS_WBS_ESTIMATE": 3,
+    "COMPARABLE_IMPLIED": 2,
+    "REGEX_HEURISTIC": 1,
+    "NONE": 0,
+}
+
+ARCHETYPE_REGIME_LABELS: Dict[str, Tuple[str, str, str]] = {
+    "SAAS_LICENSE": (
+        "Remise CSP / Partenaire (-15%)",
+        "Prix public / Base (-5%)",
+        "Conservateur (+5% FX/marge)",
+    ),
+    "SKU_HARDWARE": (
+        "Tier-1 / Remise volume (-15%)",
+        "Prix marché Maroc (Base)",
+        "Conservateur (+10% aléas)",
+    ),
+    "EFFORT_WBS": (
+        "Optimisé / CMS réutilisé (JH min)",
+        "Réaliste (JH probables)",
+        "Sur-mesure / Strict (JH max)",
+    ),
+    "WORKS_SDP": (
+        "Exécution optimisée (-10%)",
+        "Sous-détail de prix (Base)",
+        "Aléas chantier (+20%)",
+    ),
+}
+
+COST_ARCHETYPE_AND_WBS_SYSTEM_PROMPT = """Tu es un ingénieur chiffreur senior (Avant-vente & Post-Mortem) spécialisé en marchés publics marocains (BDC & AO).
+MISSION : Décomposer le dossier à partir des LIGNES BPDE et des EXTRAITS PDF/CPS pour préparer un chiffrage déterministe en Python.
+NE CALCULE AUCUN MONTANT TOTAL FINAL. Tu classifies, tu extrais les multiplicateurs cachés, tu décomposes l'effort en Jours-Hommes (JH), et tu proposes au maximum 3 requêtes de recherche prix web.
+
+ARCHÉTYPES AUTORISÉS (`archetype`) :
+- `SKU_HARDWARE` : matériel, fournitures, écrans, PC, caméras, consommables.
+- `SAAS_LICENSE` : licences logicielles, abonnements Cloud/IA (Microsoft 365, Copilot, Adobe, antivirus, SSL, hébergement SaaS).
+- `EFFORT_WBS` : développement web/mobile, portail, intégration, audit, étude, conseil, formation, assistance technique, maintenance applicative.
+- `WORKS_SDP` : travaux, câblage, installation climatisation/électricité, génie civil, aménagement.
+
+RÈGLES STRICTES :
+1. Lis TOUS les extraits DCE/CPS pour repérer les coûts cachés : durée (12 vs 24 mois), SLA, délai d'intervention, visites préventives/an, formation, garantie, hébergement, pièces de rechange, livraison multi-sites.
+2. Pour chaque ligne `EFFORT_WBS`, décompose en 3 à 7 tâches concrètes dans `wbs_tasks` avec `profile` (`junior` | `confirmed` | `senior` | `lead`), `min_jh` (régime optimisé / CMS / template réutilisé), `likely_jh` (réaliste), `max_jh` (sur-mesure / SLA strict), et `template_allowed` (bool).
+3. Pour chaque ligne `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte et précise (ex: `"Microsoft 365 Copilot annual license price USD"`, `"HP EliteBook 840 G10 i7 16GB Maroc prix"`) et renseigne `billing_months` (ex: 12 pour un abonnement annuel si le prix unitaire web est mensuel) et `unit_multiplier` (nombre de licences/unités exact extrait du CPS/BPDE, sinon la quantité BPDE).
+4. Pour `EFFORT_WBS` nécessitant un hébergement/cloud/plugin payant tiers, indique le montant pass-through mensuel ou annuel dans `infra_pass_through_ht` (low/base/high en DH HT) UNIQUEMENT s'il est clairement standard (ex: VPS/nom de domaine/SSL) — sinon laisse `null`.
+5. Retourne UNIQUEMENT un JSON valide (aucun markdown autour) :
+{
+  "hidden_cost_drivers": [
+    {"driver": "string", "impact": "LOW|MEDIUM|HIGH", "source": "Avis/CPS/BPDE"}
+  ],
+  "lines": [
+    {
+      "item_order": 1,
+      "archetype": "SKU_HARDWARE|SAAS_LICENSE|EFFORT_WBS|WORKS_SDP",
+      "unit_multiplier": 1.0,
+      "billing_months": null,
+      "web_price_period": "unit|monthly|annual|null",
+      "web_query": "string|null",
+      "template_allowed": false,
+      "wbs_tasks": [
+        {"task": "string", "profile": "junior|confirmed|senior|lead", "min_jh": 1.0, "likely_jh": 2.0, "max_jh": 3.5, "template_allowed": true}
+      ],
+      "infra_pass_through_ht": {"low": 0, "base": 0, "high": 0},
+      "works_breakdown_ht": {"material_ht": 0, "labor_ht": 0, "equipment_ht": 0},
+      "notes": "string"
+    }
+  ],
+  "cps_terms": {
+    "warranty_months": 12,
+    "payment_days": 90,
+    "retenue_garantie_pct": 7.0,
+    "caution_pct": 1.5,
+    "requires_site_delivery": true
+  }
+}"""
+
+
+class WbsTask(BaseModel):
+    task: str
+    profile: str = "confirmed"  # junior | confirmed | senior | lead
+    min_jh: float = 0.0
+    likely_jh: float = 0.0
+    max_jh: float = 0.0
+    tjm_ht: float = 3200.0
+    low_ht: float = 0.0
+    base_ht: float = 0.0
+    high_ht: float = 0.0
+    template_allowed: bool = False
+
+
+class WebSourceRef(BaseModel):
+    supplier_name: str
+    product_title: Optional[str] = None
+    price_raw: Optional[float] = None
+    currency: str = "MAD"
+    tax_basis: str = "UNKNOWN"
+    unit_ht_mad: Optional[float] = None
+    source_url: Optional[str] = None
+    source_domain: Optional[str] = None
+    verification_status: str = "SNIPPET_ONLY"
+    match_type: str = "unknown"
+
+
+class GroundedLineCost(BaseModel):
+    item_order: int
+    designation: str = ""
+    quantity: float = 1.0
+    archetype: str = "SKU_HARDWARE"  # SKU_HARDWARE | SAAS_LICENSE | EFFORT_WBS | WORKS_SDP
+    evidence_tier: str = "REGEX_HEURISTIC"  # USER_QUOTE | WEB_GROUNDED | CPS_WBS_ESTIMATE | COMPARABLE_IMPLIED | REGEX_HEURISTIC | NONE
+    low_cost_ht: Optional[float] = None
+    base_cost_ht: Optional[float] = None
+    high_cost_ht: Optional[float] = None
+    formula_note: str = ""
+    wbs_tasks: List[WbsTask] = Field(default_factory=list)
+    web_sources: List[WebSourceRef] = Field(default_factory=list)
+    web_query_used: Optional[str] = None
+
+
+class IndirectCostsBreakdown(BaseModel):
+    logistics_ht: float = 0.0
+    caution_bank_fee_ht: float = 0.0
+    bfr_financing_ht: float = 0.0
+    sav_warranty_reserve_ht: float = 0.0
+    total_indirects_ht: float = 0.0
+    notes: List[str] = Field(default_factory=list)
+
+
+class GroundedCostSummary(BaseModel):
+    overall_evidence_tier: str = "REGEX_HEURISTIC"
+    cost_reliability: str = "LOW_HEURISTIC"  # HIGH | MEDIUM | LOW_HEURISTIC | UNRELIABLE
+    regime_labels: Tuple[str, str, str] = (
+        "Coût optimisé (-20%)",
+        "Coût Base",
+        "Coût conservateur (+20%)",
+    )
+    direct_low_cost_ht: Optional[float] = None
+    direct_base_cost_ht: Optional[float] = None
+    direct_high_cost_ht: Optional[float] = None
+    indirects: IndirectCostsBreakdown = Field(default_factory=IndirectCostsBreakdown)
+    total_low_cost_ht: Optional[float] = None
+    total_base_cost_ht: Optional[float] = None
+    total_high_cost_ht: Optional[float] = None
+    lines: List[GroundedLineCost] = Field(default_factory=list)
+    hidden_cost_drivers: List[Dict[str, Any]] = Field(default_factory=list)
+    triangulation_status: str = "NO_CORRIDOR"  # ALIGNED | DIVERGENT_LOW | DIVERGENT_HIGH | NO_CORRIDOR
+    triangulation_divergence_pct: Optional[float] = None
+    triangulation_note: Optional[str] = None
+    web_queries_executed: int = 0
+    web_queries_cached: int = 0
+    fx_rates_used: Dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_FX_TO_MAD))
+
+
+def _resolve_tjm_grid(config: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
+    grid = dict(DEFAULT_MOROCCAN_TJM_GRID_HT)
+    raw = (config or {}).get("tjm_grid_ht")
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                fv = float(v)
+                if fv > 0:
+                    grid[str(k).strip().lower()] = fv
+            except (TypeError, ValueError):
+                continue
+    return grid
+
+
+def _resolve_fx_rates(config: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
+    rates = dict(DEFAULT_FX_TO_MAD)
+    raw = (config or {}).get("fx_to_mad")
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                fv = float(v)
+                if fv > 0:
+                    rates[str(k).strip().upper()] = fv
+            except (TypeError, ValueError):
+                continue
+    return rates
+
+
+def _safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
+    if val is None or val == "":
+        return default
+    try:
+        out = float(val)
+        return out if out == out else default  # reject NaN
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_json_dict(raw_text: str) -> Dict[str, Any]:
+    txt = (raw_text or "").strip()
+    if not txt:
+        return {}
+    m = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", txt, re.IGNORECASE)
+    if m:
+        txt = m.group(1)
+    try:
+        obj = json.loads(txt)
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        m2 = re.search(r"(\{[\s\S]*\})", txt)
+        if m2:
+            try:
+                obj = json.loads(m2.group(1))
+                return obj if isinstance(obj, dict) else {}
+            except Exception:
+                pass
+    return {}
+
+
+def compute_moroccan_indirects_ht(
+    *,
+    direct_base_cost_ht: float,
+    source_type: str = "bdc",
+    warranty_months: int = 12,
+    payment_days: int = 90,
+    retenue_garantie_pct: float = 0.0,
+    caution_pct: float = 0.0,
+    has_effort_wbs: bool = False,
+    requires_site_delivery: bool = True,
+    annual_financing_rate: float = 0.075,
+) -> IndirectCostsBreakdown:
+    """Deterministic Moroccan indirects & BFR financing calculator (HT)."""
+    if direct_base_cost_ht <= 0:
+        return IndirectCostsBreakdown()
+
+    notes: List[str] = []
+    # Logistics / site delivery
+    if requires_site_delivery:
+        logistics = round(min(max(direct_base_cost_ht * 0.02, 500.0), 8000.0), 2)
+        notes.append(f"Logistique / livraison estimée : {logistics:,.0f} DH HT")
+    else:
+        logistics = 0.0
+
+    # Caution bank fees (typically only AO unless CPS demands caution on BDC)
+    is_ao = (source_type or "bdc").lower() == "ao"
+    eff_caution_pct = caution_pct if caution_pct > 0 else (1.5 if is_ao else 0.0)
+    if eff_caution_pct > 0:
+        caution_fee = round(max(direct_base_cost_ht * (eff_caution_pct / 100.0) * 0.025, 250.0), 2)
+        notes.append(f"Frais bancaires caution ({eff_caution_pct:.1f}%) : {caution_fee:,.0f} DH HT")
+    else:
+        caution_fee = 0.0
+
+    # BFR financing over payment delay + retenue de garantie lockup
+    days = max(0, min(int(payment_days or 90), 240))
+    bfr_base = round(direct_base_cost_ht * annual_financing_rate * (days / 365.0), 2)
+    rg_pct = retenue_garantie_pct if (is_ao and retenue_garantie_pct == 0) else retenue_garantie_pct
+    if is_ao and retenue_garantie_pct <= 0:
+        rg_pct = 7.0
+    rg_months = max(12, int(warranty_months or 12))
+    bfr_rg = round(direct_base_cost_ht * (rg_pct / 100.0) * annual_financing_rate * (rg_months / 12.0), 2) if rg_pct > 0 else 0.0
+    bfr_total = round(bfr_base + bfr_rg, 2)
+    if bfr_total > 0:
+        notes.append(f"BFR ({days}j + RG {rg_pct:.0f}% sur {rg_months} mois @ {annual_financing_rate*100:.1f}%) : {bfr_total:,.0f} DH HT")
+
+    # SAV / warranty reserve
+    w_months = max(0, min(int(warranty_months or 12), 60))
+    sav_rate = 0.02 if has_effort_wbs else 0.015
+    sav_reserve = round(direct_base_cost_ht * sav_rate * (w_months / 12.0), 2) if w_months > 0 else 0.0
+    if sav_reserve > 0:
+        notes.append(f"Réserve garantie / SAV ({w_months} mois) : {sav_reserve:,.0f} DH HT")
+
+    total = round(logistics + caution_fee + bfr_total + sav_reserve, 2)
+    return IndirectCostsBreakdown(
+        logistics_ht=logistics,
+        caution_bank_fee_ht=caution_fee,
+        bfr_financing_ht=bfr_total,
+        sav_warranty_reserve_ht=sav_reserve,
+        total_indirects_ht=total,
+        notes=notes,
+    )
+
+
+def _infer_line_archetype_heuristic(text: str) -> str:
+    low = (text or "").lower()
+    if any(k in low for k in ("licence", "license", "microsoft 365", "copilot", "office 365", "adobe", "antivirus", "abonnement", "saas", "cloud", "subscription", "renouvellement licence")):
+        return "SAAS_LICENSE"
+    if any(k in low for k in ("portail web", "site web", "application", "développement", "developpement", "maintenance", "hébergement", "hebergement", "audit", "étude", "etude", "conseil", "assistance technique", "formation", "conception", "réalisation", "realisation", "intégration", "integration")):
+        return "EFFORT_WBS"
+    if any(k in low for k in ("travaux", "câblage", "cablage", "climatisation", "électricité", "electricite", "plomberie", "peinture", "aménagement", "amenagement", "installation", "génie civil", "genie civil")):
+        return "WORKS_SDP"
+    return "SKU_HARDWARE"
+
+
+def _detect_billing_period_multiplier(
+    *,
+    notes: Optional[str],
+    product_title: Optional[str],
+    web_price_period: Optional[str],
+    billing_months: Optional[float],
+) -> Tuple[float, str]:
+    """Scale monthly SaaS unit price to annual/multi-month contract when clearly indicated."""
+    months = _safe_float(billing_months, None)
+    if not months or months <= 0:
+        return 1.0, ""
+    blob = f"{notes or ''} {product_title or ''}".lower()
+    is_monthly_quote = (
+        (web_price_period or "").lower() == "monthly"
+        or any(tok in blob for tok in ("/mois", "par mois", "per month", "/month", "/mo", "mensuel", "user/month", "utilisateur/mois"))
+    )
+    is_annual_quote = (
+        (web_price_period or "").lower() == "annual"
+        or any(tok in blob for tok in ("/an", "par an", "per year", "/year", "/yr", "annuel", "annual"))
+    )
+    if is_monthly_quote and not is_annual_quote:
+        return months, f" × {months:g} mois"
+    return 1.0, ""
+
+
+def compute_grounded_cost_scenarios(
+    *,
+    line_items: List[Dict[str, Any]],
+    plan: Optional[Dict[str, Any]] = None,
+    evidence_rows: Optional[List[Dict[str, Any]]] = None,
+    config: Optional[Dict[str, Any]] = None,
+    source_type: str = "bdc",
+    tva_rate: float = 20.0,
+    comparable_p25_ttc: Optional[float] = None,
+    comparable_p50_ttc: Optional[float] = None,
+    comparable_p75_ttc: Optional[float] = None,
+    comparable_count: int = 0,
+    legacy_base_cost_ht: Optional[float] = None,
+    legacy_estimation_source: str = "none",
+    web_queries_executed: int = 0,
+    web_queries_cached: int = 0,
+    payment_days_override: Optional[int] = None,
+) -> GroundedCostSummary:
+    """Pure deterministic aggregator producing 3-point driver-based costs + provenance tiers."""
+    tjm_grid = _resolve_tjm_grid(config)
+    fx_rates = _resolve_fx_rates(config)
+    plan_dict = plan if isinstance(plan, dict) else {}
+    plan_lines_by_order: Dict[int, Dict[str, Any]] = {}
+    for pl in (plan_dict.get("lines") or []):
+        if isinstance(pl, dict) and pl.get("item_order") is not None:
+            try:
+                plan_lines_by_order[int(pl["item_order"])] = pl
+            except (TypeError, ValueError):
+                continue
+
+    ev_by_line: Dict[int, List[Dict[str, Any]]] = {}
+    ev_unassigned: List[Dict[str, Any]] = []
+    for ev in (evidence_rows or []):
+        if not isinstance(ev, dict) or ev.get("verification_status") == "REJECTED":
+            continue
+        lo = ev.get("line_order")
+        if lo is not None:
+            try:
+                ev_by_line.setdefault(int(lo), []).append(ev)
+                continue
+            except (TypeError, ValueError):
+                pass
+        ev_unassigned.append(ev)
+
+    # Fallback line list if tender has no BPDE rows parsed yet
+    eff_items = list(line_items or [])
+    if not eff_items:
+        eff_items = [{"item_order": 1, "designation": "Prestation globale", "quantity": 1.0, "unit_cost_ht": legacy_base_cost_ht}]
+
+    grounded_lines: List[GroundedLineCost] = []
+    total_low_dir = 0.0
+    total_base_dir = 0.0
+    total_high_dir = 0.0
+    has_any_priced_line = False
+    has_effort_wbs = False
+    archetype_counts: Dict[str, int] = {}
+
+    for idx, li in enumerate(eff_items, start=1):
+        order = int(li.get("item_order") or idx)
+        desig = str(li.get("designation") or "").strip()
+        qty = _safe_float(li.get("quantity"), 1.0) or 1.0
+        if qty <= 0:
+            qty = 1.0
+        pl = plan_lines_by_order.get(order) or (plan_lines_by_order.get(idx) if len(eff_items) == 1 else {}) or {}
+
+        archetype = str(pl.get("archetype") or _infer_line_archetype_heuristic(desig)).upper()
+        if archetype not in ARCHETYPE_REGIME_LABELS:
+            archetype = "SKU_HARDWARE"
+        archetype_counts[archetype] = archetype_counts.get(archetype, 0) + 1
+
+        unit_mult = _safe_float(pl.get("unit_multiplier"), None)
+        eff_qty = unit_mult if (unit_mult is not None and unit_mult > 0) else qty
+
+        line_ev = list(ev_by_line.get(order) or [])
+        if not line_ev and len(eff_items) == 1 and ev_unassigned:
+            line_ev = list(ev_unassigned)
+
+        # Tier 1: USER_QUOTE (manual override on line or VERIFIED_QUOTE evidence)
+        user_quotes = [
+            ev for ev in line_ev
+            if ev.get("verification_status") in ("VERIFIED_QUOTE", "USER_ENTERED")
+            and _safe_float(ev.get("price_ht_normalized")) is not None
+        ]
+        user_override_unit = _safe_float(li.get("unit_cost_ht")) if legacy_estimation_source == "user_override" else None
+
+        # Tier 2: WEB_GROUNDED (verified grounding URL with MAD HT or FX-normalized price)
+        web_exact = [
+            ev for ev in line_ev
+            if ev.get("verification_status") in ("GROUNDED_WEB", "SNIPPET_ONLY")
+            and ev.get("match_type") in ("exact", "equivalent")
+            and (_safe_float(ev.get("price_ht_normalized")) is not None or _safe_float(ev.get("price_raw")) is not None)
+        ]
+
+        # Build line cost according to 5-tier hierarchy
+        gline: Optional[GroundedLineCost] = None
+
+        if user_quotes or (user_override_unit is not None and user_override_unit > 0):
+            if user_quotes:
+                chosen = next((q for q in user_quotes if q.get("is_selected")), user_quotes[0])
+                u_ht = float(chosen["price_ht_normalized"])
+                base_l = round(u_ht * eff_qty, 2)
+                note = f"Devis vérifié ({chosen.get('supplier_name')}) : {u_ht:,.2f} DH HT × {eff_qty:g}"
+                sources = [_to_web_source_ref(chosen, u_ht)]
+            else:
+                u_ht = float(user_override_unit)
+                base_l = round(u_ht * eff_qty, 2)
+                note = f"Coût saisi par votre équipe : {u_ht:,.2f} DH HT × {eff_qty:g}"
+                sources = []
+            gline = GroundedLineCost(
+                item_order=order,
+                designation=desig[:220],
+                quantity=eff_qty,
+                archetype=archetype,
+                evidence_tier="USER_QUOTE",
+                low_cost_ht=round(base_l * 0.92, 2),
+                base_cost_ht=base_l,
+                high_cost_ht=round(base_l * 1.08, 2),
+                formula_note=note,
+                web_sources=sources,
+            )
+
+        elif web_exact and archetype in ("SKU_HARDWARE", "SAAS_LICENSE"):
+            # Prefer GROUNDED_WEB + exact match over snippet/equivalent
+            preferred = [
+                ev for ev in web_exact
+                if ev.get("verification_status") == "GROUNDED_WEB" and ev.get("match_type") == "exact"
+            ] or [
+                ev for ev in web_exact if ev.get("verification_status") == "GROUNDED_WEB"
+            ] or web_exact
+
+            norm_units: List[float] = []
+            refs: List[WebSourceRef] = []
+            period_suffix = ""
+            for ev in preferred[:5]:
+                u_ht = _safe_float(ev.get("price_ht_normalized"))
+                if u_ht is None:
+                    # FX convert raw if tax_basis known
+                    raw_p = _safe_float(ev.get("price_raw"))
+                    cur = str(ev.get("currency") or "MAD").upper()
+                    tb = str(ev.get("tax_basis") or "UNKNOWN").upper()
+                    rate = fx_rates.get(cur)
+                    if raw_p and raw_p > 0 and rate:
+                        conv = raw_p * rate
+                        if tb == "HT":
+                            u_ht = round(conv, 2)
+                        elif tb == "TTC":
+                            u_ht = round(conv / (1.0 + max(0.0, tva_rate) / 100.0), 2)
+                if u_ht is not None and u_ht > 0:
+                    p_mult, p_txt = _detect_billing_period_multiplier(
+                        notes=ev.get("notes"),
+                        product_title=ev.get("product_title"),
+                        web_price_period=pl.get("web_price_period"),
+                        billing_months=pl.get("billing_months"),
+                    )
+                    if p_txt and not period_suffix:
+                        period_suffix = p_txt
+                    scaled = round(u_ht * p_mult, 2)
+                    norm_units.append(scaled)
+                    refs.append(_to_web_source_ref(ev, scaled))
+
+            if norm_units:
+                med_unit = float(statistics.median(norm_units))
+                if archetype == "SAAS_LICENSE":
+                    low_mult, base_mult, high_mult = 0.85, 0.95, 1.05
+                    disc_txt = "remise CSP -15% / -5% / +5%"
+                else:
+                    low_mult, base_mult, high_mult = 0.85, 1.00, 1.10
+                    disc_txt = "canal Tier-1 -15% / base / +10%"
+                low_l = round(med_unit * eff_qty * low_mult, 2)
+                base_l = round(med_unit * eff_qty * base_mult, 2)
+                high_l = round(med_unit * eff_qty * high_mult, 2)
+                tier = "WEB_GROUNDED" if any(r.verification_status == "GROUNDED_WEB" for r in refs) else "COMPARABLE_IMPLIED"
+                gline = GroundedLineCost(
+                    item_order=order,
+                    designation=desig[:220],
+                    quantity=eff_qty,
+                    archetype=archetype,
+                    evidence_tier=tier,
+                    low_cost_ht=low_l,
+                    base_cost_ht=base_l,
+                    high_cost_ht=high_l,
+                    formula_note=f"Prix web médian {med_unit:,.2f} DH HT{period_suffix} × {eff_qty:g} ({disc_txt})",
+                    web_sources=refs,
+                    web_query_used=str(pl.get("web_query") or "") or None,
+                )
+
+        if gline is None and archetype == "EFFORT_WBS" and isinstance(pl.get("wbs_tasks"), list) and pl.get("wbs_tasks"):
+            has_effort_wbs = True
+            tasks_out: List[WbsTask] = []
+            sum_low = sum_base = sum_high = 0.0
+            total_jh_base = 0.0
+            for t_raw in pl["wbs_tasks"][:10]:
+                if not isinstance(t_raw, dict):
+                    continue
+                prof = str(t_raw.get("profile") or "confirmed").strip().lower()
+                if prof not in tjm_grid:
+                    prof = "confirmed"
+                tjm = float(tjm_grid[prof])
+                min_jh = max(0.0, _safe_float(t_raw.get("min_jh"), 0.0) or 0.0)
+                lik_jh = max(min_jh, _safe_float(t_raw.get("likely_jh"), min_jh) or min_jh)
+                max_jh = max(lik_jh, _safe_float(t_raw.get("max_jh"), lik_jh) or lik_jh)
+                t_low = round(min_jh * tjm, 2)
+                t_base = round(lik_jh * tjm, 2)
+                t_high = round(max_jh * tjm, 2)
+                sum_low += t_low
+                sum_base += t_base
+                sum_high += t_high
+                total_jh_base += lik_jh
+                tasks_out.append(WbsTask(
+                    task=str(t_raw.get("task") or "Tâche")[:160],
+                    profile=prof,
+                    min_jh=round(min_jh, 2),
+                    likely_jh=round(lik_jh, 2),
+                    max_jh=round(max_jh, 2),
+                    tjm_ht=tjm,
+                    low_ht=t_low,
+                    base_ht=t_base,
+                    high_ht=t_high,
+                    template_allowed=bool(t_raw.get("template_allowed", False)),
+                ))
+            infra = pl.get("infra_pass_through_ht") if isinstance(pl.get("infra_pass_through_ht"), dict) else {}
+            inf_low = max(0.0, _safe_float(infra.get("low"), 0.0) or 0.0)
+            inf_base = max(inf_low, _safe_float(infra.get("base"), inf_low) or inf_low)
+            inf_high = max(inf_base, _safe_float(infra.get("high"), inf_base) or inf_base)
+            sum_low = round(sum_low + inf_low, 2)
+            sum_base = round(sum_base + inf_base, 2)
+            sum_high = round(sum_high + inf_high, 2)
+            if sum_base > 0:
+                infra_note = f" + infra {inf_base:,.0f} DH" if inf_base > 0 else ""
+                gline = GroundedLineCost(
+                    item_order=order,
+                    designation=desig[:220],
+                    quantity=eff_qty,
+                    archetype=archetype,
+                    evidence_tier="CPS_WBS_ESTIMATE",
+                    low_cost_ht=sum_low,
+                    base_cost_ht=sum_base,
+                    high_cost_ht=sum_high,
+                    formula_note=f"WBS CPS : {len(tasks_out)} tâches, {total_jh_base:.1f} JH (base) × grille TJM Maroc{infra_note}",
+                    wbs_tasks=tasks_out,
+                )
+
+        if gline is None and archetype == "WORKS_SDP" and isinstance(pl.get("works_breakdown_ht"), dict):
+            wb = pl["works_breakdown_ht"]
+            mat = max(0.0, _safe_float(wb.get("material_ht"), 0.0) or 0.0)
+            lab = max(0.0, _safe_float(wb.get("labor_ht"), 0.0) or 0.0)
+            eqp = max(0.0, _safe_float(wb.get("equipment_ht"), 0.0) or 0.0)
+            raw_sum = mat + lab + eqp
+            if raw_sum > 0:
+                overhead = round(raw_sum * 0.10, 2)
+                base_l = round(raw_sum + overhead, 2)
+                gline = GroundedLineCost(
+                    item_order=order,
+                    designation=desig[:220],
+                    quantity=eff_qty,
+                    archetype=archetype,
+                    evidence_tier="CPS_WBS_ESTIMATE",
+                    low_cost_ht=round(base_l * 0.90, 2),
+                    base_cost_ht=base_l,
+                    high_cost_ht=round(base_l * 1.20, 2),
+                    formula_note=f"SDP : mat. {mat:,.0f} + MO {lab:,.0f} + engins {eqp:,.0f} + frais chantier 10%",
+                )
+
+        if gline is None:
+            # Fallback to legacy CostEstimator line estimate (marked honestly as REGEX_HEURISTIC)
+            li_unit = _safe_float(li.get("unit_cost_ht"), 0.0) or 0.0
+            needs_src = bool(li.get("needs_source"))
+            if li_unit > 0 and not needs_src:
+                base_l = round(li_unit * qty, 2)
+                gline = GroundedLineCost(
+                    item_order=order,
+                    designation=desig[:220],
+                    quantity=qty,
+                    archetype=archetype,
+                    evidence_tier="REGEX_HEURISTIC",
+                    low_cost_ht=round(base_l * 0.80, 2),
+                    base_cost_ht=base_l,
+                    high_cost_ht=round(base_l * 1.20, 2),
+                    formula_note=f"Heuristique brute ({legacy_estimation_source}) : {li_unit:,.2f} DH HT × {qty:g} (±20%)",
+                    web_query_used=str(pl.get("web_query") or "") or None,
+                )
+            else:
+                gline = GroundedLineCost(
+                    item_order=order,
+                    designation=desig[:220],
+                    quantity=qty,
+                    archetype=archetype,
+                    evidence_tier="NONE",
+                    formula_note="Non sourcé — devis fournisseur ou recherche web requis",
+                    web_query_used=str(pl.get("web_query") or "") or None,
+                )
+
+        if gline.base_cost_ht is not None and gline.base_cost_ht > 0:
+            has_any_priced_line = True
+            total_low_dir += float(gline.low_cost_ht or gline.base_cost_ht)
+            total_base_dir += float(gline.base_cost_ht)
+            total_high_dir += float(gline.high_cost_ht or gline.base_cost_ht)
+        grounded_lines.append(gline)
+
+    # Determine dominant archetype for regime labels
+    dominant_arch = max(archetype_counts.items(), key=lambda kv: kv[1])[0] if archetype_counts else "SKU_HARDWARE"
+    regime_labels = ARCHETYPE_REGIME_LABELS.get(dominant_arch, ("Coût -20%", "Coût Base", "Coût +20%"))
+
+    # Aggregate overall provenance tier (weakest priced line dominates if mixed)
+    priced_tiers = [ln.evidence_tier for ln in grounded_lines if ln.base_cost_ht and ln.base_cost_ht > 0]
+    if not has_any_priced_line:
+        if legacy_base_cost_ht and legacy_base_cost_ht > 0 and legacy_estimation_source != "needs_source":
+            total_base_dir = float(legacy_base_cost_ht)
+            total_low_dir = round(total_base_dir * 0.80, 2)
+            total_high_dir = round(total_base_dir * 1.20, 2)
+            overall_tier = "USER_QUOTE" if legacy_estimation_source == "user_override" else "REGEX_HEURISTIC"
+            has_any_priced_line = True
+        else:
+            overall_tier = "NONE"
+    else:
+        min_rank = min(EVIDENCE_TIER_RANK.get(t, 0) for t in priced_tiers)
+        inv_rank = {v: k for k, v in EVIDENCE_TIER_RANK.items()}
+        overall_tier = inv_rank.get(min_rank, "REGEX_HEURISTIC")
+
+    if overall_tier == "USER_QUOTE":
+        cost_rel = "HIGH"
+    elif overall_tier in ("WEB_GROUNDED", "CPS_WBS_ESTIMATE"):
+        cost_rel = "MEDIUM"
+    elif overall_tier in ("COMPARABLE_IMPLIED", "REGEX_HEURISTIC"):
+        cost_rel = "LOW_HEURISTIC"
+    else:
+        cost_rel = "UNRELIABLE"
+
+    # Compute Moroccan indirects & BFR ONLY when we have grounded/WBS lines
+    cps_terms = plan_dict.get("cps_terms") if isinstance(plan_dict.get("cps_terms"), dict) else {}
+    indirects = IndirectCostsBreakdown()
+    total_low_ht: Optional[float] = None
+    total_base_ht: Optional[float] = None
+    total_high_ht: Optional[float] = None
+
+    if has_any_priced_line and total_base_dir > 0:
+        if overall_tier in ("WEB_GROUNDED", "CPS_WBS_ESTIMATE", "USER_QUOTE"):
+            indirects = compute_moroccan_indirects_ht(
+                direct_base_cost_ht=total_base_dir,
+                source_type=source_type,
+                warranty_months=int(_safe_float(cps_terms.get("warranty_months"), 12) or 12),
+                payment_days=int(payment_days_override or _safe_float(cps_terms.get("payment_days"), 90) or 90),
+                retenue_garantie_pct=float(_safe_float(cps_terms.get("retenue_garantie_pct"), 0.0) or 0.0),
+                caution_pct=float(_safe_float(cps_terms.get("caution_pct"), 0.0) or 0.0),
+                has_effort_wbs=has_effort_wbs,
+                requires_site_delivery=bool(cps_terms.get("requires_site_delivery", dominant_arch != "SAAS_LICENSE")),
+            )
+        ind_tot = indirects.total_indirects_ht
+        total_low_ht = round(total_low_dir + ind_tot * 0.85, 2)
+        total_base_ht = round(total_base_dir + ind_tot, 2)
+        total_high_ht = round(total_high_dir + ind_tot * 1.15, 2)
+
+    # Top-down Annexe B Triangulation check (> 35% divergence from P25–P75 corridor)
+    tri_status = "NO_CORRIDOR"
+    tri_div_pct: Optional[float] = None
+    tri_note: Optional[str] = None
+    if (
+        total_base_ht
+        and total_base_ht > 0
+        and comparable_count >= 3
+        and comparable_p25_ttc
+        and comparable_p75_ttc
+    ):
+        est_base_ttc = total_base_ht * (1.0 + max(0.0, tva_rate) / 100.0)
+        if est_base_ttc < comparable_p25_ttc * 0.65:
+            tri_status = "DIVERGENT_LOW"
+            tri_div_pct = round(((est_base_ttc - comparable_p25_ttc) / comparable_p25_ttc) * 100.0, 1)
+            tri_note = (
+                f"Alerte triangulation : notre coût de base ({est_base_ttc:,.0f} DH TTC) est inférieur "
+                f"de {abs(tri_div_pct):.1f}% au P25 des {comparable_count} comparables ({comparable_p25_ttc:,.0f} DH TTC) — "
+                "vérifier les quantités, la durée ou les postes cachés du CPS."
+            )
+        elif est_base_ttc > comparable_p75_ttc * 1.35:
+            tri_status = "DIVERGENT_HIGH"
+            tri_div_pct = round(((est_base_ttc - comparable_p75_ttc) / comparable_p75_ttc) * 100.0, 1)
+            tri_note = (
+                f"Alerte triangulation : notre coût de base ({est_base_ttc:,.0f} DH TTC) dépasse "
+                f"de {tri_div_pct:.1f}% le P75 des {comparable_count} comparables ({comparable_p75_ttc:,.0f} DH TTC) — "
+                "vérifier le régime (ex: sur-mesure vs CMS réutilisé) ou des prix unitaires surestimés."
+            )
+        else:
+            tri_status = "ALIGNED"
+            ref_p50 = comparable_p50_ttc or ((comparable_p25_ttc + comparable_p75_ttc) / 2.0)
+            tri_div_pct = round(((est_base_ttc - ref_p50) / ref_p50) * 100.0, 1)
+            tri_note = f"Cohérent avec le corridor Annexe B (n={comparable_count}, P25={comparable_p25_ttc:,.0f} – P75={comparable_p75_ttc:,.0f} DH TTC)."
+
+    return GroundedCostSummary(
+        overall_evidence_tier=overall_tier,
+        cost_reliability=cost_rel,
+        regime_labels=regime_labels,
+        direct_low_cost_ht=round(total_low_dir, 2) if has_any_priced_line else None,
+        direct_base_cost_ht=round(total_base_dir, 2) if has_any_priced_line else None,
+        direct_high_cost_ht=round(total_high_dir, 2) if has_any_priced_line else None,
+        indirects=indirects,
+        total_low_cost_ht=total_low_ht,
+        total_base_cost_ht=total_base_ht,
+        total_high_cost_ht=total_high_ht,
+        lines=grounded_lines,
+        hidden_cost_drivers=[
+            d for d in (plan_dict.get("hidden_cost_drivers") or [])[:8] if isinstance(d, dict)
+        ],
+        triangulation_status=tri_status,
+        triangulation_divergence_pct=tri_div_pct,
+        triangulation_note=tri_note,
+        web_queries_executed=web_queries_executed,
+        web_queries_cached=web_queries_cached,
+        fx_rates_used=fx_rates,
+    )
+
+
+def _to_web_source_ref(ev: Dict[str, Any], scaled_unit_ht: Optional[float]) -> WebSourceRef:
+    return WebSourceRef(
+        supplier_name=str(ev.get("supplier_name") or "Source web"),
+        product_title=ev.get("product_title"),
+        price_raw=_safe_float(ev.get("price_raw")),
+        currency=str(ev.get("currency") or "MAD"),
+        tax_basis=str(ev.get("tax_basis") or "UNKNOWN"),
+        unit_ht_mad=round(scaled_unit_ht, 2) if scaled_unit_ht is not None else None,
+        source_url=ev.get("source_url"),
+        source_domain=ev.get("source_domain"),
+        verification_status=str(ev.get("verification_status") or "SNIPPET_ONLY"),
+        match_type=str(ev.get("match_type") or "unknown"),
+    )
+
+
+async def extract_cost_grounding_plan(
+    *,
+    title: str,
+    source_type: str,
+    line_items: List[Dict[str, Any]],
+    dce_excerpts: Optional[List[str]] = None,
+    config: Optional[Dict[str, Any]] = None,
+    stage_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
+    """Single lightweight Gemini call to classify lines, extract CPS drivers & build WBS / web queries."""
+    from src.engine.v3.pipeline import _call_gemini_stage
+
+    cfg = config or {}
+    model = str(cfg.get("v3_stage1_model") or cfg.get("default_model") or "gemini-3.5-flash-lite")
+    payload = {
+        "source_type": source_type,
+        "title": title,
+        "line_items": [
+            {
+                "item_order": li.get("item_order") or (i + 1),
+                "designation": str(li.get("designation") or "")[:350],
+                "quantity": li.get("quantity"),
+                "unit": li.get("unit"),
+            }
+            for i, li in enumerate((line_items or [])[:15])
+        ],
+        "dce_excerpts": [str(ex)[:1800] for ex in (dce_excerpts or [])[:4]],
+    }
+    caller = stage_caller or _call_gemini_stage
+    res = await caller(
+        system_instruction=COST_ARCHETYPE_AND_WBS_SYSTEM_PROMPT,
+        user_payload="DOSSIER_A_DECOMPOSER:\n" + json.dumps(payload, ensure_ascii=False, indent=2),
+        model=model,
+        max_output_tokens=2000,
+        temperature=0.1,
+        timeout_s=int(cfg.get("timeout_s") or 35),
+        config=cfg,
+    )
+    parsed = res.get("parsed")
+    if isinstance(parsed, dict):
+        return {
+            "plan": parsed,
+            "model": res.get("model") or model,
+            "input_tokens": int(res.get("input_tokens") or 0),
+            "output_tokens": int(res.get("output_tokens") or 0),
+            "cost_usd": float(res.get("cost_usd") or 0.0),
+            "latency_ms": int(res.get("latency_ms") or 0),
+        }
+    return {"plan": {}, "model": model, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "latency_ms": 0}
+
+
+async def ground_top_lines_via_web(
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    portal_id: int,
+    plan: Dict[str, Any],
+    line_items: List[Dict[str, Any]],
+    config: Optional[Dict[str, Any]] = None,
+    created_by_email: Optional[str] = None,
+    search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    """Reuse cached SupplierPriceEvidence first, then run capped google_search on unpriced SKU/SaaS lines."""
+    cfg = config or {}
+    fx_rates = _resolve_fx_rates(cfg)
+    max_queries = max(0, min(int(cfg.get("cost_grounding_max_web_queries") or 3), 5))
+    allow_web = bool(cfg.get("price_research_enabled", False)) or (search_caller is not None)
+    search_model = str(cfg.get("price_research_model") or "gemini-3.6-flash")
+    fallback_model = str(cfg.get("fallback_model") or "gemini-3.5-flash-lite")
+
+    existing_resp = await list_price_evidence(session, tenant_id=tenant_id, portal_id=portal_id)
+    all_rows: List[Dict[str, Any]] = list(existing_resp.get("items") or [])
+    cached_lines = {
+        int(r["line_order"])
+        for r in all_rows
+        if r.get("line_order") is not None and r.get("verification_status") != "REJECTED"
+    }
+    web_cached = len(cached_lines)
+    web_executed = 0
+
+    if not allow_web or max_queries <= 0:
+        return all_rows, web_executed, web_cached
+
+    plan_lines = list(plan.get("lines") or [])
+    for pl in plan_lines:
+        if web_executed >= max_queries:
+            break
+        if not isinstance(pl, dict):
+            continue
+        arch = str(pl.get("archetype") or "").upper()
+        if arch not in ("SKU_HARDWARE", "SAAS_LICENSE"):
+            continue
+        query = str(pl.get("web_query") or "").strip()
+        if len(query) < 4:
+            continue
+        try:
+            lo = int(pl.get("item_order") or 1)
+        except (TypeError, ValueError):
+            lo = 1
+        if lo in cached_lines:
+            continue
+
+        try:
+            res = await asyncio.wait_for(
+                run_and_store_price_research(
+                    session,
+                    tenant_id=tenant_id,
+                    portal_id=portal_id,
+                    query_ref=query[:250],
+                    line_order=lo,
+                    model=search_model,
+                    fallback_model=fallback_model,
+                    created_by_email=created_by_email,
+                    search_caller=search_caller,
+                    fx_to_mad=fx_rates,
+                    mode="saas" if arch == "SAAS_LICENSE" else "sku",
+                ),
+                timeout=30,
+            )
+            new_items = list(res.get("items") or [])
+            all_rows.extend(new_items)
+            cached_lines.add(lo)
+            web_executed += 1
+        except Exception as exc:
+            logger.warning("[CostGrounding] Web grounding skipped for #%s line %s (%s): %s", portal_id, lo, query, exc)
+
+    return all_rows, web_executed, web_cached

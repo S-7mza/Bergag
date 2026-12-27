@@ -223,6 +223,7 @@ async def run_v3_analysis_pipeline(
     art91_info: Optional[Dict[str, Any]] = None,
     evidence_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
     hub_compliance_matrix: Optional[Dict[str, Any]] = None,
+    grounded_cost: Optional[Dict[str, Any]] = None,
     stage_caller: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Execute full Stage 0 → 1 → 2 → 3 → 4 pipeline and return validated v3.0 report + token totals."""
@@ -255,9 +256,12 @@ async def run_v3_analysis_pipeline(
     )
     s1_parsed = s1_res["parsed"]
 
-    # Feed normalized lines summary from Stage 1 into Stage 2 pricing
+    # Feed normalized lines summary from Stage 1 (+ optional grounded cost/WBS v3.1) into Stage 2 pricing
     norm_lines = json.dumps(s1_parsed.get("lines") or [], ensure_ascii=False)[:3000]
     s2_input = f"{facts_payload}\n\nLIGNES_NORMALISEES_STAGE1:\n{norm_lines}"
+    if isinstance(grounded_cost, dict) and grounded_cost:
+        gc_compact = json.dumps(grounded_cost, ensure_ascii=False)[:3500]
+        s2_input += f"\n\nCOUTS_SOURCES_ET_WBS_V31:\n{gc_compact}"
     s2_res = await caller(
         system_instruction=build_stage2_pricing_system_prompt(),
         user_payload=s2_input,
@@ -314,9 +318,18 @@ async def run_v3_post_mortem_pipeline(
     *,
     ctx: Any,
     config: Dict[str, Any],
+    session: Optional[Any] = None,
+    tenant_id: Optional[Any] = None,
+    user_email: Optional[str] = None,
     stage_caller: Optional[Callable[..., Any]] = None,
+    search_caller: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
-    """Execute dedicated Post-Mortem Forensics pipeline (deterministic economics + single LLM synthesis)."""
+    """Execute dedicated Post-Mortem Forensics pipeline (cost grounding/WBS + deterministic economics + single LLM synthesis)."""
+    from src.engine.v3.cost_grounding import (
+        compute_grounded_cost_scenarios,
+        extract_cost_grounding_plan,
+        ground_top_lines_via_web,
+    )
     from src.engine.v3.post_mortem import (
         assemble_post_mortem_report,
         compute_post_mortem_economics,
@@ -324,10 +337,77 @@ async def run_v3_post_mortem_pipeline(
     )
     from src.engine.v3.prompts import build_post_mortem_system_prompt, build_post_mortem_user_payload
 
+    caller = stage_caller or _call_gemini_stage
+    cg_metrics: Dict[str, Any] = {}
+    extra_in = extra_out = extra_lat = 0
+    extra_cost = 0.0
+
+    # Optional v3.1 Grounded Costing & WBS stage (runs automatically when enabled and not pre-populated)
+    run_grounding = (
+        getattr(ctx, "grounded_cost", None) is None
+        and bool(config.get("cost_grounding_enabled", True))
+        and session is not None
+        and tenant_id is not None
+    )
+    if run_grounding:
+        try:
+            plan_res = await extract_cost_grounding_plan(
+                title=str(getattr(ctx, "title", "") or ""),
+                source_type=str(getattr(ctx, "source_type", "bdc") or "bdc"),
+                line_items=list(getattr(ctx, "line_items", None) or []),
+                dce_excerpts=list(getattr(ctx, "dce_excerpts", None) or []),
+                config=config,
+                stage_caller=caller,
+            )
+            plan = plan_res.get("plan") or {}
+            extra_in += int(plan_res.get("input_tokens") or 0)
+            extra_out += int(plan_res.get("output_tokens") or 0)
+            extra_cost += float(plan_res.get("cost_usd") or 0.0)
+            extra_lat += int(plan_res.get("latency_ms") or 0)
+
+            ev_rows, web_exec, web_cached = await ground_top_lines_via_web(
+                session,
+                tenant_id=tenant_id,
+                portal_id=int(getattr(ctx, "portal_id", 0)),
+                plan=plan,
+                line_items=list(getattr(ctx, "line_items", None) or []),
+                config=config,
+                created_by_email=user_email,
+                search_caller=search_caller,
+            )
+            gc_summary = compute_grounded_cost_scenarios(
+                line_items=list(getattr(ctx, "line_items", None) or []),
+                plan=plan,
+                evidence_rows=ev_rows,
+                config=config,
+                source_type=str(getattr(ctx, "source_type", "bdc") or "bdc"),
+                tva_rate=float(getattr(ctx, "tva_rate", 20.0) or 20.0),
+                comparable_p25_ttc=getattr(ctx, "comparable_p25_ttc", None),
+                comparable_p50_ttc=getattr(ctx, "comparable_p50_ttc", None),
+                comparable_p75_ttc=getattr(ctx, "comparable_p75_ttc", None),
+                comparable_count=int(getattr(ctx, "comparable_count", 0) or 0),
+                legacy_base_cost_ht=getattr(ctx, "our_total_cost_ht", None),
+                legacy_estimation_source=str(getattr(ctx, "estimation_source", "none") or "none"),
+                web_queries_executed=web_exec,
+                web_queries_cached=web_cached,
+            )
+            ctx = ctx.model_copy(update={"grounded_cost": gc_summary.model_dump()})
+            cg_metrics = {
+                "model": plan_res.get("model"),
+                "in": extra_in,
+                "out": extra_out,
+                "cost_usd": round(extra_cost, 6),
+                "latency_ms": extra_lat,
+                "evidence_tier": gc_summary.overall_evidence_tier,
+                "web_executed": web_exec,
+                "web_cached": web_cached,
+            }
+        except Exception as cg_exc:
+            logger.warning("[PostMortem] Cost grounding stage skipped: %s", cg_exc)
+
     econ = compute_post_mortem_economics(ctx)
     user_payload = build_post_mortem_user_payload(ctx, econ)
     model = str(config.get("v3_stage1_model") or config.get("default_model") or "gemini-3.5-flash-lite")
-    caller = stage_caller or _call_gemini_stage
     temp = float(config.get("temperature") if config.get("temperature") is not None else 0.2)
     timeout_s = int(config.get("timeout_s") or 45)
     max_tokens = int(config.get("v3_max_output_tokens_stage1") or 2800)
@@ -349,23 +429,30 @@ async def run_v3_post_mortem_pipeline(
         model=model,
     )
     brief_md = render_post_mortem_brief_markdown(report)
+    total_in = int(res.get("input_tokens") or 0) + extra_in
+    total_out = int(res.get("output_tokens") or 0) + extra_out
+    total_cost = round(float(res.get("cost_usd") or 0.0) + extra_cost, 6)
+    total_lat = int(res.get("latency_ms") or 0) + extra_lat
+    metrics: Dict[str, Any] = {
+        "post_mortem": {
+            "model": model,
+            "in": int(res.get("input_tokens") or 0),
+            "out": int(res.get("output_tokens") or 0),
+            "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
+            "latency_ms": int(res.get("latency_ms") or 0),
+        }
+    }
+    if cg_metrics:
+        metrics["cost_grounding"] = cg_metrics
     return {
         "report": report,
         "brief_markdown": brief_md,
         "economics": econ.model_dump(),
         "model": model,
-        "input_tokens": int(res.get("input_tokens") or 0),
-        "output_tokens": int(res.get("output_tokens") or 0),
+        "input_tokens": total_in,
+        "output_tokens": total_out,
         "thinking_tokens": int(res.get("thinking_tokens") or 0),
-        "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
-        "latency_ms": int(res.get("latency_ms") or 0),
-        "stage_metrics": {
-            "post_mortem": {
-                "model": model,
-                "in": int(res.get("input_tokens") or 0),
-                "out": int(res.get("output_tokens") or 0),
-                "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
-                "latency_ms": int(res.get("latency_ms") or 0),
-            }
-        },
+        "cost_usd": total_cost,
+        "latency_ms": total_lat,
+        "stage_metrics": metrics,
     }

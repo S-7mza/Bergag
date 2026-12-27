@@ -321,8 +321,8 @@
                                           :class="report.outcome_status === 'attribue' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300'"
                                           x-text="report.outcome_status"></span>
                                     <span class="px-2 py-0.5 rounded-md text-[10px] font-bold border"
-                                          :class="report.cost_audit?.reliability === 'HIGH' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (report.cost_audit?.reliability === 'MEDIUM' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-200' : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-200')"
-                                          x-text="'Fiabilité coût : ' + (report.cost_audit?.reliability || '—')"></span>
+                                          :class="report.cost_audit?.reliability === 'HIGH' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (report.cost_audit?.reliability === 'MEDIUM' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-700 dark:text-cyan-200' : (report.cost_audit?.reliability === 'LOW_HEURISTIC' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-200' : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-200'))"
+                                          x-text="'Fiabilité coût : ' + (report.cost_audit?.reliability || '—') + (report.cost_audit?.evidence_tier && report.cost_audit.evidence_tier !== 'NONE' ? ' · ' + report.cost_audit.evidence_tier : '')"></span>
                                 </div>
                                 <h1 class="text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white leading-snug"
                                     x-text="report.title || tender?.title"></h1>
@@ -403,6 +403,79 @@
                                         <li x-text="note"></li>
                                     </template>
                                 </ul>
+                            </template>
+
+                            <!-- Grounded Costing v3.1: Provenance, WBS & Web Sources -->
+                            <template x-if="report.cost_audit?.grounded_cost?.lines?.length">
+                                <div class="space-y-2.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                        <span class="font-bold text-slate-800 dark:text-slate-100">Décomposition &amp; sources des coûts</span>
+                                        <span class="font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                                              x-text="(report.cost_audit.grounded_cost.web_queries_executed ? report.cost_audit.grounded_cost.web_queries_executed + ' rech. web' : '') + (report.cost_audit.grounded_cost.indirects?.total_indirects_ht ? ' · Indirects : +' + formatMad(report.cost_audit.grounded_cost.indirects.total_indirects_ht) + ' HT' : '')"></span>
+                                    </div>
+
+                                    <div x-show="report.cost_audit.grounded_cost.triangulation_note"
+                                         class="rounded-lg border px-2.5 py-2 text-[11px]"
+                                         :class="report.cost_audit.grounded_cost.triangulation_status === 'ALIGNED' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-200' : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200'"
+                                         x-text="report.cost_audit.grounded_cost.triangulation_note"></div>
+
+                                    <div class="space-y-2">
+                                        <template x-for="gl in report.cost_audit.grounded_cost.lines" :key="gl.item_order + '-' + gl.archetype">
+                                            <div class="rounded-xl bg-analysis-inset border p-2.5 space-y-1.5 text-[11px]">
+                                                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                                                    <span class="font-semibold text-slate-900 dark:text-white truncate max-w-[65%]" x-text="'#' + gl.item_order + ' · ' + gl.designation"></span>
+                                                    <div class="flex items-center gap-1 shrink-0">
+                                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200" x-text="gl.archetype"></span>
+                                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border"
+                                                              :class="gl.evidence_tier === 'USER_QUOTE' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (gl.evidence_tier === 'WEB_GROUNDED' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-700 dark:text-cyan-200' : (gl.evidence_tier === 'CPS_WBS_ESTIMATE' ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-200' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-200'))"
+                                                              x-text="gl.evidence_tier"></span>
+                                                    </div>
+                                                </div>
+                                                <div class="text-[10px] text-slate-600 dark:text-slate-300 font-mono" x-text="gl.formula_note"></div>
+
+                                                <!-- WBS breakdown table -->
+                                                <template x-if="gl.wbs_tasks?.length">
+                                                    <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700 mt-1">
+                                                        <table class="w-full text-[10px] font-mono text-left">
+                                                            <thead class="border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                                                                <tr>
+                                                                    <th class="px-2 py-1 font-sans">Tâche (CPS)</th>
+                                                                    <th class="px-2 py-1">Profil</th>
+                                                                    <th class="px-2 py-1 text-right">JH (min/base/max)</th>
+                                                                    <th class="px-2 py-1 text-right">Base HT</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+                                                                <template x-for="wt in gl.wbs_tasks" :key="wt.task">
+                                                                    <tr>
+                                                                        <td class="px-2 py-1 font-sans text-slate-800 dark:text-slate-200" x-text="wt.task"></td>
+                                                                        <td class="px-2 py-1 text-slate-500" x-text="wt.profile"></td>
+                                                                        <td class="px-2 py-1 text-right" x-text="wt.min_jh + ' / ' + wt.likely_jh + ' / ' + wt.max_jh"></td>
+                                                                        <td class="px-2 py-1 text-right font-semibold" x-text="formatMad(wt.base_ht)"></td>
+                                                                    </tr>
+                                                                </template>
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </template>
+
+                                                <!-- Verified web source links -->
+                                                <template x-if="gl.web_sources?.length">
+                                                    <div class="flex flex-wrap gap-1.5 pt-0.5">
+                                                        <template x-for="ws in gl.web_sources" :key="(ws.source_url || ws.supplier_name) + '-' + ws.unit_ht_mad">
+                                                            <a x-show="ws.source_url" :href="ws.source_url" target="_blank" rel="noopener noreferrer"
+                                                               class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-[10px] text-cyan-700 dark:text-cyan-200 hover:underline"
+                                                               x-text="ws.supplier_name + (ws.unit_ht_mad ? ' · ' + formatMad(ws.unit_ht_mad) + ' HT' : '') + ' ↗'"></a>
+                                                            <span x-show="!ws.source_url"
+                                                                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-300"
+                                                                  x-text="ws.supplier_name + (ws.unit_ht_mad ? ' · ' + formatMad(ws.unit_ht_mad) + ' HT' : '')"></span>
+                                                        </template>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </div>
                             </template>
                         </section>
 
