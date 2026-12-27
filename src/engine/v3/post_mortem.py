@@ -150,7 +150,7 @@ class PostMortemContext(BaseModel):
     title: str = ""
     source_type: str = "bdc"  # bdc | ao
     buyer_name: str = "Administration publique"
-    buyer_id: Optional[int] = None
+    buyer_id: Optional[str] = None
     category: Optional[str] = None
     published_at: Optional[str] = None
     deadline_at: Optional[str] = None
@@ -808,7 +808,7 @@ async def build_post_mortem_context_from_db(
         title=str(getattr(tender, "title", None) or ""),
         source_type=source_type,
         buyer_name=buyer_name,
-        buyer_id=buyer_id,
+        buyer_id=str(buyer_id) if buyer_id is not None else None,
         category=getattr(tender, "category", None),
         published_at=str(getattr(tender, "published_at", None) or "")[:10] or None,
         deadline_at=str(getattr(tender, "deadline_at", None) or "")[:16] or None,
