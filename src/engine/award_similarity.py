@@ -72,6 +72,9 @@ _GENERIC_SINGLE_MATCH_WORDS: Set[str] = {
     "dispositif", "dispositifs", "capteur", "capteurs", "boitier", "boitiers",
     "coffret", "coffrets", "kit", "kits", "pack", "element", "elements",
     "qualite", "securite", "etude", "etudes", "formation",
+    "entretien", "reparation", "reparations", "depannage", "curative", "preventive",
+    "installation", "installations", "verification", "intervention", "interventions",
+    "fourniture", "fournitures", "equipement", "equipements",
 }
 
 _HIGH_SIGNAL_SHORT_TOKENS: Set[str] = {

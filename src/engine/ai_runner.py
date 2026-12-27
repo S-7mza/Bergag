@@ -26,8 +26,10 @@ _CLAUSE_KEYWORDS = re.compile(
     r"(caution|provisoire|définitive|garantie|référence|attestation|chiffre d'affaires|"
     r"capacité financière|agrément|qualification|iso|visite|échantillon|démonstration|"
     r"délai d'exécution|délai de livraison|pénalité|allotissement|critère|notation|"
-    r"moins-disant|mieux-disant|bordereau|anrt|import|dédouanement|maintenance|sav|"
-    r"formation|cv|profil|éliminatoire|rejet)",
+    r"moins-disant|mieux-disant|bordereau|détail estimatif|prix n[°o]|anrt|import|dédouanement|"
+    r"maintenance|sav|formation|cv|profil|éliminatoire|rejet|étalonnage|organisme agréé|"
+    r"six mois|tous les six|reconductible|mettler|ind246|gdd|brehm|capteur|indicateur|"
+    r"pèse-palette|dossier administratif|dossier technique|offre technique|règlement des marchés)",
     re.IGNORECASE,
 )
 
@@ -205,7 +207,8 @@ def select_critical_dce_excerpts(dce_bundle: Optional[Dict[str, Any]], max_chars
         if used + cost > max_chars:
             if not chosen and max_chars > 200:
                 chosen.append((order, fname, chunk[: max_chars - 30]))
-            break
+                break
+            continue
         chosen.append((order, fname, chunk))
         used += cost
 

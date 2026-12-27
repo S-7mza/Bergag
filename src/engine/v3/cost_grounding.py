@@ -1148,6 +1148,9 @@ def compute_grounded_cost_scenarios(
     web_queries_executed: int = 0,
     web_queries_cached: int = 0,
     payment_days_override: Optional[int] = None,
+    ao_estimation_mad: Optional[float] = None,
+    ao_caution_provisoire_mad: Optional[float] = None,
+    dce_text: str = "",
 ) -> GroundedCostSummary:
     """Pure deterministic aggregator producing 3-point driver-based costs + provenance tiers."""
     tjm_grid = _resolve_tjm_grid(config)
@@ -1614,7 +1617,22 @@ def compute_grounded_cost_scenarios(
         cost_rel = "UNRELIABLE"
 
     # Compute Moroccan indirects & BFR ONLY when we have grounded/WBS lines
-    cps_terms = plan_dict.get("cps_terms") if isinstance(plan_dict.get("cps_terms"), dict) else {}
+    cps_terms = dict(plan_dict.get("cps_terms")) if isinstance(plan_dict.get("cps_terms"), dict) else {}
+    # Override generic defaults with deterministic clauses parsed straight from the real DCE / AO metadata
+    _dce_low = str(dce_text or "")
+    if _dce_low:
+        if re.search(r"tous\s+les\s+(?:six|6)\s+mois", _dce_low, re.IGNORECASE):
+            cps_terms["payment_days"] = max(int(_safe_float(cps_terms.get("payment_days"), 0) or 0), 180)
+        elif re.search(r"tous\s+les\s+(?:trois|3)\s+mois", _dce_low, re.IGNORECASE):
+            cps_terms["payment_days"] = max(int(_safe_float(cps_terms.get("payment_days"), 0) or 0), 90)
+        if re.search(r"garantie\s+minimale.{0,140}(?:trois|3)\s*\(?3?\)?\s*ans?", _dce_low, re.IGNORECASE | re.DOTALL):
+            cps_terms["warranty_months"] = max(int(_safe_float(cps_terms.get("warranty_months"), 0) or 0), 36)
+        elif re.search(r"garantie\s+minimale.{0,140}(?:deux|2)\s*\(?2?\)?\s*ans?", _dce_low, re.IGNORECASE | re.DOTALL):
+            cps_terms["warranty_months"] = max(int(_safe_float(cps_terms.get("warranty_months"), 0) or 0), 24)
+    if ao_caution_provisoire_mad and ao_estimation_mad and ao_estimation_mad > 0:
+        real_c_pct = round((float(ao_caution_provisoire_mad) / float(ao_estimation_mad)) * 100.0, 2)
+        if 0.1 <= real_c_pct <= 10.0:
+            cps_terms["caution_pct"] = real_c_pct
     indirects = IndirectCostsBreakdown()
     total_low_ht: Optional[float] = None
     total_base_ht: Optional[float] = None
@@ -1649,23 +1667,53 @@ def compute_grounded_cost_scenarios(
                 cold_chain=eff_cold_chain,
                 freight_note_detail=freight_detail,
             )
+        if re.search(r"p[ée]nalit[ée].{0,160}(\d[\d\s.,]*\s*(?:dhs?|mad|dirhams?))", _dce_low, re.IGNORECASE | re.DOTALL):
+            _m_pen = re.search(r"p[ée]nalit[ée].{0,160}?(\d[\d\s.,]*\s*(?:dhs?|mad|dirhams?))", _dce_low, re.IGNORECASE | re.DOTALL)
+            if _m_pen:
+                indirects.notes.append(f"Risque pénalité retard CPS : {' '.join(_m_pen.group(1).split())}/jour (plafond 10%)")
         ind_tot = indirects.total_indirects_ht
         total_low_ht = round(total_low_dir + ind_tot * 0.85, 2)
         total_base_ht = round(total_base_dir + ind_tot, 2)
         total_high_ht = round(total_high_dir + ind_tot * 1.15, 2)
 
-    # Top-down Annexe B Triangulation check (> 35% divergence from P25–P75 corridor)
+    # Top-down Annexe B Triangulation & AO Estimation MO sanity gate
     tri_status = "NO_CORRIDOR"
     tri_div_pct: Optional[float] = None
     tri_note: Optional[str] = None
+    est_base_ttc_check = (
+        total_base_ht * (1.0 + max(0.0, tva_rate) / 100.0)
+        if (total_base_ht and total_base_ht > 0)
+        else None
+    )
+    if est_base_ttc_check is not None and ao_estimation_mad and ao_estimation_mad > 0:
+        est_mo = float(ao_estimation_mad)
+        mo_gap_pct = round(((est_base_ttc_check - est_mo) / est_mo) * 100.0, 1)
+        if est_base_ttc_check < est_mo * 0.50:
+            tri_status = "DIVERGENT_LOW"
+            tri_div_pct = mo_gap_pct
+            tri_note = (
+                f"Écart critique vs estimation MO : notre coût de base ({est_base_ttc_check:,.0f} DH TTC) "
+                f"est inférieur de {abs(mo_gap_pct):.1f}% à l'estimation ({est_mo:,.0f} DH TTC) — "
+                "le modèle WBS ne couvre probablement pas les fournitures matérielles, BPDE ou sous-traitance agréée du CPS."
+            )
+            cost_rel = "LOW_HEURISTIC"
+        elif est_base_ttc_check > est_mo * 1.50:
+            tri_status = "DIVERGENT_HIGH"
+            tri_div_pct = mo_gap_pct
+            tri_note = (
+                f"Écart critique vs estimation MO : notre coût de base ({est_base_ttc_check:,.0f} DH TTC) "
+                f"dépasse de {mo_gap_pct:.1f}% l'estimation ({est_mo:,.0f} DH TTC) — vérifier la durée (annuelle vs pluriannuelle) et les prix unitaires."
+            )
+            cost_rel = "LOW_HEURISTIC"
+
     if (
-        total_base_ht
-        and total_base_ht > 0
+        tri_status == "NO_CORRIDOR"
+        and est_base_ttc_check is not None
         and comparable_count >= 3
         and comparable_p25_ttc
         and comparable_p75_ttc
     ):
-        est_base_ttc = total_base_ht * (1.0 + max(0.0, tva_rate) / 100.0)
+        est_base_ttc = est_base_ttc_check
         if est_base_ttc < comparable_p25_ttc * 0.65:
             tri_status = "DIVERGENT_LOW"
             tri_div_pct = round(((est_base_ttc - comparable_p25_ttc) / comparable_p25_ttc) * 100.0, 1)
@@ -1701,9 +1749,30 @@ def compute_grounded_cost_scenarios(
             ov_lvl, ov_lbl = "LOW", "Confiance faible — devis requis"
         weakest = min(priced_glines, key=lambda g: g.price_confidence_score)
         ov_reason = weakest.price_confidence_reason
+        # Hard confidence downgrade when cost estimate diverges > 35-50% from estimation MO or comparables
+        if tri_status in ("DIVERGENT_LOW", "DIVERGENT_HIGH"):
+            ov_score = min(ov_score, 32)
+            ov_lvl = "LOW"
+            ov_lbl = "Confiance faible — devis & BPDE requis"
+            ov_reason = tri_note or ov_reason
     else:
         ov_score, ov_lvl, ov_lbl = 0, "LOW", "Aucun prix trouvé — devis requis"
         ov_reason = "Aucune source tarifaire exploitable n'a été trouvée."
+
+    # Hide web/IT presets (CMS / ESN) on physical/industrial equipment maintenance tenders
+    _is_industrial_maint = bool(
+        re.search(
+            r"\b(?:ponts?\s+bascules?|p[èe]ses?\s*palettes?|pesage|m[ée]trolog|[ée]talonnage|"
+            r"ascenseurs?|groupes?\s+[ée]lectrog[èe]nes?|climatisation|chaudi[èe]res?|compresseurs?|"
+            r"chambres?\s+froides?|plomberie|flotte|v[ée]hicules?|engins?|transformateurs?)\b",
+            f"{title} {all_desigs}".lower(),
+        )
+    )
+    filtered_presets = [
+        p for p in MOROCCAN_OPERATING_PRESETS
+        if dominant_arch in (p.get("archetypes") or [])
+        and not (_is_industrial_maint and p.get("code") in ("cms_reuse", "esn_custom"))
+    ]
 
     return GroundedCostSummary(
         overall_evidence_tier=overall_tier,
@@ -1734,7 +1803,7 @@ def compute_grounded_cost_scenarios(
         tva_rate_reason=tva_rate_reason,
         tjm_grid_used=tjm_grid,
         dominant_archetype=dominant_arch,
-        presets=[p for p in MOROCCAN_OPERATING_PRESETS if dominant_arch in (p.get("archetypes") or [])],
+        presets=filtered_presets,
         cps_terms={
             "warranty_months": int(_safe_float(cps_terms.get("warranty_months"), 12) or 12),
             "payment_days": int(payment_days_override or _safe_float(cps_terms.get("payment_days"), 90) or 90),

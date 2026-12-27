@@ -851,6 +851,9 @@ async def run_ai_auto_analysis(
                         comparable_p75_ttc=_p75,
                         web_queries_executed=_w_exec,
                         web_queries_cached=_w_cached,
+                        ao_estimation_mad=float(ao_detail.estimation_mad) if (ao_detail and getattr(ao_detail, "estimation_mad", None)) else None,
+                        ao_caution_provisoire_mad=float(ao_detail.caution_provisoire_mad) if (ao_detail and getattr(ao_detail, "caution_provisoire_mad", None)) else None,
+                        dce_text=_dce_all_txt,
                     ).model_dump()
                     prebid_cg_metrics = {
                         "model": _plan_res.get("model"),

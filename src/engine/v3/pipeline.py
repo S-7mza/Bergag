@@ -395,6 +395,7 @@ async def run_v3_post_mortem_pipeline(
                 legacy_estimation_source=str(getattr(ctx, "estimation_source", "none") or "none"),
                 web_queries_executed=web_exec,
                 web_queries_cached=web_cached,
+                ao_estimation_mad=getattr(ctx, "ao_estimation_mad", None),
             )
             ctx = ctx.model_copy(update={"grounded_cost": gc_summary.model_dump()})
             cg_metrics = {

@@ -186,3 +186,80 @@ def test_sdl_regulation_cost_drivers_and_no_false_additif_alert():
     assert "3 ans" in terms_j.lower()
     assert "reconductible" in terms_j.lower()
 
+
+def test_grounded_cost_uses_real_cps_terms_hides_it_presets_and_gates_confidence():
+    from src.engine.v3.cost_grounding import compute_grounded_cost_scenarios
+
+    dce = (
+        "Le paiement des prestations sera effectué tous les six mois.\n"
+        "Durée de garantie minimale du Kit indicateur est de trois (3) ans.\n"
+        "Pénalité forfaitaire par jour calendaire de retard de 500,00 Dhs.\n"
+    )
+    gc = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Entretien et maintenance des ponts bascules électroniques", "quantity": 1, "unit": "F"}],
+        plan={
+            "lines": [{
+                "item_order": 1,
+                "archetype": "EFFORT_WBS",
+                "wbs_tasks": [{"task": "Maintenance préventive", "min_jh": 5, "likely_jh": 10, "max_jh": 15, "profile": "confirmed"}],
+            }],
+            "cps_terms": {"payment_days": 60, "warranty_months": 12, "caution_pct": 1.5},
+        },
+        source_type="ao",
+        title="ENTRETIEN ET MAINTENANCE DES PONTS BASCULES ELECTRONIQUES",
+        delivery_location="CASABLANCA",
+        ao_estimation_mad=563880.0,
+        ao_caution_provisoire_mad=14000.0,
+        dce_text=dce,
+    )
+    # Real CPS terms override generic defaults
+    assert gc.cps_terms["payment_days"] == 180
+    assert gc.cps_terms["warranty_months"] == 36
+    assert gc.cps_terms["caution_pct"] == 2.48
+    assert any("500,00 Dhs/jour" in n for n in gc.indirects.notes)
+    # IT/web presets hidden on industrial equipment maintenance AO
+    pcodes = [p["code"] for p in gc.presets]
+    assert "cms_reuse" not in pcodes
+    assert "esn_custom" not in pcodes
+    assert "pme_internal" in pcodes
+    # Sanity gate downgrades confidence when cost is >50% below estimation MO (563,880 DH)
+    assert gc.triangulation_status == "DIVERGENT_LOW"
+    assert gc.cost_reliability == "LOW_HEURISTIC"
+    assert gc.price_confidence_level == "LOW"
+    assert gc.price_confidence_score <= 32
+
+
+def test_award_similarity_rejects_generic_entretien_cross_domain_matches():
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    import uuid
+    from src.engine.award_similarity import AwardSimilarityEngine
+
+    target = "ENTRETIEN ET MAINTENANCE DES PONTS BASCULES ELECTRONIQUES CASABLANCA"
+    candidates = [
+        SimpleNamespace(
+            id=uuid.uuid4(), reference="46/25/CR",
+            title_raw="ENTRETIEN ET MAINTENANCE DU RESEAU DE LA SIGNALISATION LUMINEUSE TRICOLORE DE RABAT",
+            buyer_name_raw="COMMUNE RABAT", winner_name="STE PROMETI",
+            amount_ttc=Decimal("17846697.19"), devis_received_count=3,
+            status="Attribué", published_at=datetime.now(timezone.utc),
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(), reference="01/CC/2026",
+            title_raw="TRAVAUX D'ENTRETIEN DES INSTALLATIONS ET ABORDS ROUTIERS DE CASABLANCA",
+            buyer_name_raw="COMMUNE CASABLANCA", winner_name="STE BOURANIME",
+            amount_ttc=Decimal("6781500.00"), devis_received_count=4,
+            status="Attribué", published_at=datetime.now(timezone.utc),
+        ),
+    ]
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title=target,
+        line_item_titles=[],
+        buyer_name="CASABLANCA PRESTATIONS",
+        candidates=candidates,
+        min_similarity=30.0,
+    )
+    refs = [a["reference"] for a in res.get("similar_awards") or []]
+    assert "46/25/CR" not in refs
+    assert "01/CC/2026" not in refs
+
