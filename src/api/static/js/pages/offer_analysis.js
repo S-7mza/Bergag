@@ -65,6 +65,10 @@ function offerAnalysisPage(portalId) {
         bpdeFeedbackIsError: false,
         avisVisionLoading: false,
         avisVisionResult: null,
+        timelineFilter: 'all',
+        timelineT0Override: '',
+        timelineOpen: true,
+        timelineLedgerTab: 'calendar', // 'calendar' | 'cashflow'
 
         // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
         simParams: {
@@ -1878,6 +1882,113 @@ function offerAnalysisPage(portalId) {
             } finally {
                 this.avisVisionLoading = false;
             }
+        },
+
+        get computedTimeline() {
+            const base = this.pricingLimits?.payment_calendar?.project_timeline;
+            if (!base) return null;
+            const origT0 = base.start_date_iso;
+            const ovT0 = (this.timelineT0Override || '').trim();
+            const fmtFr = (iso) => {
+                if (!iso) return '—';
+                const parts = iso.split('-');
+                if (parts.length !== 3) return iso;
+                const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+                const m = Math.max(0, Math.min(11, Number(parts[1]) - 1));
+                return `${parts[2]} ${months[m]} ${parts[0]}`;
+            };
+            const addDays = (iso, delta) => {
+                if (!iso) return iso;
+                const d = new Date(iso + 'T00:00:00Z');
+                d.setUTCDate(d.getUTCDate() + Number(delta || 0));
+                return d.toISOString().slice(0, 10);
+            };
+            const diffDays = (a, b) => Math.round((new Date(a + 'T00:00:00Z') - new Date(b + 'T00:00:00Z')) / 86400000);
+            const delta = (ovT0 && /^\d{4}-\d{2}-\d{2}$/.test(ovT0) && origT0) ? diffDays(ovT0, origT0) : 0;
+
+            const shiftMs = (base.milestones || []).map(m => {
+                const shift = (!m.frozen_on_t0_shift && delta !== 0);
+                const dIso = shift ? addDays(m.date_iso, delta) : m.date_iso;
+                const sIso = m.stress_date_iso ? (shift ? addDays(m.stress_date_iso, delta) : m.stress_date_iso) : null;
+                const iIso = m.invoice_date_iso ? (shift ? addDays(m.invoice_date_iso, delta) : m.invoice_date_iso) : null;
+                return {
+                    ...m,
+                    date_iso: dIso,
+                    date_fr: fmtFr(dIso),
+                    stress_date_iso: sIso,
+                    stress_date_fr: sIso ? fmtFr(sIso) : null,
+                    invoice_date_iso: iIso,
+                    invoice_date_fr: iIso ? fmtFr(iIso) : null,
+                    certainty: (m.id === 'START_T0' && delta !== 0) ? 'EXACT' : m.certainty,
+                };
+            }).sort((a, b) => a.date_iso.localeCompare(b.date_iso));
+
+            const startIso = delta !== 0 ? addDays(base.start_date_iso, delta) : base.start_date_iso;
+            const endIso = delta !== 0 ? addDays(base.execution_end_iso, delta) : base.execution_end_iso;
+            const recIso = delta !== 0 ? addDays(base.reception_definitive_iso, delta) : base.reception_definitive_iso;
+            const allDates = shiftMs.map(m => m.date_iso);
+            shiftMs.forEach(m => { if (m.stress_date_iso) allDates.push(m.stress_date_iso); });
+            allDates.sort();
+            const spanStart = addDays(allDates[0], -10);
+            const spanEnd = addDays(allDates[allDates.length - 1], 15);
+            const totalDays = Math.max(1, diffDays(spanEnd, spanStart));
+            const pct = (iso) => Math.round(Math.max(0, Math.min(100, (diffDays(iso, spanStart) / totalDays) * 100)) * 10) / 10;
+
+            const milestones = shiftMs.map(m => ({
+                ...m,
+                pos_pct: pct(m.date_iso),
+                stress_pos_pct: m.stress_date_iso ? pct(m.stress_date_iso) : null,
+            }));
+            const paymentNodes = milestones.filter(m => m.category === 'PAYMENT');
+            const otherNodes = milestones.filter(m => m.category !== 'PAYMENT');
+            const firstPay = paymentNodes.find(p => p.type === 'invoice') || paymentNodes[0] || null;
+            const lastPay = paymentNodes.length ? paymentNodes[paymentNodes.length - 1] : null;
+            const dlIso = base.anchor_deadline_iso;
+            const phases = [
+                { id: 'dead_zone', label: `Zone morte (${Math.max(0, diffDays(startIso, dlIso))} j)`, color: 'amber', start_pct: pct(dlIso), width_pct: Math.max(1.5, pct(startIso) - pct(dlIso)) },
+                { id: 'execution', label: 'Exécution', color: 'blue', start_pct: pct(startIso), width_pct: Math.max(2.0, pct(endIso) - pct(startIso)) },
+            ];
+            if (recIso && recIso > endIso) {
+                phases.push({ id: 'warranty', label: 'Garantie & Retenue', color: 'violet', start_pct: pct(endIso), width_pct: Math.max(2.0, pct(recIso) - pct(endIso)) });
+            }
+            const todayIso = base.today_iso;
+            const todayPct = (todayIso >= spanStart && todayIso <= spanEnd) ? pct(todayIso) : null;
+            const axisTicks = [0, 0.25, 0.5, 0.75, 1].map(f => {
+                const td = addDays(spanStart, Math.round(totalDays * f));
+                const ps = td.split('-');
+                const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+                return { pct: Math.round(f * 100), label: `${months[Math.max(0, Math.min(11, Number(ps[1]) - 1))]} ${ps[0]}` };
+            });
+
+            return {
+                ...base,
+                start_date_iso: startIso,
+                start_date_fr: fmtFr(startIso),
+                start_date_certainty: delta !== 0 ? 'EXACT' : base.start_date_certainty,
+                execution_end_iso: endIso,
+                execution_end_fr: fmtFr(endIso),
+                first_payment_fr: firstPay ? firstPay.date_fr : '—',
+                first_payment_stress_fr: firstPay ? firstPay.stress_date_fr : '—',
+                first_payment_amount_mad: firstPay ? firstPay.amount_mad : null,
+                last_payment_fr: lastPay ? lastPay.date_fr : '—',
+                last_payment_amount_mad: lastPay ? lastPay.amount_mad : null,
+                milestones,
+                payment_milestones: paymentNodes,
+                other_milestones: otherNodes,
+                phases,
+                axis_ticks: axisTicks,
+                today_pct: todayPct,
+                dead_zone_days: Math.max(0, diffDays(startIso, dlIso)),
+            };
+        },
+
+        get filteredTimelineMilestones() {
+            const tl = this.computedTimeline;
+            if (!tl) return [];
+            const f = this.timelineFilter || 'all';
+            if (f === 'all') return tl.milestones || [];
+            if (f === 'guarantee_renewal') return (tl.milestones || []).filter(m => m.category === 'GUARANTEE' || m.category === 'CONTRACT_RENEWAL');
+            return (tl.milestones || []).filter(m => m.category === f);
         },
 
         async applyDbSyncSuggestions(fields = null) {

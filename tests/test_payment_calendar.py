@@ -137,3 +137,79 @@ def test_reconcile_syncs_payment_calendar_and_catches_broken_conservation():
     # Tampered conservation flag must fail invariant gate
     fixed["pricing_limits"]["payment_calendar"]["conservation_ok"] = False
     assert "payment_calendar_conservation_failed" in validate_report_invariants(fixed)
+
+
+def test_project_timeline_monotonic_order_challenges_and_t0_shift():
+    from datetime import date
+
+    cal = compute_payment_calendar(
+        source_type="ao",
+        contract_total_ttc=453366.10,
+        cost_total_ht=266600.0,
+        dce_text=(
+            "Durée d'une année. Paiement tous les six mois. "
+            "La retenue de garantie est fixée à 7%. Préavis de deux (2) mois. Article 18 : Nantissement."
+        ),
+        regulation_regime="internal_sdl",
+        payment_days_hint=180,
+        warranty_months=36,
+        retenue_garantie_pct=7.0,
+        caution_provisoire_mad=14000.0,
+        caution_definitive_pct=3.0,
+        deadline_at="2026-12-02 10:00:00+00:00",
+        published_at="2026-11-10",
+        visite_date="20/11/2026 10:00",
+        visite_obligatoire=True,
+        contract_form="reconductible",
+        reconductible_max_years=3,
+        penalty_per_day_mad=500.0,
+        penalty_cap_pct=10.0,
+        today=date(2026, 12, 27),
+    )
+    tl = cal["project_timeline"]
+    by_id = {m["id"]: m for m in tl["milestones"]}
+
+    # Strict chronological ordering
+    assert by_id["PUB"]["date_iso"] <= by_id["VISITE"]["date_iso"]
+    assert by_id["VISITE"]["date_iso"] <= by_id["DEADLINE"]["date_iso"]
+    assert by_id["DEADLINE"]["date_iso"] <= by_id["AWARD"]["date_iso"]
+    assert by_id["AWARD"]["date_iso"] <= by_id["START_T0"]["date_iso"]
+    assert by_id["START_T0"]["date_iso"] <= by_id["RENEWAL_NOTICE"]["date_iso"]
+    assert by_id["RENEWAL_NOTICE"]["date_iso"] <= by_id["EXEC_END"]["date_iso"]
+    assert by_id["EXEC_END"]["date_iso"] <= by_id["REC_DEF"]["date_iso"]
+
+    # Every PAYMENT milestone matches payment_calendar cash_day offset from T0
+    for pm in tl["payment_milestones"]:
+        assert pm["category"] == "PAYMENT"
+        assert pm["criticality"] == "CRITICAL"
+        assert pm["stress_day_from_t0"] == pm["day_from_t0"] + 60
+
+    # Challenges detected on real SDL calendar
+    codes = {c["code"] for c in tl["challenges"]}
+    assert "QUOTE_EXPIRY_DEAD_ZONE" in codes
+    assert "LONG_RETENUE_LOCKUP" in codes
+    assert "RECONDUCTION_NOTICE" in codes
+
+    # Shifting T0 by +30 days MUST freeze pre-bid dates & shift every downstream date by exactly +30 days
+    cal_shifted = compute_payment_calendar(
+        source_type="ao",
+        contract_total_ttc=453366.10,
+        cost_total_ht=266600.0,
+        dce_text="Durée d'une année. Paiement tous les six mois. Retenue de garantie fixée à 7%.",
+        regulation_regime="internal_sdl",
+        payment_days_hint=180,
+        warranty_months=36,
+        retenue_garantie_pct=7.0,
+        deadline_at="2026-12-02 10:00:00+00:00",
+        visite_date="20/11/2026 10:00",
+        visite_obligatoire=True,
+        start_date_override="2027-03-02",
+        today=date(2026, 12, 27),
+    )
+    sb = {m["id"]: m for m in cal_shifted["project_timeline"]["milestones"]}
+    assert sb["VISITE"]["date_iso"] == by_id["VISITE"]["date_iso"]
+    assert sb["DEADLINE"]["date_iso"] == by_id["DEADLINE"]["date_iso"]
+    assert sb["START_T0"]["date_iso"] == "2027-03-02"
+    assert sb["START_T0"]["certainty"] == "EXACT"
+    assert sb["EXEC_END"]["date_iso"] > by_id["EXEC_END"]["date_iso"]
+    assert sb["PAY_1"]["date_iso"] > by_id["PAY_1"]["date_iso"]

@@ -404,6 +404,10 @@ def compute_pricing_limits(
     similarity_data: Optional[Dict[str, Any]] = None,
     tva_rate: float = 20.0,
     is_closed_pending_award: bool = False,
+    deadline_at: Any = None,
+    published_at: Any = None,
+    visite_date: Any = None,
+    visite_obligatoire: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Compute transparent, provenance-tagged pricing limits (HT & TTC) with zero hidden defaults."""
     ev = llm_evidence if isinstance(llm_evidence, dict) else {}
@@ -754,6 +758,11 @@ def compute_pricing_limits(
     if bpde_cost_rollup.get("complete") and bpde_cost_rollup.get("break_even_ht"):
         cal_total_ttc = round((float(bpde_cost_rollup["break_even_ht"]) / 0.75) * (1.0 + eff_tva / 100.0), 2)
     cal_cost_ht = _to_float(bpde_cost_rollup.get("purchase_total_ht")) or _to_float(gc_base_ht)
+    _eff_vis_date = visite_date if visite_date is not None else (getattr(ao_detail, "visite_date", None) if ao_detail is not None else None)
+    _eff_vis_obl = bool(visite_obligatoire) if visite_obligatoire is not None else bool(
+        (getattr(ao_detail, "visite_obligatoire", False) if ao_detail is not None else False)
+        or re.search(r"visite\s+des\s+lieux\s+(?:est\s+)?obligatoire", dce_s, re.IGNORECASE)
+    )
     payment_calendar = compute_payment_calendar(
         source_type=source_type,
         contract_total_ttc=cal_total_ttc,
@@ -767,6 +776,14 @@ def compute_pricing_limits(
         caution_provisoire_mad=round(caution_mad, 2) if caution_mad else None,
         caution_definitive_pct=caution_def_pct,
         bpde_lines=bpde_lines[:40],
+        deadline_at=deadline_at,
+        published_at=published_at,
+        visite_date=_eff_vis_date,
+        visite_obligatoire=_eff_vis_obl,
+        contract_form=contract_form or None,
+        reconductible_max_years=int(recond_years) if recond_years else None,
+        penalty_per_day_mad=penalty_day_mad,
+        penalty_cap_pct=penalty_cap_pct,
     )
 
     return {

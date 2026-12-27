@@ -371,6 +371,8 @@ async def run_v3_analysis_pipeline(
                 grounded_cost=grounded_cost,
                 similarity_data=similarity_data,
                 is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
+                deadline_at=getattr(tender, "deadline_at", None),
+                published_at=getattr(tender, "published_at", None),
             )
             built["report"]["pricing_limits"] = _pl_out
             if (_pl_out.get("bpde_cost_rollup") or {}).get("complete"):

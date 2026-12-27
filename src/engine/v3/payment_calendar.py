@@ -10,11 +10,442 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 
 _PME_ANNUAL_RATE = 0.065  # 6.5%/yr indicative Moroccan PME financing rate
 _STRESS_EXTRA_DAYS = 60
+_FR_MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+
+
+def _parse_date(val: Any) -> Optional[date]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    m_iso = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", s)
+    if m_iso:
+        try:
+            return date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+        except ValueError:
+            return None
+    m_fr = re.search(r"\b(\d{1,2})/(\d{1,2})/(20\d{2})\b", s)
+    if m_fr:
+        try:
+            return date(int(m_fr.group(3)), int(m_fr.group(2)), int(m_fr.group(1)))
+        except ValueError:
+            return None
+    return None
+
+
+def _fmt_fr(d: Optional[date]) -> str:
+    if d is None:
+        return "—"
+    return f"{d.day:02d} {_FR_MONTHS[d.month - 1]} {d.year}"
+
+
+def _is_treasury_year_end(d: date) -> bool:
+    return (d.month == 11 and d.day >= 15) or d.month == 12 or (d.month == 1 and d.day <= 15)
+
+
+def _pos_pct(d: date, span_start: date, total_days: int) -> float:
+    if total_days <= 0:
+        return 0.0
+    return round(max(0.0, min(100.0, ((d - span_start).days / total_days) * 100.0)), 2)
+
+
+def build_project_timeline(
+    *,
+    payment_calendar: Dict[str, Any],
+    deadline_at: Any = None,
+    published_at: Any = None,
+    visite_date: Any = None,
+    visite_obligatoire: bool = False,
+    start_date_override: Any = None,
+    dce_text: str = "",
+    contract_form: Optional[str] = None,
+    reconductible_max_years: Optional[int] = None,
+    penalty_per_day_mad: Optional[float] = None,
+    penalty_cap_pct: Optional[float] = None,
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Convert relative payment offsets into a dated, typed, challenge-aware Project Master Timeline."""
+    ref_today = today or datetime.now(timezone.utc).date()
+    is_bdc = str(payment_calendar.get("procedure") or "AO").upper() == "BDC"
+    dce_s = str(dce_text or "")
+
+    dl_date = _parse_date(deadline_at) or ref_today
+    dl_certainty = "EXACT" if _parse_date(deadline_at) is not None else "HYPOTHESE"
+    pub_date = _parse_date(published_at)
+    vis_date = _parse_date(visite_date)
+
+    # Offer validity (validité des offres) & notice period (préavis reconduction)
+    offer_validity_days = 60 if not is_bdc else 30
+    offer_val_cert = "REGLE_LEGALE" if not is_bdc else "HYPOTHESE"
+    m_ov = re.search(r"validit[ée]\s+des\s+offres?.{0,80}?(\d{2,3})\s*jours?", dce_s, re.IGNORECASE | re.DOTALL)
+    if m_ov:
+        offer_validity_days = max(15, min(180, int(m_ov.group(1))))
+        offer_val_cert = "PDF_VERBATIM"
+
+    notice_days = 60
+    if re.search(r"pr[ée]avis\s+de\s+(?:trois|3)\s*mois", dce_s, re.IGNORECASE):
+        notice_days = 90
+    elif re.search(r"pr[ée]avis\s+de\s+(?:un|1)\s*mois", dce_s, re.IGNORECASE):
+        notice_days = 30
+    elif re.search(r"pr[ée]avis\s+de\s+(?:deux|2)\s*mois", dce_s, re.IGNORECASE):
+        notice_days = 60
+
+    # Dead zone: deadline -> award -> caution définitive -> T0 (Ordre de Service)
+    award_offset = 10 if is_bdc else 35
+    award_date = dl_date + timedelta(days=award_offset)
+    t0_override = _parse_date(start_date_override)
+    if t0_override is not None:
+        t0_date = t0_override
+        t0_certainty = "EXACT"
+    else:
+        t0_date = award_date + timedelta(days=(5 if is_bdc else 25))
+        t0_certainty = "ESTIMATED"
+
+    exec_days = int(payment_calendar.get("execution_days") or (30 if is_bdc else 365))
+    exec_end_date = t0_date + timedelta(days=exec_days)
+    rel_months = int(payment_calendar.get("retenue_release_months") or 0)
+    rg_pct = float(payment_calendar.get("retenue_garantie_pct") or 0.0)
+    rec_def_date = exec_end_date + timedelta(days=rel_months * 30) if (rel_months > 0 and not is_bdc) else exec_end_date
+
+    milestones: List[Dict[str, Any]] = []
+    # Pre-bid elimination gates (frozen even when T0 shifts!)
+    if pub_date is not None and pub_date <= dl_date:
+        milestones.append({
+            "id": "PUB",
+            "date_iso": pub_date.isoformat(),
+            "date_fr": _fmt_fr(pub_date),
+            "day_from_t0": (pub_date - t0_date).days,
+            "label": "Publication de l'avis",
+            "category": "EXECUTION",
+            "criticality": "NORMAL",
+            "certainty": "EXACT",
+            "frozen_on_t0_shift": True,
+            "amount_mad": None,
+            "impact": "Ouverture de la période de préparation",
+            "source": "Portail / DB",
+        })
+    if vis_date is not None:
+        milestones.append({
+            "id": "VISITE",
+            "date_iso": vis_date.isoformat(),
+            "date_fr": _fmt_fr(vis_date),
+            "day_from_t0": (vis_date - t0_date).days,
+            "label": "Visite des lieux" + (" (obligatoire)" if visite_obligatoire else ""),
+            "category": "ELIMINATION",
+            "criticality": "CRITICAL" if visite_obligatoire else "HIGH",
+            "certainty": "EXACT",
+            "frozen_on_t0_shift": True,
+            "amount_mad": None,
+            "impact": "Éliminatoire sans attestation" if visite_obligatoire else "Recommandée pour chiffrer",
+            "source": "RC / Avis",
+        })
+    milestones.append({
+        "id": "DEADLINE",
+        "date_iso": dl_date.isoformat(),
+        "date_fr": _fmt_fr(dl_date),
+        "day_from_t0": (dl_date - t0_date).days,
+        "label": "Date limite de dépôt des offres",
+        "category": "ELIMINATION",
+        "criticality": "CRITICAL",
+        "certainty": dl_certainty,
+        "frozen_on_t0_shift": True,
+        "amount_mad": None,
+        "impact": "Rejet automatique passé l'heure limite",
+        "source": "Portail / DB",
+    })
+    milestones.append({
+        "id": "AWARD",
+        "date_iso": award_date.isoformat(),
+        "date_fr": _fmt_fr(award_date),
+        "day_from_t0": (award_date - t0_date).days,
+        "label": "Attribution / Notification estimée",
+        "category": "EXECUTION",
+        "criticality": "HIGH",
+        "certainty": "ESTIMATED",
+        "frozen_on_t0_shift": True,
+        "amount_mad": None,
+        "impact": f"Validité des offres : {offer_validity_days} j ({offer_val_cert})",
+        "source": "Délai procédure type",
+    })
+    if not is_bdc and float(payment_calendar.get("caution_definitive_pct") or 0.0) > 0:
+        cd_date = award_date + timedelta(days=20)
+        milestones.append({
+            "id": "CAUTION_DEF",
+            "date_iso": cd_date.isoformat(),
+            "date_fr": _fmt_fr(cd_date),
+            "day_from_t0": (cd_date - t0_date).days,
+            "label": f"Caution définitive ({payment_calendar.get('caution_definitive_pct'):g}%)",
+            "category": "GUARANTEE",
+            "criticality": "HIGH",
+            "certainty": "ESTIMATED",
+            "frozen_on_t0_shift": True,
+            "amount_mad": (payment_calendar.get("base") or {}).get("caution_definitive_mad"),
+            "impact": "À constituer sous 20 j après notification (ou mainlevée caution prov.)",
+            "source": "CPS / Règlement",
+        })
+    milestones.append({
+        "id": "START_T0",
+        "date_iso": t0_date.isoformat(),
+        "date_fr": _fmt_fr(t0_date),
+        "day_from_t0": 0,
+        "label": "Début estimé (Ordre de Service · T0)",
+        "category": "EXECUTION",
+        "criticality": "CRITICAL",
+        "certainty": t0_certainty,
+        "frozen_on_t0_shift": False,
+        "amount_mad": None,
+        "impact": "Démarrage contractuel du délai d'exécution",
+        "source": "Saisie utilisateur" if t0_override else "Estimation post-attribution",
+    })
+
+    # Renewal notice deadline (reconductible contracts)
+    is_recond = bool(
+        (contract_form or "").lower() == "reconductible" or (reconductible_max_years and int(reconductible_max_years) > 1)
+    )
+    if is_recond:
+        ren_date = exec_end_date - timedelta(days=notice_days)
+        milestones.append({
+            "id": "RENEWAL_NOTICE",
+            "date_iso": ren_date.isoformat(),
+            "date_fr": _fmt_fr(ren_date),
+            "day_from_t0": (ren_date - t0_date).days,
+            "label": f"Préavis reconduction / dénonciation (−{notice_days} j)",
+            "category": "CONTRACT_RENEWAL",
+            "criticality": "HIGH",
+            "certainty": "ESTIMATED",
+            "frozen_on_t0_shift": False,
+            "amount_mad": None,
+            "impact": f"Reconduction tacite jusqu'à {int(reconductible_max_years or 3)} ans sauf préavis",
+            "source": "CPS",
+        })
+
+    pen_note = ""
+    if penalty_per_day_mad:
+        cap_s = f" (max {penalty_cap_pct:g}%)" if penalty_cap_pct is not None else ""
+        pen_note = f" · Pénalité {int(round(penalty_per_day_mad)):,} DH/j{cap_s}".replace(",", " ")
+    milestones.append({
+        "id": "EXEC_END",
+        "date_iso": exec_end_date.isoformat(),
+        "date_fr": _fmt_fr(exec_end_date),
+        "day_from_t0": exec_days,
+        "label": "Fin d'exécution / Réception provisoire",
+        "category": "EXECUTION",
+        "criticality": "HIGH",
+        "certainty": "ESTIMATED",
+        "frozen_on_t0_shift": False,
+        "amount_mad": None,
+        "impact": f"Fin du périmètre initial ({exec_days} j){pen_note}",
+        "source": "CPS / Avis",
+    })
+
+    # Dominant PAYMENT milestones mapped strictly from payment_calendar.base.events (+ stress_date)
+    ev_tags = payment_calendar.get("evidence_tags") or {}
+    pay_cert = "ESTIMATED" if ev_tags.get("payment_delay_after_invoice_days") == "PDF_VERBATIM" else "HYPOTHESE"
+    base_events = (payment_calendar.get("base") or {}).get("events") or []
+    stress_events = (payment_calendar.get("stress") or {}).get("events") or []
+    stress_by_lbl = {e.get("label"): e.get("cash_day") for e in stress_events}
+
+    payment_nodes: List[Dict[str, Any]] = []
+    for idx, ev in enumerate(base_events, start=1):
+        c_day = int(ev.get("cash_day") or 0)
+        s_day = int(stress_by_lbl.get(ev.get("label"), c_day + _STRESS_EXTRA_DAYS))
+        c_date = t0_date + timedelta(days=c_day)
+        s_date = t0_date + timedelta(days=s_day)
+        inv_date = t0_date + timedelta(days=int(ev.get("invoice_day") or 0))
+        node = {
+            "id": f"PAY_{idx}",
+            "type": ev.get("type"),
+            "date_iso": c_date.isoformat(),
+            "date_fr": _fmt_fr(c_date),
+            "invoice_date_iso": inv_date.isoformat(),
+            "invoice_date_fr": _fmt_fr(inv_date),
+            "stress_date_iso": s_date.isoformat(),
+            "stress_date_fr": _fmt_fr(s_date),
+            "day_from_t0": c_day,
+            "stress_day_from_t0": s_day,
+            "label": ev.get("label"),
+            "short_label": (
+                f"Ret. {rg_pct:g}%"
+                if ev.get("type") == "retenue_release"
+                else ("Avance" if ev.get("type") == "avance" else f"P{idx}")
+            ),
+            "category": "PAYMENT",
+            "criticality": "CRITICAL",
+            "certainty": pay_cert,
+            "frozen_on_t0_shift": False,
+            "amount_mad": ev.get("net_cash_in"),
+            "year_end_risk": _is_treasury_year_end(c_date) or _is_treasury_year_end(s_date),
+            "impact": (
+                f"Encaissement net {int(round(float(ev.get('net_cash_in') or 0))):,} DH (facture {_fmt_fr(inv_date)}, stress {_fmt_fr(s_date)})".replace(",", " ")
+            ),
+            "source": "Calendrier paiement (calcul déterministe)",
+        }
+        milestones.append(node)
+        payment_nodes.append(node)
+
+    if rg_pct > 0 and rec_def_date > exec_end_date:
+        milestones.append({
+            "id": "REC_DEF",
+            "date_iso": rec_def_date.isoformat(),
+            "date_fr": _fmt_fr(rec_def_date),
+            "day_from_t0": (rec_def_date - t0_date).days,
+            "label": f"Fin garantie / Réception définitive ({rel_months} m)",
+            "category": "GUARANTEE",
+            "criticality": "HIGH",
+            "certainty": "ESTIMATED",
+            "frozen_on_t0_shift": False,
+            "amount_mad": None,
+            "impact": f"Déclenche la mainlevée de la retenue ({rg_pct:g}%) et caution déf.",
+            "source": "CPS (Garantie)",
+        })
+
+    # Sort strictly by calendar date
+    milestones.sort(key=lambda m: (m["date_iso"], 0 if m["category"] == "ELIMINATION" else (1 if m["category"] == "PAYMENT" else 2)))
+
+    # Timeline span & normalized percentages (0..100%) for horizontal Gantt view
+    all_dates = [_parse_date(m["date_iso"]) for m in milestones if _parse_date(m["date_iso"]) is not None]
+    for pn in payment_nodes:
+        sd = _parse_date(pn["stress_date_iso"])
+        if sd:
+            all_dates.append(sd)
+    span_start = min(all_dates) - timedelta(days=10) if all_dates else ref_today
+    span_end = max(all_dates) + timedelta(days=15) if all_dates else ref_today + timedelta(days=180)
+    total_days = max(1, (span_end - span_start).days)
+
+    for m in milestones:
+        md = _parse_date(m["date_iso"]) or span_start
+        m["pos_pct"] = _pos_pct(md, span_start, total_days)
+        m["is_past"] = md < ref_today
+        if m.get("stress_date_iso"):
+            sd = _parse_date(m["stress_date_iso"]) or md
+            m["stress_pos_pct"] = _pos_pct(sd, span_start, total_days)
+
+    phases = [
+        {
+            "id": "dead_zone",
+            "label": "Zone morte admin. (Dépôt → OS)",
+            "color": "amber",
+            "start_pct": _pos_pct(dl_date, span_start, total_days),
+            "width_pct": max(1.5, _pos_pct(t0_date, span_start, total_days) - _pos_pct(dl_date, span_start, total_days)),
+            "days": (t0_date - dl_date).days,
+        },
+        {
+            "id": "execution",
+            "label": "Exécution contractuelle",
+            "color": "blue",
+            "start_pct": _pos_pct(t0_date, span_start, total_days),
+            "width_pct": max(2.0, _pos_pct(exec_end_date, span_start, total_days) - _pos_pct(t0_date, span_start, total_days)),
+            "days": exec_days,
+        },
+    ]
+    if rg_pct > 0 and rec_def_date > exec_end_date:
+        phases.append({
+            "id": "warranty",
+            "label": f"Garantie & Retenue ({rel_months} m)",
+            "color": "violet",
+            "start_pct": _pos_pct(exec_end_date, span_start, total_days),
+            "width_pct": max(2.0, _pos_pct(rec_def_date, span_start, total_days) - _pos_pct(exec_end_date, span_start, total_days)),
+            "days": (rec_def_date - exec_end_date).days,
+        })
+
+    # Clean axis ticks (4–6 evenly spaced labels across horizon)
+    axis_ticks = []
+    n_ticks = 5
+    for i in range(n_ticks):
+        frac = i / (n_ticks - 1)
+        td = span_start + timedelta(days=int(round(total_days * frac)))
+        axis_ticks.append({
+            "pct": round(frac * 100.0, 1),
+            "label": f"{_FR_MONTHS[td.month - 1]} {td.year}",
+        })
+
+    # Smart challenge flags
+    challenges: List[Dict[str, Any]] = []
+    dead_zone_days = (t0_date - dl_date).days
+    if not is_bdc and offer_validity_days >= 45:
+        challenges.append({
+            "severity": "HIGH",
+            "code": "QUOTE_EXPIRY_DEAD_ZONE",
+            "title": f"Zone morte administrative (~{dead_zone_days} j) vs validité devis",
+            "detail": f"Votre offre reste engagée {offer_validity_days} j après dépôt (caution bloquée) ; verrouillez des devis fournisseurs ≥ {offer_validity_days} j.",
+        })
+    ye_payments = [p for p in payment_nodes if p.get("year_end_risk")]
+    if ye_payments:
+        lbls = ", ".join(f"{p['short_label']} ({p['date_fr']})" for p in ye_payments[:3])
+        challenges.append({
+            "severity": "HIGH",
+            "code": "TREASURY_YEAR_END",
+            "title": "Risque clôture budgétaire (15 nov. – 15 janv.)",
+            "detail": f"Échéance(s) exposée(s) aux ralentissements d'ordonnancement de fin d'année : {lbls}.",
+        })
+    if rg_pct > 0 and rel_months >= 18:
+        ret_mad = int(round((payment_calendar.get("base") or {}).get("total_withheld_retenue") or 0))
+        challenges.append({
+            "severity": "MEDIUM",
+            "code": "LONG_RETENUE_LOCKUP",
+            "title": f"Retenue {rg_pct:g}% immobilisée {rel_months} mois post-exécution",
+            "detail": f"{ret_mad:,} DH restent bloqués jusqu'au {_fmt_fr(rec_def_date)} — demandez la substitution par caution bancaire.".replace(",", " "),
+        })
+    if is_recond:
+        ren_d = exec_end_date - timedelta(days=notice_days)
+        challenges.append({
+            "severity": "MEDIUM",
+            "code": "RECONDUCTION_NOTICE",
+            "title": f"Décision de reconduction avant le {_fmt_fr(ren_d)}",
+            "detail": f"Contrat reconductible jusqu'à {int(reconductible_max_years or 3)} ans (prix ferme = risque inflation années 2–3 sans préavis).",
+        })
+    if is_bdc and 0 <= (dl_date - ref_today).days <= 5:
+        challenges.append({
+            "severity": "CRITICAL",
+            "code": "SHORT_BDC_SQUEEZE",
+            "title": f"Délai court ({(dl_date - ref_today).days} j restants)",
+            "detail": "Vérifiez jours ouvrables / fériés marocains avant dépôt.",
+        })
+
+    first_pay = next((p for p in payment_nodes if p.get("type") == "invoice"), None)
+    last_pay = payment_nodes[-1] if payment_nodes else None
+
+    return {
+        "anchor_deadline_iso": dl_date.isoformat(),
+        "anchor_deadline_fr": _fmt_fr(dl_date),
+        "estimated_award_iso": award_date.isoformat(),
+        "estimated_award_fr": _fmt_fr(award_date),
+        "start_date_iso": t0_date.isoformat(),
+        "start_date_fr": _fmt_fr(t0_date),
+        "start_date_certainty": t0_certainty,
+        "execution_end_iso": exec_end_date.isoformat(),
+        "execution_end_fr": _fmt_fr(exec_end_date),
+        "reception_definitive_iso": rec_def_date.isoformat(),
+        "reception_definitive_fr": _fmt_fr(rec_def_date),
+        "first_payment_iso": first_pay["date_iso"] if first_pay else None,
+        "first_payment_fr": first_pay["date_fr"] if first_pay else "—",
+        "first_payment_stress_fr": first_pay["stress_date_fr"] if first_pay else "—",
+        "first_payment_amount_mad": first_pay["amount_mad"] if first_pay else None,
+        "last_payment_iso": last_pay["date_iso"] if last_pay else None,
+        "last_payment_fr": last_pay["date_fr"] if last_pay else "—",
+        "last_payment_amount_mad": last_pay["amount_mad"] if last_pay else None,
+        "dead_zone_days": dead_zone_days,
+        "offer_validity_days": offer_validity_days,
+        "span_start_iso": span_start.isoformat(),
+        "span_end_iso": span_end.isoformat(),
+        "total_span_days": total_days,
+        "today_iso": ref_today.isoformat(),
+        "today_pct": _pos_pct(ref_today, span_start, total_days) if span_start <= ref_today <= span_end else None,
+        "axis_ticks": axis_ticks,
+        "phases": phases,
+        "milestones": milestones,
+        "payment_milestones": payment_nodes,
+        "challenges": challenges,
+    }
 
 
 def _to_float(val: Any) -> Optional[float]:
@@ -267,6 +698,16 @@ def compute_payment_calendar(
     caution_provisoire_mad: Optional[float] = None,
     caution_definitive_pct: Optional[float] = None,
     bpde_lines: Optional[List[Dict[str, Any]]] = None,
+    deadline_at: Any = None,
+    published_at: Any = None,
+    visite_date: Any = None,
+    visite_obligatoire: bool = False,
+    start_date_override: Any = None,
+    contract_form: Optional[str] = None,
+    reconductible_max_years: Optional[int] = None,
+    penalty_per_day_mad: Optional[float] = None,
+    penalty_cap_pct: Optional[float] = None,
+    today: Optional[date] = None,
 ) -> Dict[str, Any]:
     """Build universal, provenance-tagged AO/BDC Payment & Cashflow Calendar (zero LLM math)."""
     is_bdc = (source_type or "ao").lower() != "ao"
@@ -384,7 +825,7 @@ def compute_payment_calendar(
         "milestone": "Par décompte / livrable",
     }
 
-    return {
+    result = {
         "procedure": "BDC" if is_bdc else "AO",
         "regulation_regime": regulation_regime,
         "cadence": cadence,
@@ -421,3 +862,18 @@ def compute_payment_calendar(
         "conservation_ok": bool(base_sim["conservation_ok"] and stress_sim["conservation_ok"]),
         "buyer_questions": buyer_questions[:6],
     }
+    result["project_timeline"] = build_project_timeline(
+        payment_calendar=result,
+        deadline_at=deadline_at,
+        published_at=published_at,
+        visite_date=visite_date,
+        visite_obligatoire=visite_obligatoire,
+        start_date_override=start_date_override,
+        dce_text=dce_s,
+        contract_form=contract_form,
+        reconductible_max_years=reconductible_max_years,
+        penalty_per_day_mad=penalty_per_day_mad,
+        penalty_cap_pct=penalty_cap_pct,
+        today=today,
+    )
+    return result

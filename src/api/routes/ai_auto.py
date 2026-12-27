@@ -1415,6 +1415,8 @@ async def get_ai_v3_report(
                     grounded_cost=(run_row.result_json or {}).get("grounded_cost") if run_row else None,
                     similarity_data=_sim_pl,
                     is_closed_pending_award=closed_pending_award,
+                    deadline_at=getattr(t_ep, "deadline_at", None),
+                    published_at=getattr(t_ep, "published_at", None),
                 )
             try:
                 from src.engine.v3.reconcile import compute_stale_sections, detect_db_sync_suggestions
@@ -1667,6 +1669,8 @@ async def patch_ai_v3_document_evidence(
                     bpde_overrides=bpde_ov_ra or None,
                     grounded_cost=prev_gc,
                     is_closed_pending_award=(str(getattr(t, "status", None) or "").lower() in ("closed", "cloture")),
+                    deadline_at=getattr(t, "deadline_at", None),
+                    published_at=getattr(t, "published_at", None),
                 )
                 if isinstance(prev_pl, dict) and not bpde_ov_ra and not _dce_ra:
                     _pl_ra = prev_pl
@@ -2247,6 +2251,8 @@ async def save_bpde_overrides(
         dce_text=dce_t,
         bpde_overrides=merged,
         grounded_cost=base_gc,
+        deadline_at=getattr(t, "deadline_at", None) if t else None,
+        published_at=getattr(t, "published_at", None) if t else None,
     )
     updated_ca = None
     reconciled_report = None
@@ -2386,6 +2392,8 @@ async def reprice_bpde_lines(
         dce_text=dce_t,
         bpde_overrides=existing_ov or None,
         grounded_cost=base_gc,
+        deadline_at=getattr(t, "deadline_at", None),
+        published_at=getattr(t, "published_at", None),
     )
     bpde_lines = list(pre_pl.get("bpde_lines") or [])
     if not bpde_lines:
@@ -2467,6 +2475,8 @@ async def reprice_bpde_lines(
         dce_text=dce_t,
         bpde_overrides=merged,
         grounded_cost=base_gc,
+        deadline_at=getattr(t, "deadline_at", None) if t else None,
+        published_at=getattr(t, "published_at", None) if t else None,
     )
     updated_ca = None
     reconciled_report = None
