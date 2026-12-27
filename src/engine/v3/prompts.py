@@ -145,9 +145,18 @@ def build_manual_v3_context_block(
                 qty_str = f"{float(qty):g}"
             except (TypeError, ValueError):
                 qty_str = str(qty)
-            vat = _norm_ws(getattr(it, "vat_rate", None) or "20%")
+            vat = _norm_ws(getattr(it, "tva_rate", None) or getattr(it, "vat_rate", None) or "20%")
             brand = _norm_ws(getattr(it, "brand", None) or "—")
             bord_lines.append(f"| {idx} | {des} | {spec or '—'} | {unit} | {qty_str} | {vat} | {brand} |")
+        portal_guarantees: List[str] = []
+        for it in line_items:
+            wg = _norm_ws(getattr(it, "warranty_required", None) or "")
+            if wg and wg not in portal_guarantees:
+                portal_guarantees.append(wg)
+        if portal_guarantees:
+            bord_lines.append("\n**Garanties exigées (rubrique portail) :**")
+            for wg in portal_guarantees[:4]:
+                bord_lines.append(f"- {wg}")
     else:
         bord_lines.append("(Aucune ligne structurée — se référer intégralement aux pièces jointes ci-dessous.)")
 
@@ -192,16 +201,49 @@ def build_manual_v3_context_block(
         dt = str(getattr(aw, "published_at", None) or "")[:10]
         buyer_hist_lines.append(f"  - [{dt}] {w} | {amt_s} | {obj}")
 
-    # Multi-file deterministic findings
+    # Multi-file deterministic findings (accept CPSFindings Pydantic model OR dict)
+    cps_dict: Optional[Dict[str, Any]] = None
+    if cps_findings is not None:
+        if hasattr(cps_findings, "model_dump"):
+            cps_dict = cps_findings.model_dump()
+        elif isinstance(cps_findings, dict):
+            cps_dict = cps_findings
+
     cps_lines: List[str] = []
-    if isinstance(cps_findings, dict):
-        for k in ("caution_provisoire", "estimation_admin", "delai_execution", "delai_paiement", "garantie", "echantillon", "visite_lieux", "penalites", "email_contact"):
-            v = cps_findings.get(k)
+    if cps_dict:
+        scalar_labels = (
+            ("caution_provisoire", "Caution provisoire"),
+            ("execution_delay", "Délai d'exécution"),
+            ("warranty_period", "Délai de garantie"),
+        )
+        for k, lbl in scalar_labels:
+            v = cps_dict.get(k)
             if v:
-                cps_lines.append(f"  - {k}: {_norm_ws(v)[:200]}")
-        for f_txt in (cps_findings.get("highlights") or cps_findings.get("clauses") or [])[:8]:
-            if f_txt:
-                cps_lines.append(f"  - {_norm_ws(f_txt)[:200]}")
+                cps_lines.append(f"  - {lbl}: {_norm_ws(v)[:240]}")
+        if cps_dict.get("caution_physical_deposit"):
+            cps_lines.append("  - Dépôt physique caution provisoire: OUI (obligatoire avant clôture)")
+        if cps_dict.get("caution_amount_on_portal_only"):
+            cps_lines.append("  - Montant caution absent du PDF: vérifier rubrique « Garanties exigées » sur le portail")
+        if cps_dict.get("site_visit_required"):
+            cps_lines.append("  - Visite des lieux: OBLIGATOIRE")
+        if cps_dict.get("penalties_mentioned"):
+            cps_lines.append("  - Pénalités de retard: MENTIONNÉES")
+        if cps_dict.get("has_additif"):
+            cps_lines.append("  - Additif / rectificatif: PRÉSENT dans le dossier")
+        for k, lbl in (
+            ("team_requirements", "Équipe & profils exigés"),
+            ("deliverables", "Livrables exigés"),
+            ("certifications_required", "Certifications / agréments"),
+            ("submission_channels", "Canaux de dépôt détectés"),
+            ("off_portal_contacts", "Contacts hors portail"),
+            ("unreadable_files", "Pièces non lues (scan)"),
+        ):
+            vals = [str(x).strip() for x in (cps_dict.get(k) or []) if str(x).strip()]
+            if vals:
+                cps_lines.append(f"  - {lbl}: " + " | ".join(_norm_ws(x)[:160] for x in vals[:6]))
+        for al in (cps_dict.get("blocking_alerts") or [])[:12]:
+            if al:
+                cps_lines.append(f"  - [ALERTE] {_norm_ws(al)[:240]}")
 
     # Full cleaned DCE excerpts (NEVER silently drop a read PDF!)
     files_inc = list((dce_bundle or {}).get("files_included") or [])
@@ -315,12 +357,12 @@ def build_manual_v3_prompt(facts_block: str) -> str:
         "STRUCTURE DE RÉPONSE ATTENDUE (MARKDOWN + JSON SYNCHRONISABLE)\n"
         "============================================================\n"
         "1. **Synthèse exécutive & Verdict** (`GO` | `GO_WITH_CONDITIONS` | `STUDY` | `NO_GO`) — 5 lignes max + raison décisive + confiance (`HIGH` | `MEDIUM` | `LOW` | `INSUFFICIENT`).\n"
-        "2. **Conformité réglementaire & Contraintes DCE** : procédure, voie de dépôt (électronique vs physique / Arrêté 1692-23), caution provisoire, délai d'exécution/livraison, délai de paiement, estimation administration (plancher -25% / plafond +20% si applicable), échantillons, garanties, email/portail de dépôt, pièces absentes & conflits OCR.\n"
+        "2. **Conformité réglementaire & Contraintes DCE** : procédure, voie de dépôt (électronique vs physique / double dépôt email / Arrêté 1692-23), anomalies (webmail personnel, URL incomplète, notes modèle résiduelles), caution provisoire (montant exact si rubrique « Garanties exigées » présente, mode de dépôt physique ou portail), composition d'équipe & profils/CVs/contreseings/diplômes exigés, délai d'exécution/livraison, délai de paiement, estimation administration (plancher -25% / plafond +20% si applicable), échantillons, garanties, pièces absentes & conflits OCR.\n"
         "3. **Audit des lignes & Conditionnement** : tableau N° | Désignation | Unité vente | Ambiguïtés >15% | Hypothèse retenue | Exigence technique / marque équivalente.\n"
         "4. **Registre documentaire (5 catégories)** : (A) Soumission obligatoire, (B) Éligibilité conditionnelle / sectorielle, (C) Après attribution (ex. confirmation 24h), (D) Livraison / réception / paiement, (E) Interne avant-vente — avec statut (`MANDATORY_AT_SUBMISSION` / `CONDITIONALLY_REQUIRED` / `REQUIRED_AFTER_AWARD` / `UNKNOWN`), responsable et action.\n"
         "5. **Coûts d'achat HT (fourchettes), Charges externes & BFR** : tableau par ligne (`pu_ht_min`, `pu_ht_likely`, `pu_ht_max`, source, confiance, `needs_quote`, exposition = qté × (max − min)). Sépare chaque charge externe (transport vers le lieu réel, import, SAV/garantie, caution/BFR/financement, imprévus) + **Total Charges Externes HT** + effort J/H × TJM.\n"
         "6. **Devis client proposé & 3 Scénarios** : tableau par ligne + Total HT / TVA / Total TTC (vérifié `≤ 500 000 DH TTC` pour un BDC et vs estimation administration) + Agressif / Équilibré / Confort + EV et probabilité de gain.\n"
-        "7. **Plan d'action & Checklist avant dépôt** : liste `- [ ]` priorisée (demandes devis fournisseurs par exposition coût, vérifications réglementaires, dépôt électronique/email).\n"
+        "7. **Rétro-planning, Plan d'action & Checklist avant dépôt** : si la clôture est proche (≤ 72h ouvrées), construis un rétro-planning jalonné (banque/caution physique, signatures/contreseings CVs, diplômes, note méthodologique, planning prévisionnel, double dépôt email/portail, marge sécurité). Liste `- [ ]` priorisée par chemin critique (qui fait quoi, avant quelle heure).\n"
         "8. **Bloc JSON v3.0 obligatoire (avec `system_updates` compatible import Mostachar)** :\n"
         "Termine ta réponse par UN SEUL bloc ```json contenant exactement cette structure (sans valeurs d'exemple fictives — remplace par tes vrais chiffres calculés) :\n"
         "```json\n"

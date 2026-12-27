@@ -1318,33 +1318,50 @@ window.BergagDossierMixin = function () {
                 vigilances.push({ text: clean, tone });
             };
 
+            // Rank legal/CPS/eliminatory blockers FIRST; demote generic catalog warnings below them
             const dr = tender.dedicated_risk;
             if (dr && Array.isArray(dr.reasons)) {
                 dr.reasons.forEach((r) => pushVig(r, dr.score >= 55 ? 'danger' : 'warning'));
             }
-            (tender.red_flags || []).forEach((flag) => {
-                // Skip <24h urgency flag if the sticky urgent deadline banner is already displayed
-                if (this.isUrgent48h(tender.deadline_at) && /délai.*très court|clôture/i.test(String(flag))) {
-                    return;
-                }
-                pushVig(flag, 'warning');
-            });
 
             const cps = tender.xyz_evaluation?.cps_findings;
-            if (cps && Array.isArray(cps.blocking_alerts)) {
+            const hasCpsBlockers = Boolean(cps && Array.isArray(cps.blocking_alerts) && cps.blocking_alerts.length > 0);
+            if (hasCpsBlockers) {
                 cps.blocking_alerts.forEach((al) => {
-                    if (tender.source_type === 'ao' && tender.ao_detail?.visite_obligatoire && /visite/i.test(String(al))) {
+                    const txt = String(al || '');
+                    if (tender.source_type === 'ao' && tender.ao_detail?.visite_obligatoire && /visite/i.test(txt)) {
                         return;
                     }
-                    pushVig(al, 'warning');
+                    const tone = /OBLIGATOIRE|ÉLIMINATOIRE|Additif|Visite des lieux|Partenaire agréé|Qualification requise|Ordre \/ Certification|Échantillon/i.test(txt) ? 'danger' : 'warning';
+                    pushVig(txt, tone);
                 });
             }
+
+            const deferredFlags = [];
+            (tender.red_flags || []).forEach((flag) => {
+                const txt = String(flag || '');
+                // Skip <24h urgency flag if the sticky urgent deadline banner is already displayed
+                if (this.isUrgent48h(tender.deadline_at) && /délai.*très court|clôture/i.test(txt)) {
+                    return;
+                }
+                if (/articles?\s+hors\s+catalogue\s+standard/i.test(txt)) {
+                    deferredFlags.push(txt);
+                    return;
+                }
+                pushVig(txt, 'warning');
+            });
+            // Keep generic catalog warning only when list has room (and never ahead of CPS/legal blockers)
+            deferredFlags.forEach((txt) => {
+                if (!hasCpsBlockers || vigilances.length < 6) {
+                    pushVig(txt, 'warning');
+                }
+            });
 
             return {
                 chips,
                 recommendation,
                 technologies: [...new Set(techs)].slice(0, 6),
-                vigilances: vigilances.slice(0, 7),
+                vigilances: vigilances.slice(0, 8),
                 riskTag: dr?.label || null,
                 riskScore: Number(dr?.score || 0),
                 unreadableFiles: Array.isArray(cps?.unreadable_files) ? cps.unreadable_files : [],
@@ -1499,10 +1516,22 @@ window.BergagDossierMixin = function () {
             const hasPendingAttachments = Boolean(tender?.attachment_available && !tender?.cached_zip_available && analyzed.length === 0 && unread.length === 0);
 
             if (note.vigilances.length > 0) {
+                const dangerCount = note.vigilances.filter((v) => v.tone === 'danger').length;
+                const cats = [];
+                const joined = note.vigilances.map((v) => v.text).join(' ');
+                if (/caution/i.test(joined)) cats.push('Caution');
+                if (/cv|dipl[ôo]me|équipe|intervenant/i.test(joined)) cats.push('Équipe/CV');
+                if (/note\s+m[ée]thodologique|planning\s+pr[ée]visionnel/i.test(joined)) cats.push('Pièces tech.');
+                if (/double\s+d[ée]p[ôo]t|d[ée]p[ôo]t\s+physique|email|gmail/i.test(joined)) cats.push('Canal dépôt');
+                if (/d[ée]lai/i.test(joined)) cats.push('Délai');
+                if (/visite/i.test(joined)) cats.push('Visite');
+                if (/additif/i.test(joined)) cats.push('Additif');
+                if (!cats.length && /hors\s+catalogue/i.test(joined)) cats.push('Sourcing');
+                const catSummary = cats.length ? cats.slice(0, 3).join(' · ') : 'Voir détail ci-dessous';
                 return {
-                    tone: note.riskScore >= 55 ? 'danger' : 'warning',
+                    tone: (note.riskScore >= 55 || dangerCount > 0) ? 'danger' : 'warning',
                     title: `${note.vigilances.length} point(s) de vigilance`,
-                    sub: note.vigilances[0].text + (unread.length ? ` (+${unread.length} scan non lu)` : ''),
+                    sub: catSummary + (unread.length ? ` (+${unread.length} scan non lu)` : ''),
                 };
             }
             if (unread.length > 0) {

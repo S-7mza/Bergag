@@ -49,6 +49,7 @@ from src.engine.ai_runner import (
     test_gemini_connection,
 )
 from src.engine.award_similarity import AwardSimilarityEngine
+from src.engine.cps_extractor import CPSDeterministicExtractor
 from src.engine.v3.pipeline import build_v3_from_stage_outputs, run_v3_analysis_pipeline
 from src.engine.v3.prompts import build_manual_v3_context_block, build_manual_v3_prompt
 from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
@@ -1253,6 +1254,22 @@ async def get_ai_v3_manual_prompt(
     except Exception:
         similarity_data = {}
 
+    tender_snapshot = {
+        "portal_id": portal_id,
+        "source_type": source_type,
+        "title": getattr(t, "title", "") or "",
+        "prestation_type": getattr(t, "prestation_type", "") or "",
+        "line_items": [
+            {
+                "designation": getattr(it, "designation", ""),
+                "technical_specs": getattr(it, "technical_specs", ""),
+                "warranty_required": getattr(it, "warranty_required", None),
+            }
+            for it in (getattr(t, "line_items", None) or [])
+        ],
+    }
+    cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_snapshot, zip_path=zip_path)
+
     facts_payload = build_manual_v3_context_block(
         tender=t,
         source_type=source_type,
@@ -1260,6 +1277,7 @@ async def get_ai_v3_manual_prompt(
         ao_detail=ao_detail,
         dce_bundle=dce_bundle,
         similarity_data=similarity_data,
+        cps_findings=cps_findings,
         profile=active_profile,
         target_margin_pct=target_margin_pct,
         tjm_mad=float(cfg.get("tjm_mad") or 1500.0),
