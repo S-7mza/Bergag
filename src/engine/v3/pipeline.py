@@ -348,7 +348,11 @@ async def run_v3_analysis_pipeline(
     if isinstance(built.get("report"), dict):
         try:
             from pathlib import Path
-            from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+            from src.engine.v3.pricing_limits import (
+                compute_pricing_limits,
+                sync_commercial_analysis_from_bpde,
+                sync_grounded_cost_from_bpde,
+            )
             _dce_txt_all = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
             _pid = getattr(tender, "portal_id", None)
             if _pid is not None:
@@ -378,6 +382,9 @@ async def run_v3_analysis_pipeline(
             if (_pl_out.get("bpde_cost_rollup") or {}).get("complete"):
                 built["report"]["commercial_analysis"] = sync_commercial_analysis_from_bpde(
                     built["report"].get("commercial_analysis"), _pl_out
+                )
+                built["report"]["grounded_cost"] = sync_grounded_cost_from_bpde(
+                    built["report"].get("grounded_cost"), _pl_out
                 )
             from src.engine.v3.reconcile import reconcile_v3_report
             built["report"] = reconcile_v3_report(built["report"], _pl_out)
@@ -463,11 +470,15 @@ async def reprice_bpde_lines_with_stage2(
             continue
         if pu_val < 0:
             continue
+        pu_min_raw = item.get("pu_ht_min")
+        pu_max_raw = item.get("pu_ht_max")
+        pu_min_v = round(float(pu_min_raw), 2) if isinstance(pu_min_raw, (int, float)) and pu_min_raw >= 0 else None
+        pu_max_v = round(float(pu_max_raw), 2) if isinstance(pu_max_raw, (int, float)) and pu_max_raw >= 0 else None
         estimates.append({
             "ref": by_n[n]["ref"],
             "pu_ht": round(pu_val, 2),
-            "pu_ht_min": item.get("pu_ht_min"),
-            "pu_ht_max": item.get("pu_ht_max"),
+            "pu_ht_min": pu_min_v,
+            "pu_ht_max": pu_max_v,
             "pu_source": "ai_estimate",
             "basis": str(item.get("basis") or "")[:100],
             "confidence": str(item.get("confidence") or "faible"),

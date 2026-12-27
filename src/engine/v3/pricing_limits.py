@@ -89,9 +89,55 @@ def sync_commercial_analysis_from_bpde(
     ca["recommended_price"] = rec
     ca["bpde_cost_rollup"] = rollup
 
-    scenarios = dict(ca.get("cost_scenarios") or {})
-    scenarios["likely"] = dict(rec)
-    ca["cost_scenarios"] = scenarios
+    # Rebuild all 3 pricing_scenarios (Agressif 10%, Équilibré 25%, Confort 35%) on the SAME full_cost_ht
+    def _build_scenario(name: str, m_pct: float, cost_ht: float) -> Dict[str, Any]:
+        d = max(0.20, 1.0 - m_pct / 100.0)
+        s_ht = round(cost_ht / d, 2)
+        s_ttc = round(s_ht * (1.0 + max(0.0, tva_rate) / 100.0), 2)
+        return {
+            "name": name,
+            "margin_pct": round(m_pct, 1),
+            "target_margin_pct": round(m_pct, 1),
+            "purchase_cost_ht": round(cost_ht - overhead_ht, 2) if cost_ht > overhead_ht else round(purchase_ht, 2),
+            "external_charges_ht": round(overhead_ht, 2),
+            "full_cost_ht": round(cost_ht, 2),
+            "margin_amount": round(s_ht - cost_ht, 2),
+            "selling_price_ht": s_ht,
+            "selling_price_ttc": s_ttc,
+            "basis": "VERIFIED_BPDE_QUOTES" if rollup.get("all_user_quoted") else "AI_BPDE_ESTIMATE",
+        }
+
+    ca["pricing_scenarios"] = [
+        _build_scenario("Agressif (Plancher)", 10.0, full_cost_ht),
+        _build_scenario("Équilibré (Cible)", margin_pct, full_cost_ht),
+        _build_scenario("Confort", 35.0, full_cost_ht),
+    ]
+
+    # Compute min / likely / max direct purchase totals from bpde_lines (if min/max present)
+    bpde_lines = [b for b in (pricing_limits.get("bpde_lines") or []) if isinstance(b, dict)]
+    min_purchase = 0.0
+    max_purchase = 0.0
+    has_bounds = False
+    for b in bpde_lines:
+        q = float(_to_float(b.get("qty")) or 0.0)
+        pu_l = float(_to_float(b.get("pu_ht")) or 0.0)
+        pu_min = _to_float(b.get("pu_ht_min"))
+        pu_max = _to_float(b.get("pu_ht_max"))
+        if pu_min is not None or pu_max is not None:
+            has_bounds = True
+        min_purchase += q * (pu_min if pu_min is not None else pu_l)
+        max_purchase += q * (pu_max if pu_max is not None else pu_l)
+    if not has_bounds:
+        min_purchase = purchase_ht
+        max_purchase = purchase_ht
+    min_full_ht = round(min_purchase + overhead_ht, 2)
+    max_full_ht = round(max_purchase + overhead_ht, 2)
+
+    ca["cost_scenarios"] = {
+        "minimum": _build_scenario("Minimum", margin_pct, min_full_ht),
+        "likely": dict(rec),
+        "maximum": _build_scenario("Maximum", margin_pct, max_full_ht),
+    }
 
     # Recompute EV using existing win_probability & prep effort estimate
     win_p = _to_float(ca.get("win_probability"))
@@ -110,31 +156,155 @@ def sync_commercial_analysis_from_bpde(
         wc["cash_before_delivery_ht"] = round(full_cost_ht, 2)
         ca["working_capital"] = wc
 
-    # Replace stale 1-line summary in line_costs with all real priced BPDE rows
-    bpde_lines = [b for b in (pricing_limits.get("bpde_lines") or []) if isinstance(b, dict)]
+    # Replace stale 1-line summary in line_costs with all real priced BPDE rows (+ min/max/exposure)
     if bpde_lines:
         ca["line_costs"] = [
             {
                 "line_id": idx,
                 "ref": b.get("ref"),
                 "description": b.get("designation") or "",
-                "pack_unit": b.get("unit") or "U",
+                "pack_unit": _clean_bpde_unit(b.get("unit"), b.get("designation")),
                 "quantity": b.get("qty"),
+                "pu_ht_min": b.get("pu_ht_min"),
                 "pu_ht_likely": b.get("pu_ht"),
+                "pu_ht_max": b.get("pu_ht_max"),
                 "total_likely_ht": b.get("line_total_ht"),
                 "source": b.get("pu_source") or b.get("verified_source") or "ai_estimate",
                 "needs_quote": str(b.get("pu_source") or "") != "manual_quote",
+                "cost_exposure_mad": (
+                    round(float(_to_float(b.get("qty")) or 0.0) * (float(_to_float(b.get("pu_ht_max")) or 0.0) - float(_to_float(b.get("pu_ht_min")) or 0.0)), 2)
+                    if (_to_float(b.get("pu_ht_min")) is not None and _to_float(b.get("pu_ht_max")) is not None and _to_float(b.get("qty")) is not None)
+                    else None
+                ),
             }
             for idx, b in enumerate(bpde_lines, start=1)
         ]
 
-    # Sync external charges breakdown to the transparent BFR / caution / warranty adders
+    # Single BFR source: prefer Payment Calendar financing_cost_ht over flat approximation
+    pcal_bfr = _to_float((((pricing_limits.get("payment_calendar") or {}).get("base") or {}).get("financing_cost_ht")))
+    bfr_amt = pcal_bfr if (pcal_bfr is not None and pcal_bfr > 0) else (rollup.get("bfr_financing_ht") or 0.0)
     ca["external_charges"] = [
-        {"category": "finance", "label": f"BFR financement ({pay_days or 90} j)", "amount_ht": rollup.get("bfr_financing_ht") or 0.0, "status": "COMPUTED"},
+        {"category": "finance", "label": f"BFR financement (calendrier paiement)", "amount_ht": round(float(bfr_amt), 2), "status": "COMPUTED"},
         {"category": "finance", "label": "Frais caution provisoire", "amount_ht": rollup.get("caution_fee_ht") or 0.0, "status": "COMPUTED"},
         {"category": "sav", "label": f"Réserve garantie ({pricing_limits.get('warranty_months') or 12} mois)", "amount_ht": rollup.get("warranty_reserve_ht") or 0.0, "status": "COMPUTED"},
     ]
     return ca
+
+
+def _clean_bpde_unit(unit: Any, designation: Any) -> str:
+    u = str(unit or "").strip()
+    if u:
+        return u
+    des = str(designation or "")
+    if re.search(r"entretien|[ée]talonnage|r[ée]paration|d[ée]pannage|intervention|visite", des, re.IGNORECASE):
+        return "Intervention"
+    return "U"
+
+
+def sync_grounded_cost_from_bpde(
+    grounded_cost: Optional[Dict[str, Any]],
+    pricing_limits: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Rebuild `grounded_cost` from verified BPDE lines so « Sources des prix » and Cost Simulator stay 100% synced."""
+    gc = dict(grounded_cost or {})
+    rollup = pricing_limits.get("bpde_cost_rollup") if isinstance(pricing_limits, dict) else None
+    bpde_lines = [b for b in (pricing_limits.get("bpde_lines") or []) if isinstance(b, dict)]
+    if not isinstance(rollup, dict) or not rollup.get("complete") or not bpde_lines:
+        return gc
+
+    tva_rate = float(pricing_limits.get("tva_rate") or 20.0)
+    purchase_ht = float(rollup.get("purchase_total_ht") or 0.0)
+    overhead_ht = float(rollup.get("financing_overhead_ht") or 0.0)
+    bfr_ht = float(rollup.get("bfr_financing_ht") or 0.0)
+    caution_ht = float(rollup.get("caution_fee_ht") or 0.0)
+    warr_ht = float(rollup.get("warranty_reserve_ht") or 0.0)
+
+    new_lines: List[Dict[str, Any]] = []
+    d_low = d_base = d_high = 0.0
+    for idx, b in enumerate(bpde_lines, start=1):
+        q = float(_to_float(b.get("qty")) or 0.0)
+        pu_l = float(_to_float(b.get("pu_ht")) or 0.0)
+        pu_min = _to_float(b.get("pu_ht_min"))
+        pu_max = _to_float(b.get("pu_ht_max"))
+        l_base = round(q * pu_l, 2)
+        l_low = round(q * (pu_min if pu_min is not None else pu_l), 2)
+        l_high = round(q * (pu_max if pu_max is not None else pu_l), 2)
+        d_low += l_low
+        d_base += l_base
+        d_high += l_high
+        is_quoted = str(b.get("pu_source") or "").lower() == "manual_quote"
+        new_lines.append({
+            "item_order": idx,
+            "ref": b.get("ref"),
+            "designation": str(b.get("designation") or ""),
+            "quantity": q,
+            "unit": _clean_bpde_unit(b.get("unit"), b.get("designation")),
+            "archetype": "VERIFIED_BPDE_QUOTE" if is_quoted else "AI_BPDE_ESTIMATE",
+            "evidence_tier": "SUPPLIER_QUOTE" if is_quoted else "AI_BPDE_ESTIMATE",
+            "low_cost_ht": l_low,
+            "base_cost_ht": l_base,
+            "high_cost_ht": l_high,
+            "formula_note": f"{q:g} × {pu_l:,.0f} DH HT ({'devis vérifié' if is_quoted else 'estimation IA BPDE'})".replace(",", " "),
+            "price_confidence_level": "HIGH" if is_quoted else "MEDIUM",
+            "price_confidence_score": 90 if is_quoted else 58,
+            "price_confidence_label_fr": "Devis vérifié" if is_quoted else "Estimation IA à confirmer",
+            "wbs_tasks": [],
+            "web_sources": [],
+        })
+
+    tot_low = round(d_low + overhead_ht, 2)
+    tot_base = round(d_base + overhead_ht, 2)
+    tot_high = round(d_high + overhead_ht, 2)
+    tot_base_ttc = round(tot_base * (1.0 + max(0.0, tva_rate) / 100.0), 2)
+    est_ttc = _to_float(pricing_limits.get("estimation_mad_ttc"))
+
+    div_pct = None
+    tri_status = "NO_CORRIDOR"
+    tri_note = None
+    if est_ttc and est_ttc > 0:
+        div_pct = round(((tot_base_ttc - est_ttc) / est_ttc) * 100.0, 1)
+        if div_pct < -25.0:
+            tri_status = "DIVERGENT_LOW"
+            tri_note = (
+                f"Coût de base BPDE ({int(round(tot_base_ttc)):,} DH TTC) inférieur de {abs(div_pct):.1f}% à "
+                f"l'estimation MO ({int(round(est_ttc)):,} DH TTC) — vérifiez la sous-traitance agréée / marges / devis."
+            ).replace(",", " ")
+        elif div_pct > 20.0:
+            tri_status = "DIVERGENT_HIGH"
+            tri_note = f"Coût de base BPDE supérieur de {div_pct:.1f}% à l'estimation MO.".replace(",", " ")
+        else:
+            tri_status = "ALIGNED"
+            tri_note = "Coût de base BPDE cohérent avec l'estimation MO."
+
+    all_quoted = bool(rollup.get("all_user_quoted"))
+    gc["lines"] = new_lines
+    gc["direct_low_cost_ht"] = round(d_low, 2)
+    gc["direct_base_cost_ht"] = round(d_base, 2)
+    gc["direct_high_cost_ht"] = round(d_high, 2)
+    gc["total_low_cost_ht"] = tot_low
+    gc["total_base_cost_ht"] = tot_base
+    gc["total_high_cost_ht"] = tot_high
+    gc["indirects"] = {
+        **(gc.get("indirects") or {}),
+        "bfr_ht": round(bfr_ht, 2),
+        "caution_fee_ht": round(caution_ht, 2),
+        "warranty_ht": round(warr_ht, 2),
+        "total_indirects_ht": round(overhead_ht, 2),
+    }
+    gc["triangulation_divergence_pct"] = div_pct
+    gc["triangulation_status"] = tri_status
+    gc["triangulation_note"] = tri_note
+    gc["overall_evidence_tier"] = "SUPPLIER_QUOTES" if all_quoted else "AI_BPDE_ESTIMATE"
+    gc["cost_reliability"] = "HIGH" if all_quoted else "MEDIUM_ESTIMATE"
+    gc["price_confidence_score"] = 90 if all_quoted else 58
+    gc["price_confidence_level"] = "HIGH" if all_quoted else "MEDIUM"
+    gc["price_confidence_label_fr"] = (
+        "Confiance élevée — devis fournisseurs vérifiés"
+        if all_quoted
+        else f"Estimation BPDE complète ({len(new_lines)} lignes) — devis requis pour confirmer"
+    )
+    gc["dominant_archetype"] = "VERIFIED_BPDE"
+    return gc
 
 
 def _extract_retenue_garantie_pct(dce_s: str) -> Optional[float]:
@@ -573,6 +743,8 @@ def compute_pricing_limits(
             ov_qty = _to_float(ov.get("qty"))
             ov_unit = str(ov.get("unit") or "").strip() or None
             ov_pu = _to_float(ov.get("pu_ht"))
+            ov_pu_min = _to_float(ov.get("pu_ht_min"))
+            ov_pu_max = _to_float(ov.get("pu_ht_max"))
             ov_pu_src = str(ov.get("pu_source") or "").strip().lower() or None
             if ov_pu is not None and not ov_pu_src:
                 ov_pu_src = "manual_quote"
@@ -595,6 +767,10 @@ def compute_pricing_limits(
                 if ov_pu is not None:
                     row["pu_ht"] = round(ov_pu, 2)
                     row["pu_source"] = ov_pu_src
+                if ov_pu_min is not None:
+                    row["pu_ht_min"] = round(ov_pu_min, 2)
+                if ov_pu_max is not None:
+                    row["pu_ht_max"] = round(ov_pu_max, 2)
                 row["verified_source"] = ov_src
                 if ov_page is not None:
                     row["page"] = ov_page
@@ -615,6 +791,10 @@ def compute_pricing_limits(
                 if ov_pu is not None:
                     new_row["pu_ht"] = round(ov_pu, 2)
                     new_row["pu_source"] = ov_pu_src
+                if ov_pu_min is not None:
+                    new_row["pu_ht_min"] = round(ov_pu_min, 2)
+                if ov_pu_max is not None:
+                    new_row["pu_ht_max"] = round(ov_pu_max, 2)
                 bpde_lines.append(new_row)
                 by_ref[key] = len(bpde_lines) - 1
             overrides_applied += 1
@@ -785,6 +965,22 @@ def compute_pricing_limits(
         penalty_per_day_mad=penalty_day_mad,
         penalty_cap_pct=penalty_cap_pct,
     )
+
+    # Single BFR source of truth: harmonize bpde_cost_rollup.bfr_financing_ht with Payment Calendar
+    _pcal_fin = _to_float(((payment_calendar.get("base") or {}).get("financing_cost_ht")))
+    if _pcal_fin is not None and _pcal_fin > 0 and bpde_cost_rollup.get("purchase_total_ht"):
+        _p_ht = float(bpde_cost_rollup["purchase_total_ht"])
+        _c_ht = float(bpde_cost_rollup.get("caution_fee_ht") or 0.0)
+        _w_ht = float(bpde_cost_rollup.get("warranty_reserve_ht") or 0.0)
+        _ov_ht = round(_pcal_fin + _c_ht + _w_ht, 2)
+        _be_ht = round(_p_ht + _ov_ht, 2)
+        bpde_cost_rollup["bfr_financing_ht"] = round(_pcal_fin, 2)
+        bpde_cost_rollup["financing_overhead_ht"] = _ov_ht
+        bpde_cost_rollup["break_even_ht"] = _be_ht
+        bpde_cost_rollup["break_even_ttc"] = round(_be_ht * (1.0 + max(0.0, eff_tva) / 100.0), 2)
+        if bpde_cost_rollup.get("all_user_quoted"):
+            gc_base_ht = _be_ht
+            gc_base_ttc = bpde_cost_rollup["break_even_ttc"]
 
     return {
         "regulation_regime": reg_regime,

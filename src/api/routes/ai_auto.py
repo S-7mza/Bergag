@@ -1654,7 +1654,11 @@ async def patch_ai_v3_document_evidence(
                 new_report["competition"] = prev_comp
             # Re-apply deterministic pricing_limits + bpde_overrides + full cross-section reconciliation
             try:
-                from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+                from src.engine.v3.pricing_limits import (
+                    compute_pricing_limits,
+                    sync_commercial_analysis_from_bpde,
+                    sync_grounded_cost_from_bpde,
+                )
                 from src.engine.v3.reconcile import reconcile_v3_report
 
                 _tp_ra = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
@@ -1678,6 +1682,9 @@ async def patch_ai_v3_document_evidence(
                 if (_pl_ra.get("bpde_cost_rollup") or {}).get("complete"):
                     new_report["commercial_analysis"] = sync_commercial_analysis_from_bpde(
                         new_report.get("commercial_analysis"), _pl_ra
+                    )
+                    new_report["grounded_cost"] = sync_grounded_cost_from_bpde(
+                        new_report.get("grounded_cost"), _pl_ra
                     )
                 new_report = reconcile_v3_report(new_report, _pl_ra)
             except Exception as _ra_exc:
@@ -2154,7 +2161,11 @@ async def save_bpde_overrides(
     import re as _re
     from sqlalchemy.orm.attributes import flag_modified
     from src.models.preparation import TenderPreparation
-    from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+    from src.engine.v3.pricing_limits import (
+        compute_pricing_limits,
+        sync_commercial_analysis_from_bpde,
+        sync_grounded_cost_from_bpde,
+    )
     from src.engine.v3.reconcile import reconcile_v3_report
 
     tenant_id = user.tenant_id
@@ -2262,6 +2273,7 @@ async def save_bpde_overrides(
         if (new_pl.get("bpde_cost_rollup") or {}).get("complete"):
             updated_ca = sync_commercial_analysis_from_bpde(rj.get("commercial_analysis"), new_pl)
             rj["commercial_analysis"] = updated_ca
+            rj["grounded_cost"] = sync_grounded_cost_from_bpde(rj.get("grounded_cost"), new_pl)
         rj = reconcile_v3_report(rj, new_pl)
         reconciled_report = rj
         updated_ca = rj.get("commercial_analysis")
@@ -2342,7 +2354,11 @@ async def reprice_bpde_lines(
     from sqlalchemy.orm.attributes import flag_modified
     from src.models.preparation import TenderPreparation
     from src.engine.v3.pipeline import reprice_bpde_lines_with_stage2
-    from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+    from src.engine.v3.pricing_limits import (
+        compute_pricing_limits,
+        sync_commercial_analysis_from_bpde,
+        sync_grounded_cost_from_bpde,
+    )
     from src.engine.v3.reconcile import reconcile_v3_report
 
     tenant_id = user.tenant_id
@@ -2445,6 +2461,8 @@ async def reprice_bpde_lines(
             "page": base.get("page"),
             "source": base.get("verified_source") or base.get("source") or "ai_estimate",
             "pu_ht": est["pu_ht"],
+            "pu_ht_min": est.get("pu_ht_min"),
+            "pu_ht_max": est.get("pu_ht_max"),
             "pu_source": "ai_estimate",
             "note": est.get("basis") or None,
             "verified_by": user.email,
@@ -2485,6 +2503,7 @@ async def reprice_bpde_lines(
         rj["pricing_limits"] = new_pl
         updated_ca = sync_commercial_analysis_from_bpde(rj.get("commercial_analysis"), new_pl)
         rj["commercial_analysis"] = updated_ca
+        rj["grounded_cost"] = sync_grounded_cost_from_bpde(rj.get("grounded_cost"), new_pl)
         rj = reconcile_v3_report(rj, new_pl)
         reconciled_report = rj
         updated_ca = rj.get("commercial_analysis")

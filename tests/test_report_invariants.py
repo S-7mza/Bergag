@@ -180,3 +180,58 @@ def test_detect_db_sync_suggestions_and_stale_sections():
         bpde_overrides=[{"ref": "BPDE01-P1", "verified_at": "2026-12-27T19:00:00+00:00"}],
         run_created_at="2026-12-27T19:33:00+00:00",
     ) == []
+
+
+def test_invariant_gate_catches_grounded_cost_scenarios_and_bfr_drift():
+    from src.engine.v3.pricing_limits import sync_commercial_analysis_from_bpde, sync_grounded_cost_from_bpde
+
+    pl = {
+        "tva_rate": 20.0,
+        "estimation_mad_ttc": 563880.0,
+        "payment_days": 180,
+        "warranty_months": 36,
+        "bpde_cost_rollup": {
+            "complete": True,
+            "all_user_quoted": False,
+            "purchase_total_ht": 54000.0,
+            "bfr_financing_ht": 5482.07,
+            "caution_fee_ht": 210.0,
+            "warranty_reserve_ht": 7998.0,
+            "financing_overhead_ht": 13690.07,
+            "break_even_ht": 67690.07,
+            "break_even_ttc": 81228.08,
+        },
+        "payment_calendar": {
+            "conservation_ok": True,
+            "base": {"peak_bfr_mad": 177733.36, "financing_cost_ht": 5482.07},
+        },
+        "bpde_lines": [
+            {"ref": "BPDE01-P1", "designation": "Entretien systématique", "unit": None, "qty": 36, "pu_ht": 1500, "pu_ht_min": 1200, "pu_ht_max": 1900, "line_total_ht": 54000, "pu_source": "ai_estimate"},
+        ],
+    }
+    stale = {
+        "pricing_limits": pl,
+        "grounded_cost": {"total_base_cost_ht": 96525.82},
+        "commercial_analysis": {
+            "recommended_price": {"full_cost_ht": 67690.07, "selling_price_ht": 90253.43, "selling_price_ttc": 108304.11},
+            "pricing_scenarios": [{"name": "Équilibré (Cible)", "full_cost_ht": 119276.44}],
+            "cost_scenarios": {"likely": {"full_cost_ht": 119276.44}},
+            "external_charges": [{"label": "BFR financement (180 j)", "amount_ht": 8545.81}],
+        },
+    }
+    issues = validate_report_invariants(stale)
+    assert any("grounded_cost_drift" in x for x in issues)
+    assert any("pricing_scenarios_drift" in x for x in issues)
+    assert any("cost_scenarios_likely_drift" in x for x in issues)
+    assert any("bfr_parity_drift" in x for x in issues)
+
+    synced = dict(stale)
+    synced["commercial_analysis"] = sync_commercial_analysis_from_bpde(stale["commercial_analysis"], pl)
+    synced["grounded_cost"] = sync_grounded_cost_from_bpde(stale["grounded_cost"], pl)
+    synced = reconcile_v3_report(synced, pl)
+    assert validate_report_invariants(synced) == []
+    assert synced["commercial_analysis"]["line_costs"][0]["pack_unit"] == "Intervention"
+    assert synced["commercial_analysis"]["line_costs"][0]["cost_exposure_mad"] == 25200.0
+    assert len(synced["commercial_analysis"]["pricing_scenarios"]) == 3
+    assert all(abs(ps["full_cost_ht"] - 67690.07) <= 0.05 for ps in synced["commercial_analysis"]["pricing_scenarios"])
+    assert synced["grounded_cost"]["total_base_cost_ht"] == 67690.07

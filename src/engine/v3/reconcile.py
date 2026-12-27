@@ -395,6 +395,25 @@ def validate_report_invariants(report: Dict[str, Any]) -> List[str]:
         ):
             issues.append("payment_calendar_bfr_drift")
 
+    # Closed blind spots: pricing_scenarios, cost_scenarios, grounded_cost & BFR parity
+    gc = report.get("grounded_cost") if isinstance(report.get("grounded_cost"), dict) else {}
+    rollup = pl.get("bpde_cost_rollup") if isinstance(pl.get("bpde_cost_rollup"), dict) else {}
+    if rollup.get("complete") and rec.get("full_cost_ht") is not None:
+        if gc.get("total_base_cost_ht") is not None and not _close(gc.get("total_base_cost_ht"), rec.get("full_cost_ht")):
+            issues.append(f"grounded_cost_drift: grounded_cost={gc.get('total_base_cost_ht')} vs recommended_price.full_cost_ht={rec.get('full_cost_ht')}")
+        for ps in (ca.get("pricing_scenarios") or []):
+            if isinstance(ps, dict) and ps.get("full_cost_ht") is not None and not _close(ps.get("full_cost_ht"), rec.get("full_cost_ht")):
+                issues.append(f"pricing_scenarios_drift: {ps.get('name')}={ps.get('full_cost_ht')} vs recommended_price.full_cost_ht={rec.get('full_cost_ht')}")
+                break
+        cs = ca.get("cost_scenarios") if isinstance(ca.get("cost_scenarios"), dict) else {}
+        if isinstance(cs.get("likely"), dict) and cs["likely"].get("full_cost_ht") is not None and not _close(cs["likely"].get("full_cost_ht"), rec.get("full_cost_ht")):
+            issues.append(f"cost_scenarios_likely_drift: {cs['likely'].get('full_cost_ht')} vs {rec.get('full_cost_ht')}")
+        if pcal is not None:
+            pcal_fin = _to_float((pcal.get("base") or {}).get("financing_cost_ht"))
+            bfr_row = next((x for x in (ca.get("external_charges") or []) if isinstance(x, dict) and "bfr" in str(x.get("label") or "").lower()), None)
+            if pcal_fin and bfr_row and not _close(bfr_row.get("amount_ht"), pcal_fin):
+                issues.append(f"bfr_parity_drift: external_charges={bfr_row.get('amount_ht')} vs payment_calendar={pcal_fin}")
+
     return issues
 
 
