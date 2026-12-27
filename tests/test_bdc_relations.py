@@ -279,6 +279,8 @@ def test_service_bdc_matches_technical_specs_and_links_cancellation_notice():
     assert by_id[416584]["relation_kind"] == "relaunch_adjusted"
     assert 432157 in by_id and by_id[432157]["relation_kind"] == "cancellation_notice"
     assert "24/2026" in by_id[432157]["diff_summary"]
+    # Strict reverse-chronological timeline: 34/2026 (Dec 17) -> 32/2026 cancel notice (Dec 16) -> 24/2026 (Dec 03)
+    assert [r["portal_id"] for r in rels] == [432258, 432157, 416584]
 
 
 def test_hardware_technical_specs_do_not_leak_fake_shared_brands():

@@ -538,6 +538,7 @@ def classify_bdc_pair(
             "annule": "Annulée",
         }.get(p_st, p_st or "—"),
         "date_label": p_pub.strftime("%d/%m/%Y") if p_pub else "",
+        "published_ts": p_pub.timestamp() if p_pub else 0.0,
         "deadline_at": p_dl.strftime("%d/%m/%Y %H:%M") if p_dl else None,
         "similarity_pct": sim_pct,
         "relation_kind": rel_kind,
@@ -562,16 +563,17 @@ def classify_bdc_relations(
     max_relaunch_days: int = 45,
 ) -> List[Dict[str, Any]]:
     """Classify and rank all meaningful same-buyer BDC relations for `target`."""
-    kind_rank = {
-        "relaunch_expanded": 0,
-        "relaunch_identical": 0,
-        "relaunch_adjusted": 1,
-        "relaunch_reduced": 1,
-        "relaunch_unverified": 2,
-        "cancellation_notice": 2,
-        "companion": 3,
-        "recurring_award": 4,
-    }
+    def _sort_tier(x: Dict[str, Any]) -> int:
+        rk = x["relation_kind"]
+        if x["is_relaunch"] and x["is_newer"] and x["status"] in ("active", "open"):
+            return 0  # Active replacement always surfaces first
+        if x["is_relaunch"] or rk == "cancellation_notice":
+            return 1  # Chronological relaunch + cancellation timeline
+        if rk == "companion":
+            return 2
+        if rk == "recurring_award":
+            return 3
+        return 4
     scored: List[Dict[str, Any]] = []
     seen_pids: Set[int] = set()
     for cand in candidates:
@@ -616,6 +618,7 @@ def classify_bdc_relations(
                 "status": cst,
                 "status_label": "Annulée" if cst in ("annule", "annulé", "cancelled") else (cst or "—"),
                 "date_label": p_pub.strftime("%d/%m/%Y") if p_pub else "",
+                "published_ts": p_pub.timestamp() if p_pub else 0.0,
                 "deadline_at": p_dl.strftime("%d/%m/%Y %H:%M") if p_dl else None,
                 "similarity_pct": 100,
                 "relation_kind": "cancellation_notice",
@@ -637,10 +640,9 @@ def classify_bdc_relations(
 
     scored.sort(
         key=lambda x: (
-            kind_rank.get(x["relation_kind"], 9),
-            0 if (x["is_newer"] and x["status"] in ("active", "open")) else 1,
-            -x["similarity_pct"],
-            -x["portal_id"],
+            _sort_tier(x),
+            -float(x.get("published_ts") or 0.0),
+            -int(x["portal_id"]),
         )
     )
     return scored[:max_results]
