@@ -61,7 +61,7 @@
     <div class="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto min-w-0">
         <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
             <button type="button" @click="hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
-                    :title="hasAiAnalysis ? 'Ouvrir le rapport complet d\'Étude IA (v3.0)' : (isClosedTender ? 'Lancer une analyse post-mortem (prix, concurrence &amp; écarts)' : 'Préparer pièces/OCR et lancer l\'Étude IA')"
+                    :title="hasAiAnalysis ? 'Ouvrir le rapport complet d\'Étude IA (v3.0)' : (isClosedTender ? 'Lancer une analyse IA (pré-offre ou post-mortem)' : 'Préparer pièces/OCR et lancer l\'Étude IA')"
                     class="px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap disabled:opacity-60 transition-all"
                     :class="(hasAiAnalysis || pipelineAction === 'in_preparation' || isClosedTender)
                         ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
@@ -69,9 +69,24 @@
                 <svg class="w-3.5 h-3.5 shrink-0" :class="fullAnalysisRunning ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <use :href="fullAnalysisRunning ? '#i-loader' : '#i-zap'"></use>
                 </svg>
-                <span class="sm:hidden" x-text="fullAnalysisRunning ? 'Étude...' : (isClosedTender ? (hasAiAnalysis ? 'Voir bilan' : 'Post-mortem IA') : (hasAiAnalysis ? 'Voir analyse' : 'Analyser IA'))"></span>
-                <span class="hidden sm:inline" x-text="fullAnalysisRunning ? 'Étude...' : (isClosedTender ? (hasAiAnalysis ? 'Voir Post-Mortem' : 'Analyse Post-Mortem IA') : (hasAiAnalysis ? 'Voir l\'analyse' : 'Analyser IA'))"></span>
+                <span class="sm:hidden" x-text="fullAnalysisRunning ? 'Étude...' : (isClosedTender && tender?.outcome?.status === 'attribue' ? (hasAiAnalysis ? 'Voir bilan' : 'Post-mortem') : (hasAiAnalysis ? 'Voir analyse' : 'Analyser IA'))"></span>
+                <span class="hidden sm:inline" x-text="fullAnalysisRunning ? 'Étude...' : (isClosedTender && tender?.outcome?.status === 'attribue' ? (hasAiAnalysis ? 'Voir Post-Mortem' : 'Analyse Post-Mortem IA') : (hasAiAnalysis ? 'Voir l\'analyse' : 'Analyser IA'))"></span>
             </button>
+
+            <!-- Explicit Pre-Bid vs Post-Mortem switcher for closed AOs (especially pending award) -->
+            <div x-show="isClosedTender && (tender?.source_type === 'ao')" x-cloak
+                 class="hidden md:inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/90 p-0.5 text-[10px] font-bold shrink-0">
+                <a href="/dossier/{{ portal_id }}/analyse?mode=pre_bid"
+                   title="Simulation pré-offre (corridor Art. 44 basé sur l'estimation MO)"
+                   class="px-2 py-1 rounded-md text-emerald-300 hover:bg-emerald-500/15 transition-colors whitespace-nowrap">
+                    Pré-Offre
+                </a>
+                <a href="/dossier/{{ portal_id }}/analyse?mode=post_mortem"
+                   title="Analyse post-mortem (attribution, concurrence &amp; écarts)"
+                   class="px-2 py-1 rounded-md text-indigo-300 hover:bg-indigo-500/15 transition-colors whitespace-nowrap">
+                    Post-Mortem
+                </a>
+            </div>
 
             <a x-show="!isClosedTender || ['in_preparation', 'bidded', 'won', 'lost'].includes(pipelineAction)"
                href="/dossier/{{ portal_id }}/preparer"
@@ -133,11 +148,17 @@
                         <div class="text-[10px] text-slate-400">Sans marge ni notes internes</div>
                     </button>
                     <div class="border-t border-white/10 my-1"></div>
-                    <a href="/dossier/{{ portal_id }}/analyse"
+                    <a href="/dossier/{{ portal_id }}/analyse?mode=pre_bid"
                        @click="pdfMenuOpen = false"
-                       class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-xs text-cyan-300 font-semibold flex items-center gap-2">
+                       class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-xs text-emerald-300 font-semibold flex items-center gap-2">
                         <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>
-                        <span>Page Rapport IA (v3.0)</span>
+                        <span>Analyse Pré-Offre (Art. 44)</span>
+                    </a>
+                    <a x-show="isClosedTender" href="/dossier/{{ portal_id }}/analyse?mode=post_mortem"
+                       @click="pdfMenuOpen = false"
+                       class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-300 font-semibold flex items-center gap-2">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+                        <span>Analyse Post-Mortem</span>
                     </a>
                     <button type="button" @click="pdfMenuOpen = false; openShareModal()"
                             class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-200 font-semibold flex items-center gap-2">

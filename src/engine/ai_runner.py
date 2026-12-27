@@ -383,10 +383,36 @@ def build_api_analysis_payload(
         caut = getattr(ao_detail, "caution_provisoire_mad", None)
         vis = getattr(ao_detail, "visite_obligatoire", False)
         vis_d = getattr(ao_detail, "visite_date", None)
+        c_form = getattr(ao_detail, "contract_form", None)
         lines.append(
             f"AO_META: Estimation_MO={est or 'N/C'} MAD | Caution={caut or 'N/C'} MAD | "
-            f"Visite_oblig={bool(vis)} {vis_d or ''}".strip()
+            f"Visite_oblig={bool(vis)} {vis_d or ''} | Forme={c_form or 'non_determine'}".strip()
         )
+        # Inject deterministic Decree 2-22-431 Art. 44 estimation corridor & DB-vs-DCE conflict check
+        try:
+            from src.engine.v3.post_mortem import compute_ao_prebid_corridor
+            _dce_all = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
+            _corr = compute_ao_prebid_corridor(tender, ao_detail, dce_text=_dce_all)
+            if _corr:
+                c_pct = f" ({_corr['caution_pct_of_estimation']:.2f}% est.)" if _corr.get("caution_pct_of_estimation") is not None else ""
+                lines.append(
+                    f"CORRIDOR_ART44 ({_corr['nature_label']}): "
+                    f"Estimation={_corr['estimation_mad_ttc']:,.2f} MAD TTC | "
+                    f"Plancher({_corr['low_threshold_pct']:.0f}%)={_corr['art44_floor_ttc']:,.2f} MAD TTC | "
+                    f"Plafond(+{_corr['high_threshold_pct']:.0f}%)={_corr['art44_ceiling_ttc']:,.2f} MAD TTC | "
+                    f"Caution={_corr['caution_provisoire_mad'] or 'N/C'} MAD{c_pct}"
+                )
+                if _corr.get("contract_note"):
+                    lines.append(f"NOTE_FORME_MARCHE: {_corr['contract_note']}")
+                if _corr.get("is_closed_pending_award"):
+                    lines.append(
+                        "STATUT_PARTICULIER: AO clôturé SANS attribution publiée (simulation pré-offre rétrospective — "
+                        "ne JAMAIS inventer de gagnant ni de prix attribué)."
+                    )
+                for _cf in _corr.get("conflicts") or []:
+                    lines.append(f"ALERTE_CONTRADICTION_DCE: {_cf}")
+        except Exception:
+            pass
 
     files_inc = list((dce_bundle or {}).get("files_included") or [])
     read_names = [str(f.get("filename") or "piece") for f in files_inc]

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227i"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227j"></script>
 {% endblock %}
 
 {% block content %}
@@ -64,6 +64,21 @@
                                 </div>
                             </template>
                         </div>
+                    </div>
+
+                    <!-- Explicit Pre-Bid vs Post-Mortem mode switcher -->
+                    <div x-show="isClosedPendingAward || isPostMortemEligible || ['closed','cloture','attribue','awarded','annule','cancelled','infructueux','withdrawn'].includes(String(tender?.status || '').toLowerCase())" x-cloak
+                         class="inline-flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-analysis-inset p-0.5 text-[11px] font-bold shrink-0">
+                        <button type="button" @click="switchAnalysisMode('pre_bid')"
+                                class="px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap"
+                                :class="effectiveMode === 'pre_bid' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'">
+                            Pré-Offre
+                        </button>
+                        <button type="button" @click="switchAnalysisMode('post_mortem')"
+                                class="px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap"
+                                :class="effectiveMode === 'post_mortem' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'">
+                            Post-Mortem
+                        </button>
                     </div>
 
                     <button type="button" x-show="report" @click="runAnalysis(true)" :disabled="running"
@@ -164,24 +179,60 @@
             <!-- Empty state only when no report exists AND no run is active -->
             <div x-show="!report && !running" x-cloak class="space-y-3">
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 sm:p-8 text-center space-y-3">
-                    <div class="text-2xl" x-text="isPostMortemEligible ? '🔬' : '🤖'"></div>
+                    <div class="text-xs font-mono uppercase tracking-wider font-bold inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border"
+                         :class="effectiveMode === 'post_mortem' ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300' : (isClosedPendingAward ? 'bg-amber-500/15 border-amber-500/35 text-amber-200' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300')"
+                         x-text="effectiveMode === 'post_mortem' ? 'Mode Post-Mortem' : (isClosedPendingAward ? 'AO clôturé sans attribution · Simulation Pré-Offre' : 'Mode Pré-Offre')"></div>
                     <h1 class="text-base sm:text-lg font-bold tracking-tight text-white"
-                        x-text="isPostMortemEligible ? 'Diagnostic Post-Mortem IA non encore généré' : 'Rapport d\'analyse non encore généré'"></h1>
+                        x-text="effectiveMode === 'post_mortem' ? 'Diagnostic Post-Mortem IA non encore généré' : 'Rapport Pré-Offre IA non encore généré'"></h1>
                     <p class="text-xs sm:text-[13px] text-slate-400 max-w-xl mx-auto"
-                       x-text="isPostMortemEligible
+                       x-text="effectiveMode === 'post_mortem'
                            ? 'Lancez la forensique post-mortem pour auditer notre coût initial, classer les hypothèses de prix du gagnant (équivalents, titulaire, prise de référence) et calibrer vos prochains devis.'
-                           : 'Lancez l\'analyse avant-vente pour obtenir la décision Go/No-Go, les points à vérifier, le registre documentaire, les scénarios de prix et le plan d\'action.'"></p>
+                           : 'Lancez la simulation pré-offre pour calibrer votre prix dans le corridor Décret 2-22-431 (Art. 44), vérifier l\'éligibilité, les pièces obligatoires, les risques et le plan d\'action.'"></p>
                     <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
                         <button type="button" @click="runAnalysis(false)" :disabled="running"
                                 class="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-bold shadow-sm">
-                            <span x-text="isPostMortemEligible ? '🔬 Lancer le Post-Mortem IA' : '⚡ Lancer l\'analyse IA'"></span>
+                            <span x-text="effectiveMode === 'post_mortem' ? 'Lancer le Post-Mortem IA' : 'Lancer l\'analyse Pré-Offre IA'"></span>
                         </button>
                     </div>
                     <p class="text-[11px] text-slate-500 font-mono">
                         ≈ 10–25 s · 1 crédit IA<span x-show="aiAutoStatus && aiAutoStatus.remaining != null" x-text="' (' + aiAutoStatus.remaining + ' restant(s) aujourd\'hui)'"></span> · sans écraser l'historique
                     </p>
+                    <!-- Instant deterministic Art. 44 Estimation Corridor & DB-vs-DCE Conflicts (0 AI credits) -->
+                    <template x-if="effectiveMode === 'pre_bid' && prebidCorridor">
+                        <div class="max-w-3xl mx-auto mt-4 text-left rounded-xl bg-slate-950/85 border border-emerald-500/35 p-3.5 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="text-[11px] font-bold text-emerald-300">Corridor légal Art. 44 · Estimation MO (0 crédit IA)</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                                      x-text="prebidCorridor.nature_label + (prebidCorridor.contract_form ? ' · ' + prebidCorridor.contract_form : '')"></span>
+                            </div>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                                <div class="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5">
+                                    <span class="block text-[9px] uppercase text-slate-400">Plancher (<span x-text="prebidCorridor.low_threshold_pct + '%'"></span>)</span>
+                                    <span class="font-bold text-amber-300" x-text="Math.round(prebidCorridor.art44_floor_ttc).toLocaleString('fr-FR') + ' DH'"></span>
+                                </div>
+                                <div class="rounded-lg bg-slate-900 border border-emerald-500/35 px-2.5 py-1.5">
+                                    <span class="block text-[9px] uppercase text-slate-400">Estimation MO TTC</span>
+                                    <span class="font-bold text-emerald-300" x-text="Math.round(prebidCorridor.estimation_mad_ttc).toLocaleString('fr-FR') + ' DH'"></span>
+                                </div>
+                                <div class="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5">
+                                    <span class="block text-[9px] uppercase text-slate-400">Plafond (+<span x-text="prebidCorridor.high_threshold_pct + '%'"></span>)</span>
+                                    <span class="font-bold text-rose-300" x-text="Math.round(prebidCorridor.art44_ceiling_ttc).toLocaleString('fr-FR') + ' DH'"></span>
+                                </div>
+                                <div x-show="prebidCorridor.caution_provisoire_mad" class="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5">
+                                    <span class="block text-[9px] uppercase text-slate-400">Caution provisoire</span>
+                                    <span class="font-bold text-slate-100" x-text="Math.round(prebidCorridor.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' + (prebidCorridor.caution_pct_of_estimation != null ? (' (' + prebidCorridor.caution_pct_of_estimation + '%)') : '')"></span>
+                                </div>
+                            </div>
+                            <p x-show="prebidCorridor.contract_note" class="text-[11px] text-slate-300" x-text="prebidCorridor.contract_note"></p>
+                            <div x-show="(prebidCorridor.conflicts || []).length > 0" class="space-y-1 pt-1 border-t border-slate-800">
+                                <template x-for="(cf, cidx) in (prebidCorridor.conflicts || [])" :key="'pbc-' + cidx">
+                                    <div class="text-[11px] text-amber-200 bg-amber-950/35 border border-amber-500/30 rounded-lg px-2.5 py-1.5" x-text="cf"></div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
                     <!-- Instant deterministic preview before running LLM on closed offers -->
-                    <template x-if="isPostMortemEligible && postMortemEconomics">
+                    <template x-if="effectiveMode === 'post_mortem' && postMortemEconomics">
                         <div class="max-w-3xl mx-auto mt-4 text-left rounded-xl bg-slate-950/80 border border-indigo-500/30 p-3.5 space-y-2.5">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <span class="text-[11px] font-bold text-indigo-300">Aperçu déterministe instantané (0 crédit IA)</span>

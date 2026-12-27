@@ -1,0 +1,137 @@
+"""Offline regression tests for closed un-awarded AO Pre-Bid mode & Art. 44 corridor (#10001058064)."""
+
+from types import SimpleNamespace
+
+from src.engine.ai_runner import build_api_analysis_payload
+from src.engine.v3.post_mortem import (
+    compute_ao_prebid_corridor,
+    compute_post_mortem_content_hash,
+    is_closed_pending_award,
+    is_post_mortem_eligible,
+)
+
+RAW_OCR_SNIPPET_10001058064 = (
+    "L'estimation des coûts des prestations établies par le maître d'ouvrage est fixée à la somme de : "
+    "563.880,00 Dirhams toutes taxes comprises ; "
+    "Une visite des lieux obligatoire sera organisée aux locaux du Marché de Gros des Fruits et Légumes. "
+    "D'un Agent expérimenté en pesage avec 8 (Huit) ans d'expérience minimum."
+)
+
+
+def _ao_10001058064():
+    tender = SimpleNamespace(
+        portal_id=10001058064,
+        reference="22/2026",
+        title="ENTRETIEN ET MAINTENANCE DES PONTS BASCULES ELECTRONIQUES",
+        source_type="ao",
+        status="closed",
+        main_category="Services",
+        prestation_type=None,
+        execution_location="CASABLANCA",
+        deadline_at="2026-12-02 10:00:00+00:00",
+        line_items=[],
+    )
+    ao_detail = SimpleNamespace(
+        estimation_mad=563880.00,
+        caution_provisoire_mad=14000.00,
+        attribution_mode="Mieux-disante (Art. 43–44)",
+        contract_form="reconductible",
+        visite_obligatoire=False,
+        visite_date="20/11/2026 10:00",
+    )
+    return tender, ao_detail
+
+
+def test_closed_unawarded_ao_defaults_to_prebid_not_post_mortem():
+    t, _ = _ao_10001058064()
+    assert is_closed_pending_award(t, outcome=None, awards_count=0) is True
+    assert is_post_mortem_eligible(t, outcome=None, awards_count=0) is False
+    # Explicit overrides always win
+    assert is_post_mortem_eligible(t, outcome=None, explicit_mode="post_mortem", awards_count=0) is True
+    assert is_post_mortem_eligible(t, outcome=None, explicit_mode="pre_bid", awards_count=0) is False
+    # Once awarded or outcome arrives, it becomes post-mortem eligible
+    assert is_closed_pending_award(t, outcome=None, awards_count=1) is False
+    assert is_post_mortem_eligible(t, outcome=None, awards_count=1) is True
+    assert is_post_mortem_eligible(t, outcome=SimpleNamespace(outcome_status="infructueux")) is True
+    assert is_post_mortem_eligible(t, outcome=SimpleNamespace(outcome_status="attribue", awarded_amount_ttc=500000)) is True
+
+
+def test_prebid_corridor_exact_math_and_conflicts_on_10001058064():
+    t, ao = _ao_10001058064()
+    corr = compute_ao_prebid_corridor(t, ao, outcome=None, awards_count=0, dce_text=RAW_OCR_SNIPPET_10001058064)
+    assert corr is not None
+    assert corr["estimation_mad_ttc"] == 563880.0
+    assert corr["nature_label"] == "Fournitures / Services"
+    assert corr["low_threshold_pct"] == -25.0
+    assert corr["high_threshold_pct"] == 20.0
+    assert corr["art44_floor_ttc"] == 422910.0
+    assert corr["art44_ceiling_ttc"] == 676656.0
+    assert corr["caution_provisoire_mad"] == 14000.0
+    assert corr["caution_pct_of_estimation"] == 2.48
+    assert corr["contract_form"] == "reconductible"
+    assert corr["contract_note"] is not None
+    assert corr["is_closed_pending_award"] is True
+    assert corr["awarded_amount_ttc"] is None
+    assert corr["ao_art44_status"] is None
+    conflicts_joined = " | ".join(corr["conflicts"])
+    assert "visite des lieux obligatoire" in conflicts_joined.lower()
+    assert "20/11/2026 10:00" in conflicts_joined
+    assert "expérience minimale" in conflicts_joined.lower()
+
+
+def test_travaux_ao_uses_minus_20_art44_threshold():
+    t = SimpleNamespace(
+        portal_id=1,
+        reference="1/2026",
+        title="Travaux de réhabilitation",
+        main_category="Travaux",
+        prestation_type=None,
+        status="active",
+    )
+    ao = SimpleNamespace(
+        estimation_mad=1000000.0,
+        caution_provisoire_mad=20000.0,
+        contract_form="ordinaire",
+        visite_obligatoire=False,
+        visite_date=None,
+        attribution_mode="Mieux-disante (Art. 43–44)",
+    )
+    corr = compute_ao_prebid_corridor(t, ao)
+    assert corr is not None
+    assert corr["low_threshold_pct"] == -20.0
+    assert corr["art44_floor_ttc"] == 800000.0
+    assert corr["art44_ceiling_ttc"] == 1200000.0
+
+
+def test_build_api_analysis_payload_injects_corridor_and_conflicts():
+    t, ao = _ao_10001058064()
+    payload, _ = build_api_analysis_payload(
+        tender=t,
+        source_type="ao",
+        ao_detail=ao,
+        buyer_name="CASABLANCA PRESTATIONS",
+        dce_bundle={
+            "files_included": [{"filename": "AVIS.pdf", "role": "avis", "text": RAW_OCR_SNIPPET_10001058064}],
+            "files_skipped": [],
+        },
+        similarity_data={},
+        profile=None,
+        target_margin_pct=20.0,
+        max_input_chars=12000,
+    )
+    assert "CORRIDOR_ART44" in payload
+    assert "422,910.00 MAD TTC" in payload
+    assert "676,656.00 MAD TTC" in payload
+    assert "2.48% est." in payload
+    assert "STATUT_PARTICULIER" in payload
+    assert "ALERTE_CONTRADICTION_DCE" in payload
+
+
+def test_post_mortem_hash_never_collides_with_prebid_hash():
+    from src.engine.ai_runner import compute_content_hash
+
+    pm_h = compute_post_mortem_content_hash(10001058064, "closed", None, None, None, "dig")
+    pb_h = compute_content_hash(10001058064, "dig", "special_ai_hybrid", 20.0)
+    assert pm_h.startswith("pm_")
+    assert not pb_h.startswith("pm_")
+    assert pm_h != pb_h

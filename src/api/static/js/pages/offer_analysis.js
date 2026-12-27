@@ -42,8 +42,11 @@ function offerAnalysisPage(portalId) {
 
         tender: null,
         report: null,
+        selectedMode: null, // null (auto) | 'pre_bid' | 'post_mortem'
         isPostMortemEligible: false,
+        isClosedPendingAward: false,
         postMortemEconomics: null,
+        prebidCorridor: null,
         procurementEpisode: null,
 
         // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
@@ -95,9 +98,17 @@ function offerAnalysisPage(portalId) {
             this.loading = true;
             this.error = null;
             try {
+                const initUrlParams = new URLSearchParams(window.location.search || '');
+                const urlMode = String(initUrlParams.get('mode') || '').trim().toLowerCase();
+                if (urlMode === 'pre_bid' || urlMode === 'post_mortem') {
+                    this.selectedMode = urlMode;
+                }
+                const reportUrl = this.selectedMode
+                    ? `/api/tenders/${this.portalId}/ai-v3/report?mode=${encodeURIComponent(this.selectedMode)}`
+                    : `/api/tenders/${this.portalId}/ai-v3/report`;
                 const [tenderRes, reportRes, statusRes, briefRes, histRes] = await Promise.all([
                     window.BergagAPI.get(`/api/tenders/${this.portalId}`).catch(() => null),
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/report`).catch(() => null),
+                    window.BergagAPI.get(reportUrl).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-auto/status`).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-brief`).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/history`).catch(() => null),
@@ -122,8 +133,15 @@ function offerAnalysisPage(portalId) {
                         this.procurementEpisode = data.procurement_episode;
                     }
                     this.isPostMortemEligible = Boolean(data?.is_post_mortem_eligible);
+                    this.isClosedPendingAward = Boolean(data?.is_closed_pending_award);
                     if (data?.post_mortem_economics) {
                         this.postMortemEconomics = data.post_mortem_economics;
+                    }
+                    if (data?.prebid_corridor) {
+                        this.prebidCorridor = data.prebid_corridor;
+                    }
+                    if (!this.selectedMode) {
+                        this.selectedMode = this.isPostMortemEligible ? 'post_mortem' : 'pre_bid';
                     }
                     if (data && data.available && data.report) {
                         this.report = data.report;
@@ -259,6 +277,44 @@ function offerAnalysisPage(portalId) {
 
         get isPostMortemReport() {
             return this.report?.analysis_mode === 'post_mortem';
+        },
+
+        get effectiveMode() {
+            if (this.selectedMode === 'pre_bid' || this.selectedMode === 'post_mortem') {
+                return this.selectedMode;
+            }
+            return this.isPostMortemEligible ? 'post_mortem' : 'pre_bid';
+        },
+
+        async switchAnalysisMode(nextMode) {
+            if (nextMode !== 'pre_bid' && nextMode !== 'post_mortem') return;
+            if (this.selectedMode === nextMode) return;
+            this.selectedMode = nextMode;
+            const u = new URL(window.location.href);
+            u.searchParams.set('mode', nextMode);
+            window.history.replaceState({}, '', u.toString());
+            this.report = null;
+            this.runError = '';
+            try {
+                const r = await window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/report?mode=${encodeURIComponent(nextMode)}`);
+                if (r && r.ok) {
+                    const data = await r.json();
+                    this.isPostMortemEligible = Boolean(data?.is_post_mortem_eligible);
+                    this.isClosedPendingAward = Boolean(data?.is_closed_pending_award);
+                    this.postMortemEconomics = data?.post_mortem_economics || null;
+                    this.prebidCorridor = data?.prebid_corridor || this.prebidCorridor;
+                    if (data && data.available && data.report) {
+                        this.report = data.report;
+                        this.runMeta = {
+                            run_id: data.run_id,
+                            model: data.model,
+                            schema_version: data.schema_version,
+                            created_at: data.created_at,
+                        };
+                        this.initSimulatorFromReport();
+                    }
+                }
+            } catch (e) {}
         },
 
         get pmEcon() {
@@ -1319,11 +1375,12 @@ function offerAnalysisPage(portalId) {
             if (this.running) return;
             this.runError = '';
             this.runErrorReason = '';
-            const isPm = Boolean(this.isPostMortemReport || this.isPostMortemEligible);
+            const modeToRun = this.effectiveMode;
+            const isPm = modeToRun === 'post_mortem';
             this.startRunProgressTimer(
                 isPm
                     ? 'Forensique post-mortem en cours (audit coût → WBS/web → scénarios → synthèse)…'
-                    : 'Analyse avant-vente en cours (pièces → éligibilité → prix → synthèse)…'
+                    : 'Analyse pré-offre en cours (pièces → éligibilité → Art. 44 / prix → synthèse)…'
             );
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || null;
@@ -1333,6 +1390,7 @@ function offerAnalysisPage(portalId) {
                     force: Boolean(force),
                     allow_without_dce: Boolean(allowWithoutDce),
                     engine_version: 'v3',
+                    mode: modeToRun,
                 });
                 const data = await res.json().catch(() => ({}));
                 if (data?.quota && this.aiAutoStatus) {
@@ -1357,6 +1415,9 @@ function offerAnalysisPage(portalId) {
                 }
                 if (data.post_mortem_economics) {
                     this.postMortemEconomics = data.post_mortem_economics;
+                }
+                if (data.prebid_corridor) {
+                    this.prebidCorridor = data.prebid_corridor;
                 }
                 if (data.report_v3) {
                     this.report = data.report_v3;

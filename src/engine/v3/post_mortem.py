@@ -26,6 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+# Terminal outcome statuses that default directly to Post-Mortem Forensics.
+# Note: "closed" / "cloture" WITHOUT an outcome or award is treated as `closed_pending_award`
+# (defaulting to Pre-Bid simulation with explicit Art. 44 estimation corridor).
 POST_MORTEM_STATUSES = frozenset({
     "attribue",
     "awarded",
@@ -35,6 +38,9 @@ POST_MORTEM_STATUSES = frozenset({
     "canceled",
     "withdrawn",
     "retire",
+})
+
+CLOSED_PENDING_STATUSES = frozenset({
     "closed",
     "cloture",
 })
@@ -132,10 +138,129 @@ def _norm_status(val: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
 
 
+def is_closed_pending_award(
+    tender: Any,
+    outcome: Optional[Any] = None,
+    awards_count: int = 0,
+) -> bool:
+    """Return True when deadline passed (`closed`/`cloture`) with no published outcome or award yet."""
+    if awards_count > 0:
+        return False
+    t_status = _norm_status(getattr(tender, "status", None))
+    if t_status not in CLOSED_PENDING_STATUSES:
+        return False
+    if outcome is not None:
+        o_status = _norm_status(
+            outcome.get("outcome_status") if isinstance(outcome, dict) else getattr(outcome, "outcome_status", None)
+        )
+        if o_status in POST_MORTEM_STATUSES:
+            return False
+        amt = (
+            outcome.get("awarded_amount_ttc")
+            if isinstance(outcome, dict)
+            else getattr(outcome, "awarded_amount_ttc", None)
+        )
+        if amt is not None and float(amt) > 0:
+            return False
+    return True
+
+
+def compute_ao_prebid_corridor(
+    tender: Any,
+    ao_detail: Optional[Any],
+    *,
+    outcome: Optional[Any] = None,
+    awards_count: int = 0,
+    dce_text: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Deterministic Decree 2-22-431 Art. 44 estimation corridor & DB-vs-DCE conflict check for AO Pre-Bid.
+
+    Never fabricates awarded price or winner fields when no award exists.
+    """
+    if ao_detail is None:
+        return None
+    est_raw = getattr(ao_detail, "estimation_mad", None)
+    if est_raw is None:
+        return None
+    try:
+        est_ttc = float(est_raw)
+    except (TypeError, ValueError):
+        return None
+    if est_ttc <= 0:
+        return None
+
+    cat_blob = " ".join([
+        str(getattr(tender, "main_category", None) or ""),
+        str(getattr(tender, "prestation_type", None) or ""),
+        str(getattr(tender, "title", None) or ""),
+    ]).lower()
+    is_travaux = bool(re.search(r"\btravaux\b", cat_blob))
+    nature_label = "Travaux" if is_travaux else "Fournitures / Services"
+    low_pct = -20.0 if is_travaux else -25.0
+    high_pct = 20.0
+    floor_ttc = round(est_ttc * (1.0 + low_pct / 100.0), 2)
+    ceiling_ttc = round(est_ttc * (1.0 + high_pct / 100.0), 2)
+
+    caution_raw = getattr(ao_detail, "caution_provisoire_mad", None)
+    caution_mad: Optional[float] = None
+    caution_pct: Optional[float] = None
+    if caution_raw is not None:
+        try:
+            c_val = float(caution_raw)
+            if c_val > 0:
+                caution_mad = round(c_val, 2)
+                caution_pct = round((c_val / est_ttc) * 100.0, 2)
+        except (TypeError, ValueError):
+            pass
+
+    contract_form = str(getattr(ao_detail, "contract_form", None) or "").strip().lower()
+    contract_note: Optional[str] = None
+    if contract_form == "reconductible":
+        contract_note = (
+            "Marché reconductible : vérifier si l'estimation MO et les prix couvrent "
+            "l'exercice initial annuel ou la durée totale reconductions comprises."
+        )
+    elif contract_form == "marche_cadre":
+        contract_note = "Marché-cadre : vérifier les quantités minimales / maximales au BPDE avant de calibrer la marge."
+
+    conflicts: List[str] = []
+    vis_db = bool(getattr(ao_detail, "visite_obligatoire", False))
+    vis_date = getattr(ao_detail, "visite_date", None)
+    if dce_text:
+        if not vis_db and re.search(r"visite\s+des\s+lieux\s+obligatoire", dce_text, re.IGNORECASE):
+            d_hint = f" (date portail : {vis_date})" if vis_date else ""
+            conflicts.append(
+                f"Contradiction fiche/DCE : visite_obligatoire=Non en base, mais le DCE mentionne "
+                f"une « visite des lieux obligatoire »{d_hint} — risque d'élimination si attestation manquante."
+            )
+        if re.search(r"\b(\d+)\s*\(\s*[a-zà-ÿ]+\s*\)\s*ans?\s+d['’]exp[ée]rience|\b\d+\s*ans?\s+d['’]exp[ée]rience\s+minimum", dce_text, re.IGNORECASE):
+            conflicts.append("Profils / années d'expérience minimale exigés dans le DCE — vérifier l'équipe avant chiffrage.")
+
+    pending_award = is_closed_pending_award(tender, outcome, awards_count=awards_count)
+    return {
+        "estimation_mad_ttc": round(est_ttc, 2),
+        "nature_label": nature_label,
+        "low_threshold_pct": low_pct,
+        "high_threshold_pct": high_pct,
+        "art44_floor_ttc": floor_ttc,
+        "art44_ceiling_ttc": ceiling_ttc,
+        "caution_provisoire_mad": caution_mad,
+        "caution_pct_of_estimation": caution_pct,
+        "contract_form": contract_form or None,
+        "contract_note": contract_note,
+        "attribution_mode": getattr(ao_detail, "attribution_mode", None) or "Mieux-disante (Art. 43–44)",
+        "is_closed_pending_award": pending_award,
+        "awarded_amount_ttc": None,
+        "ao_art44_status": None,
+        "conflicts": conflicts,
+    }
+
+
 def is_post_mortem_eligible(
     tender: Any,
     outcome: Optional[Any] = None,
     explicit_mode: Optional[str] = None,
+    awards_count: int = 0,
 ) -> bool:
     """Return True when a tender should run Post-Mortem Forensics instead of Pre-Bid."""
     if explicit_mode:
@@ -144,6 +269,9 @@ def is_post_mortem_eligible(
             return True
         if m in ("pre_bid", "prebid", "avant_vente"):
             return False
+
+    if awards_count > 0:
+        return True
 
     t_status = _norm_status(getattr(tender, "status", None))
     if t_status in POST_MORTEM_STATUSES:

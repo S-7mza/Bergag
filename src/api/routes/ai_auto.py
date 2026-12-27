@@ -57,8 +57,10 @@ from src.engine.v3.pipeline import (
 )
 from src.engine.v3.post_mortem import (
     build_post_mortem_context_from_db,
+    compute_ao_prebid_corridor,
     compute_post_mortem_content_hash,
     compute_post_mortem_economics,
+    is_closed_pending_award,
     is_post_mortem_eligible,
 )
 from src.engine.v3.prompts import build_manual_v3_context_block, build_manual_v3_prompt
@@ -456,7 +458,15 @@ async def run_ai_auto_analysis(
     outcome_row = (
         await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
     ).scalar_one_or_none()
-    is_post_mortem = is_post_mortem_eligible(t, outcome_row, explicit_mode=payload.mode)
+    from src.models.tender import Award as _Award
+    awards_cnt = int(
+        (await session.execute(select(func.count(_Award.id)).where(_Award.tender_id == portal_id))).scalar_one() or 0
+    )
+    is_post_mortem = is_post_mortem_eligible(t, outcome_row, explicit_mode=payload.mode, awards_count=awards_cnt)
+    _dce_all_txt = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
+    prebid_corridor = compute_ao_prebid_corridor(
+        t, ao_detail, outcome=outcome_row, awards_count=awards_cnt, dce_text=_dce_all_txt
+    ) if source_type == "ao" else None
 
     similarity_data: Dict[str, Any] = {}
     try:
@@ -570,6 +580,7 @@ async def run_ai_auto_analysis(
                 "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
                 "report_v3": cached.result_json if getattr(cached, "schema_version", None) == "3.0" else None,
                 "post_mortem_economics": pm_econ.model_dump() if pm_econ is not None else None,
+                "prebid_corridor": prebid_corridor,
                 **saved,
                 "proposals": proposals,
                 "linked_docs_status": linked_docs_status,
@@ -961,6 +972,7 @@ async def run_ai_auto_analysis(
                 "success": True,
                 "cache_hit": False,
                 "engine_version": "v3",
+                "analysis_mode": "pre_bid",
                 "model": used_model,
                 "usage": {
                     "input_tokens": v3_res["input_tokens"],
@@ -972,6 +984,7 @@ async def run_ai_auto_analysis(
                 "stage_metrics": v3_res.get("stage_metrics"),
                 "quota": new_quota,
                 "report_v3": report_v3,
+                "prebid_corridor": prebid_corridor,
                 **saved,
                 "proposals": proposals,
                 "linked_docs_status": linked_docs_status,
@@ -1258,11 +1271,18 @@ async def get_ai_v3_history(
 @router.get("/api/ao/{portal_id}/ai-v3/report")
 async def get_ai_v3_report(
     portal_id: int,
+    mode: Optional[str] = Query(None, description="Optional explicit mode filter: pre_bid | post_mortem"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return latest validated Mostachar Analysis Engine v3.0 report + evidence overrides."""
     tenant_id = _resolve_tenant_uuid(user)
+    req_mode = str(mode or "").strip().lower()
+    if req_mode in ("prebid", "avant_vente"):
+        req_mode = "pre_bid"
+    if req_mode not in ("pre_bid", "post_mortem"):
+        req_mode = ""
+
     stmt = (
         select(AiAnalysisRun)
         .where(
@@ -1273,16 +1293,32 @@ async def get_ai_v3_report(
             AiAnalysisRun.result_json.is_not(None),
         )
         .order_by(desc(AiAnalysisRun.created_at))
-        .limit(1)
+        .limit(12)
     )
-    run_row = (await session.execute(stmt)).scalar_one_or_none()
+    cand_rows = (await session.execute(stmt)).scalars().all()
+    run_row = None
+    if req_mode == "post_mortem":
+        run_row = next(
+            (r for r in cand_rows if r.mode == "post_mortem" or (r.result_json or {}).get("analysis_mode") == "post_mortem"),
+            None,
+        )
+    elif req_mode == "pre_bid":
+        run_row = next(
+            (r for r in cand_rows if r.mode != "post_mortem" and (r.result_json or {}).get("analysis_mode") != "post_mortem"),
+            None,
+        )
+    else:
+        run_row = cand_rows[0] if cand_rows else None
     evidence = await _load_evidence_overrides(session, tenant_id, portal_id)
 
     procurement_episode: Optional[Dict[str, Any]] = None
     post_mortem_eligible = False
+    closed_pending_award = False
     post_mortem_economics: Optional[Dict[str, Any]] = None
+    prebid_corridor: Optional[Dict[str, Any]] = None
     try:
         from src.engine.procurement_episode import load_procurement_episode
+        from src.models.tender import Award as _Award
 
         t_ep = (
             await session.execute(
@@ -1299,13 +1335,24 @@ async def get_ai_v3_report(
             out_row = (
                 await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
             ).scalar_one_or_none()
-            post_mortem_eligible = is_post_mortem_eligible(t_ep, out_row)
+            awards_cnt = int(
+                (await session.execute(select(func.count(_Award.id)).where(_Award.tender_id == portal_id))).scalar_one() or 0
+            )
+            closed_pending_award = is_closed_pending_award(t_ep, out_row, awards_count=awards_cnt)
+            post_mortem_eligible = is_post_mortem_eligible(
+                t_ep, out_row, explicit_mode=(req_mode or None), awards_count=awards_cnt
+            )
+            ao_det = None
+            if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao":
+                ao_det = (
+                    await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
+                ).scalar_one_or_none()
+                _txt_path = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+                _dce_txt = _txt_path.read_text(encoding="utf-8", errors="ignore") if _txt_path.exists() else ""
+                prebid_corridor = compute_ao_prebid_corridor(
+                    t_ep, ao_det, outcome=out_row, awards_count=awards_cnt, dce_text=_dce_txt
+                )
             if post_mortem_eligible:
-                ao_det = None
-                if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao":
-                    ao_det = (
-                        await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
-                    ).scalar_one_or_none()
                 buyer_nm = (
                     getattr(t_ep.buyer, "official_name", None)
                     if getattr(t_ep, "buyer", None)
@@ -1352,10 +1399,13 @@ async def get_ai_v3_report(
             "available": False,
             "portal_id": portal_id,
             "report": None,
+            "requested_mode": req_mode or None,
             "evidence_overrides": evidence,
             "procurement_episode": procurement_episode,
             "is_post_mortem_eligible": post_mortem_eligible,
+            "is_closed_pending_award": closed_pending_award,
             "post_mortem_economics": post_mortem_economics,
+            "prebid_corridor": prebid_corridor,
         }
     return {
         "available": True,
@@ -1364,12 +1414,15 @@ async def get_ai_v3_report(
         "model": run_row.model,
         "schema_version": run_row.schema_version,
         "analysis_mode": (run_row.result_json or {}).get("analysis_mode") or "pre_bid",
+        "requested_mode": req_mode or None,
         "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
         "report": run_row.result_json,
         "evidence_overrides": evidence,
         "procurement_episode": procurement_episode,
         "is_post_mortem_eligible": post_mortem_eligible,
+        "is_closed_pending_award": closed_pending_award,
         "post_mortem_economics": post_mortem_economics,
+        "prebid_corridor": prebid_corridor,
     }
 
 
