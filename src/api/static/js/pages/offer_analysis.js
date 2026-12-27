@@ -1799,7 +1799,9 @@ function offerAnalysisPage(portalId) {
                 if (data.pricing_limits) {
                     this.pricingLimits = data.pricing_limits;
                 }
-                if (data.commercial_analysis && this.report) {
+                if (data.report) {
+                    this.report = data.report;
+                } else if (data.commercial_analysis && this.report) {
                     this.report = { ...this.report, commercial_analysis: data.commercial_analysis };
                 }
                 const costStr = data.cost_usd != null ? ` ($${Number(data.cost_usd).toFixed(4)})` : '';
@@ -1828,7 +1830,9 @@ function offerAnalysisPage(portalId) {
                 if (data.pricing_limits) {
                     this.pricingLimits = data.pricing_limits;
                 }
-                if (data.commercial_analysis && this.report) {
+                if (data.report) {
+                    this.report = data.report;
+                } else if (data.commercial_analysis && this.report) {
                     this.report = { ...this.report, commercial_analysis: data.commercial_analysis };
                 }
                 if (origin === 'vision') {

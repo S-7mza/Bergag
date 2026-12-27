@@ -377,6 +377,8 @@ async def run_v3_analysis_pipeline(
                 built["report"]["commercial_analysis"] = sync_commercial_analysis_from_bpde(
                     built["report"].get("commercial_analysis"), _pl_out
                 )
+            from src.engine.v3.reconcile import reconcile_v3_report
+            built["report"] = reconcile_v3_report(built["report"], _pl_out)
         except Exception:
             pass
     return {

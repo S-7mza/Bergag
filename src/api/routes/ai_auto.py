@@ -1339,7 +1339,7 @@ async def get_ai_v3_report(
     pricing_limits: Optional[Dict[str, Any]] = None
     try:
         from src.engine.procurement_episode import load_procurement_episode
-        from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+        from src.engine.v3.pricing_limits import compute_pricing_limits
         from src.models.tender import Award as _Award
 
         t_ep = (
@@ -1976,7 +1976,7 @@ async def verify_bpde_with_vision(
         pick_bpde_pdf_from_zip,
         render_pdf_pages_png,
     )
-    from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+    from src.engine.v3.pricing_limits import compute_pricing_limits
 
     zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
     if not zip_path.exists():
@@ -2073,6 +2073,7 @@ async def save_bpde_overrides(
     from sqlalchemy.orm.attributes import flag_modified
     from src.models.preparation import TenderPreparation
     from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+    from src.engine.v3.reconcile import reconcile_v3_report
 
     tenant_id = user.tenant_id
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -2170,12 +2171,16 @@ async def save_bpde_overrides(
         grounded_cost=base_gc,
     )
     updated_ca = None
+    reconciled_report = None
     if latest_run is not None and isinstance(latest_run.result_json, dict):
         rj = dict(latest_run.result_json)
         rj["pricing_limits"] = new_pl
         if (new_pl.get("bpde_cost_rollup") or {}).get("complete"):
             updated_ca = sync_commercial_analysis_from_bpde(rj.get("commercial_analysis"), new_pl)
             rj["commercial_analysis"] = updated_ca
+        rj = reconcile_v3_report(rj, new_pl)
+        reconciled_report = rj
+        updated_ca = rj.get("commercial_analysis")
         latest_run.result_json = rj
         flag_modified(latest_run, "result_json")
 
@@ -2237,6 +2242,7 @@ async def save_bpde_overrides(
         "bpde_overrides": merged,
         "pricing_limits": new_pl,
         "commercial_analysis": updated_ca,
+        "report": reconciled_report,
         "rag_synced": rag_synced,
     }
 
@@ -2253,6 +2259,7 @@ async def reprice_bpde_lines(
     from src.models.preparation import TenderPreparation
     from src.engine.v3.pipeline import reprice_bpde_lines_with_stage2
     from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+    from src.engine.v3.reconcile import reconcile_v3_report
 
     tenant_id = user.tenant_id
     t = (
@@ -2384,11 +2391,15 @@ async def reprice_bpde_lines(
         grounded_cost=base_gc,
     )
     updated_ca = None
+    reconciled_report = None
     if latest_run is not None and isinstance(latest_run.result_json, dict):
         rj = dict(latest_run.result_json)
         rj["pricing_limits"] = new_pl
         updated_ca = sync_commercial_analysis_from_bpde(rj.get("commercial_analysis"), new_pl)
         rj["commercial_analysis"] = updated_ca
+        rj = reconcile_v3_report(rj, new_pl)
+        reconciled_report = rj
+        updated_ca = rj.get("commercial_analysis")
         latest_run.result_json = rj
         flag_modified(latest_run, "result_json")
 
@@ -2402,4 +2413,5 @@ async def reprice_bpde_lines(
         "lines_priced": len(reprice_res.get("line_estimates") or []),
         "pricing_limits": new_pl,
         "commercial_analysis": updated_ca,
+        "report": reconciled_report,
     }
