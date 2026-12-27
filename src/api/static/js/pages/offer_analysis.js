@@ -47,6 +47,7 @@ function offerAnalysisPage(portalId) {
         isClosedPendingAward: false,
         postMortemEconomics: null,
         prebidCorridor: null,
+        pricingLimits: null,
         procurementEpisode: null,
 
         // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
@@ -139,6 +140,9 @@ function offerAnalysisPage(portalId) {
                     }
                     if (data?.prebid_corridor) {
                         this.prebidCorridor = data.prebid_corridor;
+                    }
+                    if (data?.pricing_limits) {
+                        this.pricingLimits = data.pricing_limits;
                     }
                     if (!this.selectedMode) {
                         this.selectedMode = this.isPostMortemEligible ? 'post_mortem' : 'pre_bid';
@@ -1418,6 +1422,9 @@ function offerAnalysisPage(portalId) {
                 }
                 if (data.prebid_corridor) {
                     this.prebidCorridor = data.prebid_corridor;
+                }
+                if (data.report_v3?.pricing_limits) {
+                    this.pricingLimits = data.report_v3.pricing_limits;
                 }
                 if (data.report_v3) {
                     this.report = data.report_v3;

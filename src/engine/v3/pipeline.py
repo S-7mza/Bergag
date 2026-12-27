@@ -312,6 +312,24 @@ async def run_v3_analysis_pipeline(
             ca_obj = built["report"].get("commercial_analysis")
             if isinstance(ca_obj, dict) and str(ca_obj.get("price_confidence") or "").upper() in ("HIGH", "MEDIUM"):
                 ca_obj["price_confidence"] = "LOW"
+    # Attach deterministic 4-layer pricing_limits (merging Stage 1 LLM evidence -> DCE regex -> DB -> defaults)
+    if isinstance(built.get("report"), dict):
+        try:
+            from src.engine.v3.pricing_limits import compute_pricing_limits
+            _dce_txt_all = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
+            built["report"]["pricing_limits"] = compute_pricing_limits(
+                source_type=source_type,
+                title=str(getattr(tender, "title", None) or ""),
+                main_category=str(getattr(tender, "main_category", None) or ""),
+                ao_detail=ao_detail,
+                dce_text=_dce_txt_all,
+                llm_evidence=s1_parsed.get("pricing_limits_evidence"),
+                grounded_cost=grounded_cost,
+                similarity_data=similarity_data,
+                is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
+            )
+        except Exception:
+            pass
     return {
         **built,
         "dce_digest": dce_digest,

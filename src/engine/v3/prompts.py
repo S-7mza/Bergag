@@ -27,6 +27,11 @@ def build_stage1_audit_system_prompt() -> str:
         "5. Extrais les documents exigés ou conditionnels ('conditional_docs') avec leur étape ('stage'), origine ('source_category'), source et responsable, ainsi que les jalons datés du DCE ('milestones' : visite des lieux, échantillons, caution, date limite questions).\n"
         "6. Compare le marché au PROFIL fourni. Ne suppose aucun agrément absent du profil.\n"
         "7. Chaque point bloquant a une sévérité : bloquant | majeur | mineur.\n"
+        "8. Extrais 'pricing_limits_evidence' (ZERO calcul mental — cite uniquement ce qui est écrit, sinon null) : "
+        "régime juridique (decree_2_22_431 vs internal_sdl vs special_other), seuils offre anormalement basse/excessive explicites s'ils figurent dans le RC/CPS, "
+        "portée de l'estimation (annual vs multi_year_total), durée max reconductible, mode d'attribution, nature des prix (ferme vs revisable), "
+        "délai/cadence de paiement en jours (ex. semestriel = 180), garantie en mois, caution provisoire MAD, caution définitive %, pénalité/jour & plafond %, "
+        "lignes BPDE repérées dans le CPS/BPDE (signale qty_ocr_status='missing_verify_pdf' si la quantité est illisible/absente).\n"
         "Réponds UNIQUEMENT en JSON valide conforme au schéma:\n"
         '{"blockers":[{"type":"regulatory|delay|sample|certification|profile|spec_missing|caution|other",'
         '"severity":"bloquant|majeur|mineur","detail":"<=120 car.","source":"<=60 car."}],'
@@ -34,6 +39,15 @@ def build_stage1_audit_system_prompt() -> str:
         '"ambiguities":["<=80 car."],"assumed":"<=80 car. ou null","docs_required":["<=40 car."]}],'
         '"conditional_docs":[{"name":"string","reason":"<=100 car.","stage":"bid_submission|provisional_award|pre_mobilisation|execution","source_category":"legal_rule|authority_requirement|tender_specific","responsible":"BIDDER|SUPPLIER|MANUFACTURER|PARTNER|AUTHORITY","source":"<=60 car."}],'
         '"milestones":[{"type":"site_visit|samples|caution|qa_cutoff","date_iso":"YYYY-MM-DD ou null","mandatory":bool,"detail":"<=80 car."}],'
+        '"pricing_limits_evidence":{"regulation_regime":"decree_2_22_431|internal_sdl|special_other|unknown",'
+        '"regulation_source_quote":"<=120 car. ou null","abnormally_low_pct":number_or_null,"excessive_high_pct":number_or_null,'
+        '"estimation_scope":"annual|multi_year_total|per_lot|unknown","reconductible_max_years":int_or_null,'
+        '"award_mode":"mieux_disante|moins_disante|technical_financial_weighted|unknown",'
+        '"price_nature":"ferme|revisable|mixte|unknown","payment_cadence_days":int_or_null,"warranty_months":int_or_null,'
+        '"caution_provisoire_mad":number_or_null,"caution_definitive_pct":number_or_null,"retenue_garantie_pct":number_or_null,'
+        '"penalty_per_day_mad":number_or_null,"penalty_cap_pct":number_or_null,'
+        '"bpde_lines":[{"ref":"<=20 car.","designation":"<=80 car.","qty":number_or_null,"qty_ocr_status":"ok|missing_verify_pdf|ambiguous"}],'
+        '"missing_or_ambiguous_fields":["<=80 car."]},'
         '"conflicts":["<=100 car."],'
         '"coverage":{"files_read":["string"],"gaps":["string"]},'
         '"gate_inputs":{"profile_match":"oui|partiel|non","regulatory_risk":"faible|moyen|eleve","timeline_feasible":bool_or_null},'

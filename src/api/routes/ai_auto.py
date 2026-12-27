@@ -1320,8 +1320,10 @@ async def get_ai_v3_report(
     closed_pending_award = False
     post_mortem_economics: Optional[Dict[str, Any]] = None
     prebid_corridor: Optional[Dict[str, Any]] = None
+    pricing_limits: Optional[Dict[str, Any]] = None
     try:
         from src.engine.procurement_episode import load_procurement_episode
+        from src.engine.v3.pricing_limits import compute_pricing_limits
         from src.models.tender import Award as _Award
 
         t_ep = (
@@ -1355,6 +1357,29 @@ async def get_ai_v3_report(
                 _dce_txt = _txt_path.read_text(encoding="utf-8", errors="ignore") if _txt_path.exists() else ""
                 prebid_corridor = compute_ao_prebid_corridor(
                     t_ep, ao_det, outcome=out_row, awards_count=awards_cnt, dce_text=_dce_txt
+                )
+            _existing_pl = (run_row.result_json or {}).get("pricing_limits") if run_row else None
+            if isinstance(_existing_pl, dict):
+                pricing_limits = _existing_pl
+            else:
+                _txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+                _dce_t = _txt_p.read_text(encoding="utf-8", errors="ignore") if _txt_p.exists() else ""
+                _sim_pl: Dict[str, Any] = {}
+                try:
+                    _sim_pl = await AwardSimilarityEngine.find_similar_awards(
+                        session=session, tender=t_ep, min_similarity=30.0, limit=8
+                    )
+                except Exception:
+                    _sim_pl = {}
+                pricing_limits = compute_pricing_limits(
+                    source_type=str(getattr(t_ep, "source_type", "ao") or "ao"),
+                    title=str(getattr(t_ep, "title", None) or ""),
+                    main_category=str(getattr(t_ep, "main_category", None) or ""),
+                    ao_detail=ao_det,
+                    dce_text=_dce_t,
+                    grounded_cost=(run_row.result_json or {}).get("grounded_cost") if run_row else None,
+                    similarity_data=_sim_pl,
+                    is_closed_pending_award=closed_pending_award,
                 )
             if post_mortem_eligible:
                 buyer_nm = (
@@ -1410,6 +1435,7 @@ async def get_ai_v3_report(
             "is_closed_pending_award": closed_pending_award,
             "post_mortem_economics": post_mortem_economics,
             "prebid_corridor": prebid_corridor,
+            "pricing_limits": pricing_limits,
         }
     return {
         "available": True,
@@ -1427,6 +1453,7 @@ async def get_ai_v3_report(
         "is_closed_pending_award": closed_pending_award,
         "post_mortem_economics": post_mortem_economics,
         "prebid_corridor": prebid_corridor,
+        "pricing_limits": pricing_limits,
     }
 
 

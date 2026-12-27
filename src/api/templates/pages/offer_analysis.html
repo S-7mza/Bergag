@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227j"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227k"></script>
 {% endblock %}
 
 {% block content %}
@@ -224,6 +224,38 @@
                                 </div>
                             </div>
                             <p x-show="prebidCorridor.regulation_note" class="text-[11px] text-cyan-200 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5" x-text="prebidCorridor.regulation_note"></p>
+                            <!-- Visual 4-layer Pricing Limits Corridor Bar -->
+                            <template x-if="pricingLimits?.bar?.legal_low_pct != null && pricingLimits?.bar?.legal_ceiling_pct != null">
+                                <div class="space-y-1.5 pt-1">
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                                        <span x-text="pricingLimits.thresholds_source === 'DOCUMENT_EXPLICIT' ? 'Seuils explicites du RC/CPS' : (pricingLimits.regulation_regime === 'internal_sdl' ? 'Seuils indicatifs (SDL — à vérifier)' : 'Seuils Décret 2-22-431 Art. 44')"></span>
+                                        <span class="font-semibold"
+                                              :class="pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'text-rose-300' : (pricingLimits.profitability_status === 'VIABLE' ? 'text-emerald-300' : 'text-amber-300')"
+                                              x-text="pricingLimits.profitability_status === 'NEEDS_QUOTES' ? 'Plancher coût : devis requis' : (pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'ALERTE : coût > plafond' : (pricingLimits.profitability_status === 'TIGHT' ? 'Marge serrée' : 'Zone viable'))"></span>
+                                    </div>
+                                    <div class="relative h-3 rounded-full bg-slate-800 overflow-hidden">
+                                        <div class="absolute inset-y-0 bg-emerald-500/25 border-x border-emerald-400/50"
+                                             :style="`left:${pricingLimits.bar.legal_low_pct}%;width:${Math.max(4, pricingLimits.bar.legal_ceiling_pct - pricingLimits.bar.legal_low_pct)}%`"></div>
+                                        <div x-show="pricingLimits.bar.target_low_pct != null && pricingLimits.bar.target_high_pct != null"
+                                             class="absolute inset-y-0 bg-cyan-400/45"
+                                             :style="`left:${pricingLimits.bar.target_low_pct}%;width:${Math.max(3, (pricingLimits.bar.target_high_pct || 0) - (pricingLimits.bar.target_low_pct || 0))}%`"></div>
+                                        <div x-show="pricingLimits.bar.estimation_pct != null"
+                                             class="absolute inset-y-0 w-1 bg-white shadow"
+                                             :style="`left:${pricingLimits.bar.estimation_pct}%`"
+                                             title="Estimation MO TTC"></div>
+                                        <div x-show="pricingLimits.bar.break_even_pct != null"
+                                             class="absolute inset-y-0 w-1 bg-amber-400"
+                                             :style="`left:${pricingLimits.bar.break_even_pct}%`"
+                                             title="Point mort économique TTC"></div>
+                                    </div>
+                                    <div class="text-[10px] text-slate-400" x-text="pricingLimits.target_zone_label"></div>
+                                    <div x-show="(pricingLimits.bpde_missing_qty_alerts || []).length > 0" class="space-y-0.5 pt-0.5">
+                                        <template x-for="(ma, midx) in (pricingLimits.bpde_missing_qty_alerts || []).slice(0, 3)" :key="'bpma-' + midx">
+                                            <div class="text-[10px] text-amber-300 font-mono" x-text="'À vérifier PDF : ' + ma"></div>
+                                        </template>
+                                    </div>
+                                </div>
+                            </template>
                             <p x-show="prebidCorridor.contract_note" class="text-[11px] text-slate-300" x-text="prebidCorridor.contract_note"></p>
                             <div x-show="(prebidCorridor.conflicts || []).length > 0" class="space-y-1 pt-1 border-t border-slate-800">
                                 <template x-for="(cf, cidx) in (prebidCorridor.conflicts || [])" :key="'pbc-' + cidx">
