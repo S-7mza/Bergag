@@ -564,6 +564,7 @@ async def _tool_get_v3_section(ctx: ToolContext, args: V3SectionArgs) -> Dict[st
     return {
         "found": True,
         "schema_version": run.schema_version,
+        "analysis_mode": report.get("analysis_mode") or "pre_bid",
         "section": matched,
     }
 

@@ -763,6 +763,22 @@ window.BergagDossierMixin = function () {
                 }
             }
 
+            const sensitivityScenarios = [];
+            if (isEstimateReliable && awardedHt !== null && simCostHt > 0) {
+                for (const [label, mult] of [
+                    ['Coût -20% (Tier-1)', 0.8],
+                    ['Coût Base', 1.0],
+                    ['Coût +20% (Prudent)', 1.2],
+                ]) {
+                    const assumedCost = Math.round(simCostHt * mult);
+                    const marginDh = Math.round(awardedHt - assumedCost);
+                    const grossMarginPct = awardedHt > 0 ? Math.round(((marginDh / awardedHt) * 100) * 10) / 10 : null;
+                    const markupPct = assumedCost > 0 ? Math.round(((marginDh / assumedCost) * 100) * 10) / 10 : null;
+                    const band = grossMarginPct === null ? 'NORMAL' : (grossMarginPct < 0 ? 'LOSS' : (grossMarginPct < 8 ? 'THIN' : (grossMarginPct <= 25 ? 'NORMAL' : 'COMFORTABLE')));
+                    sensitivityScenarios.push({ label, mult, assumedCost, marginDh, grossMarginPct, markupPct, band });
+                }
+            }
+
             return {
                 hasAwardedPrice: Boolean(awardedTtc && awardedTtc > 0),
                 isEstimateReliable,
@@ -795,6 +811,7 @@ window.BergagDossierMixin = function () {
                 myBidGapTtc,
                 myBidGapPct,
                 verdictBadge,
+                sensitivityScenarios,
             };
         },
 

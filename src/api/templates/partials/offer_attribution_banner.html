@@ -230,6 +230,38 @@
             </div>
         </div>
 
+        <!-- Deterministic 3-Point Margin Sensitivity Strip (instant, 0 LLM wait) -->
+        <div x-show="postMortemAnalysis?.sensitivityScenarios?.length" x-cloak
+             class="rounded-xl bg-slate-950/70 border border-slate-800/90 p-2.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                    Sensibilité Marge Gagnant (HT) · Marge brute / PV vs Majoration / Coût
+                </span>
+                <a :href="'/avis/' + tender.portal_id + '/analyse'"
+                   class="no-print text-[10px] font-bold text-indigo-300 hover:text-indigo-200 underline">
+                    Ouvrir Forensique Post-Mortem IA →
+                </a>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[10px]">
+                <template x-for="sc in (postMortemAnalysis?.sensitivityScenarios || [])" :key="sc.label">
+                    <div class="rounded-lg px-2.5 py-1.5 border bg-slate-900/80"
+                         :class="sc.band === 'LOSS' ? 'border-rose-500/45' : (sc.band === 'THIN' ? 'border-amber-500/45' : 'border-emerald-500/35')">
+                        <div class="flex items-center justify-between gap-1 text-[9px] text-slate-400">
+                            <span x-text="sc.label"></span>
+                            <span x-text="formatMadAmount(sc.assumedCost) + ' HT'"></span>
+                        </div>
+                        <div class="flex items-baseline justify-between gap-2 mt-0.5">
+                            <span class="font-bold text-xs"
+                                  :class="sc.band === 'LOSS' ? 'text-rose-300' : (sc.band === 'THIN' ? 'text-amber-300' : 'text-emerald-300')"
+                                  x-text="(sc.grossMarginPct > 0 ? '+' : '') + sc.grossMarginPct + '% marge'"></span>
+                            <span class="text-[9px] text-slate-400"
+                                  x-text="'(' + (sc.markupPct > 0 ? '+' : '') + sc.markupPct + '% / coût)'"></span>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
         <div x-show="!postMortemAnalysis?.isEstimateReliable && !(tender.outcome?.notice_meta?.is_result_notice && !postMortemAnalysis?.myBidTtc)" x-cloak
              class="px-3 py-2 rounded-lg bg-slate-900/80 border border-slate-700/80 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <span x-text="postMortemAnalysis?.unreliableReason || 'Chiffrage non fiable — DCE / coûts réels requis avant toute comparaison de marge.'"></span>

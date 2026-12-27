@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261226b"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227a"></script>
 {% endblock %}
 
 {% block content %}
@@ -71,14 +71,14 @@
                         <span x-text="running ? 'Analyse…' : '↻ Relancer'"></span>
                     </button>
 
-                    <!-- Decision-aware Primary / Guarded Secondary CTA -->
-                    <template x-if="!isHardNoGo">
+                    <!-- Decision-aware Primary / Guarded Secondary CTA (hidden in Post-Mortem mode) -->
+                    <template x-if="!isPostMortemReport && !isPostMortemEligible && !isHardNoGo">
                         <a :href="'/dossier/' + portalId + '/preparer'"
                            class="hidden sm:inline-flex px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-semibold whitespace-nowrap">
                             Préparer l'offre
                         </a>
                     </template>
-                    <template x-if="isHardNoGo">
+                    <template x-if="!isPostMortemReport && !isPostMortemEligible && isHardNoGo">
                         <div class="hidden sm:inline-flex items-center gap-1.5">
                             <a href="/admin/profil-entreprise"
                                class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold whitespace-nowrap">
@@ -157,20 +157,42 @@
             <!-- Empty state only when no report exists AND no run is active -->
             <div x-show="!report && !running" x-cloak class="space-y-3">
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 sm:p-8 text-center space-y-3">
-                    <div class="text-2xl">🤖</div>
-                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Rapport d'analyse non encore généré</h1>
-                    <p class="text-xs sm:text-[13px] text-slate-400 max-w-xl mx-auto">
-                        Lancez l'analyse avant-vente pour obtenir la décision Go/No-Go, les points à vérifier, le registre documentaire, les scénarios de prix et le plan d'action.
-                    </p>
+                    <div class="text-2xl" x-text="isPostMortemEligible ? '🔬' : '🤖'"></div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white"
+                        x-text="isPostMortemEligible ? 'Diagnostic Post-Mortem IA non encore généré' : 'Rapport d\'analyse non encore généré'"></h1>
+                    <p class="text-xs sm:text-[13px] text-slate-400 max-w-xl mx-auto"
+                       x-text="isPostMortemEligible
+                           ? 'Lancez la forensique post-mortem pour auditer notre coût initial, classer les hypothèses de prix du gagnant (équivalents, titulaire, prise de référence) et calibrer vos prochains devis.'
+                           : 'Lancez l\'analyse avant-vente pour obtenir la décision Go/No-Go, les points à vérifier, le registre documentaire, les scénarios de prix et le plan d\'action.'"></p>
                     <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
                         <button type="button" @click="runAnalysis(false)" :disabled="running"
                                 class="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-bold shadow-sm">
-                            ⚡ Lancer l'analyse IA
+                            <span x-text="isPostMortemEligible ? '🔬 Lancer le Post-Mortem IA' : '⚡ Lancer l\'analyse IA'"></span>
                         </button>
                     </div>
                     <p class="text-[11px] text-slate-500 font-mono">
-                        ≈ 15–30 s · 1 crédit IA<span x-show="aiAutoStatus && aiAutoStatus.remaining != null" x-text="' (' + aiAutoStatus.remaining + ' restant(s) aujourd\'hui)'"></span> · sans écraser l'historique
+                        ≈ 10–25 s · 1 crédit IA<span x-show="aiAutoStatus && aiAutoStatus.remaining != null" x-text="' (' + aiAutoStatus.remaining + ' restant(s) aujourd\'hui)'"></span> · sans écraser l'historique
                     </p>
+                    <!-- Instant deterministic preview before running LLM on closed offers -->
+                    <template x-if="isPostMortemEligible && postMortemEconomics">
+                        <div class="max-w-3xl mx-auto mt-4 text-left rounded-xl bg-slate-950/80 border border-indigo-500/30 p-3.5 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="text-[11px] font-bold text-indigo-300">Aperçu déterministe instantané (0 crédit IA)</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                      :class="postMortemEconomics.cost_reliability === 'HIGH' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : (postMortemEconomics.cost_reliability === 'MEDIUM' ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-rose-500/15 border-rose-500/40 text-rose-200')"
+                                      x-text="'Fiabilité coût : ' + postMortemEconomics.cost_reliability"></span>
+                            </div>
+                            <p class="text-[11px] text-slate-300" x-text="postMortemEconomics.cost_reliability_reason"></p>
+                            <div x-show="postMortemEconomics.signals?.length" class="flex flex-wrap gap-1.5">
+                                <template x-for="sig in (postMortemEconomics.signals || [])" :key="sig.code">
+                                    <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold border"
+                                          :class="sig.severity === 'high' ? 'bg-rose-500/15 border-rose-500/35 text-rose-200' : (sig.severity === 'medium' ? 'bg-amber-500/15 border-amber-500/35 text-amber-200' : 'bg-cyan-500/15 border-cyan-500/35 text-cyan-200')"
+                                          :title="sig.detail"
+                                          x-text="sig.label"></span>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
                     <div x-show="runError" x-cloak role="alert"
                          class="max-w-xl mx-auto mt-3 rounded-xl border border-amber-500/40 bg-amber-950/35 px-4 py-3 text-left space-y-2">
                         <div class="text-xs font-semibold text-amber-200" x-text="runError"></div>
@@ -279,8 +301,206 @@
                 <div class="text-xs sm:text-[13px] text-slate-200 leading-relaxed select-text" x-html="renderMd(aoBrief?.summary)"></div>
             </div>
 
-            <!-- FULL STRUCTURED V3.0 REPORT -->
-            <template x-if="report">
+            <!-- DEDICATED POST-MORTEM FORENSICS REPORT (analysis_mode === 'post_mortem') -->
+            <template x-if="report && isPostMortemReport">
+                <div class="space-y-4">
+                    <!-- 1. Identity & Forensic Verdict Header -->
+                    <section class="bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-4">
+                        <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                            <div class="min-w-0 flex-1 space-y-2">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/35">
+                                        🔬 Forensique Post-Mortem
+                                    </span>
+                                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border"
+                                          :class="report.outcome_status === 'attribue' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300'"
+                                          x-text="report.outcome_status"></span>
+                                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold border"
+                                          :class="report.cost_audit?.reliability === 'HIGH' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (report.cost_audit?.reliability === 'MEDIUM' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-200' : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-200')"
+                                          x-text="'Fiabilité coût : ' + (report.cost_audit?.reliability || '—')"></span>
+                                </div>
+                                <h1 class="text-base sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white leading-snug"
+                                    x-text="report.title || tender?.title"></h1>
+                                <div class="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <span class="font-semibold text-slate-900 dark:text-slate-100" x-text="report.buyer_name"></span>
+                                    <span x-show="report.reference" class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-analysis-inset border" x-text="report.reference"></span>
+                                    <span x-show="report.winner_name">Attributaire : <strong class="text-slate-900 dark:text-white" x-text="report.winner_name"></strong></span>
+                                    <span x-show="report.awarded_amount_ttc">Prix attribué : <strong class="font-mono text-emerald-700 dark:text-emerald-300" x-text="formatMad(report.awarded_amount_ttc) + ' TTC'"></strong></span>
+                                    <span x-show="report.devis_received_count != null" class="font-mono" x-text="report.devis_received_count + ' devis'"></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="rounded-xl bg-analysis-inset border p-3.5 space-y-1.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="text-xs font-bold text-slate-900 dark:text-white" x-text="report.headline_verdict?.label || 'Diagnostic Post-Mortem'"></span>
+                                <span class="text-[10px] font-mono text-slate-500 dark:text-slate-400" x-text="'Confiance : ' + (report.headline_verdict?.confidence || 'MEDIUM')"></span>
+                            </div>
+                            <p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed" x-text="report.headline_verdict?.summary"></p>
+                        </div>
+
+                        <!-- Deterministic Signal Badges -->
+                        <div x-show="report.economics?.signals?.length" class="flex flex-wrap gap-1.5">
+                            <template x-for="sig in (report.economics?.signals || [])" :key="sig.code">
+                                <span class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-help"
+                                      :class="sig.severity === 'high' ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : (sig.severity === 'medium' ? 'bg-amber-500/10 border-amber-500/35 text-amber-700 dark:text-amber-200' : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-700 dark:text-cyan-200')"
+                                      :title="sig.detail"
+                                      x-text="sig.label"></span>
+                            </template>
+                        </div>
+                    </section>
+
+                    <!-- 2. Cost Audit + 3-Point Sensitivity & Market Benchmarks -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                        <section class="lg:col-span-7 bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-3">
+                            <div class="flex items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-slate-900 dark:text-white">1. Audit du Coût & Sensibilité Marge (3 points HT)</h2>
+                                <span class="text-[10px] font-mono text-slate-500 dark:text-slate-400"
+                                      x-text="report.awarded_amount_ht ? ('Attribué HT : ' + formatMad(report.awarded_amount_ht)) : ''"></span>
+                            </div>
+                            <p class="text-xs text-slate-600 dark:text-slate-300" x-text="report.cost_audit?.reason"></p>
+
+                            <template x-if="report.economics?.margin_sensitivity?.length">
+                                <div class="overflow-x-auto rounded-xl border bg-analysis-inset">
+                                    <table class="w-full text-xs text-left font-mono">
+                                        <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                            <tr>
+                                                <th class="px-3 py-2 font-sans">Scénario coût HT</th>
+                                                <th class="px-3 py-2 text-right">Coût HT</th>
+                                                <th class="px-3 py-2 text-right">Marge HT</th>
+                                                <th class="px-3 py-2 text-right">Marge brute / PV</th>
+                                                <th class="px-3 py-2 text-right">Majoration / Coût</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+                                            <template x-for="sc in report.economics.margin_sensitivity" :key="sc.label">
+                                                <tr>
+                                                    <td class="px-3 py-2 font-sans font-semibold text-slate-800 dark:text-slate-100" x-text="sc.label"></td>
+                                                    <td class="px-3 py-2 text-right text-slate-700 dark:text-slate-200" x-text="formatMad(sc.assumed_cost_ht)"></td>
+                                                    <td class="px-3 py-2 text-right font-semibold"
+                                                        :class="sc.band === 'LOSS' ? 'text-rose-600 dark:text-rose-300' : (sc.band === 'THIN' ? 'text-amber-600 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-300')"
+                                                        x-text="(sc.implied_margin_dh > 0 ? '+' : '') + formatMad(sc.implied_margin_dh)"></td>
+                                                    <td class="px-3 py-2 text-right font-bold"
+                                                        :class="sc.band === 'LOSS' ? 'text-rose-600 dark:text-rose-300' : (sc.band === 'THIN' ? 'text-amber-600 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-300')"
+                                                        x-text="sc.implied_gross_margin_pct != null ? ((sc.implied_gross_margin_pct > 0 ? '+' : '') + sc.implied_gross_margin_pct + '%') : '—'"></td>
+                                                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300"
+                                                        x-text="sc.implied_markup_pct != null ? ((sc.implied_markup_pct > 0 ? '+' : '') + sc.implied_markup_pct + '%') : '—'"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </template>
+
+                            <template x-if="report.cost_audit?.audit_notes?.length">
+                                <ul class="list-disc pl-4 space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                                    <template x-for="note in report.cost_audit.audit_notes" :key="note">
+                                        <li x-text="note"></li>
+                                    </template>
+                                </ul>
+                            </template>
+                        </section>
+
+                        <!-- Winner Profile & Market Corridor -->
+                        <section class="lg:col-span-5 bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-3">
+                            <h2 class="text-sm font-bold text-slate-900 dark:text-white">2. Titulaire & Corridor Marché (Annexe B)</h2>
+                            <div class="grid grid-cols-2 gap-2 text-xs">
+                                <div class="rounded-xl bg-analysis-inset border p-2.5">
+                                    <span class="block text-[10px] uppercase text-slate-500">Marchés gagnés</span>
+                                    <span class="font-mono font-bold text-sm text-slate-900 dark:text-white" x-text="report.winner_profile?.total_wins ?? 0"></span>
+                                    <span class="block text-[10px] text-slate-500"
+                                          x-text="report.winner_profile?.is_new_entrant ? 'Nouvel entrant (≤3)' : (report.winner_profile?.is_incumbent ? 'Titulaire récurrent' : 'Acteur établi')"></span>
+                                </div>
+                                <div class="rounded-xl bg-analysis-inset border p-2.5">
+                                    <span class="block text-[10px] uppercase text-slate-500">Chez cet acheteur</span>
+                                    <span class="font-mono font-bold text-sm text-slate-900 dark:text-white" x-text="report.winner_profile?.buyer_wins ?? 0"></span>
+                                    <span class="block text-[10px] text-slate-500"
+                                          x-text="report.winner_profile?.buyer_win_share_pct != null ? (report.winner_profile.buyer_win_share_pct + '% des attributions') : 'Historique limité'"></span>
+                                </div>
+                            </div>
+
+                            <div class="rounded-xl bg-analysis-inset border p-3 space-y-1.5 text-xs">
+                                <div class="flex items-center justify-between">
+                                    <span class="font-semibold text-slate-700 dark:text-slate-200">Corridor comparables</span>
+                                    <span class="font-mono text-[11px] text-slate-500" x-text="(report.market_benchmarks?.comparable_count || 0) + ' marchés'"></span>
+                                </div>
+                                <div x-show="report.market_benchmarks?.p25_ttc" class="grid grid-cols-3 gap-2 font-mono text-[11px] pt-1">
+                                    <div><span class="text-slate-500 block text-[9px]">P25</span><span x-text="formatMad(report.market_benchmarks.p25_ttc)"></span></div>
+                                    <div><span class="text-slate-500 block text-[9px]">Médiane P50</span><span class="font-bold" x-text="formatMad(report.market_benchmarks.p50_ttc)"></span></div>
+                                    <div><span class="text-slate-500 block text-[9px]">P75</span><span x-text="formatMad(report.market_benchmarks.p75_ttc)"></span></div>
+                                </div>
+                                <div x-show="!report.market_benchmarks?.p25_ttc" class="text-[11px] text-slate-500">
+                                    Échantillon comparable insuffisant (&lt; 3 marchés similaires).
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+
+                    <!-- 3. Ranked Forensic Hypotheses -->
+                    <section x-show="report.ranked_hypotheses?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-3">
+                        <h2 class="text-sm font-bold text-slate-900 dark:text-white">3. Hypothèses Classées (Pourquoi ce prix ?)</h2>
+                        <div class="space-y-3">
+                            <template x-for="hyp in (report.ranked_hypotheses || [])" :key="hyp.rank + '-' + hyp.code">
+                                <div class="rounded-xl bg-analysis-inset border p-3.5 space-y-2">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <div class="flex items-center gap-2">
+                                            <span class="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-mono font-bold text-xs inline-flex items-center justify-center" x-text="'#' + hyp.rank"></span>
+                                            <h3 class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white" x-text="hyp.title"></h3>
+                                        </div>
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="px-2 py-0.5 rounded text-[10px] font-bold border"
+                                                  :class="hyp.likelihood === 'HIGH' ? 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-200' : (hyp.likelihood === 'MEDIUM' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-200' : 'bg-slate-500/15 border-slate-500/30 text-slate-600 dark:text-slate-300')"
+                                                  x-text="hyp.likelihood"></span>
+                                            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                                  x-text="hyp.status === 'OBSERVED_SIGNAL' ? 'Signal observé' : 'Hypothèse indicative'"></span>
+                                        </div>
+                                    </div>
+                                    <p class="text-xs text-slate-700 dark:text-slate-200 leading-relaxed" x-text="hyp.explanation"></p>
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                                        <div x-show="hyp.supporting_signals?.length" class="rounded-lg bg-emerald-500/5 border border-emerald-500/20 p-2 space-y-1">
+                                            <span class="font-bold text-emerald-700 dark:text-emerald-300 block">Signaux pour</span>
+                                            <template x-for="s in hyp.supporting_signals" :key="s"><div class="text-slate-700 dark:text-slate-300" x-text="'• ' + s"></div></template>
+                                        </div>
+                                        <div x-show="hyp.counter_signals?.length" class="rounded-lg bg-amber-500/5 border border-amber-500/20 p-2 space-y-1">
+                                            <span class="font-bold text-amber-700 dark:text-amber-300 block">Limites / contre-signaux</span>
+                                            <template x-for="c in hyp.counter_signals" :key="c"><div class="text-slate-700 dark:text-slate-300" x-text="'• ' + c"></div></template>
+                                        </div>
+                                    </div>
+                                    <div x-show="hyp.verification_needed" class="text-[11px] text-indigo-700 dark:text-indigo-300">
+                                        <strong>À vérifier :</strong> <span x-text="hyp.verification_needed"></span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </section>
+
+                    <!-- 4. Non-Award Diagnosis (when annule / infructueux / withdrawn) -->
+                    <section x-show="report.non_award_diagnosis" class="bg-analysis-card rounded-2xl border border-rose-500/35 p-4 sm:p-5 space-y-2">
+                        <h2 class="text-sm font-bold text-rose-700 dark:text-rose-300">Diagnostic de Non-Attribution</h2>
+                        <p class="text-xs text-slate-700 dark:text-slate-200" x-text="report.non_award_diagnosis?.summary || report.cancellation_reason"></p>
+                    </section>
+
+                    <!-- 5. Next-Bid Calibration Actions (Max 3) -->
+                    <section x-show="report.next_bid_actions?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-3">
+                        <h2 class="text-sm font-bold text-slate-900 dark:text-white">4. Calibrage pour les Prochaines Offres</h2>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <template x-for="act in (report.next_bid_actions || [])" :key="act.priority + '-' + act.target_area">
+                                <div class="rounded-xl bg-analysis-inset border p-3 space-y-1.5">
+                                    <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                                          x-text="'#' + act.priority + ' · ' + act.target_area"></span>
+                                    <p class="text-xs font-semibold text-slate-900 dark:text-white" x-text="act.action"></p>
+                                    <p x-show="act.expected_impact" class="text-[11px] text-slate-500 dark:text-slate-400" x-text="act.expected_impact"></p>
+                                </div>
+                            </template>
+                        </div>
+                    </section>
+
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 italic px-1" x-text="report.disclaimer"></p>
+                </div>
+            </template>
+
+            <!-- FULL STRUCTURED V3.0 REPORT (Pre-Bid) -->
+            <template x-if="report && !isPostMortemReport">
                 <div class="space-y-3">
                     <!-- LEVEL B + C: Opportunity Identity & Executive Verdict (light + dark) -->
                     <section class="bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-4">

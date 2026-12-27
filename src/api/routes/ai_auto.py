@@ -50,11 +50,21 @@ from src.engine.ai_runner import (
 )
 from src.engine.award_similarity import AwardSimilarityEngine
 from src.engine.cps_extractor import CPSDeterministicExtractor
-from src.engine.v3.pipeline import build_v3_from_stage_outputs, run_v3_analysis_pipeline
+from src.engine.v3.pipeline import (
+    build_v3_from_stage_outputs,
+    run_v3_analysis_pipeline,
+    run_v3_post_mortem_pipeline,
+)
+from src.engine.v3.post_mortem import (
+    build_post_mortem_context_from_db,
+    compute_post_mortem_content_hash,
+    compute_post_mortem_economics,
+    is_post_mortem_eligible,
+)
 from src.engine.v3.prompts import build_manual_v3_context_block, build_manual_v3_prompt
 from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
 from src.models.tenant import DEFAULT_TENANT_ID, Tenant
-from src.models.tender import AoDetail, Buyer, Tender
+from src.models.tender import AoDetail, Buyer, Tender, TenderOutcome
 from src.profiles.loader import load_profile
 
 logger = logging.getLogger(__name__)
@@ -67,6 +77,7 @@ class AiAutoRunRequest(BaseModel):
     force: bool = False
     allow_without_dce: bool = False
     engine_version: Optional[str] = None
+    mode: Optional[str] = None  # None (auto-detect) | "post_mortem" | "pre_bid"
 
 
 class AiRuntimeConfigUpdateRequest(BaseModel):
@@ -442,10 +453,15 @@ async def run_ai_auto_analysis(
     dce_bundle = await asyncio.to_thread(
         extract_dce_texts_for_prompt, zip_path, max_chars=max(4000, input_budget), source_type=source_type
     )
+    outcome_row = (
+        await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
+    ).scalar_one_or_none()
+    is_post_mortem = is_post_mortem_eligible(t, outcome_row, explicit_mode=payload.mode)
+
     similarity_data: Dict[str, Any] = {}
     try:
         similarity_data = await AwardSimilarityEngine.find_similar_awards(
-            session=session, tender=t, min_similarity=30.0, limit=3
+            session=session, tender=t, min_similarity=30.0, limit=12 if is_post_mortem else 3
         )
     except Exception:
         similarity_data = {}
@@ -471,7 +487,49 @@ async def run_ai_auto_analysis(
         max_input_chars=input_budget,
         episode_data=episode_data,
     )
-    content_hash = compute_content_hash(portal_id, dce_digest, resolved_profile_id, payload.target_margin_pct)
+
+    pm_ctx = None
+    pm_econ = None
+    if is_post_mortem:
+        pricing_override = None
+        try:
+            from src.models.tender_prep import TenderPreparation
+
+            prep_row = (
+                await session.execute(
+                    select(TenderPreparation).where(
+                        TenderPreparation.tenant_id == tenant_id,
+                        TenderPreparation.portal_id == portal_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if prep_row and isinstance(prep_row.analysis_meta, dict):
+                pricing_override = prep_row.analysis_meta.get("pricing_override")
+        except Exception:
+            pricing_override = None
+
+        pm_ctx = await build_post_mortem_context_from_db(
+            session,
+            t,
+            ao_detail=ao_detail,
+            buyer_name=buyer_name,
+            dce_bundle=dce_bundle,
+            similarity_data=similarity_data,
+            episode_data=episode_data,
+            pricing_override=pricing_override,
+            target_margin_pct=payload.target_margin_pct,
+        )
+        pm_econ = compute_post_mortem_economics(pm_ctx)
+        content_hash = compute_post_mortem_content_hash(
+            portal_id=portal_id,
+            outcome_status=pm_ctx.outcome_status,
+            winner_name=pm_ctx.winner_name,
+            awarded_amount_ttc=pm_ctx.awarded_amount_ttc,
+            our_total_cost_ht=pm_ctx.our_total_cost_ht,
+            dce_digest=dce_digest,
+        )
+    else:
+        content_hash = compute_content_hash(portal_id, dce_digest, resolved_profile_id, payload.target_margin_pct)
 
     # 1. Free cache hit check (does NOT consume quota!)
     if not payload.force:
@@ -482,7 +540,7 @@ async def run_ai_auto_analysis(
                 user_email=user.email,
                 portal_id=portal_id,
                 source_type=source_type,
-                mode="auto",
+                mode="post_mortem" if is_post_mortem else "auto",
                 model=cached.model,
                 status="cache_hit",
                 counted=False,
@@ -505,9 +563,13 @@ async def run_ai_auto_analysis(
             return {
                 "success": True,
                 "cache_hit": True,
+                "engine_version": "v3" if getattr(cached, "schema_version", None) == "3.0" else "v2",
+                "analysis_mode": (cached.result_json or {}).get("analysis_mode") or ("post_mortem" if is_post_mortem else "pre_bid"),
                 "model": cached.model,
                 "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cost_usd": 0.0, "latency_ms": 0},
                 "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+                "report_v3": cached.result_json if getattr(cached, "schema_version", None) == "3.0" else None,
+                "post_mortem_economics": pm_econ.model_dump() if pm_econ is not None else None,
                 **saved,
                 "proposals": proposals,
                 "linked_docs_status": linked_docs_status,
@@ -588,6 +650,112 @@ async def run_ai_auto_analysis(
         chosen_model = select_model(source_type, float(est_mad) if est_mad is not None else None, cfg)
         fallback_model = str(cfg.get("fallback_model") or "") or None
         engine_version = _resolve_engine_version(payload.engine_version, tenant_id, cfg)
+
+        if is_post_mortem and pm_ctx is not None:
+            try:
+                pm_res = await run_v3_post_mortem_pipeline(
+                    ctx=pm_ctx,
+                    config=cfg,
+                )
+            except Exception as exc:
+                logger.exception(f"V3 post-mortem pipeline failed for #{portal_id}: {exc}")
+                session.add(AiAnalysisRun(
+                    tenant_id=tenant_id,
+                    user_email=user.email,
+                    portal_id=portal_id,
+                    source_type=source_type,
+                    mode="post_mortem",
+                    model=chosen_model,
+                    schema_version="3.0",
+                    status="error",
+                    counted=False,
+                    content_hash=content_hash,
+                    error_code=type(exc).__name__,
+                    error_message=str(exc)[:500],
+                    completed_at=datetime.now(timezone.utc),
+                ))
+                await session.commit()
+                return {
+                    "success": False,
+                    "fallback": "manual",
+                    "reason": "provider_error",
+                    "engine_version": "v3",
+                    "analysis_mode": "post_mortem",
+                    "detail": "L'analyse post-mortem IA est momentanément indisponible (quota non débité).",
+                    "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+                }
+
+            report_pm = pm_res["report"]
+            brief_md = pm_res["brief_markdown"]
+            used_model = pm_res["model"]
+            with use_tenant_context(user.tenant_id):
+                saved = save_ao_brief(
+                    portal_id=portal_id,
+                    decision="STUDY",
+                    summary=brief_md,
+                    updated_by=f"api-v3-pm:{used_model}",
+                )
+
+            run_row = AiAnalysisRun(
+                tenant_id=tenant_id,
+                user_email=user.email,
+                portal_id=portal_id,
+                source_type=source_type,
+                mode="post_mortem",
+                model=used_model,
+                schema_version="3.0",
+                stage_metrics=pm_res.get("stage_metrics"),
+                input_tokens=pm_res["input_tokens"],
+                output_tokens=pm_res["output_tokens"],
+                thinking_tokens=pm_res["thinking_tokens"],
+                cost_usd=pm_res["cost_usd"],
+                latency_ms=pm_res["latency_ms"],
+                status="ok",
+                counted=True,
+                content_hash=content_hash,
+                result_summary=brief_md,
+                result_json=report_pm,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(run_row)
+            try:
+                from src.core.entitlements import check_and_increment_usage
+
+                await check_and_increment_usage(session, user.tenant_id, "ai_diagnoses_count")
+            except Exception:
+                pass
+            await session.commit()
+
+            new_used = quota["used"] + 1
+            await sync_redis_quota_counter(tenant_id, quota["day_key"], new_used, quota["ttl_seconds"])
+            new_quota = {
+                "used": new_used,
+                "remaining": max(0, quota["limit"] - new_used),
+                "limit": quota["limit"],
+                "resets_at": quota["resets_at"],
+                "day_key": quota["day_key"],
+            }
+            return {
+                "success": True,
+                "cache_hit": False,
+                "engine_version": "v3",
+                "analysis_mode": "post_mortem",
+                "model": used_model,
+                "usage": {
+                    "input_tokens": pm_res["input_tokens"],
+                    "output_tokens": pm_res["output_tokens"],
+                    "thinking_tokens": pm_res["thinking_tokens"],
+                    "cost_usd": pm_res["cost_usd"],
+                    "latency_ms": pm_res["latency_ms"],
+                },
+                "stage_metrics": pm_res.get("stage_metrics"),
+                "quota": new_quota,
+                "report_v3": report_pm,
+                "post_mortem_economics": pm_res.get("economics"),
+                **saved,
+                "proposals": [],
+                "linked_docs_status": linked_docs_status,
+            }
 
         if engine_version == "v3":
             evidence_overrides = await _load_evidence_overrides(session, tenant_id, portal_id)
@@ -1031,6 +1199,8 @@ async def get_ai_v3_report(
     evidence = await _load_evidence_overrides(session, tenant_id, portal_id)
 
     procurement_episode: Optional[Dict[str, Any]] = None
+    post_mortem_eligible = False
+    post_mortem_economics: Optional[Dict[str, Any]] = None
     try:
         from src.engine.procurement_episode import load_procurement_episode
 
@@ -1041,12 +1211,61 @@ async def get_ai_v3_report(
                 .where(Tender.portal_id == portal_id)
             )
         ).scalar_one_or_none()
-        if t_ep is not None and (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "bdc":
-            ep = await load_procurement_episode(session, t_ep)
-            if (ep.get("summary") or {}).get("show_panel"):
-                procurement_episode = ep
+        if t_ep is not None:
+            if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "bdc":
+                ep = await load_procurement_episode(session, t_ep)
+                if (ep.get("summary") or {}).get("show_panel"):
+                    procurement_episode = ep
+            out_row = (
+                await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
+            ).scalar_one_or_none()
+            post_mortem_eligible = is_post_mortem_eligible(t_ep, out_row)
+            if post_mortem_eligible:
+                ao_det = None
+                if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao":
+                    ao_det = (
+                        await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
+                    ).scalar_one_or_none()
+                buyer_nm = (
+                    getattr(t_ep.buyer, "official_name", None)
+                    if getattr(t_ep, "buyer", None)
+                    else "Administration publique"
+                ) or "Administration publique"
+                pricing_ovr = None
+                try:
+                    from src.models.tender_prep import TenderPreparation
+
+                    pr = (
+                        await session.execute(
+                            select(TenderPreparation).where(
+                                TenderPreparation.tenant_id == tenant_id,
+                                TenderPreparation.portal_id == portal_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if pr and isinstance(pr.analysis_meta, dict):
+                        pricing_ovr = pr.analysis_meta.get("pricing_override")
+                except Exception:
+                    pricing_ovr = None
+                sim_d: Dict[str, Any] = {}
+                try:
+                    sim_d = await AwardSimilarityEngine.find_similar_awards(
+                        session=session, tender=t_ep, min_similarity=30.0, limit=12
+                    )
+                except Exception:
+                    sim_d = {}
+                pm_c = await build_post_mortem_context_from_db(
+                    session,
+                    t_ep,
+                    ao_detail=ao_det,
+                    buyer_name=buyer_nm,
+                    similarity_data=sim_d,
+                    episode_data=procurement_episode,
+                    pricing_override=pricing_ovr,
+                )
+                post_mortem_economics = compute_post_mortem_economics(pm_c).model_dump()
     except Exception:
-        procurement_episode = None
+        procurement_episode = procurement_episode or None
 
     if not run_row:
         return {
@@ -1055,6 +1274,8 @@ async def get_ai_v3_report(
             "report": None,
             "evidence_overrides": evidence,
             "procurement_episode": procurement_episode,
+            "is_post_mortem_eligible": post_mortem_eligible,
+            "post_mortem_economics": post_mortem_economics,
         }
     return {
         "available": True,
@@ -1062,10 +1283,13 @@ async def get_ai_v3_report(
         "run_id": str(run_row.id),
         "model": run_row.model,
         "schema_version": run_row.schema_version,
+        "analysis_mode": (run_row.result_json or {}).get("analysis_mode") or "pre_bid",
         "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
         "report": run_row.result_json,
         "evidence_overrides": evidence,
         "procurement_episode": procurement_episode,
+        "is_post_mortem_eligible": post_mortem_eligible,
+        "post_mortem_economics": post_mortem_economics,
     }
 
 

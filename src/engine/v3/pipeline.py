@@ -308,3 +308,64 @@ async def run_v3_analysis_pipeline(
             "stage2": {"model": m2, "in": s2_res["input_tokens"], "out": s2_res["output_tokens"], "cost_usd": s2_res["cost_usd"], "latency_ms": s2_res["latency_ms"]},
         },
     }
+
+
+async def run_v3_post_mortem_pipeline(
+    *,
+    ctx: Any,
+    config: Dict[str, Any],
+    stage_caller: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    """Execute dedicated Post-Mortem Forensics pipeline (deterministic economics + single LLM synthesis)."""
+    from src.engine.v3.post_mortem import (
+        assemble_post_mortem_report,
+        compute_post_mortem_economics,
+        render_post_mortem_brief_markdown,
+    )
+    from src.engine.v3.prompts import build_post_mortem_system_prompt, build_post_mortem_user_payload
+
+    econ = compute_post_mortem_economics(ctx)
+    user_payload = build_post_mortem_user_payload(ctx, econ)
+    model = str(config.get("v3_stage1_model") or config.get("default_model") or "gemini-3.5-flash-lite")
+    caller = stage_caller or _call_gemini_stage
+    temp = float(config.get("temperature") if config.get("temperature") is not None else 0.2)
+    timeout_s = int(config.get("timeout_s") or 45)
+    max_tokens = int(config.get("v3_max_output_tokens_stage1") or 2800)
+
+    res = await caller(
+        system_instruction=build_post_mortem_system_prompt(),
+        user_payload=user_payload,
+        model=model,
+        max_output_tokens=max_tokens,
+        temperature=temp,
+        timeout_s=timeout_s,
+        config=config,
+    )
+    llm_parsed = res.get("parsed") if isinstance(res.get("parsed"), dict) else {}
+    report = assemble_post_mortem_report(
+        ctx=ctx,
+        econ=econ,
+        llm_parsed=llm_parsed,
+        model=model,
+    )
+    brief_md = render_post_mortem_brief_markdown(report)
+    return {
+        "report": report,
+        "brief_markdown": brief_md,
+        "economics": econ.model_dump(),
+        "model": model,
+        "input_tokens": int(res.get("input_tokens") or 0),
+        "output_tokens": int(res.get("output_tokens") or 0),
+        "thinking_tokens": int(res.get("thinking_tokens") or 0),
+        "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
+        "latency_ms": int(res.get("latency_ms") or 0),
+        "stage_metrics": {
+            "post_mortem": {
+                "model": model,
+                "in": int(res.get("input_tokens") or 0),
+                "out": int(res.get("output_tokens") or 0),
+                "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
+                "latency_ms": int(res.get("latency_ms") or 0),
+            }
+        },
+    }

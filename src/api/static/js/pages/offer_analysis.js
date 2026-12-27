@@ -42,6 +42,8 @@ function offerAnalysisPage(portalId) {
 
         tender: null,
         report: null,
+        isPostMortemEligible: false,
+        postMortemEconomics: null,
         procurementEpisode: null,
         episodeExpanded: false,
         runMeta: null,
@@ -97,6 +99,10 @@ function offerAnalysisPage(portalId) {
                     const data = await reportRes.json();
                     if (data && data.procurement_episode) {
                         this.procurementEpisode = data.procurement_episode;
+                    }
+                    this.isPostMortemEligible = Boolean(data?.is_post_mortem_eligible);
+                    if (data?.post_mortem_economics) {
+                        this.postMortemEconomics = data.post_mortem_economics;
                     }
                     if (data && data.available && data.report) {
                         this.report = data.report;
@@ -219,7 +225,15 @@ function offerAnalysisPage(portalId) {
         },
 
         get isAo() {
-            return (this.tender?.source_type || this.report?.meta?.procurement_type || 'bdc').toLowerCase() === 'ao';
+            return (this.tender?.source_type || this.report?.meta?.procurement_type || this.report?.source_type || 'bdc').toLowerCase() === 'ao';
+        },
+
+        get isPostMortemReport() {
+            return this.report?.analysis_mode === 'post_mortem';
+        },
+
+        get pmEcon() {
+            return this.report?.economics || this.postMortemEconomics || null;
         },
 
         get decision() {
@@ -884,6 +898,9 @@ function offerAnalysisPage(portalId) {
                     this.runErrorReason = data.reason || 'error';
                     Alpine.store('app')?.showToast?.(msg, 'warning');
                     return;
+                }
+                if (data.post_mortem_economics) {
+                    this.postMortemEconomics = data.post_mortem_economics;
                 }
                 if (data.report_v3) {
                     this.report = data.report_v3;

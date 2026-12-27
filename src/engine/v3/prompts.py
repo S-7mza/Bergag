@@ -405,3 +405,155 @@ def build_manual_v3_prompt(facts_block: str) -> str:
         "}\n"
         "```\n"
     )
+
+
+def build_post_mortem_system_prompt() -> str:
+    """Dedicated system prompt for Post-Mortem Forensics on closed/awarded/cancelled tenders.
+
+    Strictly separate from pre-bid Stage 1 / Stage 2 prompts.
+    """
+    return (
+        "Tu es un analyste senior en marchés publics marocains (Décret n° 2-22-431) spécialisé en "
+        "forensique post-mortem (BDC et Appels d'Offres clôturés, attribués, infructueux ou annulés).\n"
+        "OBJECTIF : Expliquer POURQUOI le marché a été attribué à ce prix (ou pourquoi il a été annulé/infructueux), "
+        "auditer la fiabilité de notre propre coût de référence, et proposer des actions concrètes de calibrage "
+        "pour nos prochaines offres.\n\n"
+        "RÈGLES IMPÉRATIVES :\n"
+        "1. ZÉRO DÉRIVE AVANT-VENTE : Ce marché est CLÔTURÉ. Ne produis AUCUN verdict GO/NO-GO, aucun conseil de dépôt, "
+        "aucune checklist administrative de soumission, ni aucun compte à rebours de date limite.\n"
+        "2. ORDRE DE DIAGNOSTIC (WATERFALL OBLIGATOIRE) :\n"
+        "   (a) Auditer d'abord la fiabilité de notre coût initial (si `cost_reliability == UNRELIABLE` ou signal "
+        "`POSSIBLE_OUR_COST_INFLATED`, le dire en premier — ne jamais affirmer que le gagnant vend à perte si notre coût est douteux).\n"
+        "   (b) Analyser les leviers techniques / équivalences (« ou équivalent », gamme alternative, remises volume/Tier-1).\n"
+        "   (c) Analyser les avantages structurels (titulaire récurrent chez l'acheteur, proximité, amortissement de coûts fixes).\n"
+        "   (d) Analyser les stratégies commerciales possibles (prise de référence / attestation de référence par un nouvel entrant, "
+        "produit d'appel / cross-sell, pression concurrentielle forte).\n"
+        "   (e) En dernier seulement, si même à -20% de coût la marge reste négative (ou sous seuil Art. 44), mentionner le risque "
+        "de tension sur l'exécution ou le périmètre — STRICTEMENT comme hypothèse.\n"
+        "3. GARDE-FOU NON-ACCUSATOIRE : Ne JAMAIS affirmer comme fait établi qu'il y a fraude, entente, complaisance, "
+        "livraison partielle ou réception fictive sans preuve primaire d'exécution (ex. PV de réception). "
+        "Toute hypothèse stratégique doit avoir `status = \"HYPOTHESE_INDICATIVE\"`, citer ses signaux pour (`supporting_signals`), "
+        "ses contre-signaux (`counter_signals`) et ce qu'il faudrait vérifier (`verification_needed`).\n"
+        "4. ZÉRO CALCUL INVENTÉ : Les calculs de sensibilité 3 points (-20% / Base / +20%), marges brutes sur prix de vente, "
+        "majorations sur coût, percentiles Annexe B et seuils Art. 44 sont déjà calculés par Python dans le payload. "
+        "Cite UNIQUEMENT les chiffres exacts fournis (ne recalcule rien, ne confonds jamais HT et TTC ni marge brute et majoration).\n"
+        "5. CONCISION & ACTIONNABILITÉ : Maximum 5 hypothèses classées par vraisemblance, maximum 3 actions concrètes de calibrage "
+        "pour nos prochains chiffrages (`COSTING`, `SOURCING`, `SPECS`, `STRATEGY`, `BUYER_INTEL`).\n"
+        "6. SI NON ATTRIBUÉ (`infructueux`, `annule`, `withdrawn`) : Remplis `non_award_diagnosis` (cause probable, indice de relance, "
+        "recommandation de veille/repositionnement) et laisse `ranked_hypotheses` court ou centré sur les causes d'échec.\n\n"
+        "Retourne UNIQUEMENT un JSON valide (aucun markdown autour) respectant exactement ce schéma :\n"
+        "{\n"
+        '  "headline_verdict": {\n'
+        '    "code": "COST_AUDIT_REQUIRED|OUR_COST_INFLATED|AGGRESSIVE_WINNER|INCUMBENT_WIN|COMPETITIVE_MARKET|NON_ATTRIBUE",\n'
+        '    "label": "Titre court en français (max 8 mots)",\n'
+        '    "summary": "Synthèse factuelle en 2 phrases max citant les chiffres exacts.",\n'
+        '    "confidence": "HIGH|MEDIUM|LOW"\n'
+        "  },\n"
+        '  "cost_audit": {\n'
+        '    "audit_notes": ["Observation factuelle sur notre coût de référence et nos lignes..."],\n'
+        '    "suspected_overestimated_lines": ["Ligne / poste potentiellement surestimé si identifiable"]\n'
+        "  },\n"
+        '  "ranked_hypotheses": [\n'
+        "    {\n"
+        '      "rank": 1,\n'
+        '      "code": "OUR_COST_INFLATED|SPEC_EQUIVALENT_LEVERAGE|INCUMBENT_ADVANTAGE|REFERENCE_BUILDING_PLAY|COMPETITION_CROWDING|CROSS_SELL_LOCKIN|EXECUTION_RISK_HYPOTHESIS",\n'
+        '      "title": "Titre concis de l\'hypothèse",\n'
+        '      "likelihood": "HIGH|MEDIUM|LOW",\n'
+        '      "status": "OBSERVED_SIGNAL|HYPOTHESE_INDICATIVE",\n'
+        '      "explanation": "Explication factuelle et nuancée (2-3 phrases max).",\n'
+        '      "supporting_signals": ["Signal chiffré tiré du payload"],\n'
+        '      "counter_signals": ["Limite ou signal contraire"],\n'
+        '      "verification_needed": "Vérification concrète à effectuer"\n'
+        "    }\n"
+        "  ],\n"
+        '  "non_award_diagnosis": null,\n'
+        '  "next_bid_actions": [\n'
+        "    {\n"
+        '      "priority": 1,\n'
+        '      "target_area": "COSTING|SOURCING|SPECS|STRATEGY|BUYER_INTEL",\n'
+        '      "action": "Action concrète et chiffrée pour les prochaines offres",\n'
+        '      "expected_impact": "Impact attendu sur notre compétitivité ou marge"\n'
+        "    }\n"
+        "  ]\n"
+        "}\n"
+    )
+
+
+def build_post_mortem_user_payload(ctx: Any, econ: Any) -> str:
+    """Serialize deterministic PostMortemContext + PostMortemEconomics into compact JSON for Gemini."""
+    import json
+
+    ctx_d = ctx.model_dump() if hasattr(ctx, "model_dump") else dict(ctx)
+    econ_d = econ.model_dump() if hasattr(econ, "model_dump") else dict(econ)
+
+    payload = {
+        "consultation": {
+            "portal_id": ctx_d.get("portal_id"),
+            "reference": ctx_d.get("reference"),
+            "source_type": ctx_d.get("source_type"),
+            "title": ctx_d.get("title"),
+            "buyer_name": ctx_d.get("buyer_name"),
+            "category": ctx_d.get("category"),
+            "execution_location": ctx_d.get("execution_location"),
+            "published_at": ctx_d.get("published_at"),
+            "deadline_at": ctx_d.get("deadline_at"),
+        },
+        "outcome": {
+            "status": ctx_d.get("outcome_status"),
+            "winner_name": ctx_d.get("winner_name"),
+            "awarded_amount_ttc": econ_d.get("awarded_amount_ttc"),
+            "awarded_amount_ht": econ_d.get("awarded_amount_ht"),
+            "tva_rate": econ_d.get("tva_rate"),
+            "devis_received_count": ctx_d.get("devis_received_count"),
+            "award_date": ctx_d.get("award_date"),
+            "cancellation_reason": ctx_d.get("cancellation_reason"),
+            "my_bid_ttc": ctx_d.get("my_bid_ttc"),
+        },
+        "deterministic_economics": {
+            "cost_reliability": econ_d.get("cost_reliability"),
+            "cost_reliability_reason": econ_d.get("cost_reliability_reason"),
+            "estimation_source": ctx_d.get("estimation_source"),
+            "our_total_cost_ht": econ_d.get("our_total_cost_ht"),
+            "our_floor_ttc": econ_d.get("our_floor_ttc"),
+            "our_recommended_bid_ttc": econ_d.get("our_recommended_bid_ttc"),
+            "gap_vs_our_cost_ht_dh": econ_d.get("gap_vs_our_cost_ht_dh"),
+            "gap_vs_our_rec_ttc_pct": econ_d.get("gap_vs_our_rec_ttc_pct"),
+            "gap_vs_my_bid_ttc_pct": econ_d.get("gap_vs_my_bid_ttc_pct"),
+            "margin_sensitivity": econ_d.get("margin_sensitivity"),
+            "signals": econ_d.get("signals"),
+        },
+        "market_benchmarks": {
+            "comparable_count": ctx_d.get("comparable_count"),
+            "p25_ttc": ctx_d.get("comparable_p25_ttc"),
+            "p50_ttc": ctx_d.get("comparable_p50_ttc"),
+            "p75_ttc": ctx_d.get("comparable_p75_ttc"),
+            "percentile_band": econ_d.get("comparable_percentile_band"),
+            "ao_estimation_mad": ctx_d.get("ao_estimation_mad"),
+            "ao_art44_status": econ_d.get("ao_art44_status"),
+            "ao_gap_vs_estimation_pct": econ_d.get("ao_gap_vs_estimation_pct"),
+            "samples": ctx_d.get("comparable_samples"),
+        },
+        "winner_profile": {
+            "winner_name": ctx_d.get("winner_name"),
+            "total_wins": ctx_d.get("winner_total_wins"),
+            "median_ticket_ttc": ctx_d.get("winner_median_ticket_ttc"),
+            "buyer_wins": ctx_d.get("winner_buyer_wins"),
+            "buyer_total_awards": ctx_d.get("buyer_total_awards"),
+            "buyer_win_share_pct": ctx_d.get("winner_buyer_win_share_pct"),
+            "is_incumbent": ctx_d.get("winner_is_incumbent"),
+            "is_new_entrant": ctx_d.get("winner_is_new_entrant"),
+            "recent_awards": ctx_d.get("winner_recent_awards"),
+        },
+        "line_items": ctx_d.get("line_items"),
+        "dce_signals": {
+            "has_equivalent_clause": ctx_d.get("has_equivalent_clause"),
+            "has_strict_brand_clause": ctx_d.get("has_strict_brand_clause"),
+            "has_certification_gate": ctx_d.get("has_certification_gate"),
+            "has_sample_or_visit": ctx_d.get("has_sample_or_visit"),
+            "cps_alerts": ctx_d.get("cps_alerts"),
+        },
+        "episode_summary": ctx_d.get("episode_summary"),
+        "dce_excerpts": ctx_d.get("dce_excerpts"),
+    }
+    return "DONNEES_POST_MORTEM_DETERMINISTES:\n" + json.dumps(payload, ensure_ascii=False, indent=2)
+
