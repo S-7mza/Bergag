@@ -1,7 +1,17 @@
 <!-- Shared Cost, Price Sources, Wholesaler Stock & Confidence Module (Pre-Bid & Post-Mortem) -->
-<div x-show="simGroundedCost?.lines?.length" class="space-y-4">
+{% set _hide_dup_lines = hide_line_cards_when_bpde | default(false) %}
+<div x-show="simGroundedCost?.lines?.length" class="space-y-3"
+     x-data="{
+         get _bpdeActive() { return {{ 'true' if _hide_dup_lines else 'false' }} && !!(pricingLimits?.bpde_lines?.length); },
+         get _detailLines() {
+             const all = simGroundedCost?.lines || [];
+             return this._bpdeActive
+                 ? all.filter((l) => (l?.web_sources?.length > 0) || (l?.wbs_tasks?.length > 0) || !!l?.source_country_note)
+                 : all;
+         }
+     }">
     <!-- 1. Global Price Confidence Banner -->
-    <div class="rounded-xl border p-4 space-y-2.5"
+    <div class="rounded-xl border p-3.5 sm:p-4 space-y-2"
          :class="simGroundedCost?.price_confidence_level === 'HIGH'
              ? 'bg-emerald-500/10 border-emerald-500/35'
              : (simGroundedCost?.price_confidence_level === 'MEDIUM'
@@ -13,11 +23,17 @@
                 <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
                       :class="pmConfidenceBadgeClass(simGroundedCost?.price_confidence_level)"
                       x-text="(simGroundedCost?.price_confidence_label_fr || 'Confiance à confirmer') + ' · ' + (simGroundedCost?.price_confidence_score ?? 0) + '/100'"></span>
+                <span x-show="simGroundedCost?.tva_rate_used != null"
+                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-white/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                      :title="simGroundedCost?.tva_rate_reason || ''"
+                      x-text="'TVA ' + simGroundedCost.tva_rate_used + '%' + (simGroundedCost.tva_rate_used === 0 ? ' (exonéré)' : '')"></span>
             </div>
+            {% if not _hide_dup_lines %}
             <button type="button" @click="researchPrices()" :disabled="researchingPrices"
                     class="no-print px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50">
                 <span x-text="researchingPrices ? 'Recherche en cours…' : '↻ Actualiser les prix web'"></span>
             </button>
+            {% endif %}
         </div>
 
         <!-- Score Bar -->
@@ -38,24 +54,19 @@
         </div>
     </div>
 
-    <!-- 2. Transparent Cost Calculation Breakdown (Step-by-Step per Product) -->
-    <div class="rounded-xl bg-analysis-inset border p-3.5 space-y-2.5">
+    <!-- 2. Transparent Cost Calculation Breakdown (hidden when Pre-Bid BPDE table already shows plain lines with no extra web/WBS detail!) -->
+    <div x-show="_detailLines.length > 0" class="rounded-xl bg-analysis-inset border p-3.5 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div class="flex flex-wrap items-center gap-2">
-                <span class="font-bold text-slate-900 dark:text-white">Comment le coût est calculé (ligne par ligne)</span>
-                <span x-show="simGroundedCost?.tva_rate_used != null"
-                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
-                      :title="simGroundedCost?.tva_rate_reason || ''"
-                      x-text="'TVA ' + simGroundedCost.tva_rate_used + '%' + (simGroundedCost.tva_rate_used === 0 ? ' (exonéré)' : '')"></span>
-            </div>
-            <span class="font-mono text-[11px] text-slate-600 dark:text-slate-300"
+            <span class="font-bold text-slate-900 dark:text-white"
+                  x-text="_bpdeActive ? 'Détail sources web &amp; décomposition par tâche' : 'Comment le coût est calculé (ligne par ligne)'"></span>
+            <span x-show="!_bpdeActive" class="font-mono text-[11px] text-slate-600 dark:text-slate-300"
                   x-text="simGroundedCost?.total_base_cost_ht != null
                       ? ('Total estimé HT : ' + formatMad(simGroundedCost.total_low_cost_ht) + ' (bas) · ' + formatMad(simGroundedCost.total_base_cost_ht) + ' (base) · ' + formatMad(simGroundedCost.total_high_cost_ht) + ' (haut)')
                       : 'Coûts à sourcer'"></span>
         </div>
 
         <div class="space-y-3">
-            <template x-for="gl in (simGroundedCost?.lines || [])" :key="'cpm-line-' + gl.item_order">
+            <template x-for="gl in _detailLines" :key="'cpm-line-' + gl.item_order">
                 <div class="rounded-xl bg-white dark:bg-slate-900 border p-3 space-y-2.5">
                     <div class="flex flex-wrap items-start justify-between gap-2">
                         <div class="min-w-0 flex-1 space-y-0.5">
@@ -156,8 +167,8 @@
             </template>
         </div>
 
-        <!-- Indirects Summary -->
-        <div x-show="simGroundedCost?.indirects?.total_indirects_ht > 0"
+        <!-- Indirects Summary (only in standalone mode; hidden when BPDE footer already displays them) -->
+        <div x-show="!_bpdeActive && simGroundedCost?.indirects?.total_indirects_ht > 0"
              class="rounded-lg bg-white dark:bg-slate-900 border px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
             <strong class="text-slate-900 dark:text-white" x-text="'Frais indirects inclus : +' + formatMad(simGroundedCost.indirects.total_indirects_ht) + ' HT'"></strong>
             <span x-show="simGroundedCost.indirects.logistics_ht > 0" x-text="'Livraison : ' + formatMad(simGroundedCost.indirects.logistics_ht)"></span>

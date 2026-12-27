@@ -1161,12 +1161,12 @@
                         </div>
                     </section>
 
-                    <!-- TAB 3: PRIX & SOURCING -->
+                    <!-- TAB 3: PRIX, MARGE & BPDE (Deduplicated 4-section architecture) -->
                     <section x-show="activeTab === 'pricing'" x-cloak class="space-y-3">
+                        <!-- SECTION 1: Limites de Prix, Corridor & Table BPDE Unique -->
                         <div class="bg-analysis-card rounded-2xl border p-4 sm:p-5">
-                        <!-- Always-visible 4-layer Pricing Limits & Corridor Card (Report View) -->
                         <template x-if="pricingLimits">
-                            <div x-data="{ bpdeOpen: false }" class="rounded-xl bg-analysis-inset border border-emerald-500/35 p-3.5 sm:p-4 space-y-3">
+                            <div x-data="{ bpdeOpen: true }" class="rounded-xl bg-analysis-inset border border-emerald-500/35 p-3.5 sm:p-4 space-y-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <div class="flex flex-wrap items-center gap-2">
                                         <span class="text-xs font-bold text-slate-900 dark:text-white">Limites de Prix &amp; Corridor</span>
@@ -1405,8 +1405,9 @@
                                                     <th class="px-2.5 py-1.5 whitespace-nowrap">Unité</th>
                                                     <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Qté</th>
                                                     <th class="px-2.5 py-1.5 text-right whitespace-nowrap">PU achat HT</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap hidden sm:table-cell">Fourchette HT</th>
                                                     <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Total HT</th>
-                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Source</th>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Source / Devis</th>
                                                 </tr>
                                             </thead>
                                             <tbody class="divide-y divide-slate-500/15">
@@ -1419,26 +1420,43 @@
                                                         <td class="px-2.5 py-1.5 text-right font-mono tabular-nums"
                                                             :class="bl.pu_source === 'manual_quote' ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-amber-700 dark:text-amber-300'"
                                                             x-text="bl.pu_ht != null ? (Math.round(bl.pu_ht).toLocaleString('fr-FR') + (bl.pu_source === 'ai_estimate' ? '*' : '')) : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 hidden sm:table-cell whitespace-nowrap"
+                                                            x-text="(bl.pu_ht_min != null && bl.pu_ht_max != null) ? (Math.round(bl.pu_ht_min).toLocaleString('fr-FR') + ' – ' + Math.round(bl.pu_ht_max).toLocaleString('fr-FR')) : '—'"></td>
                                                         <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold"
                                                             x-text="bl.line_total_ht != null ? Math.round(bl.line_total_ht).toLocaleString('fr-FR') : '—'"></td>
                                                         <td class="px-2.5 py-1.5 whitespace-nowrap">
-                                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
-                                                                  :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
-                                                                  x-text="bl.qty_ocr_status === 'verified_vision' ? ('Vision IA' + (bl.page ? ' p.' + bl.page : '')) : (bl.qty_ocr_status === 'verified_manual' ? 'Corrigé manuel' : (bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')))"></span>
+                                                            <div class="inline-flex items-center gap-1">
+                                                                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
+                                                                      :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
+                                                                      x-text="bl.qty_ocr_status === 'verified_vision' ? ('Vision IA' + (bl.page ? ' p.' + bl.page : '')) : (bl.qty_ocr_status === 'verified_manual' ? 'Corrigé manuel' : (bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')))"></span>
+                                                                <span x-show="bl.pu_source !== 'manual_quote'"
+                                                                      class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[9px] font-bold">RFQ</span>
+                                                                <span x-show="bl.pu_source === 'manual_quote'"
+                                                                      class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold">Devis</span>
+                                                            </div>
                                                         </td>
                                                     </tr>
                                                 </template>
                                             </tbody>
                                             <tfoot x-show="pricingLimits.bpde_cost_rollup?.purchase_total_ht != null" class="border-t bg-analysis-inset text-[10px] font-mono">
                                                 <tr>
-                                                    <td colspan="5" class="px-2.5 py-1.5 text-right text-slate-600 dark:text-slate-300">
-                                                        Achat HT (<span x-text="pricingLimits.bpde_cost_rollup?.priced_lines + '/' + pricingLimits.bpde_cost_rollup?.total_lines"></span> lignes)
-                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht != null"
-                                                              x-text="' · + BFR/caution/garantie ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+                                                    <td colspan="5" class="px-2.5 py-2 text-right text-slate-600 dark:text-slate-300 sm:hidden">
+                                                        Achat HT (<span x-text="pricingLimits.bpde_cost_rollup?.priced_lines + '/' + pricingLimits.bpde_cost_rollup?.total_lines"></span>)
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht > 0"
+                                                              x-text="' + ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR')"></span>
                                                     </td>
-                                                    <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white tabular-nums"
+                                                    <td colspan="6" class="hidden sm:table-cell px-2.5 py-2 text-right text-slate-600 dark:text-slate-300">
+                                                        Achat HT (<span x-text="pricingLimits.bpde_cost_rollup?.priced_lines + '/' + pricingLimits.bpde_cost_rollup?.total_lines"></span> lignes) :
+                                                        <strong class="text-slate-900 dark:text-white" x-text="Math.round(pricingLimits.bpde_cost_rollup?.purchase_total_ht || 0).toLocaleString('fr-FR') + ' DH'"></strong>
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht > 0"
+                                                              x-text="' · + indirects ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR') + ' DH'"></span>
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.bfr_financing_ht > 0"
+                                                              class="text-slate-500"
+                                                              x-text="' (BFR ' + Math.round(pricingLimits.bpde_cost_rollup.bfr_financing_ht).toLocaleString('fr-FR') + (pricingLimits.bpde_cost_rollup?.caution_fee_ht > 0 ? ' + caution ' + Math.round(pricingLimits.bpde_cost_rollup.caution_fee_ht).toLocaleString('fr-FR') : '') + (pricingLimits.bpde_cost_rollup?.warranty_reserve_ht > 0 ? ' + garantie ' + Math.round(pricingLimits.bpde_cost_rollup.warranty_reserve_ht).toLocaleString('fr-FR') : '') + ')'"></span>
+                                                    </td>
+                                                    <td class="px-2.5 py-2 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap tabular-nums"
                                                         x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ht || 0).toLocaleString('fr-FR') + ' HT'"></td>
-                                                    <td class="px-2.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
+                                                    <td class="px-2.5 py-2 font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
                                                         x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ttc || 0).toLocaleString('fr-FR') + ' TTC'"></td>
                                                 </tr>
                                             </tfoot>
@@ -1490,15 +1508,7 @@
                         </template>
 
                         </div>
-                        <!-- Unified Grounded Cost, Wholesaler Stock & Confidence Module (same as Post-Mortem!) -->
-                        <div x-show="simGroundedCost?.lines?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-5">
-                            {% include "partials/cost_price_module.html" %}
-                        </div>
-
-                        <!-- Unified Interactive Zero-LLM Cost Simulator (same as Post-Mortem!) -->
-                        {% include "partials/cost_simulator_module.html" %}
-
-                        <!-- 3 Pricing Scenarios -->
+                        <!-- SECTION 2: 3 Selling Price Scenarios + Compact Treasury Strip (zero duplicate indirects table!) -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <h2 class="text-sm font-bold text-white">💰 Scénarios de Prix &amp; Marges</h2>
@@ -1529,40 +1539,25 @@
                                 </template>
                             </div>
 
-                            <!-- External charges & Working Capital -->
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
-                                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-                                    <div class="text-[11px] font-bold text-slate-300">Charges externes intégrées</div>
-                                    <template x-for="(ch, cIdx) in (commercial.external_charges || [])" :key="'ch-' + cIdx">
-                                        <div class="flex items-center justify-between text-xs">
-                                            <span class="text-slate-300" x-text="ch.label"></span>
-                                            <span class="font-semibold text-white tabular-nums" x-text="formatMad(ch.amount_ht, 2)"></span>
-                                        </div>
-                                    </template>
-                                    <p x-show="!(commercial.external_charges || []).length" class="text-xs text-slate-500">Aucune charge externe calculée.</p>
-                                </div>
-                                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-                                    <div class="text-[11px] font-bold text-slate-300">Besoin en trésorerie (BFR)</div>
-                                    <div class="grid grid-cols-3 gap-2 text-xs">
-                                        <div>
-                                            <span class="block text-[10px] text-slate-400">Paiement client</span>
-                                            <span class="font-bold text-slate-100 tabular-nums" x-text="(commercial.working_capital?.buyer_payment_days ?? '—') + ' j'"></span>
-                                        </div>
-                                        <div>
-                                            <span class="block text-[10px] text-slate-400">Écart net</span>
-                                            <span class="font-bold text-amber-300 tabular-nums" x-text="(commercial.working_capital?.net_financing_days ?? '—') + ' j'"></span>
-                                        </div>
-                                        <div>
-                                            <span class="block text-[10px] text-slate-400">Cash avant livr.</span>
-                                            <span class="font-bold text-white tabular-nums" x-text="formatMad(commercial.working_capital?.cash_before_delivery_ht)"></span>
-                                        </div>
-                                    </div>
+                            <!-- Compact 1-line BFR strip (external charges already detailed inside BPDE footer above!) -->
+                            <div x-show="commercial.working_capital?.cash_before_delivery_ht != null || commercial.working_capital?.buyer_payment_days != null"
+                                 class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px]">
+                                <span class="font-semibold text-slate-300">Besoin en trésorerie (BFR)</span>
+                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono">
+                                    <span class="text-slate-400">Paiement client : <strong class="text-slate-100" x-text="(commercial.working_capital?.buyer_payment_days ?? '—') + ' j'"></strong></span>
+                                    <span class="text-slate-400">Écart net : <strong class="text-amber-300" x-text="(commercial.working_capital?.net_financing_days ?? '—') + ' j'"></strong></span>
+                                    <span class="text-slate-400">Cash avant livr. : <strong class="text-white" x-text="formatMad(commercial.working_capital?.cash_before_delivery_ht)"></strong></span>
+                                    <span x-show="commercial.working_capital?.peak_bfr_mad > 0" class="text-slate-400">Pic BFR : <strong class="text-amber-300" x-text="formatMad(commercial.working_capital.peak_bfr_mad)"></strong></span>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Line-by-line Cost & Sourcing RFQ Table -->
-                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                        <!-- SECTION 3: Unified Interactive Zero-LLM Cost Simulator -->
+                        {% include "partials/cost_simulator_module.html" %}
+
+                        <!-- Fallback Line Table (ONLY when no BPDE lines exist in Section 1!) -->
+                        <div x-show="!(pricingLimits?.bpde_lines || []).length && (commercial.line_costs || []).length > 0"
+                             class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <h2 class="text-sm font-bold text-white">🏭 Détail des Lignes &amp; Devis Fournisseurs (RFQ)</h2>
                                 <span class="text-[11px] text-amber-300 font-semibold"
@@ -1603,12 +1598,20 @@
                             </div>
                         </div>
 
-                        <!-- Supplier Price Evidence (shared with Mostachar AI & Calcul_Interne.xlsx) -->
+                        <!-- SECTION 4: Single Unified Confidence, Web Search & Supplier Quotes Card -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
-                            <div class="flex flex-wrap items-center justify-between gap-2">
+                            <template x-if="simGroundedCost?.lines?.length">
                                 <div>
-                                    <h3 class="text-sm font-bold text-white">Sources &amp; Preuves de Prix Fournisseurs</h3>
-                                    <p class="text-[11px] text-slate-400">Partagées avec Mostachar AI et reprises dans l'onglet <span class="font-semibold text-emerald-300">Sources Prix</span> de <code class="text-[10px]">Calcul_Interne.xlsx</code> (jamais dans le devis officiel portail).</p>
+                                    {% set hide_line_cards_when_bpde = true %}
+                                    {% include "partials/cost_price_module.html" %}
+                                    {% set hide_line_cards_when_bpde = false %}
+                                </div>
+                            </template>
+
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <div>
+                                    <h3 class="text-sm font-bold text-white">Preuves &amp; Devis Fournisseurs</h3>
+                                    <p class="text-[11px] text-slate-400">Partagées avec Mostachar AI et l'onglet <span class="font-semibold text-emerald-300">Sources Prix</span> de <code class="text-[10px]">Calcul_Interne.xlsx</code> (jamais dans le devis officiel).</p>
                                 </div>
                                 <div class="flex items-center gap-2">
                                     <template x-if="priceEvidenceSummary && priceEvidenceSummary.exact_count > 0">
