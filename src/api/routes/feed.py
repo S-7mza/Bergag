@@ -2248,7 +2248,10 @@ async def _build_tender_detail(
             else await fetch_market_context_for_tender(session, t)
         )
         ag_rec = antigravity_study_manager.get_study(t.portal_id)
-        cps_findings = await asyncio.to_thread(
+        import asyncio as _asyncio
+        from pathlib import Path as _Path
+
+        cps_findings = await _asyncio.to_thread(
             CPSDeterministicExtractor.extract_multi_file_findings,
             tender_dict,
             allow_ocr=False,
@@ -2256,7 +2259,7 @@ async def _build_tender_detail(
         if cps_findings.unreadable_files:
             try:
                 from src.api.routes.attachments import schedule_background_attachment_extraction
-                z_p = Path("data/attachments") / f"tender_{t.portal_id}.zip"
+                z_p = _Path("data/attachments") / f"tender_{t.portal_id}.zip"
                 if z_p.exists() and z_p.stat().st_size > 0:
                     schedule_background_attachment_extraction(int(t.portal_id), z_p, is_ao=(t_source == "ao"))
             except Exception:
