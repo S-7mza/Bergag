@@ -384,3 +384,175 @@ async def extract_bpde_via_gemini_vision(
                 logger.warning("BPDE Vision returned invalid JSON (%s); retrying once.", exc)
     assert last_exc is not None
     raise last_exc
+
+
+def pick_avis_rc_pdf_from_zip(zip_path: Path) -> Tuple[str, bytes]:
+    """Select the French Avis (preferred) or RC cover PDF inside a tender ZIP archive."""
+    if not zip_path.exists():
+        raise FileNotFoundError(f"Archive DCE introuvable : {zip_path.name}")
+    candidates: List[Tuple[int, int, str, bytes]] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if name.startswith("__MACOSX") or info.is_dir() or not name.lower().endswith(".pdf"):
+                continue
+            base = Path(name).name
+            bl = base.lower()
+            if "avis" in bl and ("fr" in bl or "ar" not in bl):
+                prio = 100
+            elif "avis" in bl:
+                prio = 80
+            elif "rc" in bl or "reglement" in bl:
+                prio = 60
+            elif "cps" in bl:
+                prio = 40
+            else:
+                prio = 10
+            candidates.append((prio, -int(info.file_size or 0), base, zf.read(name)))
+    if not candidates:
+        raise ValueError("Aucun fichier PDF trouvé dans l'archive DCE.")
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return candidates[0][2], candidates[0][3]
+
+
+_AVIS_VISION_SYSTEM_PROMPT = (
+    "Rôle : analyste DCE marchés publics marocains.\n"
+    "Tâche : lis les images de l'AVIS d'appel d'offres / page de garde fournies et extrais UNIQUEMENT ce qui est écrit.\n"
+    "Règles strictes :\n"
+    "1. ZERO invention : si un champ est absent ou illisible, retourne null.\n"
+    "2. Ne confonds jamais le prix d'achat du dossier ou la caution provisoire avec l'estimation du coût des prestations.\n"
+    "3. Pour visite_obligatoire : true uniquement si le texte mentionne une visite obligatoire / exigée, false si explicitement non obligatoire, sinon null.\n"
+    "4. Pour regulation_regime : 'internal_sdl' si un règlement interne d'une SDL / société de développement local est cité, "
+    "'decree_2_22_431' si le Décret n° 2-22-431 est cité, sinon 'unknown'.\n"
+    "Réponds UNIQUEMENT en JSON valide conforme au schéma :\n"
+    '{"estimation_mad_ttc":number_or_null,"caution_provisoire_mad":number_or_null,'
+    '"visite_obligatoire":bool_or_null,"visite_date":"<=60 car. ou null",'
+    '"deadline_str":"<=60 car. ou null","regulation_regime":"decree_2_22_431|internal_sdl|special_other|unknown",'
+    '"regulation_source_quote":"<=140 car. ou null","award_mode":"mieux_disante|moins_disante|unknown",'
+    '"site_location":"<=100 car. ou null","confidence":"high|medium|low","notes":["<=100 car."]}'
+)
+
+
+def build_avis_diff(
+    extracted: Dict[str, Any],
+    *,
+    ao_detail: Optional[Any] = None,
+    tender: Optional[Any] = None,
+) -> List[Dict[str, Any]]:
+    """Compare Vision-extracted Avis/RC facts against DB `ao_details`/`tenders` values."""
+    def _num(v: Any) -> Optional[float]:
+        if v is None or v == "":
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    rows: List[Dict[str, Any]] = []
+    # Estimation TTC
+    v_est = _num(extracted.get("estimation_mad_ttc"))
+    db_est = _num(getattr(ao_detail, "estimation_mad", None)) if ao_detail else None
+    rows.append({
+        "field": "estimation_mad",
+        "label": "Estimation MO TTC",
+        "db_value": f"{int(round(db_est)):,} DH".replace(",", " ") if db_est is not None else "—",
+        "vision_value": f"{int(round(v_est)):,} DH".replace(",", " ") if v_est is not None else "—",
+        "status": "match" if (v_est is not None and db_est is not None and abs(v_est - db_est) <= 1.0) else ("mismatch" if (v_est is not None and db_est is not None) else ("vision_only" if v_est is not None else "missing")),
+    })
+    # Caution provisoire
+    v_cau = _num(extracted.get("caution_provisoire_mad"))
+    db_cau = _num(getattr(ao_detail, "caution_provisoire_mad", None)) if ao_detail else None
+    rows.append({
+        "field": "caution_provisoire_mad",
+        "label": "Caution provisoire",
+        "db_value": f"{int(round(db_cau)):,} DH".replace(",", " ") if db_cau is not None else "—",
+        "vision_value": f"{int(round(v_cau)):,} DH".replace(",", " ") if v_cau is not None else "—",
+        "status": "match" if (v_cau is not None and db_cau is not None and abs(v_cau - db_cau) <= 1.0) else ("mismatch" if (v_cau is not None and db_cau is not None) else ("vision_only" if v_cau is not None else "missing")),
+    })
+    # Visite obligatoire
+    v_vis = extracted.get("visite_obligatoire")
+    db_vis = bool(getattr(ao_detail, "visite_obligatoire", False)) if ao_detail is not None else None
+    rows.append({
+        "field": "visite_obligatoire",
+        "label": "Visite obligatoire",
+        "db_value": ("Oui" if db_vis else "Non") if db_vis is not None else "—",
+        "vision_value": ("Oui" if v_vis is True else ("Non" if v_vis is False else "—")) + (f" ({extracted.get('visite_date')})" if extracted.get("visite_date") else ""),
+        "status": "match" if (v_vis is not None and db_vis is not None and bool(v_vis) == db_vis) else ("mismatch" if (v_vis is not None and db_vis is not None) else "missing"),
+    })
+    # Deadline
+    db_dl = str(getattr(tender, "deadline_at", None) or "")[:16] if tender is not None else ""
+    v_dl = str(extracted.get("deadline_str") or "")
+    rows.append({
+        "field": "deadline_at",
+        "label": "Date limite",
+        "db_value": db_dl or "—",
+        "vision_value": v_dl or "—",
+        "status": "info" if v_dl else "missing",
+    })
+    # Regulation regime
+    v_reg = str(extracted.get("regulation_regime") or "unknown")
+    v_q = str(extracted.get("regulation_source_quote") or "")
+    rows.append({
+        "field": "regulation_regime",
+        "label": "Régime juridique",
+        "db_value": "—",
+        "vision_value": f"{v_reg}" + (f" ({v_q})" if v_q else ""),
+        "status": "info" if v_reg != "unknown" else "missing",
+    })
+    return rows
+
+
+async def verify_avis_rc_via_gemini_vision(
+    *,
+    page_images: Sequence[Tuple[int, bytes]],
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    timeout_s: int = 45,
+    config: Optional[Dict[str, Any]] = None,
+    vision_caller: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    """Run Gemini Vision on AVIS / RC cover pages (typically 1-2 pages) to verify key bid terms."""
+    if not page_images:
+        raise ValueError("Aucune page Avis/RC à analyser.")
+    if vision_caller is not None:
+        return await vision_caller(page_images=page_images, model=model, config=config)
+
+    key = (api_key or settings.gemini_api_key or "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY non configurée.")
+    cfg = config or {}
+    chosen_model = str(model or cfg.get("v3_stage1_model") or cfg.get("default_model") or "gemini-2.5-flash-lite")
+
+    from google import genai
+    from google.genai import types
+
+    contents: List[Any] = [
+        "Extrais exactement les champs demandés depuis cette page d'Avis / Règlement de Consultation."
+    ]
+    for page_num, png_bytes in page_images:
+        contents.append(f"--- PAGE PDF {int(page_num)} ---")
+        contents.append(types.Part.from_bytes(data=png_bytes, mime_type="image/png"))
+
+    client = genai.Client(api_key=key)
+    gen_cfg = types.GenerateContentConfig(
+        system_instruction=_AVIS_VISION_SYSTEM_PROMPT,
+        response_mime_type="application/json",
+        temperature=0.0,
+        max_output_tokens=1500,
+    )
+    t0 = time.monotonic()
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(model=chosen_model, contents=contents, config=gen_cfg),
+        timeout=timeout_s,
+    )
+    latency_ms = int((time.monotonic() - t0) * 1000)
+    in_t, out_t, think_t = _extract_usage_tokens(resp)
+    cost_usd = estimate_cost_usd(chosen_model, in_t, out_t, think_t, cfg)
+    parsed = parse_api_json(getattr(resp, "text", "") or "")
+    return {
+        "model": chosen_model,
+        "pages_scanned": [int(p) for p, _ in page_images],
+        "extracted": parsed,
+        "cost_usd": round(cost_usd, 6),
+        "latency_ms": latency_ms,
+    }

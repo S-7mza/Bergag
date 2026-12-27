@@ -63,6 +63,8 @@ function offerAnalysisPage(portalId) {
         bpdeDraftRows: [],
         bpdeFeedback: '',
         bpdeFeedbackIsError: false,
+        avisVisionLoading: false,
+        avisVisionResult: null,
 
         // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
         simParams: {
@@ -1853,6 +1855,28 @@ function offerAnalysisPage(portalId) {
                 this.bpdeFeedbackIsError = true;
             } finally {
                 this.bpdeSaving = false;
+            }
+        },
+
+        async runAvisVisionVerify() {
+            if (this.avisVisionLoading) return;
+            this.avisVisionLoading = true;
+            this.bpdeFeedback = '';
+            this.bpdeFeedbackIsError = false;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/avis/vision-verify`, {});
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    this.bpdeFeedback = data?.detail || 'Vérification Avis Vision IA impossible.';
+                    this.bpdeFeedbackIsError = true;
+                    return;
+                }
+                this.avisVisionResult = data;
+            } catch (err) {
+                this.bpdeFeedback = 'Erreur réseau pendant la vérification Avis Vision IA.';
+                this.bpdeFeedbackIsError = true;
+            } finally {
+                this.avisVisionLoading = false;
             }
         },
 

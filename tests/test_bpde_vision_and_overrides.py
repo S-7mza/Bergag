@@ -226,3 +226,35 @@ def test_sync_commercial_analysis_from_bpde_updates_top_level_kpis():
     assert synced["expected_value"] > 6251.47
     assert synced["line_costs"][0]["ref"] == "BPDE01-P1"
     assert len(synced["external_charges"]) == 3
+
+
+def test_build_avis_diff_flags_visite_mismatch_and_matches_amounts():
+    from src.engine.v3.bpde_vision import build_avis_diff
+
+    extracted = {
+        "estimation_mad_ttc": 563880.0,
+        "caution_provisoire_mad": 14000.0,
+        "visite_obligatoire": True,
+        "visite_date": "20/11/2026 10:00",
+        "deadline_str": "02/12/2026 10:00",
+        "regulation_regime": "internal_sdl",
+        "regulation_source_quote": "Casablanca Prestations",
+    }
+    ao = SimpleNamespace(estimation_mad=563880.0, caution_provisoire_mad=14000.0, visite_obligatoire=False)
+    t = SimpleNamespace(deadline_at="2026-12-02 10:00:00+00:00")
+    diff = build_avis_diff(extracted, ao_detail=ao, tender=t)
+    by_f = {d["field"]: d for d in diff}
+    assert by_f["estimation_mad"]["status"] == "match"
+    assert by_f["caution_provisoire_mad"]["status"] == "match"
+    assert by_f["visite_obligatoire"]["status"] == "mismatch"
+    assert "Oui" in by_f["visite_obligatoire"]["vision_value"]
+
+
+def test_page_marker_format_matches_dce_splitter():
+    from src.engine.agent.tools import _split_extracted_pages
+
+    sample = "--- Page 1 ---\nCouverture\n--- Page 11 ---\nBPDE N°01\n--- Page 12 ---\nBPDE N°02"
+    pages = _split_extracted_pages(sample)
+    assert [p["page"] for p in pages] == [1, 11, 12]
+    assert "BPDE N°01" in pages[1]["text"]
+    assert "BPDE N°02" in pages[2]["text"]

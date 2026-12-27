@@ -2586,3 +2586,60 @@ async def sync_ao_details_from_dce(
         "db_sync_suggestions": remaining,
         "report": updated_report,
     }
+
+
+@router.post("/api/tenders/{portal_id}/avis/vision-verify")
+async def verify_avis_with_vision(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """On-demand surgical Gemini Vision check on AVIS Fr / RC cover pages (read-only diff vs DB)."""
+    from src.engine.v3.bpde_vision import (
+        build_avis_diff,
+        get_pdf_page_count,
+        pick_avis_rc_pdf_from_zip,
+        render_pdf_pages_png,
+        verify_avis_rc_via_gemini_vision,
+    )
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+    if not zip_path.exists():
+        return {
+            "success": False,
+            "reason": "no_zip",
+            "detail": "Archive DCE (.ZIP) introuvable sur le serveur.",
+        }
+    t = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
+    ao_det = (await session.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))).scalar_one_or_none()
+    try:
+        pdf_name, pdf_bytes = await asyncio.to_thread(pick_avis_rc_pdf_from_zip, zip_path)
+        total_pages = await asyncio.to_thread(get_pdf_page_count, pdf_bytes)
+        pages = [p for p in (1, 2) if p <= total_pages]
+        page_images = await asyncio.to_thread(render_pdf_pages_png, pdf_bytes, pages, dpi=180)
+        cfg = await load_ai_runtime_config(session)
+        vision_res = await verify_avis_rc_via_gemini_vision(
+            page_images=page_images,
+            model=str(cfg.get("v3_stage1_model") or cfg.get("default_model") or "gemini-2.5-flash-lite"),
+            config=cfg,
+            timeout_s=int(cfg.get("timeout_s") or 45),
+        )
+    except Exception as exc:
+        logger.exception("Avis Vision verify failed for #%s: %s", portal_id, exc)
+        return {
+            "success": False,
+            "reason": "vision_error",
+            "detail": f"Vérification Avis Vision IA indisponible : {type(exc).__name__}.",
+        }
+    diff = build_avis_diff(vision_res.get("extracted") or {}, ao_detail=ao_det, tender=t)
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "pdf_file": pdf_name,
+        "pages_scanned": vision_res.get("pages_scanned") or pages,
+        "extracted": vision_res.get("extracted") or {},
+        "diff": diff,
+        "model": vision_res.get("model"),
+        "cost_usd": vision_res.get("cost_usd"),
+        "latency_ms": vision_res.get("latency_ms"),
+    }

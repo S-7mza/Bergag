@@ -639,7 +639,7 @@ class AttachmentWorker:
                             native_text = ""
 
                     if _is_usable_native_text(native_text):
-                        text_pages.append(native_text)
+                        text_pages.append(f"--- Page {page_idx + 1} ---\n{native_text}")
                         continue
 
                     # Tier 2: Page lacks usable native text -> mark scanned & run OSD-corrected OCR
@@ -663,7 +663,7 @@ class AttachmentWorker:
                             except Exception as ocr_err:
                                 logger.warning(f"OCR failed on '{filename}' page {page_idx + 1}: {ocr_err}")
                         if page_ocr_chunks:
-                            text_pages.append("\n".join(page_ocr_chunks))
+                            text_pages.append(f"--- Page {page_idx + 1} ---\n" + "\n".join(page_ocr_chunks))
         finally:
             if fitz_doc is not None:
                 try:

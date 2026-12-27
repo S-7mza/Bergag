@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227p"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227q"></script>
 {% endblock %}
 
 {% block content %}
@@ -867,6 +867,10 @@
                                             <input type="text" x-model="bpdePagesSpec" placeholder="Pages (auto)"
                                                    title="Optionnel : numéros de pages PDF du BPDE, ex. 10,11"
                                                    class="w-24 px-2 py-1 rounded-md bg-analysis-card border text-[10px] font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400">
+                                            <button type="button" @click="runAvisVisionVerify()" :disabled="avisVisionLoading"
+                                                    class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
+                                                <span x-text="avisVisionLoading ? 'Lecture Avis…' : 'Vérifier Avis (Vision)'"></span>
+                                            </button>
                                             <button type="button" @click="runBpdeVisionVerify()" :disabled="bpdeVisionLoading"
                                                     class="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
                                                 <span x-text="bpdeVisionLoading ? 'Analyse PDF…' : 'Vérifier BPDE via Vision IA'"></span>
@@ -887,6 +891,44 @@
                                        class="text-[11px] rounded-lg px-2.5 py-1.5 border"
                                        :class="bpdeFeedbackIsError ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-200'"
                                        x-text="bpdeFeedback"></p>
+
+                                    <!-- Avis / RC Cover Vision Verify Preview (read-only diff vs DB) -->
+                                    <div x-show="avisVisionResult" x-cloak class="rounded-lg border border-indigo-500/40 bg-indigo-500/5 p-2.5 space-y-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
+                                                Vérification Avis Vision IA — <span x-text="avisVisionResult?.pdf_file"></span>
+                                                (p.<span x-text="(avisVisionResult?.pages_scanned || []).join(', ')"></span>)
+                                            </div>
+                                            <button type="button" @click="avisVisionResult = null"
+                                                    class="px-2 py-0.5 rounded-md border bg-analysis-card text-[10px] text-slate-600 dark:text-slate-300">Fermer</button>
+                                        </div>
+                                        <div class="overflow-x-auto rounded border bg-analysis-card">
+                                            <table class="w-full text-[11px] text-left">
+                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                    <tr>
+                                                        <th class="px-2 py-1">Champ</th>
+                                                        <th class="px-2 py-1">Base (DB)</th>
+                                                        <th class="px-2 py-1">Avis PDF (Vision)</th>
+                                                        <th class="px-2 py-1">Statut</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-500/15">
+                                                    <template x-for="(ad, adIdx) in (avisVisionResult?.diff || [])" :key="'avd-' + adIdx">
+                                                        <tr>
+                                                            <td class="px-2 py-1 font-medium whitespace-nowrap" x-text="ad.label"></td>
+                                                            <td class="px-2 py-1 font-mono text-slate-500" x-text="ad.db_value"></td>
+                                                            <td class="px-2 py-1 font-mono text-slate-900 dark:text-slate-100" x-text="ad.vision_value"></td>
+                                                            <td class="px-2 py-1 whitespace-nowrap">
+                                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
+                                                                      :class="ad.status === 'mismatch' ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200' : (ad.status === 'match' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300')"
+                                                                      x-text="ad.status === 'match' ? 'OK' : (ad.status === 'mismatch' ? 'Écart DB' : (ad.status === 'vision_only' ? 'PDF seul' : (ad.status === 'info' ? 'Info' : 'Absent')))"></span>
+                                                            </td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
 
                                     <!-- Vision IA Side-by-Side Diff Preview (Confirm before save) -->
                                     <div x-show="bpdeVisionResult" x-cloak class="rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2.5 space-y-2">
