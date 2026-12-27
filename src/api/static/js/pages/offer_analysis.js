@@ -81,6 +81,7 @@ function offerAnalysisPage(portalId) {
             payment_days: 90,
             warranty_months: 12,
             retenue_garantie_pct: 0.0,
+            archetype_overrides: {},
         },
         activePresetCode: 'baseline',
         savedScenarios: [],
@@ -648,7 +649,7 @@ function offerAnalysisPage(portalId) {
             const g = gc.tjm_grid_used || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
             const t = gc.cps_terms || {};
             const ai = this.simArchetypeInputs;
-            const archOv = ai ? Object.assign({}, ai) : null;
+            const archOv = ai ? Object.assign({}, ai) : {};
             this.simParams = {
                 tjm_grid_ht: {
                     junior: Number(g.junior ?? 600),

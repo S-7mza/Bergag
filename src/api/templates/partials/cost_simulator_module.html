@@ -81,6 +81,8 @@
                      ? 'Paramètres campagne média (calcul immédiat)'
                      : 'Paramètres participants & durée (calcul immédiat)')"></div>
 
+        <template x-if="simParams && simParams.archetype_overrides">
+        <div class="contents">
         <!-- LABOR_FTE_FLOOR -->
         <div x-show="simArchetypeKind === 'labor_fte'" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <label class="space-y-1"><span class="text-[10px] text-slate-500">Postes</span><input type="number" min="0" max="500" step="1" x-model.number="simParams.archetype_overrides.postes" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
@@ -110,6 +112,8 @@
             <label class="space-y-1"><span class="text-[10px] text-slate-500">Tarif / pers. / jour HT</span><input type="number" min="0" max="10000" step="10" x-model.number="simParams.archetype_overrides.unit_rate_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
             <label class="space-y-1"><span class="text-[10px] text-slate-500">Logistique / AV HT</span><input type="number" min="0" max="500000" step="500" x-model.number="simParams.archetype_overrides.fixed_logistics_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
         </div>
+        </div>
+        </template>
     </div>
 
     <!-- 1 Simple Quick Slider + Save -->
