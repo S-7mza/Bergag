@@ -21,7 +21,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ document_type_code: docType, linked_portal_id: {{ portal_id }} })
                 });
-                if (r.ok) window.location.href = '/documents/requests';
+                if (r.ok) window.location.href = '/documents/requests?return_to=' + encodeURIComponent('/dossier/{{ portal_id }}/preparer');
             },
             async uploadForTender() {
                 if (!this.uploadingFor || !this.uploadFile) return;
@@ -85,10 +85,10 @@
                     <option value="90">+90 j</option>
                 </select>
             </label>
-            <a href="/documents" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-medium">Ouvrir le coffre →</a>
+            <a href="/documents?return_to=%2Fdossier%2F{{ portal_id }}%2Fpreparer" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-medium">Ouvrir le coffre &rarr;</a>
             <button type="button" x-show="matrix?.procedure_type === 'ao' && $store.app?.currentUser?.role !== 'viewer'"
                     @click="fetch('/api/documents/tender/{{ portal_id }}/pack-zip?award_offset_days=' + awardOffset, { credentials: 'same-origin' }).then(async r => {
-                        if (r.ok) { const b = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'Pack_Admin_Bergag_{{ portal_id }}.zip'; a.click(); return; }
+                        if (r.ok) { const b = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'Pack_Admin_Mostachar_{{ portal_id }}.zip'; a.click(); return; }
                         if (r.status === 409) {
                             const j = await r.json().catch(() => ({}));
                             const msg = (j.detail?.message || 'Blocages critiques détectés.') + '\n\nExporter quand même un brouillon INCOMPLET ?';

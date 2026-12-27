@@ -493,7 +493,7 @@ async def run_ai_auto_analysis(
     if is_post_mortem:
         pricing_override = None
         try:
-            from src.models.tender_prep import TenderPreparation
+            from src.models.preparation import TenderPreparation
 
             prep_row = (
                 await session.execute(
@@ -1233,7 +1233,7 @@ async def get_ai_v3_report(
                 ) or "Administration publique"
                 pricing_ovr = None
                 try:
-                    from src.models.tender_prep import TenderPreparation
+                    from src.models.preparation import TenderPreparation
 
                     pr = (
                         await session.execute(

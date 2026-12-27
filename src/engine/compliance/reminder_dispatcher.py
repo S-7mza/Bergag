@@ -52,8 +52,8 @@ def _render_reminder_email(
 ) -> Tuple[str, str, str]:
     base_url = (settings.app_url or "https://mostachar.ma").rstrip("/")
     kind_label = "AO" if (source_type or "").lower() == "ao" else "BDC"
-    tender_url = f"{base_url}/ao/{portal_id}" if kind_label == "AO" else f"{base_url}/#tender={portal_id}"
-    doc_url = f"{base_url}/documents/vault?action=upload&doc={document_type_code}" if document_type_code else f"{base_url}/documents"
+    tender_url = f"{base_url}/dossier/{portal_id}/preparer"
+    doc_url = f"{base_url}/documents/vault?action=upload&doc={document_type_code}&return_to=/dossier/{portal_id}/preparer" if document_type_code else f"{base_url}/documents?return_to=/dossier/{portal_id}/preparer"
     badge_bg = "#059669" if doc_already_ready else "#D97706"
     badge_txt = "Pièce déjà conforme dans le coffre" if doc_already_ready else "Rappel programmé — action requise"
     subject = f"[{company_name}] Rappel {kind_label} #{portal_id} : {reminder_text[:72]}"
@@ -150,6 +150,7 @@ async def dispatch_due_dossier_reminders(
     stats: Dict[str, Any] = {
         "rescheduled_prorogation": 0,
         "due_found": 0,
+        "cancelled_terminal": 0,
         "delivered": 0,
         "emails_sent": 0,
         "emails_skipped_invalid": 0,
@@ -213,6 +214,26 @@ async def dispatch_due_dossier_reminders(
                 tender = (
                     await session.execute(select(Tender).where(Tender.portal_id == rem.portal_id))
                 ).scalar_one_or_none()
+                # Skip & cancel reminder if tender is already cancelled, infructueux, awarded, or replaced
+                _terminal_statuses = {"annule", "annulé", "cancelled", "infructueux", "attribue", "attribué", "replaced"}
+                t_status = (getattr(tender, "status", None) or "").strip().lower() if tender else ""
+                is_terminal = t_status in _terminal_statuses
+                if not is_terminal and tender is not None:
+                    try:
+                        from src.models.tender import TenderOutcome
+                        out_row = (
+                            await session.execute(
+                                select(TenderOutcome.outcome_status).where(TenderOutcome.tender_id == rem.portal_id).limit(1)
+                            )
+                        ).scalar_one_or_none()
+                        if (out_row or "").strip().lower() in _terminal_statuses:
+                            is_terminal = True
+                    except Exception:
+                        pass
+                if is_terminal:
+                    rem.status = "cancelled"
+                    stats["cancelled_terminal"] += 1
+                    continue
                 tender_title = (tender.title or "") if tender else ""
                 source_type = (tender.source_type or "ao") if tender else "ao"
                 dl_dt = tender.deadline_at if (tender and tender.deadline_at) else rem.last_deadline_at

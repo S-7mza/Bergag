@@ -24,6 +24,8 @@
                 <div class="flex items-center gap-2 min-w-0">
                     <a :href="(tender.source_type === 'ao' ? '/ao/' : '/avis/') + tender.portal_id"
                        class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold shrink-0">&larr; Fiche</a>
+                    <a :href="'/dossier/' + tender.portal_id + '/analyse'"
+                       class="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 font-semibold shrink-0">Analyse</a>
                     <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] shrink-0"
                           :class="tender.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'"
                           x-text="(tender.source_type === 'ao' ? 'AO #' : 'BDC #') + tender.portal_id"></span>
@@ -46,24 +48,27 @@
                     <!-- Header Overflow Menu -->
                     <div x-show="headerMenuOpen" x-cloak @click.away="headerMenuOpen = false"
                          class="absolute top-full right-0 mt-2 w-64 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-2 space-y-1 z-40">
-                        <button type="button" @click="headerMenuOpen = false; runAiAnalyze(aiConfigured ? 'auto' : 'prompt')" :disabled="analyzing"
-                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center gap-2">
-                            <span x-text="analyzing ? '⏳' : '🤖'"></span>
-                            <span x-text="analyzing ? 'Extraction IA...' : (aiConfigured ? 'Analyser Exigences IA' : 'Extraire via Trame IA')"></span>
-                        </button>
+                        <a :href="'/dossier/' + portalId + '/analyse'" @click="headerMenuOpen = false"
+                           class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between gap-2">
+                            <span>Voir / Relancer l'analyse IA</span>
+                            <span>&rarr;</span>
+                        </a>
+                        <a :href="'/documents?return_to=' + encodeURIComponent('/dossier/' + portalId + '/preparer')" @click="headerMenuOpen = false"
+                           class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-500/15 text-emerald-200 text-xs font-semibold flex items-center justify-between gap-2">
+                            <span>Coffre Documents Entreprise</span>
+                            <span>&rarr;</span>
+                        </a>
+                        <div class="border-t border-white/10 my-1"></div>
                         <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_submission_zip', `Dossier_Soumission_Portail_${portalId}.zip`)" :disabled="!!downloading"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-500/15 text-emerald-300 text-xs font-semibold flex items-center gap-2">
-                            <span>📦</span>
                             <span>Pack Soumission Portail (.ZIP)</span>
                         </button>
                         <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_internal_zip', `Dossier_Interne_Confidentiel_${portalId}.zip`)" :disabled="!!downloading"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-500/15 text-amber-200 text-xs font-semibold flex items-center gap-2">
-                            <span>🔒</span>
                             <span>Pack Interne Coûts &amp; RFQ (.ZIP)</span>
                         </button>
                         <button type="button" @click="headerMenuOpen = false; resetPreparation()"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-500/15 text-amber-300 text-xs font-semibold flex items-center gap-2">
-                            <span>↺</span>
                             <span>Réinitialiser le modèle</span>
                         </button>
                     </div>
@@ -120,36 +125,39 @@
                     </div>
                 </div>
 
-                <!-- Desktop Segmented Tab Bar (Hidden on mobile where bottom dock takes over) -->
-                <div class="hidden sm:grid grid-cols-5 gap-1.5 text-xs pt-1">
+                <!-- Desktop Segmented Tab Bar (BDC shows 3 slim tabs when CVs/Equipment are empty; AO shows all 5) -->
+                <div class="hidden sm:grid gap-1.5 text-xs pt-1"
+                     :class="(tender.source_type === 'bdc' && !(readiness.cv_total > 0) && !(readiness.eq_total > 0)) ? 'grid-cols-3' : 'grid-cols-5'">
                     <button type="button" @click="switchTab('checklist')"
                             :class="activeTab === 'checklist' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>✅ Pièces à préparer</span>
+                        <span>Pièces &amp; Coffre</span>
                         <span class="text-[10px] font-mono opacity-80" x-text="(readiness.checklist_done || 0) + '/' + (readiness.checklist_total || 0)"></span>
                     </button>
                     <button type="button" @click="switchTab('sourcing')"
                             :class="activeTab === 'sourcing' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>🛒 Fournisseurs</span>
+                        <span>Fournisseurs</span>
                         <span class="text-[10px] font-mono opacity-80" x-text="(readiness.financials?.sourcing_ready_count || 0) + '/' + (readiness.financials?.sourcing_total_count || 0)"></span>
                     </button>
                     <button type="button" @click="switchTab('cvs')"
+                            x-show="tender.source_type === 'ao' || (readiness.cv_total || 0) > 0"
                             :class="activeTab === 'cvs' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>👤 CVs</span>
+                        <span>CVs</span>
                         <span class="text-[10px] font-mono opacity-80" x-text="(readiness.cv_done || 0) + '/' + (readiness.cv_total || 0)"></span>
                     </button>
                     <button type="button" @click="switchTab('equipment')"
+                            x-show="tender.source_type === 'ao' || (readiness.eq_total || 0) > 0"
                             :class="activeTab === 'equipment' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>🛠️ Matériel</span>
+                        <span>Matériel</span>
                         <span class="text-[10px] font-mono opacity-80" x-text="(readiness.eq_done || 0) + '/' + (readiness.eq_total || 0)"></span>
                     </button>
                     <button type="button" @click="switchTab('docs')"
                             :class="activeTab === 'docs' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-slate-950 text-cyan-300 hover:text-white border border-cyan-500/35'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>📄 Docs (Devis, AE)</span>
+                        <span>Docs (Devis, AE)</span>
                     </button>
                 </div>
             </div>
@@ -172,11 +180,10 @@
                                 class="px-2.5 py-1 rounded-lg text-[11px]">À faire</button>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5">
-                        <button type="button" @click="syncFromAnalysis()" :disabled="syncingAnalysis"
-                                class="px-2.5 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-[11px] font-bold disabled:opacity-50 whitespace-nowrap"
-                                title="Importer les pièces obligatoires, optionnelles et après attribution détectées par l'analyse IA">
-                            <span x-text="syncingAnalysis ? '⏳ Sync…' : '⚡ Sync analyse IA'"></span>
-                        </button>
+                        <span x-show="(prep.checklist || []).some(c => c.source === 'ai_v3')" x-cloak
+                              class="px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-indigo-300 text-[10px] font-semibold whitespace-nowrap">
+                            Synchronisé avec l'analyse IA
+                        </span>
                         <select x-model="checklistFilter"
                                 class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-300 outline-none">
                             <option value="all">Catégorie : Toutes</option>
@@ -269,6 +276,11 @@
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <!-- Live Company Vault Compliance Matrix (integrated directly into Tab 1 — single source of truth) -->
+                <div class="pt-3 border-t border-white/[0.06]">
+                    {% include "partials/offer_doc_compliance_matrix.html" %}
                 </div>
             </div>
 
@@ -656,41 +668,39 @@
                 </div>
             </div>
 
-            <!-- Mobile Fixed Bottom 5-Tab Studio Dock (All 5 tabs 100% visible, ZERO horizontal scroll!) -->
+            <!-- Mobile Fixed Bottom Studio Dock (3 tabs on BDC when CVs/Equipment empty, 5 on AO) -->
             <nav aria-label="Navigation Préparation Dossier"
-                 class="mobile-bottom-nav mobile-bottom-nav--sm sm:hidden fixed bottom-0 inset-x-0 z-40 px-1.5 py-1.5 pb-safe grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(15,23,42,0.18)]">
+                 :class="(tender.source_type === 'bdc' && !(readiness.cv_total > 0) && !(readiness.eq_total > 0)) ? 'grid-cols-3' : 'grid-cols-5'"
+                 class="mobile-bottom-nav mobile-bottom-nav--sm sm:hidden fixed bottom-0 inset-x-0 z-40 px-1.5 py-1.5 pb-safe grid gap-1 shadow-[0_-8px_24px_rgba(15,23,42,0.18)]">
                 <button type="button" @click="switchTab('checklist')"
                         :class="activeTab === 'checklist' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
-                    <span class="text-sm leading-none">✅</span>
-                    <span class="text-[10px] leading-tight truncate max-w-full">Pièces</span>
+                    <span class="text-[10px] leading-tight font-bold truncate max-w-full">Pièces</span>
                     <span class="text-[9px] font-mono leading-none opacity-80" x-text="(readiness.checklist_done || 0) + '/' + (readiness.checklist_total || 0)"></span>
                 </button>
                 <button type="button" @click="switchTab('sourcing')"
                         :class="activeTab === 'sourcing' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
-                    <span class="text-sm leading-none">🛒</span>
-                    <span class="text-[10px] leading-tight truncate max-w-full">Fournisseurs</span>
+                    <span class="text-[10px] leading-tight font-bold truncate max-w-full">Fournisseurs</span>
                     <span class="text-[9px] font-mono leading-none opacity-80" x-text="(readiness.financials?.sourcing_ready_count || 0) + '/' + (readiness.financials?.sourcing_total_count || 0)"></span>
                 </button>
                 <button type="button" @click="switchTab('cvs')"
+                        x-show="tender.source_type === 'ao' || (readiness.cv_total || 0) > 0"
                         :class="activeTab === 'cvs' ? 'bg-emerald-500 text-slate-950 font-black' : ((readiness.cv_total || 0) === 0 ? 'text-slate-500' : 'text-slate-400 hover:text-white')"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
-                    <span class="text-sm leading-none">👤</span>
-                    <span class="text-[10px] leading-tight truncate max-w-full">CVs</span>
+                    <span class="text-[10px] leading-tight font-bold truncate max-w-full">CVs</span>
                     <span class="text-[9px] font-mono leading-none opacity-80" x-text="(readiness.cv_done || 0) + '/' + (readiness.cv_total || 0)"></span>
                 </button>
                 <button type="button" @click="switchTab('equipment')"
+                        x-show="tender.source_type === 'ao' || (readiness.eq_total || 0) > 0"
                         :class="activeTab === 'equipment' ? 'bg-emerald-500 text-slate-950 font-black' : ((readiness.eq_total || 0) === 0 ? 'text-slate-500' : 'text-slate-400 hover:text-white')"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
-                    <span class="text-sm leading-none">🛠️</span>
-                    <span class="text-[10px] leading-tight truncate max-w-full">Matériel</span>
+                    <span class="text-[10px] leading-tight font-bold truncate max-w-full">Matériel</span>
                     <span class="text-[9px] font-mono leading-none opacity-80" x-text="(readiness.eq_done || 0) + '/' + (readiness.eq_total || 0)"></span>
                 </button>
                 <button type="button" @click="switchTab('docs')"
                         :class="activeTab === 'docs' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-cyan-300 bg-cyan-500/10 border border-cyan-500/30'"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
-                    <span class="text-sm leading-none">📄</span>
                     <span class="text-[10px] leading-tight font-bold truncate max-w-full">Docs</span>
                     <span class="text-[9px] font-mono leading-none opacity-80">AE·Devis</span>
                 </button>
@@ -740,9 +750,6 @@
                 </button>
             </div>
         </div>
-    </div>
-    <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pb-6">
-        {% include "partials/offer_doc_compliance_matrix.html" %}
     </div>
 </div>
 {% endblock %}

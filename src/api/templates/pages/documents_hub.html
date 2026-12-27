@@ -15,6 +15,11 @@
             <p class="text-sm text-slate-400 mt-0.5">Centralisez vos pièces, suivez les échéances légales (Décret 2-22-431) et anticipez chaque AO / BDC.</p>
         </div>
         <div class="flex items-center gap-2.5 flex-wrap">
+            <a x-show="returnToUrl" x-cloak :href="returnToUrl"
+               class="px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors">
+                <span>&larr;</span>
+                <span x-text="returnToLabel || 'Retour au dossier'"></span>
+            </a>
             <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openUploadModal()"
                     class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm flex items-center gap-2 transition-colors">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
@@ -805,5 +810,5 @@
         </div>
     </template>
 </div>
-<script src="/static/js/documents_hub.js?v=20261226a"></script>
+<script src="/static/js/documents_hub.js?v=20261227a"></script>
 {% endblock %}

@@ -113,6 +113,11 @@
                 </div>
             </div>
 
+            <!-- Compact 1-Line Company Vault Readiness Strip (Decide -> Prepare handoff, hidden in Post-Mortem) -->
+            <div x-show="!isPostMortemReport && !isPostMortemEligible" x-cloak class="no-print">
+                {% include "partials/offer_doc_readiness_strip.html" %}
+            </div>
+
             <!-- Guarded NO-GO confirmation modal -->
             <div x-show="nogoModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
                 <div class="w-full max-w-md bg-analysis-card border rounded-2xl p-5 shadow-2xl space-y-3">

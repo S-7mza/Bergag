@@ -5,6 +5,8 @@
 window.documentsHubApp = function (initialTab = "readiness") {
   return {
     activeTab: ["readiness", "vault", "requests", "entities", "audit"].includes(initialTab) ? initialTab : "readiness",
+    returnToUrl: "",
+    returnToLabel: "",
     priorityQueueDefs: [
       { key: "critical", label: "Critique (expirés ou absents)", dotColor: "#f43f5e" },
       { key: "urgent", label: "Urgent (échéance proche / délai dépassé)", dotColor: "#f59e0b" },
@@ -217,6 +219,12 @@ window.documentsHubApp = function (initialTab = "readiness") {
       const ok = await Alpine.store("app").initAuth({ requireAuth: true });
       if (!ok) return;
       const params = new URLSearchParams(window.location.search || "");
+      const rawRet = (params.get("return_to") || "").trim();
+      if (rawRet && /^\/(dossier|ao|avis)\/[0-9]+(\/[a-z-]+)?$/.test(rawRet)) {
+        this.returnToUrl = rawRet;
+        const mPid = rawRet.match(/\/(dossier|ao|avis)\/([0-9]+)/);
+        this.returnToLabel = mPid ? `Retour au dossier #${mPid[2]}` : "Retour au dossier";
+      }
       this.activeTab = this._parseTabFromLocation();
       if (this.activeTab === "audit" && Alpine.store("app").currentUser?.role !== "admin") {
         this.activeTab = "readiness";
@@ -229,7 +237,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
         await this.loadAudit();
       }
       // Canonicalize URL (e.g. ?tab=vault -> /documents/vault, /documents/readiness -> /documents)
-      if (!params.get("doc") && !params.get("action")) {
+      if (!params.get("doc") && !params.get("action") && !this.returnToUrl) {
         this.syncUrl({ replace: true });
       } else {
         this._updateDocumentTitle();

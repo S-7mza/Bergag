@@ -429,6 +429,13 @@ async def _load_or_init_preparation(
         v3_docs = await _load_latest_v3_documentation(session, tid, pid)
         _merge_v3_docs_into_checklist(state.setdefault("checklist", []), v3_docs)
         await _persist_preparation(pid, state, session, updated_by, tenant_id=tid)
+    else:
+        # Auto-hydrate any new AI v3.0 analysis documents without manual sync click
+        v3_docs = await _load_latest_v3_documentation(session, tid, pid)
+        if v3_docs:
+            added = _merge_v3_docs_into_checklist(state.setdefault("checklist", []), v3_docs)
+            if added > 0:
+                await _persist_preparation(pid, state, session, updated_by, tenant_id=tid)
 
     _reconcile_pricing_override(state)
     return state
