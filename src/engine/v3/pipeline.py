@@ -240,6 +240,9 @@ async def run_v3_analysis_pipeline(
     hub_compliance_matrix: Optional[Dict[str, Any]] = None,
     grounded_cost: Optional[Dict[str, Any]] = None,
     bpde_overrides: Optional[List[Dict[str, Any]]] = None,
+    zip_path: Optional[Any] = None,
+    auto_bpde_vision: bool = True,
+    vision_caller: Optional[Callable[..., Any]] = None,
     stage_caller: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Execute full Stage 0 → 1 → 2 → 3 → 4 pipeline and return validated v3.0 report + token totals."""
@@ -378,6 +381,74 @@ async def run_v3_analysis_pipeline(
                 deadline_at=getattr(tender, "deadline_at", None),
                 published_at=getattr(tender, "published_at", None),
             )
+            # Auto-run surgical BPDE Vision + Stage 2 Reprice when OCR missed/degraded BPDE rows
+            _bpde_auto_meta: Optional[Dict[str, Any]] = None
+            _bpde_overrides_merged: Optional[List[Dict[str, Any]]] = None
+            _eff_zip = Path(zip_path) if zip_path is not None else (
+                Path("data/attachments") / f"tender_{int(_pid)}.zip" if _pid is not None else None
+            )
+            if (
+                auto_bpde_vision
+                and (source_type or "ao").lower() == "ao"
+                and (stage_caller is None or vision_caller is not None)
+                and _eff_zip is not None
+                and _eff_zip.exists()
+            ):
+                from src.engine.v3.bpde_vision import (
+                    auto_verify_and_reprice_bpde,
+                    needs_auto_bpde_reprice,
+                    needs_auto_bpde_vision,
+                )
+                if needs_auto_bpde_vision(_pl_out, source_type=source_type) or needs_auto_bpde_reprice(_pl_out, source_type=source_type):
+                    _ctx_parts = []
+                    if _pl_out.get("payment_days"):
+                        _ctx_parts.append(f"paiement {_pl_out['payment_days']}j")
+                    if _pl_out.get("warranty_months"):
+                        _ctx_parts.append(f"garantie {_pl_out['warranty_months']} mois")
+                    if _pl_out.get("caution_definitive_pct"):
+                        _ctx_parts.append(f"caution def. {_pl_out['caution_definitive_pct']}%")
+                    if _pl_out.get("retenue_garantie_pct"):
+                        _ctx_parts.append(f"retenue {_pl_out['retenue_garantie_pct']}%")
+                    if _pl_out.get("penalty_per_day_mad"):
+                        _ctx_parts.append(f"pénalité {_pl_out['penalty_per_day_mad']} DH/j")
+                    _auto_res = await auto_verify_and_reprice_bpde(
+                        portal_id=int(_pid or 0),
+                        zip_path=_eff_zip,
+                        ocr_text=_dce_txt_all,
+                        title=str(getattr(tender, "title", None) or ""),
+                        buyer_name=buyer_name,
+                        estimation_mad_ttc=_pl_out.get("estimation_mad_ttc"),
+                        contract_context=", ".join(_ctx_parts),
+                        pricing_limits=_pl_out,
+                        existing_overrides=bpde_overrides,
+                        config=config,
+                        source_type=source_type,
+                        actor="auto_vision_ai",
+                        vision_caller=vision_caller,
+                        stage_caller=stage_caller,
+                    )
+                    _bpde_auto_meta = _auto_res.get("meta")
+                    if _auto_res.get("ran") and _auto_res.get("overrides"):
+                        _bpde_overrides_merged = _auto_res["overrides"]
+                        _am = _auto_res.get("meta") or {}
+                        total_in += int(_am.get("input_tokens") or 0)
+                        total_out += int(_am.get("output_tokens") or 0)
+                        total_cost = round(float(total_cost) + float(_am.get("cost_usd") or 0.0), 6)
+                        total_lat += int(_am.get("latency_ms") or 0)
+                        _pl_out = compute_pricing_limits(
+                            source_type=source_type,
+                            title=str(getattr(tender, "title", None) or ""),
+                            main_category=str(getattr(tender, "main_category", None) or ""),
+                            ao_detail=ao_detail,
+                            dce_text=_dce_txt_all,
+                            llm_evidence=s1_parsed.get("pricing_limits_evidence"),
+                            bpde_overrides=_bpde_overrides_merged,
+                            grounded_cost=grounded_cost,
+                            similarity_data=similarity_data,
+                            is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
+                            deadline_at=getattr(tender, "deadline_at", None),
+                            published_at=getattr(tender, "published_at", None),
+                        )
             built["report"]["pricing_limits"] = _pl_out
             if (_pl_out.get("bpde_cost_rollup") or {}).get("complete"):
                 built["report"]["commercial_analysis"] = sync_commercial_analysis_from_bpde(
@@ -389,7 +460,8 @@ async def run_v3_analysis_pipeline(
             from src.engine.v3.reconcile import reconcile_v3_report
             built["report"] = reconcile_v3_report(built["report"], _pl_out)
         except Exception:
-            pass
+            _bpde_auto_meta = None
+            _bpde_overrides_merged = None
     return {
         **built,
         "dce_digest": dce_digest,
@@ -399,9 +471,12 @@ async def run_v3_analysis_pipeline(
         "thinking_tokens": total_think,
         "cost_usd": total_cost,
         "latency_ms": total_lat,
+        "bpde_overrides_merged": _bpde_overrides_merged,
+        "bpde_auto_meta": _bpde_auto_meta,
         "stage_metrics": {
             "stage1": {"model": m1, "in": s1_res["input_tokens"], "out": s1_res["output_tokens"], "cost_usd": s1_res["cost_usd"], "latency_ms": s1_res["latency_ms"]},
             "stage2": {"model": m2, "in": s2_res["input_tokens"], "out": s2_res["output_tokens"], "cost_usd": s2_res["cost_usd"], "latency_ms": s2_res["latency_ms"]},
+            **({"bpde_auto": _bpde_auto_meta} if _bpde_auto_meta else {}),
         },
     }
 

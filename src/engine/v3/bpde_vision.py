@@ -556,3 +556,251 @@ async def verify_avis_rc_via_gemini_vision(
         "cost_usd": round(cost_usd, 6),
         "latency_ms": latency_ms,
     }
+
+
+def _norm_bpde_key(val: Any) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(val or "").upper())
+
+
+def needs_auto_bpde_vision(
+    pricing_limits: Optional[Dict[str, Any]],
+    *,
+    source_type: str = "ao",
+) -> bool:
+    """Return True when an AO has missing, empty, or OCR-ambiguous BPDE rows needing Vision verification."""
+    if (source_type or "ao").lower() != "ao":
+        return False
+    pl = pricing_limits if isinstance(pricing_limits, dict) else {}
+    lines = [b for b in (pl.get("bpde_lines") or []) if isinstance(b, dict)]
+    if not lines:
+        return True
+    for b in lines:
+        st = str(b.get("qty_ocr_status") or "").lower()
+        if st in ("verified_vision", "verified_manual") and b.get("qty") is not None:
+            continue
+        if b.get("qty") is None or st in ("missing_verify_pdf", "missing", "ambiguous", "illegible"):
+            return True
+    return False
+
+
+def needs_auto_bpde_reprice(
+    pricing_limits: Optional[Dict[str, Any]],
+    *,
+    source_type: str = "ao",
+) -> bool:
+    """Return True when an AO has usable BPDE lines (with quantities) that are not yet priced."""
+    if (source_type or "ao").lower() != "ao":
+        return False
+    pl = pricing_limits if isinstance(pricing_limits, dict) else {}
+    lines = [b for b in (pl.get("bpde_lines") or []) if isinstance(b, dict)]
+    if not lines:
+        return False
+    rollup = pl.get("bpde_cost_rollup") if isinstance(pl.get("bpde_cost_rollup"), dict) else {}
+    if rollup.get("complete"):
+        return False
+    return any(b.get("qty") is not None and b.get("pu_ht") is None for b in lines)
+
+
+def merge_vision_rows_into_overrides(
+    existing_overrides: Optional[List[Dict[str, Any]]],
+    current_lines: Optional[List[Dict[str, Any]]],
+    vision_rows: Optional[List[Dict[str, Any]]],
+    *,
+    actor: str = "auto_vision_ai",
+) -> List[Dict[str, Any]]:
+    """Merge Vision-extracted BPDE rows into overrides while NEVER overwriting manual_user / manual_quote entries."""
+    from datetime import datetime, timezone
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    by_key: Dict[str, Dict[str, Any]] = {}
+    for ov in (existing_overrides or []):
+        if isinstance(ov, dict) and ov.get("ref"):
+            by_key[_norm_bpde_key(ov["ref"])] = dict(ov)
+
+    diff = build_bpde_diff(list(current_lines or []), list(vision_rows or []))
+    for d in diff:
+        ref = str(d.get("ref") or "").strip()
+        if not ref:
+            continue
+        k = _norm_bpde_key(ref)
+        prev = by_key.get(k) or {}
+        if str(prev.get("source") or "").lower() == "manual_user" and prev.get("qty") is not None:
+            continue  # Preserve user-edited quantity/unit
+        v_qty = d.get("vision_qty")
+        if v_qty is None and prev.get("qty") is None:
+            continue  # Nothing actionable to apply
+        row = dict(prev)
+        row.update({
+            "ref": ref,
+            "designation": str(d.get("designation") or prev.get("designation") or "")[:160],
+            "unit": d.get("vision_unit") or prev.get("unit"),
+            "qty": v_qty if v_qty is not None else prev.get("qty"),
+            "page": d.get("page") if d.get("page") is not None else prev.get("page"),
+            "source": "vision_ai",
+            "note": d.get("note") or prev.get("note"),
+            "verified_by": actor,
+            "verified_at": now_iso,
+        })
+        by_key[k] = row
+    return list(by_key.values())
+
+
+async def auto_verify_and_reprice_bpde(
+    *,
+    portal_id: int,
+    zip_path: Path,
+    ocr_text: str,
+    title: str,
+    buyer_name: str,
+    estimation_mad_ttc: Optional[float],
+    contract_context: str,
+    pricing_limits: Dict[str, Any],
+    existing_overrides: Optional[List[Dict[str, Any]]],
+    config: Dict[str, Any],
+    source_type: str = "ao",
+    actor: str = "auto_vision_ai",
+    vision_caller: Optional[Callable[..., Any]] = None,
+    stage_caller: Optional[Callable[..., Any]] = None,
+    max_pages: int = 4,
+) -> Dict[str, Any]:
+    """Automatically run BPDE Vision verification (when OCR missed/degraded rows) followed by Stage 2 re-pricing.
+
+    Never overwrites `manual_user` quantities or `manual_quote` supplier unit prices.
+    Gracefully returns a structured status dict if the ZIP, pages, or provider are unavailable.
+    """
+    from datetime import datetime, timezone
+
+    want_vision = needs_auto_bpde_vision(pricing_limits, source_type=source_type)
+    want_reprice = needs_auto_bpde_reprice(pricing_limits, source_type=source_type)
+    merged = [dict(x) for x in (existing_overrides or []) if isinstance(x, dict)]
+    meta: Dict[str, Any] = {
+        "attempted_at": datetime.now(timezone.utc).isoformat(),
+        "zip_sig": f"{zip_path.stat().st_size}:{int(zip_path.stat().st_mtime)}" if zip_path.exists() else None,
+        "vision_triggered": False,
+        "reprice_triggered": False,
+        "vision_status": "skipped",
+        "reprice_status": "skipped",
+        "pages_scanned": [],
+        "rows_extracted": 0,
+        "lines_priced": 0,
+        "cost_usd": 0.0,
+        "latency_ms": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+    }
+    if not want_vision and not want_reprice:
+        return {"ran": False, "overrides": merged, "meta": meta}
+
+    # Step 1: Automatic surgical Vision verification when OCR missed/ambiguous BPDE
+    vision_lines_candidate = [dict(b) for b in (pricing_limits.get("bpde_lines") or []) if isinstance(b, dict)]
+    if want_vision and zip_path.exists():
+        meta["vision_triggered"] = True
+        try:
+            pdf_name, pdf_bytes = await asyncio.to_thread(pick_bpde_pdf_from_zip, zip_path, None)
+            pages = await asyncio.to_thread(detect_bpde_pages, pdf_bytes, ocr_text=ocr_text, max_pages=max_pages)
+            meta["pdf_file"] = pdf_name
+            if not pages:
+                meta["vision_status"] = "pages_not_found"
+            else:
+                page_images = await asyncio.to_thread(render_pdf_pages_png, pdf_bytes, pages, dpi=180)
+                vision_res = await extract_bpde_via_gemini_vision(
+                    page_images=page_images,
+                    model=str(config.get("v3_stage1_model") or config.get("default_model") or "gemini-2.5-flash-lite"),
+                    config=config,
+                    timeout_s=int(config.get("timeout_s") or 45),
+                    vision_caller=vision_caller,
+                )
+                v_rows = list(vision_res.get("rows") or [])
+                meta["pages_scanned"] = list(vision_res.get("pages_scanned") or pages)
+                meta["rows_extracted"] = len(v_rows)
+                meta["cost_usd"] = round(float(meta["cost_usd"]) + float(vision_res.get("cost_usd") or 0.0), 6)
+                meta["latency_ms"] += int(vision_res.get("latency_ms") or 0)
+                if v_rows:
+                    merged = merge_vision_rows_into_overrides(
+                        merged, vision_lines_candidate, v_rows, actor=actor
+                    )
+                    # Build updated line list for immediate Stage 2 repricing
+                    by_k = {_norm_bpde_key(x.get("ref")): dict(x) for x in merged if x.get("ref")}
+                    reconciled_lines: List[Dict[str, Any]] = []
+                    seen_k = set()
+                    for bl in vision_lines_candidate:
+                        k = _norm_bpde_key(bl.get("ref"))
+                        if k and k in by_k:
+                            reconciled_lines.append(by_k[k])
+                            seen_k.add(k)
+                        elif bl.get("qty") is not None and str(bl.get("qty_ocr_status") or "").lower() not in ("missing_verify_pdf", "missing", "ambiguous", "illegible"):
+                            reconciled_lines.append(bl)
+                            if k:
+                                seen_k.add(k)
+                    for k, ov_r in by_k.items():
+                        if k not in seen_k:
+                            reconciled_lines.append(ov_r)
+                    vision_lines_candidate = reconciled_lines
+                    meta["vision_status"] = "ok"
+                    want_reprice = any(
+                        r.get("qty") is not None and not (str(r.get("pu_source") or "").lower() == "manual_quote" and r.get("pu_ht") is not None)
+                        for r in vision_lines_candidate
+                    )
+                else:
+                    meta["vision_status"] = "empty"
+        except Exception as exc:
+            logger.warning("Auto BPDE Vision failed for #%s: %s", portal_id, exc)
+            meta["vision_status"] = f"error:{type(exc).__name__}"
+    elif want_vision and not zip_path.exists():
+        meta["vision_status"] = "no_zip"
+
+    # Step 2: Automatic Stage 2 re-pricing once we have BPDE lines with quantities
+    if want_reprice and vision_lines_candidate:
+        priced_candidates = [b for b in vision_lines_candidate if b.get("qty") is not None]
+        if priced_candidates:
+            meta["reprice_triggered"] = True
+            try:
+                from src.engine.v3.pipeline import reprice_bpde_lines_with_stage2
+
+                rp_res = await reprice_bpde_lines_with_stage2(
+                    bpde_lines=priced_candidates,
+                    title=title,
+                    buyer_name=buyer_name,
+                    estimation_mad_ttc=estimation_mad_ttc,
+                    contract_context=contract_context,
+                    config=config,
+                    stage_caller=stage_caller,
+                )
+                now_iso = datetime.now(timezone.utc).isoformat()
+                by_key: Dict[str, Dict[str, Any]] = {_norm_bpde_key(x.get("ref")): dict(x) for x in merged if x.get("ref")}
+                line_map = {_norm_bpde_key(b.get("ref")): b for b in priced_candidates if b.get("ref")}
+                priced_cnt = 0
+                for est in (rp_res.get("line_estimates") or []):
+                    k = _norm_bpde_key(est.get("ref"))
+                    if k in by_key and str(by_key[k].get("pu_source") or "").lower() == "manual_quote" and by_key[k].get("pu_ht") is not None:
+                        continue  # Never overwrite a real supplier quote
+                    base = by_key.get(k) or line_map.get(k) or {}
+                    by_key[k] = {
+                        "ref": base.get("ref") or est["ref"],
+                        "designation": str(base.get("designation") or "")[:160],
+                        "unit": base.get("unit"),
+                        "qty": base.get("qty"),
+                        "page": base.get("page"),
+                        "source": base.get("verified_source") or base.get("source") or "ai_estimate",
+                        "pu_ht": est["pu_ht"],
+                        "pu_ht_min": est.get("pu_ht_min"),
+                        "pu_ht_max": est.get("pu_ht_max"),
+                        "pu_source": "ai_estimate",
+                        "note": est.get("basis") or base.get("note") or None,
+                        "verified_by": actor,
+                        "verified_at": now_iso,
+                    }
+                    priced_cnt += 1
+                merged = list(by_key.values())
+                meta["lines_priced"] = priced_cnt
+                meta["reprice_status"] = "ok" if priced_cnt > 0 else "empty"
+                meta["cost_usd"] = round(float(meta["cost_usd"]) + float(rp_res.get("cost_usd") or 0.0), 6)
+                meta["latency_ms"] += int(rp_res.get("latency_ms") or 0)
+                meta["input_tokens"] += int(rp_res.get("input_tokens") or 0)
+                meta["output_tokens"] += int(rp_res.get("output_tokens") or 0)
+            except Exception as exc:
+                logger.warning("Auto BPDE reprice failed for #%s: %s", portal_id, exc)
+                meta["reprice_status"] = f"error:{type(exc).__name__}"
+
+    ran = bool(meta["vision_triggered"] or meta["reprice_triggered"])
+    return {"ran": ran, "overrides": merged, "meta": meta}

@@ -258,3 +258,101 @@ def test_page_marker_format_matches_dce_splitter():
     assert [p["page"] for p in pages] == [1, 11, 12]
     assert "BPDE N°01" in pages[1]["text"]
     assert "BPDE N°02" in pages[2]["text"]
+
+
+def test_retenue_garantie_cap_wording_decree_2_22_431():
+    from src.engine.v3.pricing_limits import _extract_retenue_garantie_pct
+
+    txt = (
+        "La retenue de garantie sera prélevée sur les acomptes. Elle est égale à dix pour cent (10 %) "
+        "du montant de chaque acompte. Elle cessera de croître lorsqu'elle atteindra sept pour cent (7 %) "
+        "du montant initial du marché augmenté le cas échéant, du montant des avenants."
+    )
+    assert _extract_retenue_garantie_pct(txt) == 7.0
+
+
+@pytest.mark.asyncio
+async def test_auto_verify_and_reprice_bpde_chains_vision_then_stage2_preserving_manual_quotes(tmp_path, monkeypatch):
+    from src.engine.v3 import bpde_vision as bv
+
+    zip_path = tmp_path / "tender_10001047944.zip"
+    zip_path.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+    monkeypatch.setattr(bv, "pick_bpde_pdf_from_zip", lambda *a, **kw: ("CPS_Test.pdf", b"%PDF-1.4"))
+    monkeypatch.setattr(bv, "detect_bpde_pages", lambda *a, **kw: [1])
+    monkeypatch.setattr(bv, "render_pdf_pages_png", lambda *a, **kw: [(1, b"\x89PNG")])
+
+    # Pre-check trigger predicates
+    assert bv.needs_auto_bpde_vision({"bpde_lines": []}, source_type="ao") is True
+    assert bv.needs_auto_bpde_vision({"bpde_lines": [{"ref": "1", "qty": 1, "qty_ocr_status": "missing_verify_pdf"}]}, source_type="ao") is True
+    assert bv.needs_auto_bpde_vision({"bpde_lines": [{"ref": "1", "qty": 10, "qty_ocr_status": "verified_vision"}]}, source_type="ao") is False
+    assert bv.needs_auto_bpde_vision({"bpde_lines": []}, source_type="bdc") is False
+
+    calls = []
+
+    async def fake_vision(*, page_images, model=None, config=None):
+        calls.append("vision")
+        return {
+            "rows": [
+                {"ref": "P1", "designation": "Conception & Architecture portails", "unit": "Forfait", "qty": 2, "page": 1, "note": None},
+                {"ref": "P2", "designation": "Assistance technique senior", "unit": "JH", "qty": 120, "page": 1, "note": None},
+            ],
+            "pages_scanned": [1],
+            "cost_usd": 0.0005,
+            "latency_ms": 120,
+        }
+
+    async def fake_stage2(**kwargs):
+        calls.append("stage2")
+        return {
+            "model": "fake-stage2",
+            "parsed": {
+                "lines": [
+                    {"n": 2, "pu_ht_likely": 3500.0, "pu_ht_min": 2800.0, "pu_ht_max": 4200.0, "basis": "TJM", "confidence": "moyenne", "needs_quote": True},
+                ]
+            },
+            "input_tokens": 500,
+            "output_tokens": 120,
+            "cost_usd": 0.0002,
+            "latency_ms": 90,
+        }
+
+    # Existing manual_quote on P1 MUST survive both Vision and Stage 2 reprice
+    existing = [{
+        "ref": "P1",
+        "designation": "Conception & Architecture portails",
+        "unit": "Forfait",
+        "qty": 2,
+        "source": "manual_user",
+        "pu_ht": 85000.0,
+        "pu_source": "manual_quote",
+    }]
+    res = await bv.auto_verify_and_reprice_bpde(
+        portal_id=10001047944,
+        zip_path=zip_path,
+        ocr_text="",
+        title="Portails ADII",
+        buyer_name="ADII",
+        estimation_mad_ttc=5736000.0,
+        contract_context="retenue 7%",
+        pricing_limits={"bpde_lines": [{"ref": "1", "qty": 1, "qty_ocr_status": "missing_verify_pdf"}]},
+        existing_overrides=existing,
+        config={},
+        source_type="ao",
+        vision_caller=fake_vision,
+        stage_caller=fake_stage2,
+    )
+    assert res["ran"] is True
+    assert calls == ["vision", "stage2"]
+    by_ref = {r["ref"]: r for r in res["overrides"]}
+    # Manual quote & manual qty untouched
+    assert by_ref["P1"]["qty"] == 2
+    assert by_ref["P1"]["pu_ht"] == 85000.0
+    assert by_ref["P1"]["pu_source"] == "manual_quote"
+    # Vision + Stage 2 filled P2 automatically
+    assert by_ref["P2"]["qty"] == 120
+    assert by_ref["P2"]["unit"] == "JH"
+    assert by_ref["P2"]["pu_ht"] == 3500.0
+    assert by_ref["P2"]["pu_source"] == "ai_estimate"
+    assert res["meta"]["vision_status"] == "ok"
+    assert res["meta"]["reprice_status"] == "ok"

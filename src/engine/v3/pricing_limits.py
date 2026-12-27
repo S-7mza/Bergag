@@ -336,6 +336,16 @@ def _extract_retenue_garantie_pct(dce_s: str) -> Optional[float]:
         val = _to_float(m.group(1).replace(",", "."))
         if val is not None and 0.0 <= val <= 20.0:
             return round(val, 2)
+    # Handle Moroccan Decree 2-22-431 cap wording: "cessera de croître lorsqu'elle atteindra sept pour cent (7 %)"
+    m_cap = re.search(
+        r"retenue\s+de\s+garantie.{0,260}?(?:cessera\s+de\s+cro[îi]tre|atteindra)\s+[^%\n.]{0,60}?\(?(\d+(?:[.,]\d+)?)\s*%\)?",
+        dce_s,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if m_cap:
+        val = _to_float(m_cap.group(1).replace(",", "."))
+        if val is not None and 0.0 <= val <= 20.0:
+            return round(val, 2)
     return None
 
 

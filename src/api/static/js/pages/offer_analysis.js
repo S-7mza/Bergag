@@ -185,6 +185,10 @@ function offerAnalysisPage(portalId) {
                         }
                         this.initSimulatorFromReport();
                     }
+                    if (data?.bpde_auto_eligible && !this._bpdeAutoTriggered) {
+                        this._bpdeAutoTriggered = true;
+                        setTimeout(() => this.runAutoBpdeVerifyAndReprice(), 250);
+                    }
                 }
                 this.loadSavedScenarios();
                 if (!this.procurementEpisode && this.tender?.attribution_outcome?.procurement_episode) {
@@ -340,6 +344,10 @@ function offerAnalysisPage(portalId) {
                             created_at: data.created_at,
                         };
                         this.initSimulatorFromReport();
+                    }
+                    if (data?.bpde_auto_eligible && !this._bpdeAutoTriggered) {
+                        this._bpdeAutoTriggered = true;
+                        setTimeout(() => this.runAutoBpdeVerifyAndReprice(), 250);
                     }
                 }
             } catch (e) {}
@@ -1724,6 +1732,38 @@ function offerAnalysisPage(portalId) {
                     qty_ocr_status: r.qty_ocr_status || '',
                     verified_source: r.verified_source || '',
                 }));
+            }
+        },
+
+        async runAutoBpdeVerifyAndReprice() {
+            if (this.bpdeVisionLoading || this.bpdeRepricing) return;
+            this.bpdeVisionLoading = true;
+            this.bpdeRepricing = true;
+            this.bpdeFeedback = 'Vérification BPDE Vision IA + re-chiffrage automatique en cours…';
+            this.bpdeFeedbackIsError = false;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/auto-verify-reprice`, {});
+                const data = await res.json();
+                if (res.ok && data.success && !data.skipped) {
+                    if (data.pricing_limits) this.pricingLimits = data.pricing_limits;
+                    if (data.report) this.report = data.report;
+                    const rows = data.meta?.rows_extracted || 0;
+                    const priced = data.meta?.lines_priced || 0;
+                    const costStr = data.meta?.cost_usd ? ` ($${Number(data.meta.cost_usd).toFixed(4)})` : '';
+                    if (rows > 0 || priced > 0) {
+                        this.bpdeFeedback = `BPDE auto-vérifié (${rows} ligne(s)) & chiffré (${priced} poste(s))${costStr}${data.rag_synced ? ' + synchronisé Chat Agent' : ''}.`;
+                        Alpine.store('app')?.showToast?.(this.bpdeFeedback, 'success');
+                    } else {
+                        this.bpdeFeedback = '';
+                    }
+                } else {
+                    this.bpdeFeedback = '';
+                }
+            } catch (err) {
+                this.bpdeFeedback = '';
+            } finally {
+                this.bpdeVisionLoading = false;
+                this.bpdeRepricing = false;
             }
         },
 

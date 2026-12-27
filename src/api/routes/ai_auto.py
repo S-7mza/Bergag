@@ -898,6 +898,7 @@ async def run_ai_auto_analysis(
                     hub_compliance_matrix=hub_matrix,
                     grounded_cost=prebid_grounded_cost,
                     bpde_overrides=_bpde_overrides_run or None,
+                    zip_path=ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip",
                 )
             except Exception as exc:
                 logger.exception(f"V3 analysis pipeline failed for #{portal_id}: {exc}")
@@ -939,6 +940,33 @@ async def run_ai_auto_analysis(
                 "profile_name": (getattr(active_profile, "name", None) or getattr(active_profile, "profile_id", None)) if active_profile else None,
                 "target_margin_pct": payload.target_margin_pct,
             }
+            if v3_res.get("bpde_overrides_merged") or v3_res.get("bpde_auto_meta"):
+                try:
+                    from sqlalchemy.orm.attributes import flag_modified as _fm_bpde
+                    from src.models.preparation import TenderPreparation as _TPAuto
+                    _pr_auto = (
+                        await session.execute(
+                            select(_TPAuto).where(_TPAuto.tenant_id == tenant_id, _TPAuto.portal_id == int(portal_id))
+                        )
+                    ).scalar_one_or_none()
+                    _meta_auto = dict(_pr_auto.analysis_meta or {}) if _pr_auto is not None else {}
+                    if v3_res.get("bpde_overrides_merged"):
+                        _meta_auto["bpde_overrides"] = v3_res["bpde_overrides_merged"]
+                    if v3_res.get("bpde_auto_meta"):
+                        _meta_auto["bpde_auto_meta"] = v3_res["bpde_auto_meta"]
+                    if _pr_auto is None:
+                        session.add(_TPAuto(
+                            tenant_id=tenant_id,
+                            portal_id=int(portal_id),
+                            source_type=source_type,
+                            analysis_meta=_meta_auto,
+                            updated_by="auto_bpde_vision",
+                        ))
+                    else:
+                        _pr_auto.analysis_meta = _meta_auto
+                        _fm_bpde(_pr_auto, "analysis_meta")
+                except Exception as _bpde_persist_exc:
+                    logger.warning("Failed persisting auto BPDE overrides for #%s: %s", portal_id, _bpde_persist_exc)
 
             with use_tenant_context(user.tenant_id):
                 saved = save_ao_brief(
@@ -1496,6 +1524,23 @@ async def get_ai_v3_report(
             "db_sync_suggestions": db_sync_suggestions,
             "stale_sections": stale_sections,
         }
+    bpde_auto_eligible = False
+    try:
+        from src.engine.v3.bpde_vision import needs_auto_bpde_reprice, needs_auto_bpde_vision
+        _zp_el = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+        _src_el = str(getattr(t_ep, "source_type", "ao") or "ao") if 't_ep' in locals() and t_ep is not None else "ao"
+        if run_row and _src_el.lower() == "ao" and _zp_el.exists():
+            _zip_sig_el = f"{_zp_el.stat().st_size}:{int(_zp_el.stat().st_mtime)}"
+            _am_el = (_pr_get.analysis_meta or {}) if ('_pr_get' in locals() and _pr_get and isinstance(_pr_get.analysis_meta, dict)) else {}
+            _prev_auto_el = _am_el.get("bpde_auto_meta") if isinstance(_am_el.get("bpde_auto_meta"), dict) else {}
+            if _prev_auto_el.get("zip_sig") != _zip_sig_el:
+                bpde_auto_eligible = bool(
+                    needs_auto_bpde_vision(pricing_limits, source_type=_src_el)
+                    or needs_auto_bpde_reprice(pricing_limits, source_type=_src_el)
+                )
+    except Exception:
+        bpde_auto_eligible = False
+
     return {
         "available": True,
         "portal_id": portal_id,
@@ -1515,6 +1560,7 @@ async def get_ai_v3_report(
         "pricing_limits": pricing_limits,
         "db_sync_suggestions": db_sync_suggestions,
         "stale_sections": stale_sections,
+        "bpde_auto_eligible": bpde_auto_eligible,
     }
 
 
@@ -2518,6 +2564,218 @@ async def reprice_bpde_lines(
         "cost_usd": round(float(reprice_res.get("cost_usd") or 0.0), 6),
         "latency_ms": reprice_res.get("latency_ms"),
         "lines_priced": len(reprice_res.get("line_estimates") or []),
+        "pricing_limits": new_pl,
+        "commercial_analysis": updated_ca,
+        "report": reconciled_report,
+    }
+
+
+@router.post("/api/tenders/{portal_id}/bpde/auto-verify-reprice")
+async def auto_verify_reprice_bpde_endpoint(
+    portal_id: int,
+    force: bool = False,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Automatically run BPDE Vision (when OCR missed/degraded rows) + Stage 2 reprice without manual clicks.
+
+    Idempotent per DCE ZIP signature unless `force=true`. Never overwrites `manual_user` or `manual_quote` rows.
+    """
+    import hashlib
+    from sqlalchemy import delete as _sa_delete
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.bpde_vision import (
+        auto_verify_and_reprice_bpde,
+        needs_auto_bpde_reprice,
+        needs_auto_bpde_vision,
+    )
+    from src.engine.v3.pricing_limits import (
+        compute_pricing_limits,
+        sync_commercial_analysis_from_bpde,
+        sync_grounded_cost_from_bpde,
+    )
+    from src.engine.v3.reconcile import reconcile_v3_report
+
+    tenant_id = user.tenant_id
+    t = (
+        await session.execute(
+            select(Tender).options(selectinload(Tender.buyer)).where(Tender.portal_id == int(portal_id))
+        )
+    ).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+    ao_det = (
+        await session.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))
+    ).scalar_one_or_none()
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    existing_ov = [x for x in (meta.get("bpde_overrides") or []) if isinstance(x, dict)]
+    prev_auto = meta.get("bpde_auto_meta") if isinstance(meta.get("bpde_auto_meta"), dict) else {}
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+    if not zip_path.exists():
+        return {"success": True, "triggered": False, "skipped": True, "reason": "no_zip"}
+    zip_sig = f"{zip_path.stat().st_size}:{int(zip_path.stat().st_mtime)}"
+    if not force and prev_auto.get("zip_sig") == zip_sig:
+        return {"success": True, "triggered": False, "skipped": True, "reason": "already_attempted", "meta": prev_auto}
+
+    latest_run = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.schema_version == "3.0",
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+    dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
+    rj_base = dict(latest_run.result_json) if (latest_run and isinstance(latest_run.result_json, dict)) else {}
+    src_type = str(getattr(t, "source_type", "ao") or "ao")
+    pre_pl = rj_base.get("pricing_limits") if isinstance(rj_base.get("pricing_limits"), dict) else compute_pricing_limits(
+        source_type=src_type,
+        title=str(getattr(t, "title", None) or ""),
+        main_category=str(getattr(t, "main_category", None) or ""),
+        ao_detail=ao_det,
+        dce_text=dce_t,
+        bpde_overrides=existing_ov or None,
+        grounded_cost=rj_base.get("grounded_cost"),
+        deadline_at=getattr(t, "deadline_at", None),
+        published_at=getattr(t, "published_at", None),
+    )
+    if not force and not (needs_auto_bpde_vision(pre_pl, source_type=src_type) or needs_auto_bpde_reprice(pre_pl, source_type=src_type)):
+        return {"success": True, "triggered": False, "skipped": True, "reason": "already_complete"}
+
+    buyer_name = (getattr(t.buyer, "official_name", None) if getattr(t, "buyer", None) else None) or "Administration publique"
+    ctx_parts = []
+    if pre_pl.get("payment_days"):
+        ctx_parts.append(f"paiement {pre_pl['payment_days']}j")
+    if pre_pl.get("warranty_months"):
+        ctx_parts.append(f"garantie {pre_pl['warranty_months']} mois")
+    if pre_pl.get("caution_definitive_pct"):
+        ctx_parts.append(f"caution def. {pre_pl['caution_definitive_pct']}%")
+    if pre_pl.get("retenue_garantie_pct"):
+        ctx_parts.append(f"retenue {pre_pl['retenue_garantie_pct']}%")
+
+    cfg = await load_ai_runtime_config(session)
+    auto_res = await auto_verify_and_reprice_bpde(
+        portal_id=int(portal_id),
+        zip_path=zip_path,
+        ocr_text=dce_t,
+        title=str(getattr(t, "title", None) or ""),
+        buyer_name=buyer_name,
+        estimation_mad_ttc=pre_pl.get("estimation_mad_ttc"),
+        contract_context=", ".join(ctx_parts),
+        pricing_limits=pre_pl,
+        existing_overrides=existing_ov,
+        config=cfg,
+        source_type=src_type,
+        actor=f"auto_vision_ai:{user.email}",
+    )
+    merged = auto_res.get("overrides") or existing_ov
+    am = auto_res.get("meta") or {}
+    meta["bpde_auto_meta"] = am
+    if merged:
+        meta["bpde_overrides"] = merged
+    if prep is None:
+        prep = TenderPreparation(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            source_type=src_type,
+            analysis_meta=meta,
+            updated_by=f"auto_bpde_vision:{user.email}",
+        )
+        session.add(prep)
+    else:
+        prep.analysis_meta = meta
+        prep.updated_by = f"auto_bpde_vision:{user.email}"
+        flag_modified(prep, "analysis_meta")
+
+    new_pl = compute_pricing_limits(
+        source_type=src_type,
+        title=str(getattr(t, "title", None) or ""),
+        main_category=str(getattr(t, "main_category", None) or ""),
+        ao_detail=ao_det,
+        dce_text=dce_t,
+        bpde_overrides=merged or None,
+        grounded_cost=rj_base.get("grounded_cost"),
+        deadline_at=getattr(t, "deadline_at", None),
+        published_at=getattr(t, "published_at", None),
+    )
+    updated_ca = None
+    reconciled_report = None
+    if latest_run is not None and isinstance(latest_run.result_json, dict) and merged:
+        rj = dict(latest_run.result_json)
+        rj["pricing_limits"] = new_pl
+        if (new_pl.get("bpde_cost_rollup") or {}).get("complete"):
+            rj["commercial_analysis"] = sync_commercial_analysis_from_bpde(rj.get("commercial_analysis"), new_pl)
+            rj["grounded_cost"] = sync_grounded_cost_from_bpde(rj.get("grounded_cost"), new_pl)
+        rj = reconcile_v3_report(rj, new_pl)
+        reconciled_report = rj
+        updated_ca = rj.get("commercial_analysis")
+        latest_run.result_json = rj
+        flag_modified(latest_run, "result_json")
+    await session.commit()
+
+    # Sync verified BPDE summary chunk into RAG dce_chunks
+    rag_synced = False
+    if merged:
+        try:
+            from src.models.agent import DceChunk
+            from src.engine.agent.dce_store import upsert_dce_chunks
+
+            lines_txt = [
+                f"BPDE vérifié automatiquement via Vision IA ({len(merged)} ligne(s), {am.get('attempted_at', '')[:10]}):"
+            ]
+            for row in merged:
+                q_s = f"{row['qty']:g}" if row.get("qty") is not None else "N/P"
+                u_s = f" {row['unit']}" if row.get("unit") else ""
+                p_s = f" (p.{row['page']})" if row.get("page") else ""
+                pu_s = f" | PU HT={row['pu_ht']:,.2f} DH ({row.get('pu_source') or 'ai_estimate'})" if row.get("pu_ht") is not None else ""
+                lines_txt.append(f"- {row['ref']}{p_s}: {row.get('designation') or ''} | Qté={q_s}{u_s}{pu_s} | Source={row.get('source')}")
+            summary_text = "\n".join(lines_txt)
+            sha = hashlib.sha256(f"bpde_verified|{portal_id}|{summary_text}".encode("utf-8")).hexdigest()
+            await session.execute(
+                _sa_delete(DceChunk).where(
+                    DceChunk.tenant_id == tenant_id,
+                    DceChunk.portal_id == int(portal_id),
+                    DceChunk.source_trust == "user_verified",
+                    DceChunk.file_name == "BPDE_VERIFIE_UTILISATEUR.md",
+                )
+            )
+            await session.commit()
+            await upsert_dce_chunks(
+                session,
+                tenant_id=tenant_id,
+                portal_id=int(portal_id),
+                file_name="BPDE_VERIFIE_UTILISATEUR.md",
+                file_type="bpde_verified",
+                content_sha256=sha,
+                chunks=[{"chunk_index": 0, "page_number": None, "text": summary_text, "source_trust": "user_verified"}],
+            )
+            rag_synced = True
+        except Exception as exc:
+            logger.warning("Auto BPDE RAG sync failed for #%s: %s", portal_id, exc)
+
+    return {
+        "success": True,
+        "triggered": bool(auto_res.get("ran")),
+        "skipped": False,
+        "meta": am,
+        "rag_synced": rag_synced,
         "pricing_limits": new_pl,
         "commercial_analysis": updated_ca,
         "report": reconciled_report,
