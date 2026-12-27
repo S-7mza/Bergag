@@ -44,30 +44,45 @@ async def _call_gemini_stage(
     from google.genai import types
 
     client = genai.Client(api_key=key)
-    gen_cfg = types.GenerateContentConfig(
-        system_instruction=system_instruction,
-        response_mime_type="application/json",
-        temperature=temperature,
-        max_output_tokens=max_output_tokens,
-    )
-    t0 = time.monotonic()
-    resp = await asyncio.wait_for(
-        client.aio.models.generate_content(model=model, contents=user_payload, config=gen_cfg),
-        timeout=timeout_s,
-    )
-    latency_ms = int((time.monotonic() - t0) * 1000)
-    raw = getattr(resp, "text", "") or ""
-    parsed = parse_api_json(raw)
-    in_t, out_t, think_t = _extract_usage_tokens(resp)
-    return {
-        "model": model,
-        "parsed": parsed,
-        "input_tokens": in_t,
-        "output_tokens": out_t,
-        "thinking_tokens": think_t,
-        "cost_usd": estimate_cost_usd(model, in_t, out_t, think_t, config),
-        "latency_ms": latency_ms,
-    }
+    in_t = out_t = think_t = latency_ms = 0
+    total_cost = 0.0
+    last_exc: Optional[Exception] = None
+    for attempt in range(2):
+        gen_cfg = types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            response_mime_type="application/json",
+            temperature=temperature if attempt == 0 else 0.0,
+            max_output_tokens=max_output_tokens,
+        )
+        t0 = time.monotonic()
+        resp = await asyncio.wait_for(
+            client.aio.models.generate_content(model=model, contents=user_payload, config=gen_cfg),
+            timeout=timeout_s,
+        )
+        latency_ms += int((time.monotonic() - t0) * 1000)
+        a_in, a_out, a_think = _extract_usage_tokens(resp)
+        in_t += a_in
+        out_t += a_out
+        think_t += a_think
+        total_cost += estimate_cost_usd(model, a_in, a_out, a_think, config)
+        raw = getattr(resp, "text", "") or ""
+        try:
+            parsed = parse_api_json(raw)
+            return {
+                "model": model,
+                "parsed": parsed,
+                "input_tokens": in_t,
+                "output_tokens": out_t,
+                "thinking_tokens": think_t,
+                "cost_usd": total_cost,
+                "latency_ms": latency_ms,
+            }
+        except (json.JSONDecodeError, ValueError) as exc:
+            last_exc = exc
+            if attempt == 0:
+                logger.warning("V3 Gemini stage returned invalid JSON (%s); retrying once at temp=0.0", exc)
+    assert last_exc is not None
+    raise last_exc
 
 
 def build_v3_from_stage_outputs(

@@ -123,3 +123,13 @@ def test_bdc_cap_clamps_ceiling_to_500k_ttc():
     assert pl["bdc_cap_applied"] is True
     assert pl["hard_ceiling_ttc"] == 500000.0
     assert pl["hard_ceiling_driver"] == "BDC_ART91_CAP"
+
+
+def test_parse_api_json_tolerates_trailing_commas_and_outer_braces():
+    from src.engine.ai_runner import parse_api_json
+
+    raw = 'Voici le résultat:\n```json\n{"a": 1, "b": [1, 2,],}\n```'
+    # Strip trailing fence then outer-brace + trailing comma recovery
+    assert parse_api_json('{"a": 1, "b": [1, 2,],}') == {"a": 1, "b": [1, 2]}
+    assert parse_api_json('note {"ok": true,} fin') == {"ok": True}
+    assert parse_api_json(raw) == {"a": 1, "b": [1, 2]}

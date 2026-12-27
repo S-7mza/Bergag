@@ -739,14 +739,26 @@ def format_structured_result_to_brief(
 
 
 def parse_api_json(raw_text: str) -> Dict[str, Any]:
-    """Parse JSON response from Gemini (tolerant of accidental code fences)."""
+    """Parse JSON response from Gemini (tolerant of accidental code fences or trailing commas)."""
     txt = (raw_text or "").strip()
     if not txt:
         raise ValueError("Réponse vide du modèle.")
     if txt.startswith("```"):
         txt = re.sub(r"^```(?:json)?\s*", "", txt, flags=re.IGNORECASE)
         txt = re.sub(r"\s*```$", "", txt)
-    data = json.loads(txt)
+    try:
+        data = json.loads(txt)
+    except json.JSONDecodeError:
+        cleaned = re.sub(r",\s*([}\]])", r"\1", txt)
+        try:
+            data = json.loads(cleaned)
+        except json.JSONDecodeError:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end > start:
+                data = json.loads(cleaned[start : end + 1])
+            else:
+                raise
     if not isinstance(data, dict):
         raise ValueError("Format JSON inattendu (objet attendu).")
     return data
