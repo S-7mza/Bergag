@@ -279,3 +279,35 @@ def test_service_bdc_matches_technical_specs_and_links_cancellation_notice():
     assert by_id[416584]["relation_kind"] == "relaunch_adjusted"
     assert 432157 in by_id and by_id[432157]["relation_kind"] == "cancellation_notice"
     assert "24/2026" in by_id[432157]["diff_summary"]
+
+
+def test_hardware_technical_specs_do_not_leak_fake_shared_brands():
+    """Verbose spec-sheet headers ('Maximale', 'Reference', 'Capacite') in technical_specs must NOT match hardware lots."""
+    buyer = "FACULTE DES SCIENCES ET TECHNIQUES D'AL HOCEIMA"
+    t_95 = BdcRelationRow(
+        437363, "95-2026-BF", "Achat de matériel informatique et de logiciels",
+        "active", _dt(26, 15, 9), _dt(28, 15, 15), _dt(26, 15, 16),
+        line_items=[
+            BdcLineItem(
+                designation="Pare-feu NGFW Ruijie RG-CF50XS",
+                quantity=Decimal("1"),
+                unit="U",
+                technical_specs="Capacite maximale : 10 Gbps. Reference constructeur. Frequence : 50Hz. Securite renforcee.",
+            ),
+            BdcLineItem(designation="Licence Ruijie 3 ans", quantity=Decimal("1"), unit="U"),
+            BdcLineItem(designation="Licence performance 500M", quantity=Decimal("1"), unit="U"),
+        ],
+    )
+    t_01 = BdcRelationRow(
+        437139, "01-2026-BI", "Achat de matériel informatique",
+        "withdrawn", _dt(25, 16, 44), _dt(28, 10, 20), _dt(25, 17, 18),
+        line_items=[
+            BdcLineItem(
+                designation="Lenovo Yoga Pro 9 16IMH9 Intel Core Ultra 9",
+                quantity=Decimal("2"),
+                unit="U",
+                technical_specs="Capacite maximale : 64 Go. Reference : 83DN. Frequence : 5.1 GHz. Securite TPM.",
+            )
+        ],
+    )
+    assert classify_bdc_pair(t_95, t_01, buyer_name=buyer) is None

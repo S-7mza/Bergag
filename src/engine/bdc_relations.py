@@ -247,8 +247,25 @@ def match_line_items(
             "added_samples": [],
         }
 
-    e_feats = [_extract_line_tokens(_line_match_text(it)) for it in earlier_items]
-    l_feats = [_extract_line_tokens(_line_match_text(it)) for it in later_items]
+    # Extract brand/SKU codes strictly from `designation` (never from verbose `technical_specs`
+    # headers like "Maximale", "Reference", "Capacite", "Frequence", "Securite").
+    use_specs_tokens = len(earlier_items) <= 2 and len(later_items) <= 2
+    e_feats: List[Tuple[Set[str], Set[str]]] = []
+    for it in earlier_items:
+        dtoks, dcodes = _extract_line_tokens(it.designation)
+        if use_specs_tokens and it.technical_specs:
+            stoks, _ = _extract_line_tokens(_line_match_text(it))
+            e_feats.append((dtoks | stoks, dcodes))
+        else:
+            e_feats.append((dtoks, dcodes))
+    l_feats: List[Tuple[Set[str], Set[str]]] = []
+    for it in later_items:
+        dtoks, dcodes = _extract_line_tokens(it.designation)
+        if use_specs_tokens and it.technical_specs:
+            stoks, _ = _extract_line_tokens(_line_match_text(it))
+            l_feats.append((dtoks | stoks, dcodes))
+        else:
+            l_feats.append((dtoks, dcodes))
 
     candidates: List[Tuple[float, int, int]] = []
     for i, (ta, ca) in enumerate(e_feats):
