@@ -301,6 +301,17 @@ async def run_v3_analysis_pipeline(
     )
     if isinstance(grounded_cost, dict) and grounded_cost and isinstance(built.get("report"), dict):
         built["report"]["grounded_cost"] = grounded_cost
+        # Never show top-level MEDIUM/HIGH confidence when our own cost engine flags LOW or DIVERGENT vs estimation MO
+        if (
+            grounded_cost.get("triangulation_status") in ("DIVERGENT_LOW", "DIVERGENT_HIGH")
+            or grounded_cost.get("price_confidence_level") == "LOW"
+        ):
+            dec_obj = built["report"].get("decision")
+            if isinstance(dec_obj, dict) and str(dec_obj.get("confidence") or "").upper() in ("HIGH", "MEDIUM"):
+                dec_obj["confidence"] = "LOW"
+            ca_obj = built["report"].get("commercial_analysis")
+            if isinstance(ca_obj, dict) and str(ca_obj.get("price_confidence") or "").upper() in ("HIGH", "MEDIUM"):
+                ca_obj["price_confidence"] = "LOW"
     return {
         **built,
         "dce_digest": dce_digest,

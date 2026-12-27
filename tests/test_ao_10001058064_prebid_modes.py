@@ -236,30 +236,46 @@ def test_award_similarity_rejects_generic_entretien_cross_domain_matches():
     from src.engine.award_similarity import AwardSimilarityEngine
 
     target = "ENTRETIEN ET MAINTENANCE DES PONTS BASCULES ELECTRONIQUES CASABLANCA"
-    candidates = [
-        SimpleNamespace(
-            id=uuid.uuid4(), reference="46/25/CR",
-            title_raw="ENTRETIEN ET MAINTENANCE DU RESEAU DE LA SIGNALISATION LUMINEUSE TRICOLORE DE RABAT",
-            buyer_name_raw="COMMUNE RABAT", winner_name="STE PROMETI",
-            amount_ttc=Decimal("17846697.19"), devis_received_count=3,
-            status="Attribué", published_at=datetime.now(timezone.utc),
-        ),
-        SimpleNamespace(
-            id=uuid.uuid4(), reference="01/CC/2026",
-            title_raw="TRAVAUX D'ENTRETIEN DES INSTALLATIONS ET ABORDS ROUTIERS DE CASABLANCA",
-            buyer_name_raw="COMMUNE CASABLANCA", winner_name="STE BOURANIME",
-            amount_ttc=Decimal("6781500.00"), devis_received_count=4,
-            status="Attribué", published_at=datetime.now(timezone.utc),
-        ),
-    ]
+    c_traffic = SimpleNamespace(
+        id=uuid.uuid4(), reference="46/25/CR",
+        title_raw="ENTRETIEN ET MAINTENANCE DU RESEAU DE LA SIGNALISATION LUMINEUSE TRICOLORE DE RABAT",
+        buyer_name_raw="COMMUNE RABAT", winner_name="STE PROMETI",
+        amount_ttc=Decimal("17846697.19"), devis_received_count=3,
+        status="Attribué", published_at=datetime.now(timezone.utc),
+    )
+    c_road = SimpleNamespace(
+        id=uuid.uuid4(), reference="01/CC/2026",
+        title_raw="TRAVAUX D'ENTRETIEN DES INSTALLATIONS ET ABORDS ROUTIERS DE CASABLANCA",
+        buyer_name_raw="COMMUNE CASABLANCA", winner_name="STE BOURANIME",
+        amount_ttc=Decimal("6781500.00"), devis_received_count=4,
+        status="Attribué", published_at=datetime.now(timezone.utc),
+    )
+    c_water = SimpleNamespace(
+        id=uuid.uuid4(), reference="49/DRC/CI/2026",
+        title_raw="ENTRETIEN ET SURVEILLANCE DES ADDUCTIONS ENTRE SALE ET CASABLANCA",
+        buyer_name_raw="LYDEC", winner_name="RESP",
+        amount_ttc=Decimal("1481280.00"), devis_received_count=2,
+        status="Attribué", published_at=datetime.now(timezone.utc),
+    )
+    c_port = SimpleNamespace(
+        id=uuid.uuid4(), reference="23/SGPTV/2025",
+        title_raw="Maintenance des équipements d’accostage au port de Tanger ville",
+        buyer_name_raw="SGPTV", winner_name="X",
+        amount_ttc=Decimal("500000.00"), devis_received_count=2,
+        status="Attribué", published_at=datetime.now(timezone.utc),
+    )
     res = AwardSimilarityEngine.analyze_candidates(
         tender_title=target,
         line_item_titles=[],
         buyer_name="CASABLANCA PRESTATIONS",
-        candidates=candidates,
+        candidates=[c_traffic, c_road, c_water, c_port],
         min_similarity=30.0,
+        cosine_sim_by_award_id={
+            str(c_traffic.id): 0.8694,
+            str(c_road.id): 0.8223,
+            str(c_water.id): 0.8221,
+            str(c_port.id): 0.8668,
+        },
     )
-    refs = [a["reference"] for a in res.get("similar_awards") or []]
-    assert "46/25/CR" not in refs
-    assert "01/CC/2026" not in refs
+    assert res.get("similar_awards") == []
 

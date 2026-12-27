@@ -184,6 +184,27 @@ def _is_medical_subdomain_conflict(tender_title: str, award_title: str) -> bool:
     return False
 
 
+_INDUSTRIAL_SUBDOMAINS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("weighbridge", re.compile(r"\b(?:ponts?\s+bascules?|p[èe]ses?\s*[\-\s]?palettes?|pesage|bascule[s]?|m[ée]trolog|[ée]talonnage|indicateur\s+de\s+pesage)\b", re.IGNORECASE)),
+    ("traffic_signals", re.compile(r"\b(?:signalisation\s+lumineuse|tricolores?|feux\s+(?:de\s+)?carrefour)\b", re.IGNORECASE)),
+    ("roadworks", re.compile(r"\b(?:abords?\s+routiers?|chauss[ée]e|voirie|goudronnage|enrob[ée]|piste\s+rurale|route\s+(?:nationale|r[ée]gionale|provinciale|rurale))\b", re.IGNORECASE)),
+    ("water_network", re.compile(r"\b(?:adductions?|stations?\s+de\s+pompage|eau\s+potable|assainissement|canalisations?)\b", re.IGNORECASE)),
+    ("port_marine", re.compile(r"\b(?:accostage|portuaires?|dragage|balisage\s+maritime)\b", re.IGNORECASE)),
+    ("hydromec", re.compile(r"\b(?:hydrom[ée]caniques?|barrages?|vannes?\s+de\s+fond)\b", re.IGNORECASE)),
+    ("medical_lab", re.compile(r"\b(?:m[ée]dico[\s\-]?l[ée]gal|h[ôo]pit(?:al|aux)|hospitaliers?|clinique|m[ée]dical(?:e|es)?)\b", re.IGNORECASE)),
+    ("hvac_lift", re.compile(r"\b(?:ascenseurs?|monte[\s\-]charges?|climatisation|groupes?\s+[ée]lectrog[èe]nes?)\b", re.IGNORECASE)),
+)
+
+
+def _is_industrial_subdomain_conflict(tender_title: str, award_title: str) -> bool:
+    """Block pgvector bleed between disjoint physical/industrial equipment domains sharing generic 'entretien/maintenance'."""
+    t_doms = {name for name, pat in _INDUSTRIAL_SUBDOMAINS if pat.search(tender_title or "")}
+    a_doms = {name for name, pat in _INDUSTRIAL_SUBDOMAINS if pat.search(award_title or "")}
+    if not t_doms or not a_doms:
+        return False
+    return t_doms.isdisjoint(a_doms)
+
+
 def normalize_text(text: str) -> str:
     """Lowercase, strip accents, and normalize punctuation to spaces."""
     if not text:
@@ -501,6 +522,9 @@ class AwardSimilarityEngine:
                 continue
             # Block pharma vs heavy medico-tech equipment or DASRI waste bleed inside Médical & Pharmacie
             if _is_medical_subdomain_conflict(tender_title, award.title_raw or ""):
+                continue
+            # Block disjoint industrial/equipment domains sharing only generic 'entretien/maintenance' via pgvector
+            if _is_industrial_subdomain_conflict(tender_title, award.title_raw or ""):
                 continue
 
             lex_sim, same_buyer, matched_terms = cls.score_award_similarity(
