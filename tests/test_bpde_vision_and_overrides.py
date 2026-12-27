@@ -183,3 +183,46 @@ async def test_reprice_bpde_lines_skips_user_quoted_rows():
     assert res["line_estimates"][0]["ref"] == "BPDE01-P4"
     assert res["line_estimates"][0]["pu_ht"] == 50000.0
     assert "BPDE01-P1" not in called_payloads[0]
+
+
+def test_sync_commercial_analysis_from_bpde_updates_top_level_kpis():
+    from src.engine.v3.pricing_limits import sync_commercial_analysis_from_bpde
+
+    pl = {
+        "tva_rate": 20.0,
+        "payment_days": 180,
+        "warranty_months": 36,
+        "bpde_cost_rollup": {
+            "complete": True,
+            "all_user_quoted": False,
+            "purchase_total_ht": 266600.0,
+            "bfr_financing_ht": 8545.81,
+            "caution_fee_ht": 210.0,
+            "warranty_reserve_ht": 7998.0,
+            "financing_overhead_ht": 16753.81,
+            "break_even_ht": 283353.81,
+            "break_even_ttc": 340024.57,
+        },
+        "bpde_lines": [
+            {"ref": "BPDE01-P1", "designation": "Entretien", "unit": "Intervention", "qty": 36, "pu_ht": 1500, "line_total_ht": 54000, "pu_source": "ai_estimate"},
+        ],
+    }
+    ca = {
+        "payment_days": 90,
+        "win_probability": 0.167,
+        "expected_value": 6251.47,
+        "recommended_price": {"margin_pct": 25.0, "margin_amount": 39758.81, "purchase_cost_ht": 86000.0, "full_cost_ht": 119276.44, "selling_price_ht": 159035.25, "selling_price_ttc": 190842.3},
+        "working_capital": {"buyer_payment_days": 90, "supplier_payment_days": 0},
+    }
+    synced = sync_commercial_analysis_from_bpde(ca, pl)
+    rec = synced["recommended_price"]
+    assert rec["purchase_cost_ht"] == 266600.0
+    assert rec["full_cost_ht"] == 283353.81
+    assert rec["selling_price_ht"] == round(283353.81 / 0.75, 2)
+    assert rec["selling_price_ttc"] == round(rec["selling_price_ht"] * 1.2, 2)
+    assert rec["basis"] == "AI_BPDE_ESTIMATE"
+    assert synced["payment_days"] == 180
+    assert synced["working_capital"]["buyer_payment_days"] == 180
+    assert synced["expected_value"] > 6251.47
+    assert synced["line_costs"][0]["ref"] == "BPDE01-P1"
+    assert len(synced["external_charges"]) == 3

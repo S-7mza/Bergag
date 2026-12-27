@@ -348,7 +348,7 @@ async def run_v3_analysis_pipeline(
     if isinstance(built.get("report"), dict):
         try:
             from pathlib import Path
-            from src.engine.v3.pricing_limits import compute_pricing_limits
+            from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
             _dce_txt_all = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
             _pid = getattr(tender, "portal_id", None)
             if _pid is not None:
@@ -360,7 +360,7 @@ async def run_v3_analysis_pipeline(
                             _dce_txt_all = _full_txt
                     except OSError:
                         pass
-            built["report"]["pricing_limits"] = compute_pricing_limits(
+            _pl_out = compute_pricing_limits(
                 source_type=source_type,
                 title=str(getattr(tender, "title", None) or ""),
                 main_category=str(getattr(tender, "main_category", None) or ""),
@@ -372,6 +372,11 @@ async def run_v3_analysis_pipeline(
                 similarity_data=similarity_data,
                 is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
             )
+            built["report"]["pricing_limits"] = _pl_out
+            if (_pl_out.get("bpde_cost_rollup") or {}).get("complete"):
+                built["report"]["commercial_analysis"] = sync_commercial_analysis_from_bpde(
+                    built["report"].get("commercial_analysis"), _pl_out
+                )
         except Exception:
             pass
     return {

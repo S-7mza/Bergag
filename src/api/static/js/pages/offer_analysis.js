@@ -1799,6 +1799,9 @@ function offerAnalysisPage(portalId) {
                 if (data.pricing_limits) {
                     this.pricingLimits = data.pricing_limits;
                 }
+                if (data.commercial_analysis && this.report) {
+                    this.report = { ...this.report, commercial_analysis: data.commercial_analysis };
+                }
                 const costStr = data.cost_usd != null ? ` ($${Number(data.cost_usd).toFixed(4)})` : '';
                 this.bpdeFeedback = `${data.lines_priced} ligne(s) BPDE chiffrée(s) via Stage 2${costStr}. Saisissez vos devis réels pour fiabiliser le point mort.`;
                 Alpine.store('app')?.showToast?.(this.bpdeFeedback, 'success');
@@ -1824,6 +1827,9 @@ function offerAnalysisPage(portalId) {
                 }
                 if (data.pricing_limits) {
                     this.pricingLimits = data.pricing_limits;
+                }
+                if (data.commercial_analysis && this.report) {
+                    this.report = { ...this.report, commercial_analysis: data.commercial_analysis };
                 }
                 if (origin === 'vision') {
                     this.bpdeVisionResult = null;

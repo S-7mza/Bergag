@@ -45,6 +45,98 @@ def _clean_ocr_line(line: str) -> str:
     return s
 
 
+def sync_commercial_analysis_from_bpde(
+    commercial_analysis: Optional[Dict[str, Any]],
+    pricing_limits: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Deterministically sync top-level KPI cards (`recommended_price`, `cost_scenarios`, `line_costs`, `payment_days`, `expected_value`)
+    from a complete `pricing_limits.bpde_cost_rollup` so the entire page shows ONE single source of truth.
+    """
+    ca = dict(commercial_analysis or {})
+    rollup = pricing_limits.get("bpde_cost_rollup") if isinstance(pricing_limits, dict) else None
+    if not isinstance(rollup, dict) or not rollup.get("complete"):
+        ca["bpde_cost_rollup"] = rollup
+        return ca
+
+    purchase_ht = float(rollup.get("purchase_total_ht") or 0.0)
+    overhead_ht = float(rollup.get("financing_overhead_ht") or 0.0)
+    full_cost_ht = float(rollup.get("break_even_ht") or round(purchase_ht + overhead_ht, 2))
+    tva_rate = float(pricing_limits.get("tva_rate") or 20.0)
+    if purchase_ht <= 0 or full_cost_ht <= 0:
+        ca["bpde_cost_rollup"] = rollup
+        return ca
+
+    prev_rec = ca.get("recommended_price") if isinstance(ca.get("recommended_price"), dict) else {}
+    margin_pct = _to_float(prev_rec.get("margin_pct"))
+    if margin_pct is None or not (0.0 <= margin_pct < 80.0):
+        margin_pct = _to_float(ca.get("target_margin_pct")) or 25.0
+    denom = max(0.20, 1.0 - margin_pct / 100.0)
+    selling_ht = round(full_cost_ht / denom, 2)
+    selling_ttc = round(selling_ht * (1.0 + max(0.0, tva_rate) / 100.0), 2)
+    margin_amt = round(selling_ht - full_cost_ht, 2)
+
+    rec = {
+        **prev_rec,
+        "margin_pct": round(margin_pct, 1),
+        "purchase_cost_ht": round(purchase_ht, 2),
+        "external_charges_ht": round(overhead_ht, 2),
+        "full_cost_ht": round(full_cost_ht, 2),
+        "margin_amount": margin_amt,
+        "selling_price_ht": selling_ht,
+        "selling_price_ttc": selling_ttc,
+        "basis": "VERIFIED_BPDE_QUOTES" if rollup.get("all_user_quoted") else "AI_BPDE_ESTIMATE",
+    }
+    ca["recommended_price"] = rec
+    ca["bpde_cost_rollup"] = rollup
+
+    scenarios = dict(ca.get("cost_scenarios") or {})
+    scenarios["likely"] = dict(rec)
+    ca["cost_scenarios"] = scenarios
+
+    # Recompute EV using existing win_probability & prep effort estimate
+    win_p = _to_float(ca.get("win_probability"))
+    if win_p is not None and 0.0 <= win_p <= 1.0:
+        prev_ev = _to_float(ca.get("expected_value"))
+        prev_m = _to_float(prev_rec.get("margin_amount"))
+        prep_cost = max(0.0, (prev_m * win_p) - prev_ev) if (prev_ev is not None and prev_m is not None) else 375.0
+        ca["expected_value"] = round((margin_amt * win_p) - prep_cost, 2)
+
+    pay_days = pricing_limits.get("payment_days")
+    if pay_days is not None:
+        ca["payment_days"] = int(pay_days)
+        wc = dict(ca.get("working_capital") or {})
+        wc["buyer_payment_days"] = int(pay_days)
+        wc["net_financing_days"] = int(pay_days) - int(wc.get("supplier_payment_days") or 0)
+        wc["cash_before_delivery_ht"] = round(full_cost_ht, 2)
+        ca["working_capital"] = wc
+
+    # Replace stale 1-line summary in line_costs with all real priced BPDE rows
+    bpde_lines = [b for b in (pricing_limits.get("bpde_lines") or []) if isinstance(b, dict)]
+    if bpde_lines:
+        ca["line_costs"] = [
+            {
+                "line_id": idx,
+                "ref": b.get("ref"),
+                "description": b.get("designation") or "",
+                "pack_unit": b.get("unit") or "U",
+                "quantity": b.get("qty"),
+                "pu_ht_likely": b.get("pu_ht"),
+                "total_likely_ht": b.get("line_total_ht"),
+                "source": b.get("pu_source") or b.get("verified_source") or "ai_estimate",
+                "needs_quote": str(b.get("pu_source") or "") != "manual_quote",
+            }
+            for idx, b in enumerate(bpde_lines, start=1)
+        ]
+
+    # Sync external charges breakdown to the transparent BFR / caution / warranty adders
+    ca["external_charges"] = [
+        {"category": "finance", "label": f"BFR financement ({pay_days or 90} j)", "amount_ht": rollup.get("bfr_financing_ht") or 0.0, "status": "COMPUTED"},
+        {"category": "finance", "label": "Frais caution provisoire", "amount_ht": rollup.get("caution_fee_ht") or 0.0, "status": "COMPUTED"},
+        {"category": "sav", "label": f"Réserve garantie ({pricing_limits.get('warranty_months') or 12} mois)", "amount_ht": rollup.get("warranty_reserve_ht") or 0.0, "status": "COMPUTED"},
+    ]
+    return ca
+
+
 def _extract_retenue_garantie_pct(dce_s: str) -> Optional[float]:
     """Extract retenue de garantie percentage from CPS/RC text (handles OCR line breaks)."""
     if not dce_s:
