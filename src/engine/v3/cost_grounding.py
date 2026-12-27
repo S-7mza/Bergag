@@ -694,8 +694,8 @@ def compute_grounded_cost_scenarios(
         archetype_counts[archetype] = archetype_counts.get(archetype, 0) + 1
 
         unit_mult = _safe_float(pl.get("unit_multiplier"), None)
-        # Never let an LLM default unit_multiplier=1.0 wipe out a real BPDE quantity > 1
-        if unit_mult is not None and unit_mult > 0 and (qty <= 1.0 or unit_mult != 1.0):
+        # Trust real BPDE quantity > 1 strictly! Only let LLM unit_multiplier supply counts when BPDE qty <= 1 (e.g. forfait/unparsed).
+        if qty <= 1.0 and unit_mult is not None and unit_mult > 1.0:
             eff_qty = unit_mult
         else:
             eff_qty = qty

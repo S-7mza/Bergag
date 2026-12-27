@@ -808,4 +808,34 @@ def test_p0_generic_pack_guard_blocks_industrial_keeps_stationery():
     assert by_order[3]["unit_cost_ht"] == 110.0
 
 
+def test_p0_bpde_qty_never_overwritten_by_llm_pack_unit_multiplier():
+    """Regression for #437494: 'Lot de 5 Ramettes' qty=43 must multiply by 43, NEVER by LLM unit_multiplier=5."""
+    gc = compute_grounded_cost_scenarios(
+        line_items=[{
+            "item_order": 1,
+            "designation": "Papier A3 80 g",
+            "technical_specs": "Lot de 5 Ramettes papier blanc TARGET",
+            "quantity": 43.0,
+            "unit": "Lot de 5 Ramettes",
+        }],
+        plan={"lines": [{"item_order": 1, "archetype": "SKU_HARDWARE", "unit_multiplier": 5.0}]},
+        evidence_rows=[{
+            "line_order": 1,
+            "supplier_name": "Fournishop",
+            "product_title": "Lot de 5 Ramettes papier blanc TARGET Professional A3",
+            "match_type": "exact",
+            "price_raw": 650.0,
+            "currency": "MAD",
+            "tax_basis": "TTC",
+            "price_ht_normalized": 541.67,
+            "verification_status": "GROUNDED_WEB",
+            "source_url": "https://fournishop.ma/a3",
+        }],
+        source_type="bdc",
+    )
+    assert gc.lines[0].quantity == 43.0
+    assert round(gc.lines[0].base_cost_ht, 2) == round(541.67 * 43, 2)
+
+
+
 
