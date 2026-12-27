@@ -302,6 +302,8 @@ def _build_diff_summary(
     added = int(li_stats["added_count"])
     removed = int(li_stats["removed_count"])
     qchg = int(li_stats["qty_changed_count"])
+    if matched == 0 and li_stats.get("shared_brands"):
+        return "Marque/écosystème commun : " + ", ".join(b.capitalize() for b in li_stats["shared_brands"][:2])
     parts: List[str] = []
     if matched > 0:
         parts.append(f"{matched}/{earlier_cnt} postes communs")
@@ -311,8 +313,6 @@ def _build_diff_summary(
         parts.append(f"−{removed} retiré(s)")
     if qchg > 0:
         parts.append(f"{qchg} qté(s) modifiée(s)")
-    if not parts and li_stats.get("shared_brands"):
-        return "Marque/écosystème commun : " + ", ".join(b.capitalize() for b in li_stats["shared_brands"][:2])
     return " · ".join(parts)
 
 
