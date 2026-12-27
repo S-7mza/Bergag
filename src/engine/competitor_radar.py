@@ -2316,34 +2316,86 @@ class CompetitorRadar:
         nature_expr = build_nature_filter_expr(nature)
 
         # Longitudinal multi-year aggregation scoped by winner/source_type/nature/keyword/buyer
-        # (intentionally EXCLUDES the `year` and `months` filters so Trajectoire Pluriannuelle stays complete)
+        # (intentionally EXCLUDES the `year` and `months` filters so Trajectoire Pluriannuelle stays complete).
+        # On PostgreSQL, split non-lot awards from `ao_award_lots` so multi-lot parent rows never inflate
+        # a single competitor's trajectory with the sum of all other winners' lots.
         unfiltered_yearly_rows: List[Dict[str, Any]] = []
         last_award_dt_unfiltered: Optional[datetime] = None
         try:
-            yr_agg_stmt = (
-                select(
-                    extract("year", Award.published_at).label("yr"),
-                    func.count(Award.id).label("cnt"),
-                    func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_cnt"),
-                    func.coalesce(func.sum(Award.amount_ttc), 0.0).label("total_mad"),
-                    func.max(Award.published_at).label("max_pub"),
+            def _apply_common_yr_filters(q):
+                q = q.where(Award.status == "Attribué").where(Award.published_at.isnot(None))
+                if st_clean == "ao":
+                    q = q.where(is_ao_expr)
+                elif st_clean == "bdc":
+                    q = q.where(~is_ao_expr)
+                if nature_expr is not None:
+                    q = q.where(nature_expr)
+                if title_keyword and title_keyword.strip():
+                    q = q.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+                if buyer_keyword and buyer_keyword.strip():
+                    q = q.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+                return q
+
+            if is_pg and st_clean != "bdc":
+                from sqlalchemy import union_all
+                has_attrib_lot = exists(
+                    select(1).where(
+                        AoAwardLot.award_id == Award.id,
+                        AoAwardLot.lot_status == "attribue",
+                    )
                 )
-                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-                .where(winner_match)
-                .where(Award.status == "Attribué")
-                .where(Award.published_at.isnot(None))
-            )
-            if st_clean == "ao":
-                yr_agg_stmt = yr_agg_stmt.where(is_ao_expr)
-            elif st_clean == "bdc":
-                yr_agg_stmt = yr_agg_stmt.where(~is_ao_expr)
-            if nature_expr is not None:
-                yr_agg_stmt = yr_agg_stmt.where(nature_expr)
-            if title_keyword and title_keyword.strip():
-                yr_agg_stmt = yr_agg_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
-            if buyer_keyword and buyer_keyword.strip():
-                yr_agg_stmt = yr_agg_stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
-            yr_agg_stmt = yr_agg_stmt.group_by(extract("year", Award.published_at)).order_by(extract("year", Award.published_at))
+                # 1) Non-lot awards (BDC + single-row AOs without ao_award_lots breakdown)
+                non_lot_rows = _apply_common_yr_filters(
+                    select(
+                        extract("year", Award.published_at).label("yr"),
+                        Award.published_at.label("pub_dt"),
+                        func.coalesce(Award.amount_ttc, 0.0).label("amt"),
+                    )
+                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                    .where(winner_match)
+                    .where(~has_attrib_lot)
+                )
+                # 2) Exact per-lot attributions for THIS competitor only (respecting HT protection)
+                lot_ttc_expr = case(
+                    (func.coalesce(AoAwardLot.tax_basis, "") == "ht", 0.0),
+                    else_=func.coalesce(AoAwardLot.amount_mad, 0.0),
+                )
+                lot_rows = _apply_common_yr_filters(
+                    select(
+                        extract("year", Award.published_at).label("yr"),
+                        Award.published_at.label("pub_dt"),
+                        lot_ttc_expr.label("amt"),
+                    )
+                    .join(AoAwardLot, AoAwardLot.award_id == Award.id)
+                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                    .where(AoAwardLot.lot_status == "attribue")
+                    .where(lot_w_match)
+                )
+                combined = union_all(non_lot_rows, lot_rows).subquery("yr_combined")
+                yr_agg_stmt = (
+                    select(
+                        combined.c.yr.label("yr"),
+                        func.count().label("cnt"),
+                        func.sum(case((combined.c.amt > 0, 1), else_=0)).label("priced_cnt"),
+                        func.coalesce(func.sum(combined.c.amt), 0.0).label("total_mad"),
+                        func.max(combined.c.pub_dt).label("max_pub"),
+                    )
+                    .group_by(combined.c.yr)
+                    .order_by(combined.c.yr)
+                )
+            else:
+                yr_agg_stmt = _apply_common_yr_filters(
+                    select(
+                        extract("year", Award.published_at).label("yr"),
+                        func.count(Award.id).label("cnt"),
+                        func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_cnt"),
+                        func.coalesce(func.sum(Award.amount_ttc), 0.0).label("total_mad"),
+                        func.max(Award.published_at).label("max_pub"),
+                    )
+                    .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                    .where(winner_match)
+                ).group_by(extract("year", Award.published_at)).order_by(extract("year", Award.published_at))
+
             yr_agg_res = await self.session.execute(yr_agg_stmt)
             yr_agg_raw = yr_agg_res.all()
             if isinstance(yr_agg_raw, list):
