@@ -621,6 +621,61 @@ def _parse_json_dict(raw_text: str) -> Dict[str, Any]:
     return {}
 
 
+FREIGHT_ZONES: Dict[str, Tuple[float, float, float, str]] = {
+    # zone: (rate_pct, min_ht, max_ht, plain_label_fr)
+    "hub": (0.02, 500.0, 6000.0, "axe Casablanca–Rabat–Kénitra"),
+    "regional": (0.025, 750.0, 9000.0, "livraison régionale"),
+    "remote": (0.04, 1800.0, 14000.0, "longue distance / Sud-Est & Rif"),
+    "south": (0.055, 3000.0, 20000.0, "Grand Sud (Sahara)"),
+}
+
+_HUB_CITIES = ("casablanca", "rabat", "salé", "sale", "témara", "temara", "kénitra", "kenitra", "mohammedia", "mohammédia", "settat", "el jadida", "berrechid", "bouznika", "skhirat")
+_REMOTE_CITIES = ("zagora", "ouarzazate", "errachidia", "tinghir", "midelt", "guelmim", "tan-tan", "tan tan", "tata", "al hoceima", "al hoceïma", "figuig", "chefchaouen", "azilal", "boulemane", "taounate")
+_SOUTH_CITIES = ("laayoune", "laâyoune", "dakhla", "boujdour", "smara", "tarfaya", "assa-zag", "assa zag")
+_COLD_CHAIN_KEYWORDS = (
+    "film", "fujifilm", "carestream", "agfa", "radio-standard", "radiologie",
+    "réactif", "reactif", "vaccin", "médicament", "medicament", "biologi",
+    "thermosensible", "chaîne du froid", "chaine du froid", "isotherme", "réfrigér", "refriger",
+)
+
+
+def classify_moroccan_freight_profile(
+    *,
+    delivery_location: str = "",
+    title: str = "",
+    designations: str = "",
+) -> Tuple[str, bool, str]:
+    """Classify Moroccan freight zone (`hub|regional|remote|south`) and cold-chain/heat sensitivity."""
+    loc_blob = f"{delivery_location or ''} {title or ''}".lower()
+    goods_blob = f"{title or ''} {designations or ''}".lower()
+
+    if any(c in loc_blob for c in _SOUTH_CITIES):
+        zone = "south"
+    elif any(c in loc_blob for c in _REMOTE_CITIES):
+        zone = "remote"
+    elif any(c in loc_blob for c in _HUB_CITIES):
+        zone = "hub"
+    else:
+        # Backward-compatible default when no city is specified
+        zone = "hub" if not (delivery_location or "").strip() and not (title or "").strip() else "regional"
+
+    # Match exact remote city label for clear plain-French note
+    matched_city = ""
+    for c in (*_SOUTH_CITIES, *_REMOTE_CITIES, *_HUB_CITIES):
+        if c in loc_blob:
+            matched_city = c.title()
+            break
+
+    cold_chain = any(k in goods_blob for k in _COLD_CHAIN_KEYWORDS)
+    parts: List[str] = []
+    if matched_city:
+        parts.append(matched_city)
+    parts.append(FREIGHT_ZONES[zone][3])
+    if cold_chain:
+        parts.append("sensible à la chaleur / isotherme")
+    return zone, cold_chain, " · ".join(parts)
+
+
 def compute_moroccan_indirects_ht(
     *,
     direct_base_cost_ht: float,
@@ -632,16 +687,25 @@ def compute_moroccan_indirects_ht(
     has_effort_wbs: bool = False,
     requires_site_delivery: bool = True,
     annual_financing_rate: float = 0.075,
+    freight_zone: str = "hub",
+    cold_chain: bool = False,
+    freight_note_detail: str = "",
 ) -> IndirectCostsBreakdown:
-    """Deterministic Moroccan indirects & BFR financing calculator (HT)."""
+    """Deterministic Moroccan indirects & BFR financing calculator (HT) with tiered freight & cold-chain."""
     if direct_base_cost_ht <= 0:
         return IndirectCostsBreakdown()
 
     notes: List[str] = []
-    # Logistics / site delivery
+    # Tiered logistics / site delivery (hub / regional / remote / south + cold-chain surcharge)
     if requires_site_delivery:
-        logistics = round(min(max(direct_base_cost_ht * 0.02, 500.0), 8000.0), 2)
-        notes.append(f"Logistique / livraison estimée : {logistics:,.0f} DH HT")
+        z_key = freight_zone if freight_zone in FREIGHT_ZONES else "hub"
+        rate_pct, min_ht, max_ht, z_lbl = FREIGHT_ZONES[z_key]
+        if cold_chain:
+            logistics = round(min(max(direct_base_cost_ht * rate_pct * 1.25 + 1200.0, min_ht + 1200.0), max_ht + 4000.0), 2)
+        else:
+            logistics = round(min(max(direct_base_cost_ht * rate_pct, min_ht), max_ht), 2)
+        detail = freight_note_detail or (f"{z_lbl} · isotherme" if cold_chain else z_lbl)
+        notes.append(f"Logistique / livraison ({detail}) : {logistics:,.0f} DH HT")
     else:
         logistics = 0.0
 
@@ -964,6 +1028,7 @@ def compute_grounded_cost_scenarios(
     config: Optional[Dict[str, Any]] = None,
     source_type: str = "bdc",
     title: str = "",
+    delivery_location: str = "",
     tva_rate: float = 20.0,
     comparable_p25_ttc: Optional[float] = None,
     comparable_p50_ttc: Optional[float] = None,
@@ -1021,6 +1086,17 @@ def compute_grounded_cost_scenarios(
     has_any_priced_line = False
     has_effort_wbs = False
     archetype_counts: Dict[str, int] = {}
+    # Pre-compute total SKU/SaaS units across the tender for volume-aware B2B discount bands
+    total_sku_units = sum(
+        max(1.0, float(_safe_float(it.get("quantity"), 1.0) or 1.0))
+        for it in eff_items
+        if str((plan_lines_by_order.get(int(it.get("item_order") or 0)) or {}).get("archetype") or _infer_line_archetype_heuristic(str(it.get("designation") or ""))).upper() == "SKU_HARDWARE"
+    )
+    total_saas_units = sum(
+        max(1.0, float(_safe_float(it.get("quantity"), 1.0) or 1.0))
+        for it in eff_items
+        if str((plan_lines_by_order.get(int(it.get("item_order") or 0)) or {}).get("archetype") or _infer_line_archetype_heuristic(str(it.get("designation") or ""))).upper() == "SAAS_LICENSE"
+    )
 
     for idx, li in enumerate(eff_items, start=1):
         order = int(li.get("item_order") or idx)
@@ -1179,12 +1255,29 @@ def compute_grounded_cost_scenarios(
 
             if norm_units:
                 med_unit = float(statistics.median(norm_units))
+                # Volume-aware B2B discount bands (preserves retail base=1.00 on SKU for clean transparency)
                 if archetype == "SAAS_LICENSE":
-                    low_mult, base_mult, high_mult = 0.85, 0.95, 1.05
-                    disc_txt = "remise CSP -15% / -5% / +5%"
+                    vol_ref = max(eff_qty, total_saas_units)
+                    if vol_ref <= 5:
+                        low_mult, base_mult, high_mult = 0.95, 1.00, 1.05
+                        disc_txt = "petit volume ≤5 : -5% / public / +5%"
+                    elif vol_ref >= 50:
+                        low_mult, base_mult, high_mult = 0.78, 0.92, 1.05
+                        disc_txt = "remise volume ≥50 : -22% / -8% / +5%"
+                    else:
+                        low_mult, base_mult, high_mult = 0.85, 0.95, 1.05
+                        disc_txt = "remise CSP -15% / -5% / +5%"
                 else:
-                    low_mult, base_mult, high_mult = 0.85, 1.00, 1.10
-                    disc_txt = "canal Tier-1 -15% / base / +10%"
+                    vol_ref = max(eff_qty, total_sku_units)
+                    if vol_ref <= 5:
+                        low_mult, base_mult, high_mult = 0.95, 1.00, 1.10
+                        disc_txt = "petit volume ≤5 : -5% / base / +10%"
+                    elif vol_ref >= 50:
+                        low_mult, base_mult, high_mult = 0.78, 1.00, 1.08
+                        disc_txt = "grossiste volume ≥50 : -22% / base / +8%"
+                    else:
+                        low_mult, base_mult, high_mult = 0.85, 1.00, 1.10
+                        disc_txt = "canal Tier-1 -15% / base / +10%"
                 low_l = round(med_unit * eff_qty * low_mult, 2)
                 base_l = round(med_unit * eff_qty * base_mult, 2)
                 high_l = round(med_unit * eff_qty * high_mult, 2)
@@ -1418,6 +1511,20 @@ def compute_grounded_cost_scenarios(
     total_base_ht: Optional[float] = None
     total_high_ht: Optional[float] = None
 
+    all_desigs = " ".join(str(ln.designation or "") for ln in grounded_lines[:10])
+    freight_zone, is_cold_chain, freight_detail = classify_moroccan_freight_profile(
+        delivery_location=delivery_location,
+        title=title,
+        designations=all_desigs,
+    )
+    eff_req_delivery = (
+        False
+        if dominant_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
+        else bool(cps_terms.get("requires_site_delivery", True))
+    )
+    # Only apply cold-chain surcharge to physical goods (SKU_HARDWARE), never pure consulting/catering
+    eff_cold_chain = bool(is_cold_chain and dominant_arch == "SKU_HARDWARE" and eff_req_delivery)
+
     if has_any_priced_line and total_base_dir > 0:
         if overall_tier in ("WEB_GROUNDED", "CPS_WBS_ESTIMATE", "USER_QUOTE"):
             indirects = compute_moroccan_indirects_ht(
@@ -1428,11 +1535,10 @@ def compute_grounded_cost_scenarios(
                 retenue_garantie_pct=float(_safe_float(cps_terms.get("retenue_garantie_pct"), 0.0) or 0.0),
                 caution_pct=float(_safe_float(cps_terms.get("caution_pct"), 0.0) or 0.0),
                 has_effort_wbs=has_effort_wbs,
-                requires_site_delivery=(
-                    False
-                    if dominant_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
-                    else bool(cps_terms.get("requires_site_delivery", True))
-                ),
+                requires_site_delivery=eff_req_delivery,
+                freight_zone=freight_zone,
+                cold_chain=eff_cold_chain,
+                freight_note_detail=freight_detail,
             )
         ind_tot = indirects.total_indirects_ht
         total_low_ht = round(total_low_dir + ind_tot * 0.85, 2)
@@ -1525,11 +1631,10 @@ def compute_grounded_cost_scenarios(
             "payment_days": int(payment_days_override or _safe_float(cps_terms.get("payment_days"), 90) or 90),
             "retenue_garantie_pct": float(_safe_float(cps_terms.get("retenue_garantie_pct"), 0.0) or 0.0),
             "caution_pct": float(_safe_float(cps_terms.get("caution_pct"), 0.0) or 0.0),
-            "requires_site_delivery": (
-                False
-                if dominant_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
-                else bool(cps_terms.get("requires_site_delivery", True))
-            ),
+            "requires_site_delivery": eff_req_delivery,
+            "freight_zone": freight_zone,
+            "cold_chain": eff_cold_chain,
+            "freight_note_detail": freight_detail,
         },
     )
 
@@ -1602,6 +1707,9 @@ def compute_scenario_fit_and_breakeven(
                 if dom_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
                 else bool(cps_terms.get("requires_site_delivery", True))
             ),
+            freight_zone=str(cps_terms.get("freight_zone") or "hub"),
+            cold_chain=bool(cps_terms.get("cold_chain", False)),
+            freight_note_detail=str(cps_terms.get("freight_note_detail") or ""),
         )
         total_ht = round(direct_ht + ind.total_indirects_ht, 2)
         margin_dh = round(awarded_amount_ht - total_ht, 2)

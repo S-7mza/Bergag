@@ -835,6 +835,7 @@ async def run_ai_auto_analysis(
                         config=cfg,
                         source_type=source_type,
                         title=str(getattr(t, "title", None) or ""),
+                        delivery_location=str(getattr(t, "execution_place", None) or getattr(t, "delivery_location", None) or ""),
                         comparable_count=len(_sim_amts),
                         comparable_p25_ttc=_p25,
                         comparable_p50_ttc=_p50,

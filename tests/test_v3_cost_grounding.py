@@ -959,6 +959,82 @@ def test_p1_heuristic_archetype_classification():
     assert _infer_line_archetype_heuristic("Gestion du service de restauration internat") == "PER_DIEM_UNIT"
 
 
+def test_p2_tiered_freight_cold_chain_and_js_parity():
+    """#434764 FUJIFILM to Zagora: remote zone (4%) × 1.25 + 1,200 DH cold-chain handling,
+    with exact Python ↔ JS simulator parity (<= 0.05 DH)."""
+    import json
+    import subprocess
+    from src.engine.v3.cost_grounding import classify_moroccan_freight_profile
+
+    z_hub, cc_hub, _ = classify_moroccan_freight_profile(delivery_location="Casablanca", title="Achat PC portables")
+    assert (z_hub, cc_hub) == ("hub", False)
+
+    z_zag, cc_zag, lbl_zag = classify_moroccan_freight_profile(
+        delivery_location="Zagora",
+        title="Films radiologie FUJIFILM",
+    )
+    assert (z_zag, cc_zag) == ("remote", True)
+    assert "Zagora" in lbl_zag and "isotherme" in lbl_zag
+
+    z_dakh, _, _ = classify_moroccan_freight_profile(delivery_location="Dakhla", title="Matériel réseau")
+    assert z_dakh == "south"
+
+    ind_hub = compute_moroccan_indirects_ht(direct_base_cost_ht=73125.0, freight_zone="hub", cold_chain=False)
+    ind_zag = compute_moroccan_indirects_ht(direct_base_cost_ht=73125.0, freight_zone="remote", cold_chain=True)
+    # Hub = 73,125 × 2% = 1,462.50; Zagora cold-chain = 73,125 × 4% × 1.25 + 1,200 = 4,856.25
+    assert ind_hub.logistics_ht == 1462.50
+    assert ind_zag.logistics_ht == 4856.25
+    assert ind_zag.logistics_ht > ind_hub.logistics_ht * 3
+
+    # Verify exact JS parity via Node
+    js_out = subprocess.check_output(
+        [
+            "node",
+            "-e",
+            "const sim = require('./src/api/static/js/components/cost_simulator.js');"
+            "console.log(JSON.stringify(sim.computeMoroccanIndirectsHt({direct_base_cost_ht:73125,freight_zone:'remote',cold_chain:true,source_type:'bdc',warranty_months:12,payment_days:90})));",
+        ],
+        text=True,
+    ).strip()
+    js_ind = json.loads(js_out)
+    assert abs(js_ind["logistics_ht"] - ind_zag.logistics_ht) <= 0.05
+    assert abs(js_ind["total_indirects_ht"] - ind_zag.total_indirects_ht) <= 0.05
+
+
+def test_p2_volume_aware_b2b_discount_bands():
+    def _run(qty: float, arch: str = "SKU_HARDWARE"):
+        return compute_grounded_cost_scenarios(
+            line_items=[{"item_order": 1, "designation": "Item", "quantity": qty}],
+            plan={"lines": [{"item_order": 1, "archetype": arch}]},
+            evidence_rows=[{
+                "line_order": 1,
+                "supplier_name": "DistMA",
+                "match_type": "exact",
+                "price_raw": 1000.0,
+                "currency": "MAD",
+                "tax_basis": "HT",
+                "price_ht_normalized": 1000.0,
+                "verification_status": "GROUNDED_WEB",
+                "source_url": "https://dist.ma/p",
+            }],
+        ).lines[0]
+
+    s_small = _run(2)    # <= 5: -5% low / 0% base / +10% high
+    s_std = _run(15)     # 6..49: -15% low / 0% base / +10% high
+    s_bulk = _run(60)    # >= 50: -22% low / 0% base / +8% high
+    assert round(s_small.low_cost_ht / s_small.base_cost_ht, 2) == 0.95
+    assert round(s_std.low_cost_ht / s_std.base_cost_ht, 2) == 0.85
+    assert round(s_bulk.low_cost_ht / s_bulk.base_cost_ht, 2) == 0.78
+    assert round(s_bulk.high_cost_ht / s_bulk.base_cost_ht, 2) == 1.08
+
+    saas_small = _run(3, "SAAS_LICENSE")   # <= 5: -5% / 0% / +5%
+    saas_bulk = _run(100, "SAAS_LICENSE")  # >= 50: -22% / -8% / +5%
+    assert saas_small.base_cost_ht == 3000.0
+    assert saas_bulk.low_cost_ht == 78000.0
+    assert saas_bulk.base_cost_ht == 92000.0
+
+
+
 
 
 

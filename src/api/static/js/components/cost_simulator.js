@@ -25,6 +25,13 @@
         return Math.round((Number(val) + Number.EPSILON) * 100) / 100;
     }
 
+    const FREIGHT_ZONES = {
+        hub: [0.02, 500, 6000],
+        regional: [0.025, 750, 9000],
+        remote: [0.04, 1800, 14000],
+        south: [0.055, 3000, 20000],
+    };
+
     function computeMoroccanIndirectsHt(opts) {
         const direct = Number(opts?.direct_base_cost_ht || 0);
         if (direct <= 0) {
@@ -45,7 +52,18 @@
         const rawRgPct = Number(opts?.retenue_garantie_pct || 0);
         const hasEffortWbs = Boolean(opts?.has_effort_wbs);
 
-        const logistics = requiresSite ? r2(Math.min(Math.max(direct * 0.02, 500), 8000)) : 0;
+        let logistics = 0;
+        if (requiresSite) {
+            const zKey = Object.prototype.hasOwnProperty.call(FREIGHT_ZONES, opts?.freight_zone)
+                ? opts.freight_zone
+                : 'hub';
+            const [ratePct, minHt, maxHt] = FREIGHT_ZONES[zKey];
+            if (opts?.cold_chain) {
+                logistics = r2(Math.min(Math.max(direct * ratePct * 1.25 + 1200, minHt + 1200), maxHt + 4000));
+            } else {
+                logistics = r2(Math.min(Math.max(direct * ratePct, minHt), maxHt));
+            }
+        }
 
         const effCautionPct = rawCautionPct > 0 ? rawCautionPct : (isAo ? 1.5 : 0);
         const cautionFee = effCautionPct > 0 ? r2(Math.max(direct * (effCautionPct / 100) * 0.025, 250)) : 0;
@@ -140,6 +158,8 @@
             caution_pct: Number(baseTerms.caution_pct || 0),
             has_effort_wbs: domArch === 'EFFORT_WBS',
             requires_site_delivery: baseTerms.requires_site_delivery !== false && !['SAAS_LICENSE', 'AD_MEDIA_SPEND', 'LABOR_FTE_FLOOR'].includes(domArch),
+            freight_zone: baseTerms.freight_zone || 'hub',
+            cold_chain: Boolean(baseTerms.cold_chain),
         });
         const totalHt = r2(directHt + indirects.total_indirects_ht);
         const totalTtc = r2(totalHt * (1 + tvaRate / 100));
