@@ -132,26 +132,37 @@ def build_default_documentation_register(
             )
         )
 
-    # Append Stage 1 LLM-discovered docs cleanly
+    # Append Stage 1 LLM-discovered docs cleanly (preserving lifecycle_stage & source_category)
+    _valid_stages = {"bid_submission", "provisional_award", "pre_mobilisation", "execution", "renewal"}
+    _valid_src_cats = {"legal_rule", "authority_requirement", "tender_specific", "observed_practice"}
     for idx, d in enumerate(stage1_docs or [], start=1):
         if not isinstance(d, dict):
             continue
         dname = str(d.get("name") or d.get("document_name") or "").strip()
         if not dname:
             continue
-        conditional_docs.append(
-            _make_doc(
-                f"DOC-EXT-{idx}",
-                dname,
-                "conditional_eligibility",
-                "CONDITIONALLY_REQUIRED_AT_SUBMISSION",
-                str(d.get("reason") or "Détecté dans l'avis / les pièces jointes."),
-                str(d.get("responsible") or "SUPPLIER_OR_MANUFACTURER"),
-                "SUBMISSION",
-                source_doc=d.get("source"),
-                priority="MEDIUM",
-            )
+        raw_stage = str(d.get("stage") or d.get("lifecycle_stage") or "bid_submission").strip().lower()
+        stage = raw_stage if raw_stage in _valid_stages else "bid_submission"
+        raw_src_cat = str(d.get("source_category") or "tender_specific").strip().lower()
+        src_cat = raw_src_cat if raw_src_cat in _valid_src_cats else "tender_specific"
+        is_post = stage == "provisional_award"
+        doc_obj = _make_doc(
+            f"DOC-EXT-{idx}",
+            dname,
+            "after_award" if is_post else "conditional_eligibility",
+            "REQUIRED_AFTER_AWARD" if is_post else "CONDITIONALLY_REQUIRED_AT_SUBMISSION",
+            str(d.get("reason") or "Détecté dans l'avis / les pièces jointes."),
+            str(d.get("responsible") or "SUPPLIER_OR_MANUFACTURER"),
+            "AFTER_AWARD" if is_post else "SUBMISSION",
+            source_doc=d.get("source"),
+            priority="MEDIUM",
         )
+        doc_obj["lifecycle_stage"] = stage
+        doc_obj["source_category"] = src_cat
+        if is_post:
+            after_award_docs.append(doc_obj)
+        else:
+            conditional_docs.append(doc_obj)
 
     # C. Post-award docs
     if procurement_compliance.get("electronic_confirmation_required"):

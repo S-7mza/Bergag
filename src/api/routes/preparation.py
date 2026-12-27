@@ -313,6 +313,37 @@ async def _load_latest_v3_documentation(
     return None
 
 
+async def _load_latest_v3_milestones(
+    session: AsyncSession,
+    tenant_id: Optional[object],
+    portal_id: int,
+) -> List[Dict[str, Any]]:
+    from sqlalchemy import desc
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.ai_auto import AiAnalysisRun
+
+    try:
+        tid = parse_tenant_uuid(tenant_id)
+        row = (
+            await session.execute(
+                select(AiAnalysisRun.result_json)
+                .where(
+                    AiAnalysisRun.tenant_id == tid,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.result_json.is_not(None),
+                )
+                .order_by(desc(AiAnalysisRun.created_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if isinstance(row, dict) and isinstance(row.get("milestones"), list):
+            return [m for m in row["milestones"] if isinstance(m, dict)]
+    except Exception:
+        pass
+    return []
+
+
 def _merge_v3_docs_into_checklist(
     checklist: List[Dict[str, Any]],
     documentation: Optional[Dict[str, Any]],
@@ -497,6 +528,47 @@ async def get_tender_preparation(
             )
         except Exception as exc:
             logger.debug(f"Documents Hub matrix unavailable for #{portal_id}: {exc}")
+
+        from src.engine.compliance.timeline_builder import build_preparation_timeline
+        v3_milestones = await _load_latest_v3_milestones(session, current_user.tenant_id, portal_id)
+        timeline = build_preparation_timeline(
+            portal_id=portal_id,
+            source_type=(tender.source_type or "bdc").lower(),
+            deadline_at=tender.deadline_at,
+            caution_provisoire_mad=float(ao.caution_provisoire_mad) if (ao and getattr(ao, "caution_provisoire_mad", None)) else None,
+            visite_obligatoire=bool(ao and getattr(ao, "visite_obligatoire", False)),
+            visite_date=getattr(ao, "visite_date", None) if ao else None,
+            v3_milestones=v3_milestones,
+        )
+        active_reminders: List[Dict[str, Any]] = []
+        try:
+            from src.core.tenant_context import parse_tenant_uuid
+            from src.models.agent import DossierReminder
+            tid = parse_tenant_uuid(current_user.tenant_id)
+            rem_rows = (
+                await session.execute(
+                    select(DossierReminder)
+                    .where(
+                        DossierReminder.tenant_id == tid,
+                        DossierReminder.portal_id == int(portal_id),
+                        DossierReminder.status == "scheduled",
+                    )
+                    .order_by(DossierReminder.remind_at.asc())
+                )
+            ).scalars().all()
+            active_reminders = [
+                {
+                    "id": str(r.id),
+                    "text": r.text,
+                    "remind_at": r.remind_at.isoformat() if r.remind_at else None,
+                    "status": r.status,
+                    "document_type_code": r.document_type_code,
+                }
+                for r in rem_rows
+            ]
+        except Exception as exc:
+            logger.debug(f"Could not load dossier reminders for #{portal_id}: {exc}")
+
         return {
             "success": True,
             "tender": _serialize_tender_summary(tender, ao),
@@ -504,8 +576,44 @@ async def get_tender_preparation(
             "preparation": state,
             "readiness": readiness,
             "compliance_matrix": compliance_matrix,
+            "timeline": timeline,
+            "active_reminders": active_reminders,
             "ai_configured": bool(settings.gemini_api_key or settings.openai_api_key),
         }
+
+
+@router.post("/{portal_id}/preparer/arm-reminders")
+async def arm_preparation_reminders(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Idempotently schedule critical-path DossierReminder rows for this BDC/AO."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.engine.compliance.timeline_builder import arm_dossier_timeline_reminders, build_preparation_timeline
+
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    tid = parse_tenant_uuid(current_user.tenant_id)
+    v3_milestones = await _load_latest_v3_milestones(session, tid, portal_id)
+    timeline = build_preparation_timeline(
+        portal_id=portal_id,
+        source_type=(tender.source_type or "bdc").lower(),
+        deadline_at=tender.deadline_at,
+        caution_provisoire_mad=float(ao.caution_provisoire_mad) if (ao and getattr(ao, "caution_provisoire_mad", None)) else None,
+        visite_obligatoire=bool(ao and getattr(ao, "visite_obligatoire", False)),
+        visite_date=getattr(ao, "visite_date", None) if ao else None,
+        v3_milestones=v3_milestones,
+    )
+    res = await arm_dossier_timeline_reminders(
+        session,
+        tenant_id=tid,
+        portal_id=portal_id,
+        user_id=getattr(current_user, "id", None),
+        timeline=timeline,
+        tender_status=getattr(tender, "status", None),
+    )
+    await session.commit()
+    return {"success": True, "timeline": timeline, **res}
 
 
 @router.put("/{portal_id}/preparer")

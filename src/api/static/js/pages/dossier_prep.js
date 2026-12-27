@@ -87,6 +87,11 @@ function dossierPrepPage(portalId) {
         newEqSpecs: '',
         newEqQty: 1,
 
+        timeline: null,
+        activeReminders: [],
+        timelineOpen: false,
+        armingReminders: false,
+
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (ok) {
@@ -114,6 +119,8 @@ function dossierPrepPage(portalId) {
                 this.aiConfigured = !!data.ai_configured;
                 this.prep = data.preparation || this.prep;
                 this.readiness = data.readiness || this.readiness;
+                this.timeline = data.timeline || null;
+                this.activeReminders = data.active_reminders || [];
                 try { this._savedSnapshot = JSON.stringify(this.prep); } catch (_) { this._savedSnapshot = ''; }
             } catch (e) {
                 this.error = 'Erreur réseau lors du chargement de la préparation.';
@@ -136,6 +143,30 @@ function dossierPrepPage(portalId) {
             this.headerMenuOpen = false;
             this.openSourcingMenuId = null;
             window.scrollTo({ top: 0, behavior: 'smooth' });
+        },
+
+        async armReminders() {
+            if (this.armingReminders) return;
+            this.armingReminders = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/arm-reminders`, {});
+                if (res.ok) {
+                    const data = await res.json();
+                    this.timeline = data.timeline || this.timeline;
+                    this.activeReminders = data.reminders || this.activeReminders;
+                    this.timelineOpen = true;
+                    const msg = data.skipped_terminal
+                        ? 'Dossier clôturé ou annulé : aucun rappel programmé.'
+                        : (data.created > 0
+                            ? `${data.created} rappel(s) critique(s) activé(s) (in-app & email).`
+                            : 'Tous les rappels critiques sont déjà actifs.');
+                    if (window.Alpine?.store('toast')) window.Alpine.store('toast').show(msg, 'success');
+                }
+            } catch (_) {
+                if (window.Alpine?.store('toast')) window.Alpine.store('toast').show('Erreur lors de l’activation des rappels.', 'error');
+            } finally {
+                this.armingReminders = false;
+            }
         },
 
         jumpToBlocker(blk) {

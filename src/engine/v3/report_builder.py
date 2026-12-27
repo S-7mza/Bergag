@@ -412,6 +412,16 @@ def build_v3_report(
             {"task_id": f"CHK-{i:02d}", "task": str(c), "category": "PRE_SUBMISSION", "priority": "HIGH", "responsible_party": "PRE_SALES", "required_evidence": None, "deadline": deadline_str, "status": "PENDING", "decision_dependency": verdict}
             for i, c in enumerate(stage1.get("checklist") or [], start=1)
         ],
+        "milestones": [
+            {
+                "type": str(m.get("type") or "").strip().lower(),
+                "date_iso": m.get("date_iso"),
+                "mandatory": bool(m.get("mandatory", True)),
+                "detail": str(m.get("detail") or "")[:120],
+            }
+            for m in (stage1.get("milestones") or [])
+            if isinstance(m, dict) and m.get("type")
+        ],
         "action_plan": {
             "before_internal_approval": conds,
             "before_submission": list(stage1.get("checklist") or []),

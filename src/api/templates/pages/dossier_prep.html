@@ -3,7 +3,7 @@
 {% block title %}Préparation Dossier #{{ portal_id }} &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/dossier_prep.js?v=20261226a"></script>
+<script src="/static/js/pages/dossier_prep.js?v=20261227a"></script>
 {% endblock %}
 
 {% block content %}
@@ -121,6 +121,48 @@
                                     class="text-left px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-[11px] text-amber-200 transition-colors">
                                 <span x-text="'⚠️ ' + blk + ' →'"></span>
                             </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Collapsible Critical-Path Timeline & Auto-Reminders Strip (Zero crowding when collapsed) -->
+                <div x-show="timeline && (timeline.steps || []).length > 0" x-cloak
+                     class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 space-y-2 text-[11px]">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <button type="button" @click="timelineOpen = !timelineOpen"
+                                class="flex items-center gap-2 text-left min-w-0 flex-1">
+                            <span class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-bold text-[10px] shrink-0">Rétroplanning</span>
+                            <span class="text-slate-200 font-semibold truncate"
+                                  x-text="timeline?.next_step ? (timeline.next_step.target_label + ' · ' + timeline.next_step.title) : 'Calendrier prêt'"></span>
+                            <span class="text-slate-400 shrink-0" x-text="timelineOpen ? '▴' : '▾'"></span>
+                        </button>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <span x-show="activeReminders.length > 0"
+                                  class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold text-[10px]"
+                                  x-text="activeReminders.length + ' rappel(s) actif(s)'"></span>
+                            <button type="button" @click="armReminders()" :disabled="armingReminders"
+                                    class="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 font-bold text-[10px] disabled:opacity-50 whitespace-nowrap">
+                                <span x-text="armingReminders ? 'Activation...' : (activeReminders.length > 0 ? 'Vérifier rappels' : 'Activer rappels auto')"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <div x-show="timelineOpen" x-cloak class="space-y-1.5 pt-2 border-t border-slate-800/80">
+                        <template x-for="st in (timeline?.steps || [])" :key="st.key">
+                            <div class="flex items-start justify-between gap-2 py-1 px-2 rounded-lg"
+                                 :class="st.is_post_award ? 'bg-indigo-500/5 border border-indigo-500/20' : (st.is_urgent ? 'bg-amber-500/10 border border-amber-500/30' : 'bg-slate-900/60')">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="font-mono text-[10px] font-bold"
+                                              :class="st.is_post_award ? 'text-indigo-300' : (st.is_past ? 'text-slate-500 line-through' : (st.is_urgent ? 'text-amber-300' : 'text-cyan-300'))"
+                                              x-text="st.target_label"></span>
+                                        <span class="font-semibold text-slate-100" :class="st.is_past ? 'text-slate-500 line-through' : ''" x-text="st.title"></span>
+                                    </div>
+                                    <div x-show="st.detail" class="text-[10px] text-slate-400 mt-0.5" x-text="st.detail"></div>
+                                </div>
+                                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0"
+                                      :class="st.is_post_award ? 'bg-indigo-500/20 text-indigo-200' : 'bg-slate-800 text-slate-300'"
+                                      x-text="st.is_post_award ? 'Art. 43 / Post-attr.' : 'Avant dépôt'"></span>
+                            </div>
                         </template>
                     </div>
                 </div>

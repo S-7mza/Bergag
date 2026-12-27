@@ -24,7 +24,7 @@ def build_stage1_audit_system_prompt() -> str:
         "La quantité commandée est exprimée dans l'unité de vente du bordereau.\n"
         "4. Liste dans 'ambiguities' tout élément flou qui peut changer le prix de >15% "
         "(norme, grammage, diamètre, taille, stérilité, marque imposée) + 'assumed'.\n"
-        "5. Extrais les documents exigés ou conditionnels ('conditional_docs') avec la source et le responsable.\n"
+        "5. Extrais les documents exigés ou conditionnels ('conditional_docs') avec leur étape ('stage'), origine ('source_category'), source et responsable, ainsi que les jalons datés du DCE ('milestones' : visite des lieux, échantillons, caution, date limite questions).\n"
         "6. Compare le marché au PROFIL fourni. Ne suppose aucun agrément absent du profil.\n"
         "7. Chaque point bloquant a une sévérité : bloquant | majeur | mineur.\n"
         "Réponds UNIQUEMENT en JSON valide conforme au schéma:\n"
@@ -32,11 +32,12 @@ def build_stage1_audit_system_prompt() -> str:
         '"severity":"bloquant|majeur|mineur","detail":"<=120 car.","source":"<=60 car."}],'
         '"lines":[{"n":int,"pack_unit":"string","units_per_pack":int_or_null,"spec_norm":"<=100 car.",'
         '"ambiguities":["<=80 car."],"assumed":"<=80 car. ou null","docs_required":["<=40 car."]}],'
-        '"conditional_docs":[{"name":"string","reason":"<=100 car.","responsible":"BIDDER|SUPPLIER|MANUFACTURER|PARTNER|AUTHORITY","source":"<=60 car."}],'
+        '"conditional_docs":[{"name":"string","reason":"<=100 car.","stage":"bid_submission|provisional_award|pre_mobilisation|execution","source_category":"legal_rule|authority_requirement|tender_specific","responsible":"BIDDER|SUPPLIER|MANUFACTURER|PARTNER|AUTHORITY","source":"<=60 car."}],'
+        '"milestones":[{"type":"site_visit|samples|caution|qa_cutoff","date_iso":"YYYY-MM-DD ou null","mandatory":bool,"detail":"<=80 car."}],'
         '"conflicts":["<=100 car."],'
         '"coverage":{"files_read":["string"],"gaps":["string"]},'
         '"gate_inputs":{"profile_match":"oui|partiel|non","regulatory_risk":"faible|moyen|eleve","timeline_feasible":bool_or_null},'
-        '"checklist":["<=80 car."]}'
+        '"checklist":["<=80 car. (points à vérifier avant décision Go/No-Go)"]}'
     )
 
 
