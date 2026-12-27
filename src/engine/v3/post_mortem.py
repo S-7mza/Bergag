@@ -224,15 +224,37 @@ def compute_ao_prebid_corridor(
         contract_note = "Marché-cadre : vérifier les quantités minimales / maximales au BPDE avant de calibrer la marge."
 
     conflicts: List[str] = []
+    regulation_regime = "decree_2_22_431"
+    regulation_note: Optional[str] = None
     vis_db = bool(getattr(ao_detail, "visite_obligatoire", False))
     vis_date = getattr(ao_detail, "visite_date", None)
     if dce_text:
+        m_sdl = re.search(
+            r"r[èe]glement\s+des\s+march[ée]s\s+(?:de\s+(?:la\s+soci[ée]t[ée]\s+)?)?([^\n.;,]{4,60})",
+            dce_text,
+            re.IGNORECASE,
+        )
+        if m_sdl and not re.search(r"2[\-\s]?22[\-\s]?431|march[ée]s\s+publics\s*$", m_sdl.group(1), re.IGNORECASE):
+            buyer_reg = " ".join(m_sdl.group(1).split()).strip()
+            regulation_regime = "internal_sdl"
+            regulation_note = (
+                f"Règlement interne détecté ({buyer_reg}) : les seuils Décret 2-22-431 Art. 44 "
+                f"({low_pct:.0f}% / +{high_pct:.0f}%) sont affichés à titre indicatif — vérifier le règlement interne."
+            )
         if not vis_db and re.search(r"visite\s+des\s+lieux\s+obligatoire", dce_text, re.IGNORECASE):
             d_hint = f" (date portail : {vis_date})" if vis_date else ""
             conflicts.append(
                 f"Contradiction fiche/DCE : visite_obligatoire=Non en base, mais le DCE mentionne "
                 f"une « visite des lieux obligatoire »{d_hint} — risque d'élimination si attestation manquante."
             )
+        if re.search(r"[ée]talonnage.{0,90}organisme\s+agr[ée][ée]", dce_text, re.IGNORECASE | re.DOTALL):
+            conflicts.append("Étalonnage par organisme agréé exigé — prévoir certificat/coût de sous-traitance métrologique.")
+        if re.search(r"tous\s+les\s+(?:six|6)\s+mois", dce_text, re.IGNORECASE):
+            conflicts.append("Facturation semestrielle (tous les 6 mois) — impact BFR / trésorerie important à intégrer au prix.")
+        if re.search(r"p[ée]nalit[ée].{0,160}\b\d[\d\s.,]*\s*(?:dhs?|mad|dirhams?)", dce_text, re.IGNORECASE | re.DOTALL):
+            m_pen = re.search(r"p[ée]nalit[ée].{0,160}?(\d[\d\s.,]*\s*(?:dhs?|mad|dirhams?))", dce_text, re.IGNORECASE | re.DOTALL)
+            if m_pen:
+                conflicts.append(f"Pénalité forfaitaire de retard détectée : {' '.join(m_pen.group(1).split())}/jour (plafond usuel 10%).")
         if re.search(r"\b(\d+)\s*\(\s*[a-zà-ÿ]+\s*\)\s*ans?\s+d['’]exp[ée]rience|\b\d+\s*ans?\s+d['’]exp[ée]rience\s+minimum", dce_text, re.IGNORECASE):
             conflicts.append("Profils / années d'expérience minimale exigés dans le DCE — vérifier l'équipe avant chiffrage.")
 
@@ -248,6 +270,8 @@ def compute_ao_prebid_corridor(
         "caution_pct_of_estimation": caution_pct,
         "contract_form": contract_form or None,
         "contract_note": contract_note,
+        "regulation_regime": regulation_regime,
+        "regulation_note": regulation_note,
         "attribution_mode": getattr(ao_detail, "attribution_mode", None) or "Mieux-disante (Art. 43–44)",
         "is_closed_pending_award": pending_award,
         "awarded_amount_ttc": None,

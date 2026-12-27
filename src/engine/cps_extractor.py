@@ -469,7 +469,8 @@ class CPSDeterministicExtractor:
             (r"\bprix\s+(?:sont\s+)?fermes?\s+et\s+non\s+r[ée]visables\b", "Prix fermes et non révisables"),
             (r"\bmieux[\s\-]?disant|note\s+technique\s+(?:min(?:imale|imum)|[ée]liminatoire)\b", "Évaluation Mieux-Disant / Note technique éliminatoire"),
             (r"\b(?:ing[ée]nieur|technicien|chef\s+de\s+(?:projet|mission)|auditeur|consultant|expert[\s\-]formateur).{0,45}(?:cv|dipl[ôo]me|ans?\s+d['’]exp[ée]rience)\b", "Profils & CVs qualifiés exigés au dossier technique"),
-            (r"\badditif|rectificatif\b", "Mention d'Additif / Rectificatif à vérifier"),
+            (r"[ée]talonnage.{0,90}organisme\s+agr[ée][ée]", "Étalonnage par organisme agréé exigé (métrologie)"),
+            (r"\b(?:rectificatif|modificatif|erratum|additif\s+(?:n[°o\s]*\d|au\s+(?:cps|rc|dao)))\b", "Mention d'Additif / Rectificatif à vérifier"),
         ]
         for pat, label in blocker_rules:
             if re.search(pat, norm_corpus, re.IGNORECASE):
@@ -514,6 +515,21 @@ class CPSDeterministicExtractor:
             commercial_terms.append(f"Garantie : {warranty}")
         if re.search(r"(?:d[ée]lai\s+d['’]intervention|intervention\s+sur\s+site|24\s*h?\s*/\s*24|7\s*j?\s*/\s*7|t[ée]l[ée]maintenance|support\s+technique)", norm_corpus, re.IGNORECASE):
             commercial_terms.append("SAV / Support ou intervention sur site")
+        if re.search(r"tous\s+les\s+(?:six|6)\s+mois", norm_corpus, re.IGNORECASE):
+            commercial_terms.append("Paiement semestriel (impact BFR)")
+        elif re.search(r"tous\s+les\s+(?:trois|3)\s+mois|trimestriel", norm_corpus, re.IGNORECASE):
+            commercial_terms.append("Paiement trimestriel")
+        m_pen_amt = re.search(
+            r"p[ée]nalit[ée].{0,160}?(\d[\d\s.,]*\s*(?:dhs?|mad|dirhams?))",
+            norm_corpus,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m_pen_amt:
+            commercial_terms.append(f"Pénalité retard : {' '.join(m_pen_amt.group(1).split())}/jour")
+        if re.search(r"garantie\s+minimale.{0,120}\b3\s*ans?\b", norm_corpus, re.IGNORECASE | re.DOTALL):
+            commercial_terms.append("Garantie minimale 3 ans (pièces/MO/déplacement)")
+        if re.search(r"reconductible.{0,140}\b(?:trois|3)\s+ann[ée]es?", norm_corpus, re.IGNORECASE | re.DOTALL):
+            commercial_terms.append("Marché reconductible (max 3 ans)")
 
         # 7. Key deliverables (consulting & IT)
         deliverable_patterns = [

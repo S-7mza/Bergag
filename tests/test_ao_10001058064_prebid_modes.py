@@ -135,3 +135,54 @@ def test_post_mortem_hash_never_collides_with_prebid_hash():
     assert pm_h.startswith("pm_")
     assert not pb_h.startswith("pm_")
     assert pm_h != pb_h
+
+
+def test_extract_dce_texts_for_prompt_includes_text_key(tmp_path):
+    """Regression: omitting 'text' from files_included starved all 8 LLM/compliance callers of PDF content."""
+    import zipfile
+    from src.api.routes.ao_brief import extract_dce_texts_for_prompt
+
+    zp = tmp_path / "tender_10001058064.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr("CPS_AO_22.txt", "BORDEREAU DES PRIX N°01\nEtalonnage annuel validé par un organisme agréé.")
+    bundle = extract_dce_texts_for_prompt(zp, max_chars=12000, source_type="ao")
+    assert len(bundle["files_included"]) == 1
+    f0 = bundle["files_included"][0]
+    assert "text" in f0 and "BORDEREAU DES PRIX" in f0["text"]
+
+
+def test_sdl_regulation_cost_drivers_and_no_false_additif_alert():
+    from src.engine.cps_extractor import CPSDeterministicExtractor
+
+    rich_dce = (
+        "Conformément au règlement des marchés de Casablanca Prestations.\n"
+        "Le marché reconductible portera sur une durée d'une année, sans excéder trois années consécutives.\n"
+        "Durée de garantie minimale du Kit indicateur est de trois (3) ans.\n"
+        "Le paiement sera effectué tous les six mois.\n"
+        "Pénalité forfaitaire par jour calendaire de retard de 500,00 Dhs.\n"
+        "Etalonnage annuel validé par un organisme agréé.\n"
+        "1ère étape : Analyse des dossiers administratif, technique et additif.\n"
+    )
+    t, ao = _ao_10001058064()
+    corr = compute_ao_prebid_corridor(t, ao, dce_text=rich_dce)
+    assert corr is not None
+    assert corr["regulation_regime"] == "internal_sdl"
+    assert "indicatif" in (corr["regulation_note"] or "").lower()
+    joined_c = " | ".join(corr["conflicts"])
+    assert "organisme agréé" in joined_c.lower()
+    assert "semestrielle" in joined_c.lower()
+    assert "500,00 dhs" in joined_c.lower()
+
+    findings = CPSDeterministicExtractor.extract(
+        {"portal_id": 10001058064, "source_type": "ao", "title": t.title},
+        attachment_text=rich_dce,
+    )
+    alerts_j = " | ".join(findings.blocking_alerts)
+    terms_j = " | ".join(findings.commercial_terms)
+    assert "Étalonnage par organisme agréé" in alerts_j
+    assert "Mention d'Additif" not in alerts_j
+    assert "Paiement semestriel" in terms_j
+    assert "500,00 dhs" in terms_j.lower()
+    assert "3 ans" in terms_j.lower()
+    assert "reconductible" in terms_j.lower()
+

@@ -402,6 +402,8 @@ def build_api_analysis_payload(
                     f"Plafond(+{_corr['high_threshold_pct']:.0f}%)={_corr['art44_ceiling_ttc']:,.2f} MAD TTC | "
                     f"Caution={_corr['caution_provisoire_mad'] or 'N/C'} MAD{c_pct}"
                 )
+                if _corr.get("regulation_note"):
+                    lines.append(f"REGLEMENT_ACHETEUR: {_corr['regulation_note']}")
                 if _corr.get("contract_note"):
                     lines.append(f"NOTE_FORME_MARCHE: {_corr['contract_note']}")
                 if _corr.get("is_closed_pending_award"):

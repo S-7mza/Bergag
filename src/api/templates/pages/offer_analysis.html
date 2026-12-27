@@ -223,6 +223,7 @@
                                     <span class="font-bold text-slate-100" x-text="Math.round(prebidCorridor.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' + (prebidCorridor.caution_pct_of_estimation != null ? (' (' + prebidCorridor.caution_pct_of_estimation + '%)') : '')"></span>
                                 </div>
                             </div>
+                            <p x-show="prebidCorridor.regulation_note" class="text-[11px] text-cyan-200 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5" x-text="prebidCorridor.regulation_note"></p>
                             <p x-show="prebidCorridor.contract_note" class="text-[11px] text-slate-300" x-text="prebidCorridor.contract_note"></p>
                             <div x-show="(prebidCorridor.conflicts || []).length > 0" class="space-y-1 pt-1 border-t border-slate-800">
                                 <template x-for="(cf, cidx) in (prebidCorridor.conflicts || [])" :key="'pbc-' + cidx">

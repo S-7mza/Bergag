@@ -227,7 +227,8 @@ async def run_v3_analysis_pipeline(
     stage_caller: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Execute full Stage 0 → 1 → 2 → 3 → 4 pipeline and return validated v3.0 report + token totals."""
-    input_budget = int(config.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or 12000)
+    cfg_in = int(config.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or (32000 if source_type == "ao" else 12000))
+    input_budget = max(32000, cfg_in) if source_type == "ao" else max(4000, cfg_in)
     facts_payload, dce_digest = build_api_analysis_payload(
         tender=tender,
         source_type=source_type,

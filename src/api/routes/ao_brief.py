@@ -136,22 +136,26 @@ _HIGH_SIGNAL_CLAUSE_RE = re.compile(
     r"(?:caution|d[ée]lai|p[ée]nalit[ée]|garantie|retenue|r[ée]vision\s+des\s+prix|"
     r"qualification|classification|agr[ée]ment|chiffre\s+d['’]affaires|capacit[ée]|"
     r"[ée]chantillon|d[ée]monstration|visite\s+des\s+lieux|crit[èe]re|notation|"
-    r"mieux[\s\-]?disant|bordereau|prix\s+n[°o]|sous[\s\-]?traitance|article\s+\d+|lot\s+\d+)",
+    r"mieux[\s\-]?disant|bordereau|d[ée]tail\s+estimatif|prix\s+n[°o]|sous[\s\-]?traitance|"
+    r"dossier\s+administratif|dossier\s+technique|offre\s+technique|jugement\s+des\s+offres|"
+    r"r[èe]glement\s+des\s+march[ée]s|reconduct|tous\s+les\s+(?:six|6|trois|3)\s+mois|"
+    r"[ée]talonnage|organisme\s+agr[ée][ée]|modalit[ée]s?\s+de\s+r[èe]glement|"
+    r"annexe|acte\s+d['’]engagement|d[ée]claration\s+sur\s+l['’]honneur|article\s+\d+|lot\s+\d+)",
     re.IGNORECASE,
 )
 
 
 def _smart_slice_procurement_text(text: str, slice_limit: int) -> Tuple[str, bool]:
     """
-    Preserves document intro (45% of budget) AND targeted high-signal clause excerpts
-    (qualifications, caution, délais, notation, bordereau) from later pages (55% of budget)
-    instead of cutting off after boilerplate decree articles.
+    Preserves document intro (25% of budget) AND targeted high-signal clause excerpts
+    (BPDE tables, qualifications, caution, délais, paiement, garanties, RC Art. 5/14/15)
+    from later pages (75% of budget) instead of wasting budget on TOC boilerplate.
     """
     if len(text) <= slice_limit:
         return text, False
 
-    head_budget = max(800, int(slice_limit * 0.45))
-    tail_budget = max(600, slice_limit - head_budget - 120)
+    head_budget = max(600, int(slice_limit * 0.25))
+    tail_budget = max(800, slice_limit - head_budget - 120)
     head = text[:head_budget].rstrip()
 
     remainder = text[head_budget:]
@@ -238,7 +242,12 @@ def extract_dce_texts_for_prompt(
 
         files_left = max(1, len(ranked) - idx)
         fair_share = max(2500, remaining // files_left)
-        top_share_ratio = 0.55 if (source_type == "bdc" and prio in (0, 1)) else 0.42
+        if source_type == "bdc" and prio in (0, 1):
+            top_share_ratio = 0.55
+        elif source_type == "ao" and prio in (0, 2, 3):
+            top_share_ratio = 0.50
+        else:
+            top_share_ratio = 0.42
         slice_limit = min(remaining, max(fair_share, int(max_chars * top_share_ratio)))
 
         sliced_text, truncated = _smart_slice_procurement_text(text, slice_limit)
@@ -250,6 +259,7 @@ def extract_dce_texts_for_prompt(
         files_included.append({
             "filename": ef.filename,
             "role": role_label,
+            "text": sliced_text,
             "chars": len(sliced_text),
             "total_chars": orig_len,
             "truncated": truncated,

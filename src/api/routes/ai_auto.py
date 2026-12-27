@@ -451,9 +451,10 @@ async def run_ai_auto_analysis(
             ),
             "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
         }
-    input_budget = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or (24000 if source_type == "ao" else 12000))
+    cfg_in = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or (32000 if source_type == "ao" else 12000))
+    input_budget = max(32000, cfg_in) if source_type == "ao" else max(4000, cfg_in)
     dce_bundle = await asyncio.to_thread(
-        extract_dce_texts_for_prompt, zip_path, max_chars=max(4000, input_budget), source_type=source_type
+        extract_dce_texts_for_prompt, zip_path, max_chars=input_budget, source_type=source_type
     )
     outcome_row = (
         await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
