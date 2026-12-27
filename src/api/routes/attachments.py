@@ -1423,45 +1423,119 @@ async def get_tender_history(
         ).scalar_one_or_none() if t.buyer_id else None
         buyer_toks = _build_related_toks(buyer_name or "")
         cur_toks = _build_related_toks(t.title or "", buyer_toks)
-        if len(cur_toks) >= 2 and t.buyer_id is not None:
-            peers = (
-                await session.execute(
-                    select(Tender.portal_id, Tender.reference, Tender.title, Tender.status, Tender.published_at, Tender.deadline_at)
+        if t.buyer_id is not None:
+            from datetime import timedelta as _td
+            src_l = (t.source_type or "bdc").lower()
+            if src_l == "bdc":
+                from src.engine.bdc_relations import BdcLineItem, BdcRelationRow, classify_bdc_relations
+                from src.models.tender import LineItem
+
+                peer_stmt = (
+                    select(
+                        Tender.portal_id,
+                        Tender.reference,
+                        Tender.title,
+                        Tender.status,
+                        Tender.published_at,
+                        Tender.deadline_at,
+                        Tender.last_seen_on_portal_at,
+                    )
                     .where(
                         Tender.buyer_id == t.buyer_id,
-                        Tender.source_type == t.source_type,
+                        Tender.source_type == "bdc",
                         Tender.portal_id != portal_id,
                     )
-                    .order_by(_desc(Tender.published_at))
-                    .limit(120)
                 )
-            ).all()
-            cur_ts = (t.published_at or t.deadline_at).timestamp() if (t.published_at or t.deadline_at) else 0.0
-            for p in peers:
-                p_toks = _build_related_toks(p.title or "", buyer_toks)
-                if len(p_toks) < 2:
-                    continue
-                union_sz = len(cur_toks | p_toks)
-                score = (len(cur_toks & p_toks) / union_sz) if union_sz else 0.0
-                if score < 0.60:
-                    continue
-                p_dt = p.published_at or p.deadline_at
-                p_ts = p_dt.timestamp() if p_dt else 0.0
-                is_newer = p_ts > cur_ts if (p_ts and cur_ts) else (int(p.portal_id) > int(portal_id))
-                src_l = (t.source_type or "bdc").lower()
-                related_tenders.append({
-                    "portal_id": int(p.portal_id),
-                    "reference": p.reference or "",
-                    "title": p.title or "",
-                    "status": p.status or "",
-                    "date_label": p_dt.strftime("%d/%m/%Y") if p_dt else "",
-                    "similarity_pct": int(round(score * 100)),
-                    "relation_label": "Relance probable (postérieur)" if is_newer else "Consultation antérieure liée",
-                    "is_newer": is_newer,
-                    "detail_url": f"/ao/{p.portal_id}" if src_l == "ao" else f"/avis/{p.portal_id}",
-                })
-            related_tenders.sort(key=lambda x: (-x["similarity_pct"], -x["portal_id"]))
-            related_tenders = related_tenders[:5]
+                if t.published_at is not None:
+                    peer_stmt = peer_stmt.where(
+                        Tender.published_at >= t.published_at - _td(days=45),
+                        Tender.published_at <= t.published_at + _td(days=45),
+                    )
+                peers = (await session.execute(peer_stmt.order_by(_desc(Tender.published_at)).limit(80))).all()
+                if peers:
+                    all_pids = [int(t.portal_id)] + [int(p.portal_id) for p in peers]
+                    li_rows = (
+                        await session.execute(
+                            select(LineItem.tender_id, LineItem.designation, LineItem.quantity, LineItem.unit)
+                            .where(LineItem.tender_id.in_(all_pids))
+                            .order_by(LineItem.tender_id, LineItem.item_order)
+                        )
+                    ).all()
+                    li_by_pid: Dict[int, list[BdcLineItem]] = {}
+                    for tid, desig, qty, unit in li_rows:
+                        li_by_pid.setdefault(int(tid), []).append(
+                            BdcLineItem(designation=desig or "", quantity=qty, unit=unit)
+                        )
+                    t_row = BdcRelationRow(
+                        portal_id=int(t.portal_id),
+                        reference=t.reference or "",
+                        title=t.title or "",
+                        status=t.status or "",
+                        published_at=t.published_at,
+                        deadline_at=t.deadline_at,
+                        last_seen_on_portal_at=getattr(t, "last_seen_on_portal_at", None),
+                        source_type="bdc",
+                        line_items=li_by_pid.get(int(t.portal_id), ()),
+                    )
+                    p_rows = [
+                        BdcRelationRow(
+                            portal_id=int(p.portal_id),
+                            reference=p.reference or "",
+                            title=p.title or "",
+                            status=p.status or "",
+                            published_at=p.published_at,
+                            deadline_at=p.deadline_at,
+                            last_seen_on_portal_at=p.last_seen_on_portal_at,
+                            source_type="bdc",
+                            line_items=li_by_pid.get(int(p.portal_id), ()),
+                        )
+                        for p in peers
+                    ]
+                    related_tenders = classify_bdc_relations(
+                        t_row,
+                        p_rows,
+                        buyer_name=buyer_name or "",
+                        max_results=6,
+                        max_relaunch_days=45,
+                    )
+            elif len(cur_toks) >= 2:
+                peers = (
+                    await session.execute(
+                        select(Tender.portal_id, Tender.reference, Tender.title, Tender.status, Tender.published_at, Tender.deadline_at)
+                        .where(
+                            Tender.buyer_id == t.buyer_id,
+                            Tender.source_type == t.source_type,
+                            Tender.portal_id != portal_id,
+                        )
+                        .order_by(_desc(Tender.published_at))
+                        .limit(120)
+                    )
+                ).all()
+                cur_ts = (t.published_at or t.deadline_at).timestamp() if (t.published_at or t.deadline_at) else 0.0
+                for p in peers:
+                    p_toks = _build_related_toks(p.title or "", buyer_toks)
+                    if len(p_toks) < 2:
+                        continue
+                    union_sz = len(cur_toks | p_toks)
+                    score = (len(cur_toks & p_toks) / union_sz) if union_sz else 0.0
+                    if score < 0.60:
+                        continue
+                    p_dt = p.published_at or p.deadline_at
+                    p_ts = p_dt.timestamp() if p_dt else 0.0
+                    is_newer = p_ts > cur_ts if (p_ts and cur_ts) else (int(p.portal_id) > int(portal_id))
+                    related_tenders.append({
+                        "portal_id": int(p.portal_id),
+                        "reference": p.reference or "",
+                        "title": p.title or "",
+                        "status": p.status or "",
+                        "date_label": p_dt.strftime("%d/%m/%Y") if p_dt else "",
+                        "similarity_pct": int(round(score * 100)),
+                        "relation_label": "Relance probable (postérieur)" if is_newer else "Consultation antérieure liée",
+                        "is_newer": is_newer,
+                        "detail_url": f"/ao/{p.portal_id}" if src_l == "ao" else f"/avis/{p.portal_id}",
+                    })
+                related_tenders.sort(key=lambda x: (-x["similarity_pct"], -x["portal_id"]))
+                related_tenders = related_tenders[:5]
             if related_tenders:
                 from src.models.tender import AoAwardLot, AoJalExtraction, Award
                 rel_pids = [x["portal_id"] for x in related_tenders]

@@ -322,7 +322,7 @@
         <span x-show="tender.outcome?.bid_amount_mad" class="font-mono text-cyan-300 font-semibold"
               x-text="'Votre offre : ' + formatMadAmount(tender.outcome?.bid_amount_mad)"></span>
     </div>
-    <!-- Same-buyer BDC relaunch warning (newer round found) -->
+    <!-- Verified newer BDC relaunch redirect (only shown on withdrawn/closed BDCs with a verified relaunch) -->
     <div x-show="(tender.outcome?.relaunch_chain?.next || []).length > 0" x-cloak
          class="pt-2 border-t border-amber-500/20 flex flex-wrap items-center gap-2 text-[11px]">
         <span class="inline-flex items-center gap-1 font-bold text-emerald-300 shrink-0">
@@ -334,25 +334,9 @@
                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold transition-colors whitespace-nowrap"
                :class="['active', 'open'].includes(nxt.status) ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/45 text-emerald-200' : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'">
                 <span class="font-mono" x-text="nxt.reference"></span>
-                <span class="text-[10px] opacity-80" x-text="'(' + nxt.status_label + (nxt.deadline_at ? (' · ' + nxt.deadline_at) : '') + ')'"></span>
+                <span class="text-[10px] opacity-85" x-text="nxt.relation_label + ' · ' + nxt.status_label + (nxt.deadline_at ? (' · ' + nxt.deadline_at) : '')"></span>
                 <span>→</span>
             </a>
         </template>
     </div>
-</div>
-
-<!-- Earlier same-buyer attempts strip (shown on active or newer BDC relaunches) -->
-<div x-show="(tender.outcome?.relaunch_chain?.previous || []).length > 0 && (!tender.outcome || !['attribue', 'annule', 'infructueux', 'replaced'].includes(tender.outcome.status))" x-cloak
-     class="mt-2 px-3 py-2 rounded-xl bg-slate-900/70 border border-slate-700/80 flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-    <span class="inline-flex items-center gap-1 font-semibold text-amber-200 shrink-0">
-        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg>
-        <span>Tentatives précédentes :</span>
-    </span>
-    <template x-for="prv in (tender.outcome?.relaunch_chain?.previous || [])" :key="'rprv-' + prv.portal_id">
-        <a :href="'/avis/' + prv.portal_id"
-           class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] text-slate-200 transition-colors whitespace-nowrap">
-            <span class="font-mono" x-text="prv.reference"></span>
-            <span class="text-amber-300" x-text="'(' + prv.status_label + ')'"></span>
-        </a>
-    </template>
 </div>

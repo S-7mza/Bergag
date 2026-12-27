@@ -344,14 +344,17 @@ class DossierFollowupService:
         tender: Tender,
         max_days: int = 45,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        """Query same-buyer BDCs within ±max_days to detect silent relaunches/withdrawals."""
+        """Query same-buyer BDCs within ±max_days using unified line-item & timing classifier."""
         if (getattr(tender, "source_type", "bdc") or "bdc").lower() != "bdc" or not getattr(tender, "buyer_id", None):
             return {"previous": [], "next": []}
         pub = tender.published_at
         if pub is None:
             return {"previous": [], "next": []}
+        from src.engine.bdc_relations import BdcLineItem, BdcRelationRow, classify_bdc_relations
+        from src.models.tender import LineItem
+
         pub_utc = pub if pub.tzinfo else pub.replace(tzinfo=timezone.utc)
-        rows = (
+        peers = (
             await session.execute(
                 select(Tender)
                 .where(Tender.source_type == "bdc")
@@ -363,15 +366,52 @@ class DossierFollowupService:
                 .limit(80)
             )
         ).scalars().all()
+        if not peers:
+            return {"previous": [], "next": []}
+
+        all_pids = [int(tender.portal_id)] + [int(p.portal_id) for p in peers]
+        li_rows = (
+            await session.execute(
+                select(LineItem.tender_id, LineItem.designation, LineItem.quantity, LineItem.unit)
+                .where(LineItem.tender_id.in_(all_pids))
+                .order_by(LineItem.tender_id, LineItem.item_order)
+            )
+        ).all()
+        li_by_pid: Dict[int, List[BdcLineItem]] = {}
+        for tid, desig, qty, unit in li_rows:
+            li_by_pid.setdefault(int(tid), []).append(
+                BdcLineItem(designation=desig or "", quantity=qty, unit=unit)
+            )
+
+        def _to_row(t_obj: Tender) -> BdcRelationRow:
+            pid = int(t_obj.portal_id)
+            return BdcRelationRow(
+                portal_id=pid,
+                reference=t_obj.reference or "",
+                title=t_obj.title or "",
+                status=t_obj.status or "",
+                published_at=t_obj.published_at,
+                deadline_at=t_obj.deadline_at,
+                last_seen_on_portal_at=getattr(t_obj, "last_seen_on_portal_at", None),
+                source_type="bdc",
+                line_items=li_by_pid.get(pid, ()),
+            )
+
         buyer_name = tender.buyer.official_name if getattr(tender, "buyer", None) else ""
-        return compute_bdc_relaunch_chain(
-            target_portal_id=int(tender.portal_id),
-            target_title=tender.title or "",
-            target_published_at=pub_utc,
+        relations = classify_bdc_relations(
+            _to_row(tender),
+            [_to_row(p) for p in peers],
             buyer_name=buyer_name,
-            candidates=rows,
-            max_days=max_days,
+            max_results=10,
+            max_relaunch_days=max_days,
         )
+
+        # Top banner only surfaces VERIFIED relaunches (not companion lots or recurring awards)
+        prev_items = [r for r in relations if r["is_relaunch"] and not r["is_newer"]]
+        next_items = [r for r in relations if r["is_relaunch"] and r["is_newer"]]
+        next_items.sort(key=lambda x: (1 if x["status"] in ("active", "open") else 0, x["portal_id"]), reverse=True)
+        prev_items.sort(key=lambda x: x["portal_id"])
+        return {"previous": prev_items[:5], "next": next_items[:5]}
 
     @staticmethod
     async def _find_cancellation_notice_in_db(
