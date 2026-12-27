@@ -730,17 +730,31 @@ async def build_post_mortem_context_from_db(
             else None
         )
     )
+    raw_est_lines = est.get("line_estimates") or est.get("lines") or []
     compact_lines = [
         {
-            "item_order": ln.get("item_order"),
-            "designation": str(ln.get("designation") or "")[:180],
-            "quantity": ln.get("quantity"),
+            "item_order": ln.get("item_order") or ln.get("key") or i,
+            "designation": str(ln.get("designation") or "")[:240],
+            "quantity": float(ln["quantity"]) if ln.get("quantity") is not None else 1.0,
             "unit": ln.get("unit"),
-            "unit_cost_ht": ln.get("unit_cost_ht"),
-            "needs_source": bool(ln.get("needs_source")),
+            "unit_cost_ht": float(ln["unit_cost_ht"]) if ln.get("unit_cost_ht") is not None else None,
+            "needs_source": bool(ln.get("needs_source") or ln.get("price_status") == "needs_source"),
         }
-        for ln in (est.get("lines") or [])[:25]
+        for i, ln in enumerate(raw_est_lines[:25], start=1)
+        if isinstance(ln, dict)
     ]
+    if not compact_lines and line_items_orm:
+        compact_lines = [
+            {
+                "item_order": int(getattr(it, "item_order", None) or i),
+                "designation": str(getattr(it, "designation", None) or "")[:240],
+                "quantity": float(getattr(it, "quantity", 1) or 1),
+                "unit": getattr(it, "unit", None),
+                "unit_cost_ht": None,
+                "needs_source": True,
+            }
+            for i, it in enumerate(line_items_orm[:25], start=1)
+        ]
 
     # 3. Comparable corridor from similarity_data (Annexe B)
     raw_sim = list((similarity_data or {}).get("similar_awards") or [])
