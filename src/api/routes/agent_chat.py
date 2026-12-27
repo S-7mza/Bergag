@@ -602,47 +602,51 @@ async def delete_agent_thread(
 async def send_agent_message_sse(
     thread_id: uuid.UUID,
     payload: MessageCreateRequest,
-    session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     tenant_id = _resolve_tenant_uuid(user)
     user_id = _resolve_user_uuid(user)
-    await _ensure_agent_enabled(session, user, tenant_id)
-
-    thread = (
-        await session.execute(
-            select(AgentThread).where(
-                AgentThread.id == thread_id,
-                AgentThread.tenant_id == tenant_id,
-                AgentThread.user_id == user_id,
-                AgentThread.deleted_at.is_(None),
-            )
-        )
-    ).scalar_one_or_none()
-    if thread is None:
-        raise HTTPException(status_code=404, detail="Conversation introuvable.")
-
-    if payload.lot_num is not None:
-        thread.lot_num = payload.lot_num
-
-    try:
-        cfg = await load_ai_runtime_config(session)
-        budget = await check_agent_daily_budget(
-            session,
-            tenant_id=tenant_id,
-            daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
-            is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
-        )
-    except Exception:
-        logger.exception("Budget/config check failed for thread_id=%s — allowing turn gracefully", thread_id)
-        budget = {"allowed": True}
-    if not budget["allowed"]:
-        raise HTTPException(
-            status_code=429,
-            detail="Plafond quotidien provisoire atteint pour l'assistant IA. Réessayez demain ou utilisez la page d'analyse.",
-        )
-
     is_platform_admin = bool(getattr(user, "is_platform_admin", False))
+
+    # Acquire & release validation session BEFORE returning StreamingResponse so the
+    # SSE stream never holds two DB connections or leaves an idle-in-transaction row
+    # lock on `agent_threads` while `run_agent_turn` updates the same thread.
+    async with tenant_db_session(tenant_id, is_platform_admin=is_platform_admin) as session:
+        await _ensure_agent_enabled(session, user, tenant_id)
+
+        thread = (
+            await session.execute(
+                select(AgentThread).where(
+                    AgentThread.id == thread_id,
+                    AgentThread.tenant_id == tenant_id,
+                    AgentThread.user_id == user_id,
+                    AgentThread.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if thread is None:
+            raise HTTPException(status_code=404, detail="Conversation introuvable.")
+
+        if payload.lot_num is not None:
+            thread.lot_num = payload.lot_num
+
+        try:
+            cfg = await load_ai_runtime_config(session)
+            budget = await check_agent_daily_budget(
+                session,
+                tenant_id=tenant_id,
+                daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+                is_platform_admin=is_platform_admin,
+            )
+        except Exception:
+            logger.exception("Budget/config check failed for thread_id=%s — allowing turn gracefully", thread_id)
+            budget = {"allowed": True}
+        if not budget["allowed"]:
+            raise HTTPException(
+                status_code=429,
+                detail="Plafond quotidien provisoire atteint pour l'assistant IA. Réessayez demain ou utilisez la page d'analyse.",
+            )
+
     credit_estimate = {
         "v": 1,
         "cost_tier": "standard",

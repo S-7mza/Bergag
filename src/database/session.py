@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Optional
 
@@ -9,12 +10,16 @@ from src.config.settings import settings
 from src.core.tenant_context import get_current_tenant_context, use_tenant_context
 from src.models.tenant import DEFAULT_TENANT_ID
 
+# Default 4+8=12 per process keeps 7 processes (4 web + 3 workers) safely below PG max_connections=100.
+_DB_POOL_SIZE = max(1, int(os.getenv("DB_POOL_SIZE", "4")))
+_DB_MAX_OVERFLOW = max(0, int(os.getenv("DB_MAX_OVERFLOW", "8")))
+
 engine = create_async_engine(
     settings.database_url,
     echo=False,
     future=True,
-    pool_size=10,
-    max_overflow=20,
+    pool_size=_DB_POOL_SIZE,
+    max_overflow=_DB_MAX_OVERFLOW,
     pool_pre_ping=True,
     pool_recycle=1800,
     connect_args={"timeout": 3, "command_timeout": 30},

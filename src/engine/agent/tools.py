@@ -1353,15 +1353,13 @@ async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArg
             ctx.session, tenant_id=ctx.tenant_id, portal_id=int(args.portal_id)
         ):
             try:
-                from src.engine.embeddings import EMBEDDING_DIM, embed_texts_async
+                from src.engine.embeddings import EMBEDDING_DIM, embed_query_cached_async
 
-                vecs = await embed_texts_async(
-                    [args.query.strip()],
+                q_embedding = await embed_query_cached_async(
+                    args.query.strip(),
                     task_type="RETRIEVAL_QUERY",
                     dim=EMBEDDING_DIM,
                 )
-                if vecs:
-                    q_embedding = vecs[0]
             except Exception as emb_exc:
                 logger.debug("Query embedding skipped (pg_fts fallback): %s", type(emb_exc).__name__)
         idx_res = await search_indexed_dce_chunks(
@@ -1934,7 +1932,7 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
     from src.config.settings import settings as _settings
     from src.engine.embeddings import (
         build_tender_embed_text,
-        embed_texts_async,
+        embed_query_cached_async,
         fetch_stored_tender_embedding,
         hybrid_score,
         vector_search_active_tenders,
@@ -1952,9 +1950,7 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
             line_item_titles=ref_line_titles or None,
         )
         try:
-            vecs = await embed_texts_async([embed_input], task_type="RETRIEVAL_QUERY")
-            if vecs:
-                query_vec = vecs[0]
+            query_vec = await embed_query_cached_async(embed_input, task_type="RETRIEVAL_QUERY")
         except Exception:
             query_vec = None
 
@@ -2490,11 +2486,11 @@ async def _tool_query_jal_competitive_intel(ctx: ToolContext, args: JalCompetiti
     vec_lit: Optional[str] = None
     if (args.query or "").strip():
         try:
-            from src.engine.embeddings import EMBEDDING_DIM, embed_texts_async, format_pgvector_literal
+            from src.engine.embeddings import EMBEDDING_DIM, embed_query_cached_async, format_pgvector_literal
 
-            vecs = await embed_texts_async([args.query.strip()], task_type="RETRIEVAL_QUERY", dim=EMBEDDING_DIM)
-            if vecs:
-                vec_lit = format_pgvector_literal(vecs[0])
+            q_vec = await embed_query_cached_async(args.query.strip(), task_type="RETRIEVAL_QUERY", dim=EMBEDDING_DIM)
+            if q_vec:
+                vec_lit = format_pgvector_literal(q_vec)
         except Exception as emb_exc:
             logger.debug("JAL semantic query embedding skipped: %s", type(emb_exc).__name__)
 

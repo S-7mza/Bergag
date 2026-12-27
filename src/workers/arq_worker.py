@@ -1,3 +1,4 @@
+from arq import cron
 from arq.connections import RedisSettings
 
 from src.config.settings import settings
@@ -30,6 +31,7 @@ from src.workers.tasks import (
     task_sync_ai_db,
     task_sync_all_profiles,
     task_sync_ao_canonical_links,
+    task_sync_embeddings,
     task_sync_sector_catalog,
     task_warm_linked_documents,
 )
@@ -52,6 +54,10 @@ class FastWorkerSettings:
         task_build_radar_opportunities_snapshot,
         task_evaluate_document_readiness,
         task_dispatch_due_reminders,
+        task_sync_embeddings,
+    ]
+    cron_jobs = [
+        cron(task_sync_embeddings, minute={0, 10, 20, 30, 40, 50}, run_at_startup=True, unique=True),
     ]
     on_startup = fast_worker_on_startup
     queue_name = QUEUE_FAST

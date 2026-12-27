@@ -15,8 +15,11 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import hashlib
+import json
 import logging
 import math
+import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -31,6 +34,34 @@ EMBEDDING_MODEL = "gemini-embedding-001"
 EMBEDDING_DIM = 768
 HYBRID_LEXICAL_WEIGHT = 0.45
 HYBRID_VECTOR_WEIGHT = 0.55
+QUERY_EMBED_CACHE_TTL_SECONDS = 86400
+
+_CLIENT_LOCK = threading.Lock()
+_CLIENT_CACHE: Dict[str, Any] = {}
+
+
+def _get_genai_client(api_key: str) -> Any:
+    """Thread-safe process-level singleton `genai.Client` keyed by API key."""
+    key = (api_key or "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY non configurée.")
+    client = _CLIENT_CACHE.get(key)
+    if client is not None:
+        return client
+    with _CLIENT_LOCK:
+        client = _CLIENT_CACHE.get(key)
+        if client is None:
+            from google import genai
+
+            client = genai.Client(api_key=key)
+            _CLIENT_CACHE[key] = client
+    return client
+
+
+def _query_cache_key(query: str, *, model: str, dim: int, task_type: str) -> str:
+    norm = " ".join(str(query or "").strip().lower().split())
+    digest = hashlib.sha256(f"{model}|{dim}|{task_type}|{norm}".encode("utf-8")).hexdigest()[:32]
+    return f"bergag:qemb:{model}:{dim}:{digest}"
 
 
 @asynccontextmanager
@@ -133,10 +164,9 @@ def embed_texts_sync(
     if not key:
         raise RuntimeError("GEMINI_API_KEY non configurée.")
 
-    from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=key)
+    client = _get_genai_client(key)
     last_exc: Optional[Exception] = None
     response = None
     for attempt in range(3):
@@ -191,6 +221,64 @@ async def embed_texts_async(
         model=model,
         dim=dim,
     )
+
+
+async def embed_query_cached_async(
+    query: str,
+    *,
+    task_type: str = "RETRIEVAL_QUERY",
+    api_key: Optional[str] = None,
+    model: str = EMBEDDING_MODEL,
+    dim: int = EMBEDDING_DIM,
+    ttl_seconds: int = QUERY_EMBED_CACHE_TTL_SECONDS,
+) -> Optional[List[float]]:
+    """Embed one search query with Redis SHA-256 caching (24h TTL) and graceful fallback."""
+    cleaned = str(query or "").strip()
+    if not cleaned:
+        return None
+    cache_key = _query_cache_key(cleaned, model=model, dim=dim, task_type=task_type)
+    redis_client = None
+    if api_key is None:
+        try:
+            from src.core.redis_bus import get_redis_client
+
+            redis_client = await get_redis_client()
+            if redis_client is not None:
+                raw = await redis_client.get(cache_key)
+                if raw:
+                    cached = json.loads(raw)
+                    if isinstance(cached, list) and len(cached) == dim:
+                        await redis_client.aclose()
+                        return [float(x) for x in cached]
+        except Exception:
+            if redis_client is not None:
+                try:
+                    await redis_client.aclose()
+                except Exception:
+                    pass
+            redis_client = None
+
+    try:
+        vecs = await embed_texts_async(
+            [cleaned],
+            task_type=task_type,
+            api_key=api_key,
+            model=model,
+            dim=dim,
+        )
+        vec = vecs[0] if vecs else None
+        if vec is not None and redis_client is not None:
+            try:
+                await redis_client.set(cache_key, json.dumps([round(float(v), 6) for v in vec]), ex=max(60, int(ttl_seconds)))
+            except Exception:
+                pass
+        return vec
+    finally:
+        if redis_client is not None:
+            try:
+                await redis_client.aclose()
+            except Exception:
+                pass
 
 
 async def fetch_stored_tender_embedding(
@@ -380,6 +468,94 @@ async def upsert_award_embedding(
     )
 
 
+async def bulk_upsert_tender_embeddings(
+    session: AsyncSession,
+    items: Sequence[Tuple[int, Sequence[float]]],
+    *,
+    model: str = EMBEDDING_MODEL,
+) -> int:
+    """Persist a batch of tender vectors in a single PostgreSQL UNNEST UPDATE (fallback row-by-row)."""
+    if not items:
+        return 0
+    pids: List[int] = []
+    vec_lits: List[str] = []
+    for pid, vec in items:
+        if len(vec) != EMBEDDING_DIM:
+            raise ValueError(f"Expected {EMBEDDING_DIM}-dim vector, got {len(vec)}")
+        pids.append(int(pid))
+        vec_lits.append(format_pgvector_literal(normalize_l2(vec)))
+    now_utc = datetime.now(timezone.utc)
+    bind = getattr(session, "bind", None)
+    if bind is None:
+        try:
+            bind = session.get_bind()
+        except Exception:
+            bind = None
+    is_pg = bool(bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql")
+    if is_pg:
+        await session.execute(
+            text(
+                """
+                UPDATE tenders AS t
+                SET embedding = CAST(v.vec AS vector),
+                    embedding_model = :model,
+                    embedded_at = :now_utc
+                FROM unnest(CAST(:pids AS bigint[]), CAST(:vecs AS text[])) AS v(pid, vec)
+                WHERE t.portal_id = v.pid
+                """
+            ),
+            {"pids": pids, "vecs": vec_lits, "model": model, "now_utc": now_utc},
+        )
+        return len(pids)
+    for pid, vec in items:
+        await upsert_tender_embedding(session, int(pid), vec, model=model)
+    return len(pids)
+
+
+async def bulk_upsert_award_embeddings(
+    session: AsyncSession,
+    items: Sequence[Tuple[str, Sequence[float]]],
+    *,
+    model: str = EMBEDDING_MODEL,
+) -> int:
+    """Persist a batch of award vectors in a single PostgreSQL UNNEST UPDATE (fallback row-by-row)."""
+    if not items:
+        return 0
+    aids: List[str] = []
+    vec_lits: List[str] = []
+    for aid, vec in items:
+        if len(vec) != EMBEDDING_DIM:
+            raise ValueError(f"Expected {EMBEDDING_DIM}-dim vector, got {len(vec)}")
+        aids.append(str(aid))
+        vec_lits.append(format_pgvector_literal(normalize_l2(vec)))
+    now_utc = datetime.now(timezone.utc)
+    bind = getattr(session, "bind", None)
+    if bind is None:
+        try:
+            bind = session.get_bind()
+        except Exception:
+            bind = None
+    is_pg = bool(bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql")
+    if is_pg:
+        await session.execute(
+            text(
+                """
+                UPDATE awards AS a
+                SET embedding = CAST(v.vec AS vector),
+                    embedding_model = :model,
+                    embedded_at = :now_utc
+                FROM unnest(CAST(:aids AS uuid[]), CAST(:vecs AS text[])) AS v(aid, vec)
+                WHERE a.id = v.aid
+                """
+            ),
+            {"aids": aids, "vecs": vec_lits, "model": model, "now_utc": now_utc},
+        )
+        return len(aids)
+    for aid, vec in items:
+        await upsert_award_embedding(session, str(aid), vec, model=model)
+    return len(aids)
+
+
 async def embed_missing_offers_incremental(
     session_factory: Any,
     *,
@@ -455,8 +631,11 @@ async def embed_missing_offers_incremental(
                     for r in rows
                 ]
                 vecs = await embed_texts_async(texts, task_type="RETRIEVAL_DOCUMENT")
-                for r, vec in zip(rows, vecs):
-                    await upsert_tender_embedding(session, int(r[0]), vec, model=EMBEDDING_MODEL)
+                await bulk_upsert_tender_embeddings(
+                    session,
+                    [(int(r[0]), vec) for r, vec in zip(rows, vecs)],
+                    model=EMBEDDING_MODEL,
+                )
                 await session.commit()
                 t_done += len(rows)
                 if len(rows) < lim:
@@ -518,8 +697,11 @@ async def embed_missing_offers_incremental(
                     for r in rows
                 ]
                 vecs = await embed_texts_async(texts, task_type="RETRIEVAL_DOCUMENT")
-                for r, vec in zip(rows, vecs):
-                    await upsert_award_embedding(session, str(r[0]), vec, model=EMBEDDING_MODEL)
+                await bulk_upsert_award_embeddings(
+                    session,
+                    [(str(r[0]), vec) for r, vec in zip(rows, vecs)],
+                    model=EMBEDDING_MODEL,
+                )
                 await session.commit()
                 a_done += len(rows)
                 if len(rows) < lim:

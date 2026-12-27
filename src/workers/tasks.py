@@ -2318,3 +2318,53 @@ async def task_dispatch_due_reminders(ctx, send_emails: bool = True):
         )
         await session.commit()
     return res
+
+
+EMBEDDINGS_SYNC_LOCK_KEY = "bergag:lock:embeddings_sync"
+
+
+async def task_sync_embeddings(
+    ctx: Dict[str, Any],
+    max_tenders: int = 256,
+    max_awards: int = 256,
+    batch_size: int = 64,
+    award_min_published_at: Optional[str] = "2025-01-01",
+    award_priced_only: bool = True,
+) -> Dict[str, Any]:
+    """Scheduled every 10 min on mp_worker_fast: keeps pgvector embeddings fresh with Redis NX lock."""
+    import uuid as _uuid
+    from src.core.redis_bus import get_redis_client
+    from src.database.session import async_session_factory
+    from src.engine.embeddings import embed_missing_offers_incremental
+
+    lock_token = str(ctx.get("job_id") or f"emb-{_uuid.uuid4().hex[:8]}")
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            acquired = bool(await r.set(EMBEDDINGS_SYNC_LOCK_KEY, lock_token, nx=True, ex=540))
+            if not acquired:
+                return {"tenders": 0, "awards": 0, "skipped": "lock_busy"}
+        except Exception:
+            pass
+    try:
+        return await embed_missing_offers_incremental(
+            async_session_factory,
+            max_tenders=max_tenders,
+            max_awards=max_awards,
+            batch_size=batch_size,
+            award_min_published_at=award_min_published_at,
+            award_priced_only=award_priced_only,
+        )
+    finally:
+        if r is not None:
+            try:
+                cur = await r.get(EMBEDDINGS_SYNC_LOCK_KEY)
+                cur_s = cur.decode() if isinstance(cur, (bytes, bytearray)) else str(cur or "")
+                if cur_s == lock_token:
+                    await r.delete(EMBEDDINGS_SYNC_LOCK_KEY)
+            except Exception:
+                pass
+            try:
+                await r.aclose()
+            except Exception:
+                pass

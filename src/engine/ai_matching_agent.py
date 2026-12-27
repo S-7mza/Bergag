@@ -80,14 +80,18 @@ class AIAvisMatchingAgent:
 
     def _persist_ledger(self, tid_str: Optional[str] = None):
         """Dual-persistence: writes AI matching diagnoses ledger to disk atomically per tenant."""
+        import os
+        import uuid
+
         target_tid = tid_str or self._resolve_tid_str()
         path = self._ledger_path(target_tid)
         cache = self._tenant_caches.get(target_tid, {})
         try:
+            snapshot = dict(cache)
             path.parent.mkdir(parents=True, exist_ok=True)
-            temp_file = path.with_suffix(".tmp")
+            temp_file = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
             with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(cache, f, ensure_ascii=False, indent=2)
+                json.dump(snapshot, f, ensure_ascii=False, indent=2)
             temp_file.replace(path)
         except Exception as e:
             logger.error(f"Failed to persist AI diagnoses ledger: {e}")
