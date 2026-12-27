@@ -1677,3 +1677,106 @@ async def admin_compare_v2_vs_v3(
             "stage_metrics": v3_res.get("stage_metrics"),
         },
     }
+
+
+class CostScenarioItem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=80)
+    preset_code: Optional[str] = Field(default=None, max_length=40)
+    params: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CostScenariosUpdateRequest(BaseModel):
+    scenarios: List[CostScenarioItem] = Field(default_factory=list, max_length=6)
+
+
+class TjmGridUpdateRequest(BaseModel):
+    junior: float = Field(..., ge=100.0, le=10000.0)
+    confirmed: float = Field(..., ge=100.0, le=15000.0)
+    senior: float = Field(..., ge=100.0, le=20000.0)
+    lead: float = Field(..., ge=100.0, le=25000.0)
+
+
+@router.get("/api/tenders/{portal_id}/cost-scenarios")
+@router.get("/api/ao/{portal_id}/cost-scenarios")
+async def get_cost_scenarios(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Load persisted user cost simulator scenarios (zero migration, stored in analysis_meta)."""
+    from src.models.preparation import TenderPreparation
+
+    tenant_id = _resolve_tenant_uuid(user)
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == portal_id,
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if (prep and isinstance(prep.analysis_meta, dict)) else {}
+    return {
+        "portal_id": int(portal_id),
+        "scenarios": list(meta.get("cost_scenarios") or []),
+    }
+
+
+@router.put("/api/tenders/{portal_id}/cost-scenarios")
+@router.put("/api/ao/{portal_id}/cost-scenarios")
+async def save_cost_scenarios(
+    portal_id: int,
+    payload: CostScenariosUpdateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Persist up to 6 named parameter-diff scenarios in TenderPreparation.analysis_meta."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+
+    tenant_id = _resolve_tenant_uuid(user)
+    clean = [s.model_dump() for s in payload.scenarios[:6]]
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == portal_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if prep is None:
+        prep = TenderPreparation(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            analysis_meta={"cost_scenarios": clean},
+        )
+        session.add(prep)
+    else:
+        meta = dict(prep.analysis_meta or {})
+        meta["cost_scenarios"] = clean
+        prep.analysis_meta = meta
+        flag_modified(prep, "analysis_meta")
+    await session.commit()
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "scenarios": clean,
+    }
+
+
+@router.put("/api/ai/tjm-grid")
+async def update_default_tjm_grid(
+    payload: TjmGridUpdateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Save the Moroccan PME internal TJM grid as default for future WBS analyses."""
+    grid = {
+        "junior": round(float(payload.junior), 2),
+        "confirmed": round(float(payload.confirmed), 2),
+        "senior": round(float(payload.senior), 2),
+        "lead": round(float(payload.lead), 2),
+    }
+    await save_ai_runtime_config(session, {"tjm_grid_ht": grid}, updated_by_email=user.email)
+    return {"success": True, "tjm_grid_ht": grid}

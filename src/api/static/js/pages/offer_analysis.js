@@ -45,6 +45,23 @@ function offerAnalysisPage(portalId) {
         isPostMortemEligible: false,
         postMortemEconomics: null,
         procurementEpisode: null,
+
+        // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
+        simParams: {
+            tjm_grid_ht: { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 },
+            jh_multiplier: 1.0,
+            overhead_multiplier: 1.0,
+            infra_multiplier: 1.0,
+            discount_pct: 0.0,
+            payment_days: 90,
+            warranty_months: 12,
+            retenue_garantie_pct: 0.0,
+        },
+        activePresetCode: 'baseline',
+        savedScenarios: [],
+        newScenarioName: '',
+        savingScenarios: false,
+        savingDefaultTjm: false,
         episodeExpanded: false,
         runMeta: null,
         evidenceOverrides: {},
@@ -116,8 +133,10 @@ function offerAnalysisPage(portalId) {
                         if (Number.isFinite(m) && m >= 5 && m <= 60) {
                             this.targetMarginPct = m;
                         }
+                        this.initSimulatorFromReport();
                     }
                 }
+                this.loadSavedScenarios();
                 if (!this.procurementEpisode && this.tender?.attribution_outcome?.procurement_episode) {
                     this.procurementEpisode = this.tender.attribution_outcome.procurement_episode;
                 }
@@ -234,6 +253,172 @@ function offerAnalysisPage(portalId) {
 
         get pmEcon() {
             return this.report?.economics || this.postMortemEconomics || null;
+        },
+
+        get simGroundedCost() {
+            return this.report?.cost_audit?.grounded_cost || this.postMortemEconomics?.grounded_cost || null;
+        },
+
+        get simHasWbs() {
+            const lines = this.simGroundedCost?.lines || [];
+            return lines.some((l) => l && l.archetype === 'EFFORT_WBS' && Array.isArray(l.wbs_tasks) && l.wbs_tasks.length > 0);
+        },
+
+        get simOpts() {
+            return {
+                source_type: this.report?.source_type || this.tender?.source_type || 'bdc',
+                tva_rate: this.report?.economics?.tva_rate ?? 20,
+                awarded_amount_ht: this.report?.awarded_amount_ht ?? this.postMortemEconomics?.awarded_amount_ht ?? null,
+            };
+        },
+
+        get simPresets() {
+            return Array.isArray(this.simGroundedCost?.presets) ? this.simGroundedCost.presets : [];
+        },
+
+        get simBaselineEval() {
+            if (!window.BergagCostSim || !this.simGroundedCost?.lines?.length) return null;
+            return window.BergagCostSim.evaluateScenario(this.simGroundedCost, {}, this.simOpts);
+        },
+
+        get simCurrentEval() {
+            if (!window.BergagCostSim || !this.simGroundedCost?.lines?.length) return null;
+            return window.BergagCostSim.evaluateScenario(this.simGroundedCost, this.simParams, this.simOpts);
+        },
+
+        get simBreakEven0() {
+            if (!window.BergagCostSim || !this.simGroundedCost?.lines?.length || !this.simOpts.awarded_amount_ht) return null;
+            return window.BergagCostSim.solveBreakEven(this.simGroundedCost, this.simParams, this.simOpts, 0);
+        },
+
+        get simBreakEven20() {
+            if (!window.BergagCostSim || !this.simGroundedCost?.lines?.length || !this.simOpts.awarded_amount_ht) return null;
+            return window.BergagCostSim.solveBreakEven(this.simGroundedCost, this.simParams, this.simOpts, 20);
+        },
+
+        initSimulatorFromReport() {
+            const gc = this.simGroundedCost;
+            if (!gc) return;
+            const g = gc.tjm_grid_used || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
+            const t = gc.cps_terms || {};
+            this.simParams = {
+                tjm_grid_ht: {
+                    junior: Number(g.junior ?? 600),
+                    confirmed: Number(g.confirmed ?? 1000),
+                    senior: Number(g.senior ?? 1500),
+                    lead: Number(g.lead ?? 2000),
+                },
+                jh_multiplier: 1.0,
+                overhead_multiplier: 1.0,
+                infra_multiplier: 1.0,
+                discount_pct: 0.0,
+                payment_days: Number(t.payment_days ?? 90),
+                warranty_months: Number(t.warranty_months ?? 12),
+                retenue_garantie_pct: Number(t.retenue_garantie_pct ?? 0),
+            };
+            this.activePresetCode = 'baseline';
+        },
+
+        applySimPreset(preset) {
+            if (!preset) return;
+            const g = preset.tjm_grid_ht || preset.params?.tjm_grid_ht || this.simParams.tjm_grid_ht;
+            this.simParams = {
+                ...this.simParams,
+                tjm_grid_ht: {
+                    junior: Number(g.junior ?? 600),
+                    confirmed: Number(g.confirmed ?? 1000),
+                    senior: Number(g.senior ?? 1500),
+                    lead: Number(g.lead ?? 2000),
+                },
+                jh_multiplier: Number(preset.jh_multiplier ?? preset.params?.jh_multiplier ?? 1.0),
+                overhead_multiplier: Number(preset.overhead_multiplier ?? preset.params?.overhead_multiplier ?? 1.0),
+                infra_multiplier: Number(preset.infra_multiplier ?? preset.params?.infra_multiplier ?? 1.0),
+                discount_pct: Number(preset.discount_pct ?? preset.params?.discount_pct ?? 0.0),
+            };
+            this.activePresetCode = preset.code || 'custom';
+        },
+
+        loadSavedScenarioIntoSim(sc) {
+            if (!sc || !sc.params) return;
+            this.simParams = JSON.parse(JSON.stringify(sc.params));
+            this.activePresetCode = sc.preset_code || sc.id || 'custom';
+        },
+
+        evalSavedScenario(sc) {
+            if (!window.BergagCostSim || !this.simGroundedCost?.lines?.length || !sc?.params) return null;
+            return window.BergagCostSim.evaluateScenario(this.simGroundedCost, sc.params, this.simOpts);
+        },
+
+        async loadSavedScenarios() {
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}/cost-scenarios`);
+                if (res && res.ok) {
+                    const d = await res.json();
+                    this.savedScenarios = Array.isArray(d?.scenarios) ? d.scenarios : [];
+                }
+            } catch (_) {
+                this.savedScenarios = [];
+            }
+        },
+
+        async saveCurrentScenario() {
+            const name = (this.newScenarioName || '').trim() || `Scénario ${this.savedScenarios.length + 1}`;
+            if (this.savedScenarios.length >= 6) {
+                Alpine.store('app')?.showToast?.('Maximum 6 scénarios enregistrés par offre.', 'warning');
+                return;
+            }
+            const next = [
+                ...this.savedScenarios,
+                {
+                    id: `sc_${Date.now()}`,
+                    name: name.slice(0, 80),
+                    preset_code: this.activePresetCode || 'custom',
+                    params: JSON.parse(JSON.stringify(this.simParams)),
+                },
+            ];
+            await this._persistScenarios(next, `Scénario « ${name} » enregistré.`);
+            this.newScenarioName = '';
+        },
+
+        async deleteSavedScenario(id) {
+            const next = this.savedScenarios.filter((s) => s.id !== id);
+            await this._persistScenarios(next, 'Scénario supprimé.');
+        },
+
+        async _persistScenarios(list, toastMsg) {
+            this.savingScenarios = true;
+            try {
+                const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/cost-scenarios`, {
+                    scenarios: list,
+                });
+                if (res && res.ok) {
+                    const d = await res.json();
+                    this.savedScenarios = Array.isArray(d?.scenarios) ? d.scenarios : list;
+                    Alpine.store('app')?.showToast?.(toastMsg || 'Enregistré.', 'success');
+                } else {
+                    Alpine.store('app')?.showToast?.("Impossible d'enregistrer le scénario.", 'error');
+                }
+            } catch (_) {
+                Alpine.store('app')?.showToast?.('Erreur réseau lors de la sauvegarde.', 'error');
+            } finally {
+                this.savingScenarios = false;
+            }
+        },
+
+        async saveTjmAsDefault() {
+            this.savingDefaultTjm = true;
+            try {
+                const res = await window.BergagAPI.put('/api/ai/tjm-grid', this.simParams.tjm_grid_ht);
+                if (res && res.ok) {
+                    Alpine.store('app')?.showToast?.('Grille TJM enregistrée comme défaut pour vos prochaines analyses.', 'success');
+                } else {
+                    Alpine.store('app')?.showToast?.('Droits admin requis pour modifier la grille TJM par défaut.', 'warning');
+                }
+            } catch (_) {
+                Alpine.store('app')?.showToast?.('Erreur réseau.', 'error');
+            } finally {
+                this.savingDefaultTjm = false;
+            }
         },
 
         get decision() {
@@ -910,6 +1095,7 @@ function offerAnalysisPage(portalId) {
                         created_at: data.updated_at || new Date().toISOString(),
                     };
                     this.activeTab = 'synthesis';
+                    this.initSimulatorFromReport();
                 } else {
                     const rRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/report`);
                     if (rRes && rRes.ok) {

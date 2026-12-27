@@ -73,15 +73,15 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     # Live Gemini google_search Moroccan supplier price research (off until enabled in admin config)
     "price_research_enabled": False,
     "price_research_model": "gemini-3.6-flash",
-    # Unified Grounded Costing & WBS Engine (v3.1)
+    # Unified Grounded Costing & WBS Engine (v3.1) — Moroccan PME internal cost grid (HT/day)
     "cost_grounding_enabled": True,
     "cost_grounding_max_web_queries": 3,
     "fx_to_mad": {"MAD": 1.0, "USD": 10.0, "EUR": 10.8},
     "tjm_grid_ht": {
-        "junior": 2200.0,
-        "confirmed": 3200.0,
-        "senior": 4200.0,
-        "lead": 5000.0,
+        "junior": 600.0,
+        "confirmed": 1000.0,
+        "senior": 1500.0,
+        "lead": 2000.0,
     },
     # Gemini Live Audio voice beta (default OFF; must live here so merge_runtime_config preserves them)
     "live_voice_enabled": False,

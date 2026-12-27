@@ -231,6 +231,7 @@ class PostMortemEconomics(BaseModel):
     gap_vs_our_rec_ttc_pct: Optional[float] = None
     gap_vs_my_bid_ttc_pct: Optional[float] = None
     comparable_percentile_band: str = "NO_CORRIDOR"  # BELOW_P25 | P25_P50 | P50_P75 | ABOVE_P75 | NO_CORRIDOR
+    comparable_percentile_band_label: str = "Corridor comparable insuffisant"
     ao_art44_status: Optional[str] = None            # ABNORMALLY_LOW | EXCESSIVE | WITHIN_BAND | None
     ao_gap_vs_estimation_pct: Optional[float] = None
     margin_sensitivity: List[MarginScenario] = Field(default_factory=list)
@@ -370,15 +371,21 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
 
     # 2. Comparable corridor position (Annexe B)
     comp_band = "NO_CORRIDOR"
+    comp_band_label = "Corridor comparable insuffisant"
     if awarded_ttc is not None and ctx.comparable_count >= 3 and ctx.comparable_p25_ttc and ctx.comparable_p75_ttc:
         if awarded_ttc < ctx.comparable_p25_ttc:
             comp_band = "BELOW_P25"
+            comp_band_label = f"sous le P25 ({ctx.comparable_p25_ttc:,.0f} DH TTC)"
         elif ctx.comparable_p50_ttc and awarded_ttc < ctx.comparable_p50_ttc:
             comp_band = "P25_P50"
+            comp_band_label = f"entre le P25 ({ctx.comparable_p25_ttc:,.0f} DH TTC) et le P50 ({ctx.comparable_p50_ttc:,.0f} DH TTC)"
         elif awarded_ttc <= ctx.comparable_p75_ttc:
             comp_band = "P50_P75"
+            p50_txt = f"{ctx.comparable_p50_ttc:,.0f}" if ctx.comparable_p50_ttc else "—"
+            comp_band_label = f"entre le P50 ({p50_txt} DH TTC) et le P75 ({ctx.comparable_p75_ttc:,.0f} DH TTC)"
         else:
             comp_band = "ABOVE_P75"
+            comp_band_label = f"au-dessus du P75 ({ctx.comparable_p75_ttc:,.0f} DH TTC)"
 
     # 3. AO Art. 44 check (Decree 2-22-431)
     ao_art44_status: Optional[str] = None
@@ -581,6 +588,20 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
             detail=str(gc["triangulation_note"]),
         ))
 
+    # Populate deterministic preset_fits & break_even solver when grounded_cost + awarded_ht exist
+    gc_enriched = dict(gc) if gc else None
+    if gc_enriched and awarded_ht is not None and awarded_ht > 0 and gc_enriched.get("lines"):
+        from src.engine.v3.cost_grounding import compute_scenario_fit_and_breakeven
+
+        fit_res = compute_scenario_fit_and_breakeven(
+            gc_enriched,
+            awarded_amount_ht=awarded_ht,
+            target_margin_pct=20.0,
+            source_type=ctx.source_type,
+        )
+        gc_enriched["preset_fits"] = fit_res["preset_fits"]
+        gc_enriched["break_even"] = fit_res["break_even"]
+
     return PostMortemEconomics(
         cost_reliability=cost_reliability,
         cost_reliability_reason=cost_reason,
@@ -595,11 +616,12 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
         gap_vs_our_rec_ttc_pct=gap_vs_our_rec_ttc_pct,
         gap_vs_my_bid_ttc_pct=gap_vs_my_bid_ttc_pct,
         comparable_percentile_band=comp_band,
+        comparable_percentile_band_label=comp_band_label,
         ao_art44_status=ao_art44_status,
         ao_gap_vs_estimation_pct=ao_gap_vs_est,
         margin_sensitivity=sensitivity,
         signals=signals,
-        grounded_cost=gc,
+        grounded_cost=gc_enriched,
     )
 
 
@@ -1013,12 +1035,42 @@ def assemble_post_mortem_report(
         "recent_awards": ctx.winner_recent_awards,
     }
 
+    raw_winner_inf = llm_parsed.get("winner_scenario_inference") if isinstance(llm_parsed.get("winner_scenario_inference"), dict) else None
+    preset_fits = list(((econ.grounded_cost or {}).get("preset_fits")) or [])
+    winner_scenario_inference: Optional[Dict[str, Any]] = None
+    if raw_winner_inf or (preset_fits and ctx.winner_name):
+        inf_code = str((raw_winner_inf or {}).get("likely_preset_code") or "").strip().lower()
+        matched_fit = next((f for f in preset_fits if f.get("code") == inf_code), None)
+        if matched_fit is None and preset_fits:
+            # Pick best-fit deterministic preset closest to ~20% realistic gross margin
+            matched_fit = min(
+                preset_fits,
+                key=lambda f: abs(float(f.get("gross_margin_pct") if f.get("gross_margin_pct") is not None else 999.0) - 20.0),
+            )
+        winner_scenario_inference = {
+            "status": "HYPOTHESE_INDICATIVE",
+            "likely_preset_code": (matched_fit or {}).get("code") or inf_code or "pme_internal",
+            "likely_preset_label": (raw_winner_inf or {}).get("likely_preset_label") or (matched_fit or {}).get("label") or "Équipe interne PME",
+            "confidence": str((raw_winner_inf or {}).get("confidence") or "MEDIUM").upper(),
+            "implied_params": (matched_fit or {}).get("params") or (raw_winner_inf or {}).get("implied_params") or {},
+            "estimated_cost_ht": (matched_fit or {}).get("total_ht"),
+            "estimated_margin_dh": (matched_fit or {}).get("margin_dh"),
+            "estimated_gross_margin_pct": (matched_fit or {}).get("gross_margin_pct"),
+            "how_they_managed_it": str((raw_winner_inf or {}).get("how_they_managed_it") or (matched_fit or {}).get("description") or ""),
+            "key_levers": [str(x) for x in ((raw_winner_inf or {}).get("key_levers") or [])][:4],
+            "alternative_presets": [
+                str(x) for x in ((raw_winner_inf or {}).get("alternative_presets") or [])
+            ][:3],
+            "verification_needed": str((raw_winner_inf or {}).get("verification_needed") or "Vérifier via devis fournisseurs et périmètre réel du livrable."),
+        }
+
     market_benchmarks = {
         "comparable_count": ctx.comparable_count,
         "p25_ttc": ctx.comparable_p25_ttc,
         "p50_ttc": ctx.comparable_p50_ttc,
         "p75_ttc": ctx.comparable_p75_ttc,
         "percentile_band": econ.comparable_percentile_band,
+        "percentile_band_label": econ.comparable_percentile_band_label,
         "ao_estimation_mad": ctx.ao_estimation_mad,
         "ao_art44_status": econ.ao_art44_status,
         "ao_gap_vs_estimation_pct": econ.ao_gap_vs_estimation_pct,
@@ -1072,6 +1124,13 @@ def assemble_post_mortem_report(
             "data": next_bid_actions,
         },
     ]
+    if winner_scenario_inference:
+        sections.append({
+            "section_id": "winner_scenario",
+            "title": "Scénario opérationnel probable du gagnant",
+            "short_answer": f"{winner_scenario_inference['likely_preset_label']} (marge est. {winner_scenario_inference.get('estimated_gross_margin_pct')}%)",
+            "data": winner_scenario_inference,
+        })
     if non_award_llm:
         sections.append({
             "section_id": "non_award_diagnosis",
@@ -1103,6 +1162,7 @@ def assemble_post_mortem_report(
         "winner_profile": winner_profile,
         "market_benchmarks": market_benchmarks,
         "ranked_hypotheses": ranked_hypotheses,
+        "winner_scenario_inference": winner_scenario_inference,
         "non_award_diagnosis": non_award_llm,
         "next_bid_actions": next_bid_actions,
         "disclaimer": POST_MORTEM_DISCLAIMER,

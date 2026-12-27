@@ -171,14 +171,111 @@ def test_effort_wbs_2_regimes_and_moroccan_indirects():
     )
     assert gc.overall_evidence_tier == "CPS_WBS_ESTIMATE"
     assert gc.cost_reliability == "MEDIUM"
-    # Low: (2×3200 + 4×4200) + 1500 = 24,700
-    # Base: (4×3200 + 8×4200) + 3000 = 49,400
-    # High: (6×3200 + 14×4200) + 6000 = 84,000
-    assert gc.direct_low_cost_ht == 24700.0
-    assert gc.direct_base_cost_ht == 49400.0
-    assert gc.direct_high_cost_ht == 84000.0
-    assert gc.triangulation_status == "ALIGNED"
+    # PME internal cost grid: confirmed=1000, senior=1500
+    # Low: (2×1000 + 4×1500) + 1500 = 9,500
+    # Base: (4×1000 + 8×1500) + 3000 = 19,000
+    # High: (6×1000 + 14×1500) + 6000 = 33,000
+    assert gc.direct_low_cost_ht == 9500.0
+    assert gc.direct_base_cost_ht == 19000.0
+    assert gc.direct_high_cost_ht == 33000.0
+    assert gc.triangulation_status == "DIVERGENT_LOW"
     assert "CMS" in gc.regime_labels[0]
+
+
+def test_python_js_simulator_parity_breakeven_and_monotonicity():
+    """Verify 0/<=1 DH parity between Python cost_grounding.py and production cost_simulator.js."""
+    import json
+    import subprocess
+    from src.engine.v3.cost_grounding import compute_scenario_fit_and_breakeven
+
+    line_items = [
+        {"item_order": 1, "designation": "Portail web + refonte application attestations", "quantity": 1}
+    ]
+    plan = {
+        "lines": [
+            {
+                "item_order": 1,
+                "archetype": "EFFORT_WBS",
+                "wbs_tasks": [
+                    {"task": "UX & Design", "profile": "junior", "min_jh": 4, "likely_jh": 8, "max_jh": 12},
+                    {"task": "Dev Backend/Front", "profile": "confirmed", "min_jh": 10, "likely_jh": 22, "max_jh": 32},
+                    {"task": "Architecture & App", "profile": "senior", "min_jh": 8, "likely_jh": 16, "max_jh": 24},
+                    {"task": "Recette & MEP", "profile": "confirmed", "min_jh": 4, "likely_jh": 7, "max_jh": 10},
+                ],
+                "infra_pass_through_ht": {"low": 2000, "base": 4000, "high": 7000},
+            }
+        ],
+        "cps_terms": {"warranty_months": 12, "payment_days": 90, "requires_site_delivery": False},
+    }
+    gc = compute_grounded_cost_scenarios(
+        line_items=line_items,
+        plan=plan,
+        evidence_rows=[],
+        source_type="bdc",
+    ).model_dump()
+
+    awarded_ht = 66000.0
+    py_fit = compute_scenario_fit_and_breakeven(gc, awarded_amount_ht=awarded_ht, target_margin_pct=20.0, source_type="bdc")
+
+    # Invoke production JS simulator via Node
+    js_script = """
+    const sim = require('./src/api/static/js/components/cost_simulator.js');
+    const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+    const opts = { source_type: 'bdc', tva_rate: 20, awarded_amount_ht: data.awarded_ht };
+    const presets = data.presets.map(p => ({
+      code: p.code,
+      ev: sim.evaluateScenario(data.gc, p.params, opts)
+    }));
+    const be0 = sim.solveBreakEven(data.gc, {}, opts, 0);
+    const beCheck = sim.evaluateScenario(data.gc, { jh_multiplier: be0.required_multiplier }, opts);
+    const t1000 = sim.evaluateScenario(data.gc, { tjm_grid_ht: { junior: 1000, confirmed: 1000, senior: 1000, lead: 1000 } }, opts);
+    const t800  = sim.evaluateScenario(data.gc, { tjm_grid_ht: { junior: 800,  confirmed: 800,  senior: 800,  lead: 800  } }, opts);
+    console.log(JSON.stringify({ presets, be0, beCheck, t1000, t800 }));
+    """
+    proc = subprocess.run(
+        ["node", "-e", js_script],
+        input=json.dumps({"gc": gc, "presets": py_fit["preset_fits"], "awarded_ht": awarded_ht}),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    js_out = json.loads(proc.stdout)
+
+    # 1. Exact parity across every Moroccan operating preset (<= 1.0 DH)
+    py_by_code = {f["code"]: f for f in py_fit["preset_fits"]}
+    for jp in js_out["presets"]:
+        pf = py_by_code[jp["code"]]
+        assert abs(jp["ev"]["total_ht"] - pf["total_ht"]) <= 1.0, f"Drift on {jp['code']}"
+        assert abs(jp["ev"]["indirects_ht"] - pf["indirects_ht"]) <= 1.0
+
+    # 2. Break-even round-trip yields ~0.0% gross margin
+    assert abs(js_out["beCheck"]["gross_margin_pct"]) <= 0.5
+
+    # 3. Monotonicity: 1000 -> 800 DH/j reduces labor by exact 20% and keeps infra unchanged
+    assert abs(js_out["t800"]["labor_ht"] - js_out["t1000"]["labor_ht"] * 0.8) <= 0.1
+    assert js_out["t800"]["infra_ht"] == js_out["t1000"]["infra_ht"]
+
+
+def test_percentile_band_label_prevents_p25_p50_confusion():
+    ctx = PostMortemContext(
+        portal_id=412597,
+        title="Portail web",
+        source_type="bdc",
+        outcome_status="attribue",
+        winner_name="HIGH SKILLS",
+        awarded_amount_ttc=79200.0,
+        tva_rate=20.0,
+        our_total_cost_ht=50000.0,
+        estimation_source="auto_specs_heuristic",
+        comparable_count=12,
+        comparable_p25_ttc=27300.0,
+        comparable_p50_ttc=51990.0,
+        comparable_p75_ttc=236172.0,
+    )
+    econ = compute_post_mortem_economics(ctx)
+    assert econ.comparable_percentile_band == "P50_P75"
+    assert "P50" in econ.comparable_percentile_band_label
+    assert "P75" in econ.comparable_percentile_band_label
 
     ind = compute_moroccan_indirects_ht(
         direct_base_cost_ht=100000.0,

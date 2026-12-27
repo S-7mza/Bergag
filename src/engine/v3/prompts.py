@@ -437,15 +437,19 @@ def build_post_mortem_system_prompt() -> str:
         "livraison partielle ou réception fictive sans preuve primaire d'exécution (ex. PV de réception). "
         "Toute hypothèse stratégique doit avoir `status = \"HYPOTHESE_INDICATIVE\"`, citer ses signaux pour (`supporting_signals`), "
         "ses contre-signaux (`counter_signals`) et ce qu'il faudrait vérifier (`verification_needed`).\n"
-        "4. ZÉRO CALCUL INVENTÉ : Les calculs de sensibilité 3 points (-20% / Base / +20%), marges brutes sur prix de vente, "
-        "majorations sur coût, percentiles Annexe B et seuils Art. 44 sont déjà calculés par Python dans le payload. "
-        "Cite UNIQUEMENT les chiffres exacts fournis (ne recalcule rien, ne confonds jamais HT et TTC ni marge brute et majoration). "
+        "4. ZÉRO CALCUL INVENTÉ : Les calculs de sensibilité 3 points, marges brutes sur prix de vente, "
+        "majorations sur coût, percentiles Annexe B (`percentile_band_label`), `preset_fits` et seuils Art. 44 sont déjà calculés par Python dans le payload. "
+        "Cite UNIQUEMENT les chiffres exacts fournis et RECOPIE `comparable_percentile_band_label` mot pour mot (ne confonds JAMAIS P25–P50 et P50–P75 !). "
         "N'utilise `AGGRESSIVE_WINNER` ou « sous notre coût » QUE si `gap_vs_our_cost_ht_dh < 0` ou `AGGRESSIVE_BELOW_P25` est présent ; "
         "si `gap_vs_our_cost_ht_dh > 0` (prix attribué supérieur à notre coût de base), dis explicitement « au-dessus de notre coût de base » "
         "et utilise `COMFORTABLE_MARGIN_WIN` ou `COMPETITIVE_MARKET`.\n"
-        "5. CONCISION & ACTIONNABILITÉ : Maximum 5 hypothèses classées par vraisemblance, maximum 3 actions concrètes de calibrage "
+        "5. SCÉNARIO PROBABLE DU GAGNANT (`winner_scenario_inference`) : À partir de `grounded_cost.preset_fits` et `grounded_cost.break_even`, "
+        "identifie le modèle opérationnel marocain le plus plausible qui explique COMMENT le gagnant a pu proposer ce prix avec une marge viable "
+        "(ex: `pme_internal`, `cms_reuse`, `freelance_local`, `reference_play`, `esn_custom`, `tier1_csp`, `local_stock_wholesale`, `public_retail`). "
+        "Explique concrètement le split de paramètres (TJM, JH ou remise) et les leviers opérationnels — toujours comme `HYPOTHESE_INDICATIVE`.\n"
+        "6. CONCISION & ACTIONNABILITÉ : Maximum 5 hypothèses classées par vraisemblance, maximum 3 actions concrètes de calibrage "
         "pour nos prochains chiffrages (`COSTING`, `SOURCING`, `SPECS`, `STRATEGY`, `BUYER_INTEL`).\n"
-        "6. SI NON ATTRIBUÉ (`infructueux`, `annule`, `withdrawn`) : Remplis `non_award_diagnosis` (cause probable, indice de relance, "
+        "7. SI NON ATTRIBUÉ (`infructueux`, `annule`, `withdrawn`) : Remplis `non_award_diagnosis` (cause probable, indice de relance, "
         "recommandation de veille/repositionnement) et laisse `ranked_hypotheses` court ou centré sur les causes d'échec.\n\n"
         "Retourne UNIQUEMENT un JSON valide (aucun markdown autour) respectant exactement ce schéma :\n"
         "{\n"
@@ -472,6 +476,15 @@ def build_post_mortem_system_prompt() -> str:
         '      "verification_needed": "Vérification concrète à effectuer"\n'
         "    }\n"
         "  ],\n"
+        '  "winner_scenario_inference": {\n'
+        '    "likely_preset_code": "pme_internal|cms_reuse|freelance_local|reference_play|esn_custom|tier1_csp|local_stock_wholesale|public_retail",\n'
+        '    "likely_preset_label": "Nom du modèle opérationnel",\n'
+        '    "confidence": "HIGH|MEDIUM|LOW",\n'
+        '    "how_they_managed_it": "Explication concrète en 2-3 phrases de comment le gagnant a pu atteindre ce prix avec marge.",\n'
+        '    "key_levers": ["Levier chiffré tiré de preset_fits / break_even"],\n'
+        '    "alternative_presets": ["Autre modèle plausible"],\n'
+        '    "verification_needed": "Ce qu\'il faut vérifier"\n'
+        "  },\n"
         '  "non_award_diagnosis": null,\n'
         '  "next_bid_actions": [\n'
         "    {\n"
@@ -536,6 +549,7 @@ def build_post_mortem_user_payload(ctx: Any, econ: Any) -> str:
             "p50_ttc": ctx_d.get("comparable_p50_ttc"),
             "p75_ttc": ctx_d.get("comparable_p75_ttc"),
             "percentile_band": econ_d.get("comparable_percentile_band"),
+            "comparable_percentile_band_label": econ_d.get("comparable_percentile_band_label"),
             "ao_estimation_mad": ctx_d.get("ao_estimation_mad"),
             "ao_art44_status": econ_d.get("ao_art44_status"),
             "ao_gap_vs_estimation_pct": econ_d.get("ao_gap_vs_estimation_pct"),

@@ -32,12 +32,113 @@ from src.engine.agent.price_research import (
 
 logger = logging.getLogger(__name__)
 
+# Default Moroccan PME INTERNAL COST grid (HT/day, loaded salary ÷ 20 working days — NOT ESN billing rates!)
 DEFAULT_MOROCCAN_TJM_GRID_HT: Dict[str, float] = {
-    "junior": 2200.0,
-    "confirmed": 3200.0,
-    "senior": 4200.0,
-    "lead": 5000.0,
+    "junior": 600.0,
+    "confirmed": 1000.0,
+    "senior": 1500.0,
+    "lead": 2000.0,
 }
+
+# Moroccan BDC/AO real-world operating-model presets (single source of truth shared with JS simulator)
+MOROCCAN_OPERATING_PRESETS: List[Dict[str, Any]] = [
+    {
+        "code": "pme_internal",
+        "label": "Équipe interne PME",
+        "short_label": "Interne PME",
+        "archetypes": ["EFFORT_WBS", "WORKS_SDP"],
+        "description": "Salariés en interne (coût employeur CNSS/AMO ÷ 20 j, hors marge commerciale).",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "cms_reuse",
+        "label": "Usine / CMS / Kit réutilisé",
+        "short_label": "CMS / Kit",
+        "archetypes": ["EFFORT_WBS"],
+        "description": "Thème/briques déjà développés + adaptation rapide + hébergement mutualisé.",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 0.45,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 0.5,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "freelance_local",
+        "label": "Freelance / Sous-traitance locale",
+        "short_label": "Freelance",
+        "archetypes": ["EFFORT_WBS", "WORKS_SDP"],
+        "description": "Auto-entrepreneurs / freelances payés à la tâche (charges fixes réduites).",
+        "tjm_grid_ht": {"junior": 550.0, "confirmed": 850.0, "senior": 1200.0, "lead": 1600.0},
+        "jh_multiplier": 0.70,
+        "overhead_multiplier": 0.90,
+        "infra_multiplier": 0.80,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "reference_play",
+        "label": "Prise de référence (Pénétration)",
+        "short_label": "Référence",
+        "archetypes": ["EFFORT_WBS", "SKU_HARDWARE", "SAAS_LICENSE", "WORKS_SDP"],
+        "description": "Nouvel entrant acceptant une marge quasi nulle pour obtenir l'attestation de référence.",
+        "tjm_grid_ht": {"junior": 500.0, "confirmed": 800.0, "senior": 1200.0, "lead": 1600.0},
+        "jh_multiplier": 0.75,
+        "overhead_multiplier": 0.90,
+        "infra_multiplier": 0.80,
+        "discount_pct": 15.0,
+    },
+    {
+        "code": "esn_custom",
+        "label": "ESN / Sur-mesure strict",
+        "short_label": "ESN Strict",
+        "archetypes": ["EFFORT_WBS"],
+        "description": "Équipe dédiée senior, architecture from-scratch, QA et SLA formels (coût facturé).",
+        "tjm_grid_ht": {"junior": 1800.0, "confirmed": 2600.0, "senior": 3500.0, "lead": 4500.0},
+        "jh_multiplier": 1.15,
+        "overhead_multiplier": 1.15,
+        "infra_multiplier": 1.25,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "tier1_csp",
+        "label": "Distributeur Tier-1 / Partenaire CSP",
+        "short_label": "Tier-1 / CSP",
+        "archetypes": ["SKU_HARDWARE", "SAAS_LICENSE"],
+        "description": "Achat direct grossiste/éditeur avec remise volume/partenaire (-15%).",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 15.0,
+    },
+    {
+        "code": "local_stock_wholesale",
+        "label": "Grossiste / Stock local",
+        "short_label": "Grossiste",
+        "archetypes": ["SKU_HARDWARE", "SAAS_LICENSE"],
+        "description": "Approvisionnement revendeur Maroc standard (-5% sur prix public).",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 5.0,
+    },
+    {
+        "code": "public_retail",
+        "label": "Prix public / Détail",
+        "short_label": "Prix public",
+        "archetypes": ["SKU_HARDWARE", "SAAS_LICENSE"],
+        "description": "Achat au prix catalogue sans remise partenaire (+0%).",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 0.0,
+    },
+]
 
 # Provenance priority ranking (higher = more trustworthy)
 EVIDENCE_TIER_RANK: Dict[str, int] = {
@@ -191,6 +292,13 @@ class GroundedCostSummary(BaseModel):
     triangulation_note: Optional[str] = None
     web_queries_executed: int = 0
     web_queries_cached: int = 0
+    # Check presets & break-even analytics (populated when awarded_amount_ht is known)
+    tjm_grid_used: Dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_MOROCCAN_TJM_GRID_HT))
+    dominant_archetype: str = "SKU_HARDWARE"
+    presets: List[Dict[str, Any]] = Field(default_factory=list)
+    preset_fits: List[Dict[str, Any]] = Field(default_factory=list)
+    break_even: Optional[Dict[str, Any]] = None
+    cps_terms: Dict[str, Any] = Field(default_factory=dict)
     fx_rates_used: Dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_FX_TO_MAD))
 
 
@@ -781,7 +889,173 @@ def compute_grounded_cost_scenarios(
         web_queries_executed=web_queries_executed,
         web_queries_cached=web_queries_cached,
         fx_rates_used=fx_rates,
+        tjm_grid_used=tjm_grid,
+        dominant_archetype=dominant_arch,
+        presets=[p for p in MOROCCAN_OPERATING_PRESETS if dominant_arch in (p.get("archetypes") or [])],
+        cps_terms={
+            "warranty_months": int(_safe_float(cps_terms.get("warranty_months"), 12) or 12),
+            "payment_days": int(payment_days_override or _safe_float(cps_terms.get("payment_days"), 90) or 90),
+            "retenue_garantie_pct": float(_safe_float(cps_terms.get("retenue_garantie_pct"), 0.0) or 0.0),
+            "caution_pct": float(_safe_float(cps_terms.get("caution_pct"), 0.0) or 0.0),
+            "requires_site_delivery": bool(cps_terms.get("requires_site_delivery", dominant_arch != "SAAS_LICENSE")),
+        },
     )
+
+
+def compute_scenario_fit_and_breakeven(
+    grounded_cost: Dict[str, Any],
+    *,
+    awarded_amount_ht: Optional[float],
+    target_margin_pct: float = 20.0,
+    source_type: str = "bdc",
+) -> Dict[str, Any]:
+    """Deterministically evaluate every Moroccan operating-model preset & solve break-even levers.
+
+    Exact math parity target for `cost_simulator.js`:
+      - Labor = sum(likely_jh * jh_mult * preset_tjm[profile] * overhead_mult)
+      - Infra = infra_base * infra_mult
+      - SKU/SaaS = base_list * (1 - discount_pct / 100)
+      - Total HT = direct_ht + indirects(direct_ht, cps_terms)
+    """
+    if not awarded_amount_ht or awarded_amount_ht <= 0:
+        return {"preset_fits": [], "break_even": None}
+
+    lines = list(grounded_cost.get("lines") or [])
+    dom_arch = str(grounded_cost.get("dominant_archetype") or "SKU_HARDWARE")
+    cps_terms = dict(grounded_cost.get("cps_terms") or {})
+    presets = [p for p in MOROCCAN_OPERATING_PRESETS if dom_arch in (p.get("archetypes") or [])]
+
+    def _eval_params(
+        tjm_grid: Dict[str, float],
+        jh_mult: float = 1.0,
+        overhead_mult: float = 1.0,
+        infra_mult: float = 1.0,
+        discount_pct: float = 0.0,
+    ) -> Dict[str, Any]:
+        labor_ht = 0.0
+        infra_ht = 0.0
+        catalog_ht = 0.0
+        total_jh = 0.0
+        for ln in lines:
+            arch = str(ln.get("archetype") or "SKU_HARDWARE")
+            tasks = list(ln.get("wbs_tasks") or [])
+            if arch == "EFFORT_WBS" and tasks:
+                task_base_sum = 0.0
+                for wt in tasks:
+                    prof = str(wt.get("profile") or "confirmed").lower()
+                    tjm = float(tjm_grid.get(prof, tjm_grid.get("confirmed", 1000.0)))
+                    jh = float(wt.get("likely_jh") or 0.0) * jh_mult
+                    total_jh += jh
+                    labor_ht += jh * tjm * overhead_mult
+                    task_base_sum += float(wt.get("base_ht") or 0.0)
+                line_base = float(ln.get("base_cost_ht") or 0.0)
+                infra_base = max(0.0, line_base - task_base_sum)
+                infra_ht += infra_base * infra_mult
+            else:
+                b = float(ln.get("base_cost_ht") or 0.0)
+                if b > 0:
+                    # For SaaS/SKU, normalize back out default discount if formula indicates it
+                    catalog_ht += b * (1.0 - max(-30.0, min(60.0, discount_pct)) / 100.0)
+        direct_ht = round(labor_ht + infra_ht + catalog_ht, 2)
+        ind = compute_moroccan_indirects_ht(
+            direct_base_cost_ht=direct_ht,
+            source_type=source_type,
+            warranty_months=int(cps_terms.get("warranty_months") or 12),
+            payment_days=int(cps_terms.get("payment_days") or 90),
+            retenue_garantie_pct=float(cps_terms.get("retenue_garantie_pct") or 0.0),
+            caution_pct=float(cps_terms.get("caution_pct") or 0.0),
+            has_effort_wbs=(dom_arch == "EFFORT_WBS"),
+            requires_site_delivery=bool(cps_terms.get("requires_site_delivery", dom_arch != "SAAS_LICENSE")),
+        )
+        total_ht = round(direct_ht + ind.total_indirects_ht, 2)
+        margin_dh = round(awarded_amount_ht - total_ht, 2)
+        gm_pct = round((margin_dh / awarded_amount_ht) * 100.0, 1)
+        avg_tjm = round((labor_ht / total_jh), 0) if total_jh > 0 else None
+        return {
+            "labor_ht": round(labor_ht, 2),
+            "infra_ht": round(infra_ht, 2),
+            "catalog_ht": round(catalog_ht, 2),
+            "direct_ht": direct_ht,
+            "indirects_ht": round(ind.total_indirects_ht, 2),
+            "total_ht": total_ht,
+            "margin_dh": margin_dh,
+            "gross_margin_pct": gm_pct,
+            "total_jh": round(total_jh, 1),
+            "avg_effective_tjm": avg_tjm,
+        }
+
+    # Evaluate each preset against the awarded price
+    fits: List[Dict[str, Any]] = []
+    for p in presets:
+        ev = _eval_params(
+            tjm_grid=p["tjm_grid_ht"],
+            jh_mult=float(p["jh_multiplier"]),
+            overhead_mult=float(p["overhead_multiplier"]),
+            infra_mult=float(p["infra_multiplier"]),
+            discount_pct=float(p["discount_pct"]),
+        )
+        # Score fit: realistic winning margin on Moroccan BDC/AO is 10%..35% gross margin
+        gm = ev["gross_margin_pct"]
+        if 10.0 <= gm <= 35.0:
+            fit_label = "TRES_PLAUSIBLE"
+        elif 0.0 <= gm < 10.0 or 35.0 < gm <= 55.0:
+            fit_label = "PLAUSIBLE"
+        elif gm > 55.0:
+            fit_label = "MARGE_ELEVEE"
+        else:
+            fit_label = "DEFICITAIRE"
+        fits.append({
+            "code": p["code"],
+            "label": p["label"],
+            "short_label": p["short_label"],
+            "description": p["description"],
+            "params": {
+                "tjm_grid_ht": p["tjm_grid_ht"],
+                "jh_multiplier": p["jh_multiplier"],
+                "overhead_multiplier": p["overhead_multiplier"],
+                "infra_multiplier": p["infra_multiplier"],
+                "discount_pct": p["discount_pct"],
+            },
+            "fit_status": fit_label,
+            **ev,
+        })
+
+    # Analytic break-even solver on the baseline grid (fixed infra + indirect ratio)
+    base_grid = dict(grounded_cost.get("tjm_grid_used") or DEFAULT_MOROCCAN_TJM_GRID_HT)
+    base_ev = _eval_params(tjm_grid=base_grid)
+    indirect_ratio = (base_ev["indirects_ht"] / base_ev["direct_ht"]) if base_ev["direct_ht"] > 0 else 0.0
+    fixed_infra = base_ev["infra_ht"]
+
+    def _solve_for_target_gm(t_gm_pct: float) -> Dict[str, Any]:
+        target_total_ht = awarded_amount_ht * (1.0 - t_gm_pct / 100.0)
+        max_direct_ht = max(0.0, target_total_ht / (1.0 + indirect_ratio))
+        max_variable_ht = max(0.0, max_direct_ht - fixed_infra)
+        out: Dict[str, Any] = {
+            "target_gross_margin_pct": t_gm_pct,
+            "max_total_cost_ht": round(target_total_ht, 2),
+            "max_direct_cost_ht": round(max_direct_ht, 2),
+        }
+        if base_ev["labor_ht"] > 0 and base_ev["total_jh"] > 0:
+            mult = max_variable_ht / base_ev["labor_ht"]
+            out["required_tjm_ht_avg"] = round(float(base_ev["avg_effective_tjm"] or 0.0) * mult, 0)
+            out["required_jh_total"] = round(base_ev["total_jh"] * mult, 1)
+            out["required_multiplier"] = round(mult, 3)
+        elif base_ev["catalog_ht"] > 0:
+            req_disc = (1.0 - (max_variable_ht / base_ev["catalog_ht"])) * 100.0
+            out["required_discount_pct"] = round(req_disc, 1)
+        return out
+
+    return {
+        "preset_fits": fits,
+        "break_even": {
+            "awarded_amount_ht": round(awarded_amount_ht, 2),
+            "base_total_ht": base_ev["total_ht"],
+            "base_indirect_ratio": round(indirect_ratio, 4),
+            "fixed_infra_ht": round(fixed_infra, 2),
+            "at_0_pct": _solve_for_target_gm(0.0),
+            "at_target_pct": _solve_for_target_gm(target_margin_pct),
+        },
+    }
 
 
 def _to_web_source_ref(ev: Dict[str, Any], scaled_unit_ht: Optional[float]) -> WebSourceRef:
