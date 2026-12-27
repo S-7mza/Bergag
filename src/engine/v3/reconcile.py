@@ -190,6 +190,21 @@ def reconcile_v3_report(
         de["required_confirmations"] = _strip_resolved_bpde(de.get("required_confirmations"))
     rep["delivery_execution"] = de
 
+    # 4b. Sync universal Payment & Cashflow Calendar summary into commercial_analysis.working_capital
+    pcal = pl.get("payment_calendar") if isinstance(pl.get("payment_calendar"), dict) else None
+    if pcal is not None:
+        ca["payment_calendar"] = pcal
+        wc = dict(ca.get("working_capital") or {})
+        wc["effective_first_cash_days"] = pcal.get("effective_first_cash_days")
+        wc["effective_stress_cash_days"] = pcal.get("effective_stress_cash_days")
+        wc["peak_bfr_mad"] = (pcal.get("base") or {}).get("peak_bfr_mad")
+        wc["stress_peak_bfr_mad"] = (pcal.get("stress") or {}).get("peak_bfr_mad")
+        wc["financing_cost_ht"] = (pcal.get("base") or {}).get("financing_cost_ht")
+        wc["stress_financing_cost_ht"] = (pcal.get("stress") or {}).get("financing_cost_ht")
+        wc["cadence"] = pcal.get("cadence")
+        ca["working_capital"] = wc
+        rep["commercial_analysis"] = ca
+
     # 5. Sync sourcing queue from real unquoted BPDE lines (sorted by total exposure HT desc)
     if bpde_lines:
         unquoted = [
@@ -367,6 +382,18 @@ def validate_report_invariants(report: Dict[str, Any]) -> List[str]:
     if sell_ttc is not None and low_ttc is not None and hi_ttc is not None and low_ttc <= sell_ttc <= hi_ttc:
         if any(re.search(r"[ée]cart\s+important\s+avec\s+l['’]estimation\s+mo", str(r or ""), re.IGNORECASE) for r in (dec.get("reasons") or [])):
             issues.append("ghost_mo_divergence_reason_in_decision")
+
+    # Payment calendar accounting conservation & cross-section parity
+    pcal = pl.get("payment_calendar") if isinstance(pl.get("payment_calendar"), dict) else None
+    if pcal is not None:
+        if not bool(pcal.get("conservation_ok")):
+            issues.append("payment_calendar_conservation_failed")
+        ca_pcal = ca.get("payment_calendar") if isinstance(ca.get("payment_calendar"), dict) else None
+        if ca_pcal is not None and not _close(
+            (ca_pcal.get("base") or {}).get("peak_bfr_mad"),
+            (pcal.get("base") or {}).get("peak_bfr_mad"),
+        ):
+            issues.append("payment_calendar_bfr_drift")
 
     return issues
 

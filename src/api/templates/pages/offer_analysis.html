@@ -846,6 +846,94 @@
                                     <span x-show="pricingLimits.price_nature && pricingLimits.price_nature !== 'unknown'" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Prix : ' + pricingLimits.price_nature"></span>
                                 </div>
 
+                                <!-- Universal Payment & Cashflow Calendar (AO & BDC) -->
+                                <template x-if="pricingLimits.payment_calendar">
+                                    <div x-data="{ pcalOpen: false, pcalSc: 'base' }" class="pt-2 border-t border-slate-500/20 space-y-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <button type="button" @click="pcalOpen = !pcalOpen"
+                                                    class="text-[11px] font-bold text-cyan-700 dark:text-cyan-300 hover:underline flex flex-wrap items-center gap-1.5">
+                                                <span x-text="pcalOpen ? 'Masquer le calendrier de paiement ▴' : 'Calendrier de Paiement &amp; Trésorerie ▾'"></span>
+                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-cyan-500/15 border border-cyan-500/35 text-cyan-800 dark:text-cyan-200"
+                                                      x-text="pricingLimits.payment_calendar.cadence_label + ' · 1er cash J+' + pricingLimits.payment_calendar.effective_first_cash_days + ' (stress J+' + pricingLimits.payment_calendar.effective_stress_cash_days + ')'"></span>
+                                            </button>
+                                            <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                                                <span class="px-1.5 py-0.5 rounded bg-analysis-card border text-slate-700 dark:text-slate-200"
+                                                      x-text="'BFR max : ' + Math.round((pricingLimits.payment_calendar.base?.peak_bfr_mad || 0)).toLocaleString('fr-FR') + ' DH'"></span>
+                                                <span class="px-1.5 py-0.5 rounded bg-analysis-card border text-slate-700 dark:text-slate-200"
+                                                      x-text="'Financement : ' + Math.round((pricingLimits.payment_calendar.base?.financing_cost_ht || 0)).toLocaleString('fr-FR') + ' DH HT'"></span>
+                                                <span x-show="pricingLimits.payment_calendar.conservation_ok"
+                                                      class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300">Conservation OK</span>
+                                            </div>
+                                        </div>
+
+                                        <div x-show="pcalOpen" x-cloak class="space-y-2 pt-1">
+                                            <!-- Evidence provenance pills & Base/Stress toggle -->
+                                            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                                                <div class="flex flex-wrap items-center gap-1">
+                                                    <span class="px-1.5 py-0.5 rounded border"
+                                                          :class="pricingLimits.payment_calendar.evidence_tags?.cadence === 'PDF_VERBATIM' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'"
+                                                          x-text="'Cadence : ' + (pricingLimits.payment_calendar.evidence_tags?.cadence || '—')"></span>
+                                                    <span class="px-1.5 py-0.5 rounded border"
+                                                          :class="pricingLimits.payment_calendar.evidence_tags?.payment_delay_after_invoice_days === 'PDF_VERBATIM' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : (pricingLimits.payment_calendar.evidence_tags?.payment_delay_after_invoice_days === 'REGLE_LEGALE' ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-700 dark:text-cyan-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300')"
+                                                          x-text="'Délai après facture : ' + pricingLimits.payment_calendar.payment_delay_after_invoice_days + ' j (' + (pricingLimits.payment_calendar.evidence_tags?.payment_delay_after_invoice_days || '—') + ')'"></span>
+                                                    <span class="px-1.5 py-0.5 rounded border bg-analysis-card text-slate-600 dark:text-slate-300"
+                                                          x-text="'Validation PV : ' + pricingLimits.payment_calendar.validation_delay_days + ' j (HYPOTHÈSE)'"></span>
+                                                </div>
+                                                <div class="inline-flex rounded-md border overflow-hidden bg-analysis-card">
+                                                    <button type="button" @click="pcalSc = 'base'" class="px-2 py-0.5 text-[10px]"
+                                                            :class="pcalSc === 'base' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-600 dark:text-slate-300'">Base</button>
+                                                    <button type="button" @click="pcalSc = 'stress'" class="px-2 py-0.5 text-[10px]"
+                                                            :class="pcalSc === 'stress' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-600 dark:text-slate-300'">Stress +60j</button>
+                                                </div>
+                                            </div>
+
+                                            <!-- Events table -->
+                                            <div class="overflow-x-auto rounded-lg border bg-analysis-card">
+                                                <table class="w-full text-[11px] text-left">
+                                                    <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                        <tr>
+                                                            <th class="px-2.5 py-1.5">Échéance</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Facture</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Cash estimé</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Brut TTC</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Retenue</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Net encaissé</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody class="divide-y divide-slate-500/15">
+                                                        <template x-for="(ev, evi) in ((pricingLimits.payment_calendar[pcalSc] || {}).events || [])" :key="'pcev-' + pcalSc + '-' + evi">
+                                                            <tr>
+                                                                <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="ev.label"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap" x-text="'J+' + ev.invoice_day"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono font-bold text-cyan-700 dark:text-cyan-300 whitespace-nowrap" x-text="'J+' + ev.cash_day"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums" x-text="ev.gross_ttc > 0 ? Math.round(ev.gross_ttc).toLocaleString('fr-FR') : '—'"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums text-amber-700 dark:text-amber-300" x-text="ev.retenue_withheld > 0 ? ('−' + Math.round(ev.retenue_withheld).toLocaleString('fr-FR')) : (ev.retenue_released > 0 ? ('+' + Math.round(ev.retenue_released).toLocaleString('fr-FR')) : '—')"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-300" x-text="Math.round(ev.net_cash_in).toLocaleString('fr-FR') + ' DH'"></td>
+                                                            </tr>
+                                                        </template>
+                                                    </tbody>
+                                                    <tfoot class="border-t bg-analysis-inset text-[10px] font-mono">
+                                                        <tr>
+                                                            <td colspan="3" class="px-2.5 py-1.5 text-slate-600 dark:text-slate-300"
+                                                                x-text="'Pic BFR : ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).peak_bfr_mad || 0).toLocaleString('fr-FR') + ' DH · Coût fin. : ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).financing_cost_ht || 0).toLocaleString('fr-FR') + ' DH HT (' + pricingLimits.payment_calendar.annual_rate_pct + '%/an)'"></td>
+                                                            <td class="px-2.5 py-1.5 text-right font-bold tabular-nums" x-text="Math.round(pricingLimits.payment_calendar.contract_total_ttc || 0).toLocaleString('fr-FR')"></td>
+                                                            <td class="px-2.5 py-1.5 text-right tabular-nums" x-text="'Ret. ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).total_withheld_retenue || 0).toLocaleString('fr-FR')"></td>
+                                                            <td class="px-2.5 py-1.5 text-right font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="Math.round((pricingLimits.payment_calendar[pcalSc] || {}).total_inflows_ttc || 0).toLocaleString('fr-FR') + ' DH'"></td>
+                                                        </tr>
+                                                    </tfoot>
+                                                </table>
+                                            </div>
+
+                                            <div x-show="(pricingLimits.payment_calendar.buyer_questions || []).length > 0" class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 space-y-0.5">
+                                                <div class="text-[9px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-200">Questions à poser à l'acheteur (trésorerie)</div>
+                                                <template x-for="(bq, bqi) in (pricingLimits.payment_calendar.buyer_questions || [])" :key="'pcbq-' + bqi">
+                                                    <div class="text-[10px] text-amber-900 dark:text-amber-100" x-text="'• ' + bq"></div>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+
                                 <!-- BPDE OCR missing/ambiguous alerts & collapsible BPDE lines table -->
                                 <div x-show="(pricingLimits.bpde_missing_qty_alerts || []).length > 0" class="space-y-1 pt-2 border-t border-slate-500/20">
                                     <div class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">

@@ -686,6 +686,22 @@ async def _tool_get_preparation_state(ctx: ToolContext, args: OfferIdArgs) -> Di
                 "penalty_per_day_mad": pl.get("penalty_per_day_mad"),
                 "bpde_overrides_count": pl.get("bpde_overrides_count"),
                 "bpde_missing_qty_alerts": (pl.get("bpde_missing_qty_alerts") or [])[:8],
+                "payment_calendar_summary": (
+                    {
+                        "cadence_label": (pl.get("payment_calendar") or {}).get("cadence_label"),
+                        "effective_first_cash_days": (pl.get("payment_calendar") or {}).get("effective_first_cash_days"),
+                        "effective_stress_cash_days": (pl.get("payment_calendar") or {}).get("effective_stress_cash_days"),
+                        "peak_bfr_mad": ((pl.get("payment_calendar") or {}).get("base") or {}).get("peak_bfr_mad"),
+                        "financing_cost_ht": ((pl.get("payment_calendar") or {}).get("base") or {}).get("financing_cost_ht"),
+                        "retenue_garantie_pct": (pl.get("payment_calendar") or {}).get("retenue_garantie_pct"),
+                        "retenue_release_months": (pl.get("payment_calendar") or {}).get("retenue_release_months"),
+                        "conservation_ok": (pl.get("payment_calendar") or {}).get("conservation_ok"),
+                        "evidence_tags": (pl.get("payment_calendar") or {}).get("evidence_tags"),
+                        "buyer_questions": ((pl.get("payment_calendar") or {}).get("buyer_questions") or [])[:5],
+                    }
+                    if isinstance(pl.get("payment_calendar"), dict)
+                    else None
+                ),
             }
     except Exception:
         pricing_limits_summary = None

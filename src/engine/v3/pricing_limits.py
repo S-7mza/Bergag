@@ -747,6 +747,28 @@ def compute_pricing_limits(
         "bpde_lines": bpde_source,
     }
 
+    # ---- Universal Payment & Cashflow Calendar (AO & BDC, zero LLM math) ----
+    from src.engine.v3.payment_calendar import compute_payment_calendar
+
+    cal_total_ttc = est_ttc
+    if bpde_cost_rollup.get("complete") and bpde_cost_rollup.get("break_even_ht"):
+        cal_total_ttc = round((float(bpde_cost_rollup["break_even_ht"]) / 0.75) * (1.0 + eff_tva / 100.0), 2)
+    cal_cost_ht = _to_float(bpde_cost_rollup.get("purchase_total_ht")) or _to_float(gc_base_ht)
+    payment_calendar = compute_payment_calendar(
+        source_type=source_type,
+        contract_total_ttc=cal_total_ttc,
+        cost_total_ht=cal_cost_ht,
+        dce_text=dce_s,
+        llm_payment_evidence=ev,
+        regulation_regime=reg_regime,
+        payment_days_hint=int(payment_days) if payment_days else None,
+        warranty_months=int(warranty_months) if warranty_months else None,
+        retenue_garantie_pct=retenue_garantie_pct,
+        caution_provisoire_mad=round(caution_mad, 2) if caution_mad else None,
+        caution_definitive_pct=caution_def_pct,
+        bpde_lines=bpde_lines[:40],
+    )
+
     return {
         "regulation_regime": reg_regime,
         "regulation_note": regulation_note,
@@ -791,6 +813,7 @@ def compute_pricing_limits(
         "comparable_p75_ttc": comp_p75,
         "bpde_lines": bpde_lines[:40],
         "bpde_cost_rollup": bpde_cost_rollup,
+        "payment_calendar": payment_calendar,
         "bpde_missing_qty_alerts": bpde_missing_alerts[:12],
         "bpde_overrides_count": overrides_applied,
         "source_tags": source_tags,

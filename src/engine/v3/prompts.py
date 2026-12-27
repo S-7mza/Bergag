@@ -43,7 +43,7 @@ def build_stage1_audit_system_prompt() -> str:
         '"regulation_source_quote":"<=120 car. ou null","abnormally_low_pct":number_or_null,"excessive_high_pct":number_or_null,'
         '"estimation_scope":"annual|multi_year_total|per_lot|unknown","reconductible_max_years":int_or_null,'
         '"award_mode":"mieux_disante|moins_disante|technical_financial_weighted|unknown",'
-        '"price_nature":"ferme|revisable|mixte|unknown","payment_cadence_days":int_or_null,"warranty_months":int_or_null,'
+        '"price_nature":"ferme|revisable|mixte|unknown","payment_cadence_days":int_or_null,"billing_cadence":"single_delivery|monthly|quarterly|semi_annual|milestone|unknown","execution_days":int_or_null,"payment_delay_after_invoice_days":int_or_null,"warranty_months":int_or_null,'
         '"caution_provisoire_mad":number_or_null,"caution_definitive_pct":number_or_null,"retenue_garantie_pct":number_or_null,'
         '"penalty_per_day_mad":number_or_null,"penalty_cap_pct":number_or_null,'
         '"bpde_lines":[{"ref":"<=20 car.","designation":"<=80 car.","qty":number_or_null,"qty_ocr_status":"ok|missing_verify_pdf|ambiguous"}],'
