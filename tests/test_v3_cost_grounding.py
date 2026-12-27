@@ -425,6 +425,7 @@ def test_compute_price_confidence_rubric_all_tiers():
             WebSourceRef(
                 supplier_name="DistriMA 1",
                 unit_ht_mad=1000.0,
+                tax_basis="HT",
                 source_url="https://distri1.ma/p",
                 verification_status="GROUNDED_WEB",
                 match_type="exact",
@@ -433,6 +434,7 @@ def test_compute_price_confidence_rubric_all_tiers():
             WebSourceRef(
                 supplier_name="DistriMA 2",
                 unit_ht_mad=1080.0,
+                tax_basis="HT",
                 source_url="https://distri2.ma/p",
                 verification_status="GROUNDED_WEB",
                 match_type="exact",
@@ -444,6 +446,34 @@ def test_compute_price_confidence_rubric_all_tiers():
     assert (s_ma, l_ma) == (90, "HIGH")
     assert "Confiance élevée" in lbl_ma
     assert "en stock" in rsn_ma.lower()
+
+    # Unknown tax_basis MAD applies transparent -6 penalty ("TVA à confirmer")
+    s_unk, l_unk, _, rsn_unk = compute_price_confidence(
+        evidence_tier="WEB_GROUNDED",
+        sources=[
+            WebSourceRef(
+                supplier_name="DistriMA 1",
+                unit_ht_mad=1000.0,
+                tax_basis="UNKNOWN",
+                source_url="https://distri1.ma/p",
+                verification_status="GROUNDED_WEB",
+                match_type="exact",
+                availability="in_stock",
+            ),
+            WebSourceRef(
+                supplier_name="DistriMA 2",
+                unit_ht_mad=1080.0,
+                tax_basis="HT",
+                source_url="https://distri2.ma/p",
+                verification_status="GROUNDED_WEB",
+                match_type="exact",
+                availability="unknown",
+            ),
+        ],
+        is_international_fallback=False,
+    )
+    assert (s_unk, l_unk) == (84, "HIGH")
+    assert "tva" in rsn_unk.lower()
 
     # 3. SNIPPET_ONLY international single-source equivalent -> 10+12+8+4 = 34 LOW
     s_intl, l_intl, lbl_intl, rsn_intl = compute_price_confidence(
@@ -520,4 +550,102 @@ def test_comparable_implied_web_snippet_promoted_to_low_heuristic_in_post_mortem
     econ_no_src = compute_post_mortem_economics(ctx_base.model_copy(update={"grounded_cost": gc_empty}))
     assert econ_no_src.cost_reliability == "UNRELIABLE"
     assert econ_no_src.evidence_tier == "NONE"
+
+
+def test_moroccan_unknown_tax_mad_beats_international_fallback_and_never_mixes_median():
+    """Regression for #434764: Med Chariot MAD (tax_basis=UNKNOWN) must NOT be dropped for UK/DE EUR fallback,
+    and CIA Medical USD must NOT be averaged into the Moroccan Line 1 median."""
+    ev_rows = [
+        # Line 1: Radiolomed (MA TTC), Med Chariot (MA UNKNOWN), CIA Medical (US HT)
+        {
+            "line_order": 1,
+            "query_ref": "Films Fujifilm DI-HL 8x10",
+            "supplier_name": "Radiolomed",
+            "match_type": "exact",
+            "price_raw": 950.0,
+            "currency": "MAD",
+            "tax_basis": "TTC",
+            "price_ht_normalized": 791.67,
+            "availability": "in_stock",
+            "source_url": "https://www.radiolomed.com/collections/film",
+            "verification_status": "GROUNDED_WEB",
+        },
+        {
+            "line_order": 1,
+            "query_ref": "Films Fujifilm DI-HL 8x10",
+            "supplier_name": "Med Chariot",
+            "match_type": "exact",
+            "price_raw": 1150.0,
+            "currency": "MAD",
+            "tax_basis": "UNKNOWN",
+            "price_ht_normalized": None,
+            "availability": "in_stock",
+            "source_url": "https://www.medchariot.ma/produit/films-de-radiologie-fujifilm-laser-di-hl/",
+            "verification_status": "GROUNDED_WEB",
+        },
+        {
+            "line_order": 1,
+            "query_ref": "Films Fujifilm DI-HL 8x10",
+            "supplier_name": "CIA Medical",
+            "match_type": "exact",
+            "price_raw": 133.47,
+            "currency": "USD",
+            "tax_basis": "HT",
+            "price_ht_normalized": 1334.7,
+            "availability": "on_order",
+            "source_url": "https://www.ciamedical.com/fuji",
+            "verification_status": "GROUNDED_WEB",
+            "notes": "[Source internationale : États-Unis — hors transport, douane et frais d'importation]",
+        },
+        # Line 2: Med Chariot (MA UNKNOWN) + Medem LTD (UK EUR HT)
+        {
+            "line_order": 2,
+            "query_ref": "Films Fujifilm DI-HL 10x14",
+            "supplier_name": "Med Chariot",
+            "match_type": "exact",
+            "price_raw": 1950.0,
+            "currency": "MAD",
+            "tax_basis": "UNKNOWN",
+            "price_ht_normalized": None,
+            "availability": "in_stock",
+            "source_url": "https://www.medchariot.ma/produit/films-de-radiologie-fujifilm-laser-di-hl/",
+            "verification_status": "GROUNDED_WEB",
+        },
+        {
+            "line_order": 2,
+            "query_ref": "Films Fujifilm DI-HL 10x14",
+            "supplier_name": "Medem LTD",
+            "match_type": "exact",
+            "price_raw": 110.0,
+            "currency": "EUR",
+            "tax_basis": "HT",
+            "price_ht_normalized": 1188.0,
+            "availability": "unknown",
+            "verification_status": "SNIPPET_ONLY",
+            "notes": "[Source internationale : Royaume-Uni — hors transport, douane et frais d'importation]",
+        },
+    ]
+    gc = compute_grounded_cost_scenarios(
+        line_items=[
+            {"item_order": 1, "designation": "Films FUJIFILM 8x10", "quantity": 30},
+            {"item_order": 2, "designation": "Films FUJIFILM 10x14", "quantity": 15},
+        ],
+        plan={"lines": [{"item_order": 1, "archetype": "SKU_HARDWARE"}, {"item_order": 2, "archetype": "SKU_HARDWARE"}]},
+        evidence_rows=ev_rows,
+        source_type="bdc",
+    )
+    l1, l2 = gc.lines[0], gc.lines[1]
+    # Line 1: strictly Moroccan (Radiolomed 791.67 + Med Chariot 1150/1.2=958.33 -> median 875.00), CIA Medical excluded!
+    assert l1.is_international_fallback is False
+    assert {ws.supplier_name for ws in l1.web_sources} == {"Radiolomed", "Med Chariot"}
+    assert round(l1.base_cost_ht, 2) == round(875.0 * 30, 2)
+    assert "tva" in l1.formula_note.lower()
+    assert "tva" in l1.price_confidence_reason.lower()
+
+    # Line 2: Med Chariot MAD kept (1950/1.2 = 1625.00), UK fallback NOT triggered!
+    assert l2.is_international_fallback is False
+    assert l2.source_country_note is None
+    assert [ws.supplier_name for ws in l2.web_sources] == ["Med Chariot"]
+    assert round(l2.base_cost_ht, 2) == round(1625.0 * 15, 2)
+
 

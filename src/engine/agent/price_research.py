@@ -402,6 +402,155 @@ def _is_retryable_search_error(exc: Exception) -> bool:
     )
 
 
+MOROCCO_SEARCH_PROMPT = """Tu es un acheteur-sourcing professionnel au Maroc.
+Utilise la recherche Google pour trouver les prix actuels AU MAROC (en MAD / DH) du produit demandé auprès de distributeurs, grossistes et revendeurs marocains (ex: sites .ma ou distributeurs établis au Maroc).
+Indique pour chaque distributeur trouvé :
+- Le nom du distributeur et son site web
+- Le titre exact du produit / référence fabricant (ajoute les équivalences cm/inch si pertinent, ex: 10×14" = 26×36 cm)
+- Le prix exact affiché en MAD/DH et s'il est HT, TTC ou non précisé
+- La disponibilité (en stock, sur commande, rupture, non précisé)
+- Si le match est exact ou équivalent
+Sois complet : cite tous les distributeurs marocains pertinents trouvés. N'invente aucun prix ni aucun site."""
+
+INTERNATIONAL_FALLBACK_SEARCH_PROMPT = """Tu es un acheteur-sourcing international.
+Aucun prix public fiable n'a été trouvé au Maroc pour ce produit.
+Utilise la recherche Google pour trouver les prix publics chez des distributeurs, grossistes ou fabricants internationaux (en USD ou EUR).
+Indique pour chaque offre trouvée :
+- Le nom du fournisseur, le pays exact (ex: France, Allemagne, Royaume-Uni, États-Unis) et son site web
+- Le titre exact du produit et le conditionnement (ex: boîte de 150)
+- Le prix exact affiché avec la devise (USD/EUR) et HT/TTC/non précisé
+- La disponibilité (en stock, sur commande, rupture, non précisé)
+- Si le match est exact ou équivalent
+N'invente aucun prix ni aucun site."""
+
+STRUCTURED_EXTRACT_SYSTEM_PROMPT = """Tu es un extracteur JSON strict.
+À partir UNIQUEMENT du texte de recherche fourni et de la liste de domaines vérifiés, extrais toutes les offres de prix chiffrées en JSON valide.
+Règles strictes :
+- Ne fabrique JAMAIS un prix, fournisseur, devise ou URL absent du texte.
+- Pour `source_url`, utilise l'URL présente dans le texte ou `https://<domaine_verifie>/` si le domaine vérifié correspond au fournisseur. Sinon `null`.
+- Indique `currency` (`MAD|EUR|USD`) et `tax_basis` (`HT|TTC|UNKNOWN`) exactement tel que mentionné (`UNKNOWN` si non précisé).
+- Pour `market_scope`: `"morocco"` si distributeur au Maroc / prix MAD, sinon `"international_fallback"` avec `source_country` exact.
+- Retourne UNIQUEMENT un JSON valide :
+{
+  "offers": [
+    {
+      "supplier_name": "string",
+      "product_title": "string",
+      "model_ref": "string|null",
+      "match_type": "exact|equivalent|unknown",
+      "price_raw": number_or_null,
+      "currency": "MAD|EUR|USD",
+      "tax_basis": "HT|TTC|UNKNOWN",
+      "market_scope": "morocco|international_fallback",
+      "source_country": "Maroc|États-Unis|France|...",
+      "availability": "in_stock|on_order|out_of_stock|unknown",
+      "delivery_included": true_or_false_or_null,
+      "source_url": "https://...|null",
+      "source_kind": "authorized_distributor|moroccan_retailer|manufacturer_datasheet|marketplace|google_search_snippet",
+      "notes": "string|null"
+    }
+  ]
+}"""
+
+
+async def _run_grounded_text_search(
+    *,
+    client: Any,
+    model: str,
+    prompt: str,
+    sys_prompt: str,
+    timeout_s: int,
+) -> tuple[str, Set[str], List[str]]:
+    """Pass A: Natural-language Google Search call (no JSON forcing so Gemini always fires real grounding_chunks)."""
+    from google.genai import types
+
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": sys_prompt,
+        "tools": [types.Tool(google_search=types.GoogleSearch())],
+        "temperature": 0.1,
+        "max_output_tokens": 2500,
+    }
+    m_low = model.lower()
+    if "2.5-flash" in m_low:
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    elif "3." in m_low or "gemini-3" in m_low:
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+
+    try:
+        resp = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(**cfg_kwargs),
+            ),
+            timeout=timeout_s,
+        )
+    except Exception as exc:
+        err_low = str(exc or "").lower()
+        if "thinking_config" in cfg_kwargs and ("thinking" in err_low or "400" in err_low or "invalid" in err_low):
+            cfg_kwargs.pop("thinking_config", None)
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(**cfg_kwargs),
+                ),
+                timeout=timeout_s,
+            )
+        else:
+            raise
+
+    text = _extract_response_text(resp)
+    urls = _extract_grounding_urls(resp)
+    domains = sorted({
+        (_extract_domain(u) or "").removeprefix("www.")
+        for u in urls
+        if (_extract_domain(u) or "") and "vertexaisearch.cloud.google.com" not in u
+    })
+    return text, urls, domains
+
+
+async def _extract_offers_json(
+    *,
+    client: Any,
+    text: str,
+    verified_domains: List[str],
+    query_ref: str,
+    market_hint: str,
+    extract_model: str = "gemini-3.5-flash-lite",
+    timeout_s: int = 18,
+) -> List[Dict[str, Any]]:
+    """Pass B: Fast deterministic JSON extraction strictly from Pass A grounded text (no search tool)."""
+    from google.genai import types
+
+    if not (text or "").strip():
+        return []
+    dom_list = ", ".join(verified_domains[:20]) if verified_domains else "(aucun domaine vérifié)"
+    user_msg = (
+        f"Produit recherché : {query_ref}\n"
+        f"Marché ciblé : {market_hint}\n"
+        f"Domaines vérifiés (grounding Google Search) : {dom_list}\n\n"
+        f"Texte de recherche :\n{text[:7000]}"
+    )
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": STRUCTURED_EXTRACT_SYSTEM_PROMPT,
+        "temperature": 0.0,
+        "max_output_tokens": 2500,
+        "response_mime_type": "application/json",
+    }
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=extract_model,
+            contents=user_msg,
+            config=types.GenerateContentConfig(**cfg_kwargs),
+        ),
+        timeout=timeout_s,
+    )
+    parsed = _parse_json_object(_extract_response_text(resp))
+    offers = parsed.get("offers")
+    return list(offers) if isinstance(offers, list) else []
+
+
 async def _default_gemini_google_search_caller(
     *,
     model: str,
@@ -410,9 +559,13 @@ async def _default_gemini_google_search_caller(
     timeout_s: int = 25,
     mode: str = "sku",
 ) -> Dict[str, Any]:
-    """Live Gemini call with native `google_search` grounding, safe thinking_config, and 503/429 model fallback."""
+    """Live 2-pass Gemini `google_search` grounding:
+
+    - Pass A (natural text, NO JSON forcing): reliably populates `grounding_metadata.grounding_chunks`.
+    - Pass B (fast JSON extraction from Pass A text only): strict schema without losing grounding URLs.
+    - For SKU mode: Morocco-only first; International fallback runs ONLY if Morocco returns 0 priced offers.
+    """
     from google import genai
-    from google.genai import types
     from src.config.settings import settings
 
     key = (settings.gemini_api_key or "").strip()
@@ -420,87 +573,107 @@ async def _default_gemini_google_search_caller(
         raise RuntimeError("GEMINI_API_KEY non configurée.")
 
     is_saas = (mode or "sku").lower() == "saas"
-    sys_prompt = SAAS_PRICE_RESEARCH_SYSTEM_PROMPT if is_saas else PRICE_RESEARCH_SYSTEM_PROMPT
-    prompt = (
-        (
-            f"Recherche le prix public officiel (éditeur USD/EUR ou revendeur Maroc MAD) pour la licence / abonnement : {query_ref}\n"
-            "Précise le prix unitaire par utilisateur/mois ou /an et HT/TTC. Retourne le JSON strict."
-        )
-        if is_saas
-        else (
-            f"Recherche le prix actuel pour : {query_ref}\n"
-            "Cherche d'abord au Maroc (MAD). Si aucun prix public n'existe au Maroc, cherche chez des distributeurs/fabricants internationaux (USD ou EUR) "
-            "en renseignant `market_scope: \"international_fallback\"` et `source_country` (ex: États-Unis, France, Inde). "
-            "Si le prix n'est pas étiqueté HT ou TTC, indique `tax_basis: \"HT\"` seulement pour les tarifs B2B/catalogue HT ou `\"UNKNOWN\"`. "
-            "Retourne le JSON strict."
-        )
-    )
     candidates = _build_price_research_candidate_models(model, fallback_model)[:3]
     client = genai.Client(api_key=key)
     last_exc: Optional[Exception] = None
 
     try:
         for idx, attempt_model in enumerate(candidates):
-            cfg_kwargs: Dict[str, Any] = {
-                "system_instruction": sys_prompt,
-                "tools": [types.Tool(google_search=types.GoogleSearch())],
-                "temperature": 0.1,
-                "max_output_tokens": 4096,
-            }
-            # Gemini 3.x thinking tokens share max_output_tokens; cap thinking so JSON never truncates mid-string!
-            m_low = attempt_model.lower()
-            if "2.5-flash" in m_low:
-                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-            elif "3." in m_low or "gemini-3" in m_low:
-                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="low")
-
             try:
-                resp = await asyncio.wait_for(
-                    client.aio.models.generate_content(
+                if is_saas:
+                    search_prompt = (
+                        f"Recherche sur le web le prix public officiel (éditeur en USD/EUR ou revendeur agréé au Maroc en MAD) "
+                        f"pour la licence ou l'abonnement : {query_ref}. "
+                        "Précise impérativement l'unité de facturation (par utilisateur/mois ou /an), HT ou TTC, et l'URL officielle."
+                    )
+                    txt, g_urls, g_domains = await _run_grounded_text_search(
+                        client=client,
                         model=attempt_model,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(**cfg_kwargs),
-                    ),
-                    timeout=timeout_s,
+                        prompt=search_prompt,
+                        sys_prompt=SAAS_PRICE_RESEARCH_SYSTEM_PROMPT.split("Retourne UNIQUEMENT")[0],
+                        timeout_s=timeout_s,
+                    )
+                    offers = await _extract_offers_json(
+                        client=client,
+                        text=txt,
+                        verified_domains=g_domains,
+                        query_ref=query_ref,
+                        market_hint="saas_global_or_morocco",
+                    )
+                    return {"offers": offers, "grounding_urls": g_urls, "model": attempt_model}
+
+                # Pass 1: Morocco-ONLY grounded sweep
+                ma_prompt = (
+                    f"Recherche sur le web les prix actuels au Maroc (en MAD/DH) pour : {query_ref}. "
+                    "Cite tous les distributeurs et sites marocains trouvés (ex: .ma, revendeurs médicaux/IT au Maroc), "
+                    "avec leurs prix, HT/TTC si affiché, stock, équivalences éventuelles cm/inch et URLs."
                 )
+                ma_txt, ma_urls, ma_domains = await _run_grounded_text_search(
+                    client=client,
+                    model=attempt_model,
+                    prompt=ma_prompt,
+                    sys_prompt=MOROCCO_SEARCH_PROMPT,
+                    timeout_s=timeout_s,
+                )
+                ma_offers = await _extract_offers_json(
+                    client=client,
+                    text=ma_txt,
+                    verified_domains=ma_domains,
+                    query_ref=query_ref,
+                    market_hint="morocco",
+                )
+                has_priced_morocco = any(
+                    isinstance(o, dict)
+                    and str(o.get("currency") or "MAD").upper() == "MAD"
+                    and (o.get("price_raw") is not None)
+                    and float(o.get("price_raw") or 0) > 0
+                    for o in ma_offers
+                )
+                if has_priced_morocco:
+                    return {
+                        "offers": ma_offers,
+                        "grounding_urls": ma_urls,
+                        "model": attempt_model,
+                    }
+
+                # Pass 2: International fallback ONLY because Morocco returned 0 priced MAD offers!
+                intl_prompt = (
+                    f"Aucun prix public au Maroc n'a été trouvé pour : {query_ref}. "
+                    "Recherche sur le web les prix publics chez des distributeurs ou fabricants internationaux (USD ou EUR), "
+                    "avec le pays exact du fournisseur, le conditionnement, HT/TTC, stock et URL."
+                )
+                intl_txt, intl_urls, intl_domains = await _run_grounded_text_search(
+                    client=client,
+                    model=attempt_model,
+                    prompt=intl_prompt,
+                    sys_prompt=INTERNATIONAL_FALLBACK_SEARCH_PROMPT,
+                    timeout_s=timeout_s,
+                )
+                intl_offers = await _extract_offers_json(
+                    client=client,
+                    text=intl_txt,
+                    verified_domains=intl_domains,
+                    query_ref=query_ref,
+                    market_hint="international_fallback",
+                )
+                for io in intl_offers:
+                    if isinstance(io, dict) and str(io.get("currency") or "").upper() != "MAD":
+                        io.setdefault("market_scope", "international_fallback")
+                return {
+                    "offers": ma_offers + intl_offers,
+                    "grounding_urls": ma_urls | intl_urls,
+                    "model": attempt_model,
+                }
             except Exception as exc:
-                # If ThinkingConfig caused 400 INVALID_ARGUMENT, retry the same model once without thinking_config
-                err_low = str(exc or "").lower()
-                if "thinking_config" in cfg_kwargs and ("thinking" in err_low or "400" in err_low or "invalid" in err_low):
-                    cfg_kwargs.pop("thinking_config", None)
-                    try:
-                        resp = await asyncio.wait_for(
-                            client.aio.models.generate_content(
-                                model=attempt_model,
-                                contents=prompt,
-                                config=types.GenerateContentConfig(**cfg_kwargs),
-                            ),
-                            timeout=timeout_s,
-                        )
-                    except Exception as retry_exc:
-                        exc = retry_exc
-                        resp = None
+                if isinstance(exc, asyncio.TimeoutError):
+                    last_exc = TimeoutError(f"Délai dépassé ({timeout_s}s) lors de la recherche Google Search ({attempt_model}).")
                 else:
-                    resp = None
-
-                if resp is None:
-                    if isinstance(exc, asyncio.TimeoutError):
-                        last_exc = TimeoutError(f"Délai dépassé ({timeout_s}s) lors de la recherche Google Search ({attempt_model}).")
-                    else:
-                        last_exc = exc
-                    logger.warning(f"[PriceResearch] Gemini search failed on {attempt_model}: {type(last_exc).__name__}: {last_exc}")
-                    if _is_retryable_search_error(exc) and idx < len(candidates) - 1:
-                        await asyncio.sleep(0.35)
-                        continue
-                    raise last_exc
-
-            parsed = _parse_json_object(_extract_response_text(resp))
-            grounding_urls = _extract_grounding_urls(resp)
-            return {
-                "offers": list(parsed.get("offers") or []),
-                "grounding_urls": grounding_urls,
-                "model": attempt_model,
-            }
+                    last_exc = exc
+                logger.warning(f"[PriceResearch] Gemini search failed on {attempt_model}: {type(last_exc).__name__}: {last_exc}")
+                if _is_retryable_search_error(exc) and idx < len(candidates) - 1:
+                    await asyncio.sleep(0.35)
+                    continue
+                raise last_exc
     finally:
         try:
             aio_obj = getattr(client, "aio", None)

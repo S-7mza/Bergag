@@ -186,7 +186,7 @@ ARCHÉTYPES AUTORISÉS (`archetype`) :
 RÈGLES STRICTES :
 1. Lis TOUS les extraits DCE/CPS pour repérer les coûts cachés : durée (12 vs 24 mois), SLA, délai d'intervention, visites préventives/an, formation, garantie, hébergement, pièces de rechange, livraison multi-sites.
 2. Pour chaque ligne `EFFORT_WBS`, décompose en 3 à 7 tâches concrètes dans `wbs_tasks` avec `profile` (`junior` | `confirmed` | `senior` | `lead`), `min_jh` (régime optimisé / CMS / template réutilisé), `likely_jh` (réaliste), `max_jh` (sur-mesure / SLA strict), et `template_allowed` (bool).
-3. Pour chaque ligne `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte et précise (ex: `"Microsoft 365 Copilot annual license price USD"`, `"HP EliteBook 840 G10 i7 16GB Maroc prix"`) et renseigne `billing_months` (ex: 12 pour un abonnement annuel si le prix unitaire web est mensuel) et `unit_multiplier` (nombre de licences/unités exact extrait du CPS/BPDE, sinon la quantité BPDE).
+3. Pour chaque ligne `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte et précise orientée Maroc : ajoute `"Maroc"`, le code modèle/gamme exact si identifiable (ex: `DI-HL` pour films radiologie Fujifilm 150 feuilles), ET les deux unités `inch` + `cm` si des dimensions apparaissent (ex: `"Films Fujifilm DI-HL 10x14 inch 26x36 cm boite 150 Maroc prix"`, `"HP EliteBook 840 G10 i7 16GB Maroc prix"`, `"Microsoft 365 Copilot annual license price USD"`). Renseigne aussi `billing_months` (ex: 12 pour un abonnement annuel si le prix unitaire web est mensuel) et `unit_multiplier` (nombre de licences/unités exact extrait du CPS/BPDE, sinon la quantité BPDE).
 4. Pour `EFFORT_WBS` nécessitant un hébergement/cloud/plugin payant tiers, indique le montant pass-through mensuel ou annuel dans `infra_pass_through_ht` (low/base/high en DH HT) UNIQUEMENT s'il est clairement standard (ex: VPS/nom de domaine/SSL) — sinon laisse `null`.
 5. Retourne UNIQUEMENT un JSON valide (aucun markdown autour) :
 {
@@ -618,44 +618,72 @@ def compute_grounded_cost_scenarios(
             )
 
         elif web_exact and archetype in ("SKU_HARDWARE", "SAAS_LICENSE"):
-            # Prefer GROUNDED_WEB + exact match over snippet/equivalent
-            preferred = [
-                ev for ev in web_exact
-                if ev.get("verification_status") == "GROUNDED_WEB" and ev.get("match_type") == "exact"
-            ] or [
-                ev for ev in web_exact if ev.get("verification_status") == "GROUNDED_WEB"
-            ] or web_exact
+            def _is_intl_ev(ev: Dict[str, Any]) -> bool:
+                cur_e = str(ev.get("currency") or "MAD").upper()
+                notes_e = str(ev.get("notes") or "")
+                return cur_e != "MAD" or bool(_INTL_NOTE_RE.search(notes_e))
 
-            norm_units: List[float] = []
-            refs: List[WebSourceRef] = []
-            period_suffix = ""
-            for ev in preferred[:5]:
-                u_ht = _safe_float(ev.get("price_ht_normalized"))
-                if u_ht is None:
-                    # FX convert raw if tax_basis known
+            # Strictly prefer Moroccan MAD distributor rows over international fallback rows
+            # (NEVER discard Moroccan MAD rows whose tax_basis is UNKNOWN, and NEVER average USD/EUR into a MAD median!)
+            ma_candidates = [ev for ev in web_exact if not _is_intl_ev(ev)]
+            intl_candidates = [ev for ev in web_exact if _is_intl_ev(ev)]
+
+            def _select_best(pool: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+                return (
+                    [ev for ev in pool if ev.get("verification_status") == "GROUNDED_WEB" and ev.get("match_type") == "exact"]
+                    or [ev for ev in pool if ev.get("verification_status") == "GROUNDED_WEB"]
+                    or pool
+                )
+
+            def _extract_priced_refs(pool: List[Dict[str, Any]], *, allow_unknown_mad_ttc: bool) -> Tuple[List[float], List[WebSourceRef], str, bool]:
+                units_out: List[float] = []
+                refs_out: List[WebSourceRef] = []
+                p_suffix = ""
+                used_assumed_ttc = False
+                for ev in pool[:6]:
+                    u_ht = _safe_float(ev.get("price_ht_normalized"))
                     raw_p = _safe_float(ev.get("price_raw"))
                     cur = str(ev.get("currency") or "MAD").upper()
                     tb = str(ev.get("tax_basis") or "UNKNOWN").upper()
-                    rate = fx_rates.get(cur)
-                    if raw_p and raw_p > 0 and rate:
-                        conv = raw_p * rate
-                        if tb == "HT":
-                            u_ht = round(conv, 2)
-                        elif tb == "TTC":
-                            u_ht = round(conv / (1.0 + max(0.0, tva_rate) / 100.0), 2)
-                if u_ht is not None and u_ht > 0:
-                    p_mult, p_txt = _detect_billing_period_multiplier(
-                        notes=ev.get("notes"),
-                        product_title=ev.get("product_title"),
-                        web_price_period=pl.get("web_price_period"),
-                        billing_months=pl.get("billing_months"),
-                        fallback_text=f"{title} {desig}",
-                    )
-                    if p_txt and not period_suffix:
-                        period_suffix = p_txt
-                    scaled = round(u_ht * p_mult, 2)
-                    norm_units.append(scaled)
-                    refs.append(_to_web_source_ref(ev, scaled))
+                    if u_ht is None and raw_p and raw_p > 0:
+                        rate = fx_rates.get(cur)
+                        if rate:
+                            conv = raw_p * rate
+                            if tb == "HT":
+                                u_ht = round(conv, 2)
+                            elif tb == "TTC":
+                                u_ht = round(conv / (1.0 + max(0.0, tva_rate) / 100.0), 2)
+                            elif allow_unknown_mad_ttc and cur == "MAD" and tb == "UNKNOWN":
+                                # Moroccan online distributor prices without explicit HT/TTC tag are conventionally TTC
+                                u_ht = round(conv / (1.0 + max(0.0, tva_rate) / 100.0), 2)
+                                used_assumed_ttc = True
+                    if u_ht is not None and u_ht > 0:
+                        p_mult, p_txt = _detect_billing_period_multiplier(
+                            notes=ev.get("notes"),
+                            product_title=ev.get("product_title"),
+                            web_price_period=pl.get("web_price_period"),
+                            billing_months=pl.get("billing_months"),
+                            fallback_text=f"{title} {desig}",
+                        )
+                        if p_txt and not p_suffix:
+                            p_suffix = p_txt
+                        scaled = round(u_ht * p_mult, 2)
+                        units_out.append(scaled)
+                        refs_out.append(_to_web_source_ref(ev, scaled))
+                return units_out, refs_out, p_suffix, used_assumed_ttc
+
+            ma_units, ma_refs, ma_suffix, ma_tax_assumed = _extract_priced_refs(
+                _select_best(ma_candidates),
+                allow_unknown_mad_ttc=True,
+            )
+            if ma_units:
+                norm_units, refs, period_suffix, tax_assumed_used = ma_units, ma_refs, ma_suffix, ma_tax_assumed
+                # Also attach remaining international rows as informational context? No — keep calculation pure Moroccan!
+            else:
+                norm_units, refs, period_suffix, tax_assumed_used = _extract_priced_refs(
+                    _select_best(intl_candidates),
+                    allow_unknown_mad_ttc=False,
+                )
 
             if norm_units:
                 med_unit = float(statistics.median(norm_units))
@@ -680,6 +708,8 @@ def compute_grounded_cost_scenarios(
                         "(hors transport international, douane et frais d'importation)."
                     )
                 f_note = f"Prix web médian {med_unit:,.2f} DH HT{period_suffix} × {eff_qty:g} ({disc_txt})"
+                if tax_assumed_used:
+                    f_note = f"{f_note} · TVA non précisée sur certains sites (hypothèse TTC ÷ 1,{int(round(tva_rate))})"
                 if intl_note:
                     f_note = f"{f_note} — {intl_note}"
                 gline = GroundedLineCost(
@@ -1195,6 +1225,10 @@ def compute_price_confidence(
     if any(r.availability == "in_stock" for r in sources):
         score += 5
         reasons.append("en stock")
+
+    if any(r.tax_basis == "UNKNOWN" and r.currency == "MAD" and r.unit_ht_mad for r in sources):
+        score -= 6
+        reasons.append("TVA à confirmer (hypothèse TTC)")
 
     score = max(0, min(100, score))
     if score >= 75:

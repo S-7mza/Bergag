@@ -95,9 +95,9 @@
                                             <td class="px-2.5 py-1.5 font-sans whitespace-nowrap text-slate-700 dark:text-slate-200"
                                                 x-text="pmCountryLabel(ws)"></td>
                                             <td class="px-2.5 py-1.5 text-right whitespace-nowrap text-slate-700 dark:text-slate-200"
-                                                x-text="ws.price_raw != null ? (ws.price_raw + ' ' + (ws.currency || 'MAD') + (ws.tax_basis && ws.tax_basis !== 'UNKNOWN' ? ' ' + ws.tax_basis : '')) : '—'"></td>
+                                                x-text="ws.price_raw != null ? (ws.price_raw + ' ' + (ws.currency || 'MAD') + (ws.tax_basis && ws.tax_basis !== 'UNKNOWN' ? ' ' + ws.tax_basis : ' (TVA ?)')) : '—'"></td>
                                             <td class="px-2.5 py-1.5 text-right whitespace-nowrap font-bold text-slate-900 dark:text-white"
-                                                x-text="ws.unit_ht_mad != null ? (formatMad(ws.unit_ht_mad)) : '—'"></td>
+                                                x-text="ws.unit_ht_mad != null ? ((ws.tax_basis === 'UNKNOWN' && ws.currency === 'MAD' ? '~' : '') + formatMad(ws.unit_ht_mad)) : '—'"></td>
                                             <td class="px-2.5 py-1.5 font-sans whitespace-nowrap">
                                                 <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold border"
                                                       :class="ws.availability === 'in_stock'
