@@ -133,3 +133,100 @@ def test_parse_api_json_tolerates_trailing_commas_and_outer_braces():
     assert parse_api_json('{"a": 1, "b": [1, 2,],}') == {"a": 1, "b": [1, 2]}
     assert parse_api_json('note {"ok": true,} fin') == {"ok": True}
     assert parse_api_json(raw) == {"a": 1, "b": [1, 2]}
+
+
+def test_deterministic_retenue_garantie_and_bpde_lines_from_scanned_ocr():
+    ocr_text = """
+ARTICLE 10 : GARANTIE ET RETENUE DE GARANTIE. 3
+ARTICLE 11 : MODALITES DE RECEPTION
+
+BORDEREAU DES PRIX-DETAIL ESTIMATIF N°01 mme
+Entretien et Maintenance des ponts bascules 10
+BORDEREAU DES PRIX-DETAIL ESTIMATIF N°02 sn
+Entretien et Maintenance 11
+
+ARTICLE 10 : GARANTIE ET RETENUE DE GARANTIE
+La retenue de garantie est fixée à 7% (sept pour cent) du montant initial du marché T.V.A.
+comprise.
+
+BORDEREAU DES PRIX-DETAIL ESTIMATIF N°01
+Entretien et Maintenance des ponts bascules électroniques installés au Marché de Gros
+N° de
+prix Désignation de la prestation
+Entretien systématique (global annuel)
+Entretien 6 fois par an et par pont bascule (entretien bimestriel)
+Etalonnage (global annuel) validé par un organisme agréé (étalonnage 1 fois par an)
+Réparation et Dépannage
+Fourniture de Kit Indicateur de Pesage Mettler Toledo IND246PDX
+Unité Quantité
+Intervention
+Intervention 6
+Intervention 36
+(Signature et cachet du concurrent)
+
+BORDEREAU DES PRIX-DETAIL ESTIMATIF N°02
+Entretien et Maintenance des ponts bascules électroniques et pèses-palettes
+Désignation de la prestation Unité Quantité
+Entretien systématique (global annuel)
+1 Entretien 6 fois par an et par pont bascule Intervention 12
+Entretien systématique (global annuel)
+2 Entretien 2 fois par an et par pèse palettes Intervention 6
+Etalonnage annuel des ponts bascule validé
+3 par un organisme agréé Intervention 2
+Etalonnage annuel des pèses-palettes validé
+4 par un organisme agréé Intervention 3
+5 Réparation et Dépannage Intervention 14
+Fourniture de Kit Indicateur de Pesage de
+6 marque Mettler Toledo IND246PDX U 1
+7 Fourniture de Kit indicateur BREHM ou équivalent pour pèse-Palette
+(Signature et cachet du concurrent)
+"""
+    pl = compute_pricing_limits(
+        source_type="ao",
+        title="Entretien et maintenance ponts bascules",
+        main_category="Services",
+        ao_detail=SimpleNamespace(estimation_mad=563880.0, caution_provisoire_mad=14000.0),
+        dce_text=ocr_text,
+        llm_evidence={
+            "retenue_garantie_pct": None,
+            "bpde_lines": [{"ref": "1", "designation": "Résumé LLM", "qty": 1, "qty_ocr_status": "ok"}],
+        },
+    )
+    assert pl["retenue_garantie_pct"] == 7.0
+    assert pl["source_tags"]["retenue_garantie_pct"] == "DOCUMENT_REGEX"
+    assert pl["source_tags"]["bpde_lines"] == "DOCUMENT_REGEX"
+
+    lines = pl["bpde_lines"]
+    by_ref = {ln["ref"]: ln for ln in lines}
+    assert len(lines) == 11, f"expected 11 BPDE lines, got {len(lines)}: {lines}"
+
+    # BPDE01 is column-separated with 2 qty pairs vs 4 items -> flagged ambiguous, never misaligned
+    for i in range(1, 5):
+        assert by_ref[f"BPDE01-P{i}"]["qty"] is None
+        assert by_ref[f"BPDE01-P{i}"]["qty_ocr_status"] == "ambiguous"
+
+    # BPDE02 rows 1..6 parsed with exact inline quantities; row 7 flagged missing_verify_pdf
+    assert by_ref["BPDE02-P1"]["qty"] == 12.0
+    assert by_ref["BPDE02-P2"]["qty"] == 6.0
+    assert by_ref["BPDE02-P3"]["qty"] == 2.0
+    assert by_ref["BPDE02-P4"]["qty"] == 3.0
+    assert by_ref["BPDE02-P5"]["qty"] == 14.0
+    assert by_ref["BPDE02-P6"]["qty"] == 1.0
+    assert by_ref["BPDE02-P7"]["qty"] is None
+    assert by_ref["BPDE02-P7"]["qty_ocr_status"] == "missing_verify_pdf"
+
+    assert any("BPDE02-P7" in a for a in pl["bpde_missing_qty_alerts"])
+    assert any("BPDE01-P1" in a for a in pl["bpde_missing_qty_alerts"])
+
+
+def test_deterministic_retenue_garantie_zero_when_absent():
+    pl = compute_pricing_limits(
+        source_type="ao",
+        title="Services IT",
+        main_category="Services",
+        ao_detail=SimpleNamespace(estimation_mad=300000.0),
+        dce_text="Il n'est pas prévu de retenue de garantie pour le présent marché.",
+        llm_evidence={},
+    )
+    assert pl["retenue_garantie_pct"] == 0.0
+    assert pl["source_tags"]["retenue_garantie_pct"] == "DOCUMENT_REGEX"

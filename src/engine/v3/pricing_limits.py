@@ -19,6 +19,202 @@ from typing import Any, Dict, List, Optional
 
 _BDC_ART91_CAP_TTC = 500_000.0
 
+_UNIT_TOKEN = (
+    r"Interventions?|Unit[ée]s?|U|Lots?|Forfaits?|Mois|An(?:n[ée]e)?s?|"
+    r"Jours?|Kg|Tonnes?|Bo[îi]tes?|Paquets?|Ens(?:emble)?|ML|M[23²³]?"
+)
+_UNIT_QTY_RE = re.compile(rf"\b({_UNIT_TOKEN})\s+(\d+(?:[.,]\d+)?)\b", re.IGNORECASE)
+_BPDE_HEADER_RE = re.compile(
+    r"BORDEREAU\s+DES\s+PRIX(?:\s*[-–]\s*D[ÉE]TAIL\s+ESTIMATIF)?(?:\s+N[°oº]?\s*(\d{1,2}))?",
+    re.IGNORECASE,
+)
+_BPDE_STOP_RE = re.compile(
+    r"\(\s*Signature\s+et\s+cachet|SIGNATURES?\s*&\s*CACHETS?|ARR[ÊE]T[ÉE]\s+LE\s+PR[ÉE]SENT|^CHAPITRE\s+\d",
+    re.IGNORECASE | re.MULTILINE,
+)
+_BPDE_ITEM_LEAD_RE = re.compile(
+    r"(?:^|\n)(?=(?:Entretien\s+syst[ée]matique|[ÉE]talonnage|R[ée]paration\s+et\s+D[ée]pannage|"
+    r"Fourniture\s+de|Prestation\s+de|Maintenance|Installation|Acquisition|Livraison)\b)",
+    re.IGNORECASE,
+)
+
+
+def _clean_ocr_line(line: str) -> str:
+    s = re.sub(r"[\u200e\u200f\u202a-\u202e\u0600-\u06ff]+", " ", line or "")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _extract_retenue_garantie_pct(dce_s: str) -> Optional[float]:
+    """Extract retenue de garantie percentage from CPS/RC text (handles OCR line breaks)."""
+    if not dce_s:
+        return None
+    if re.search(
+        r"(?:pas\s+de|aucune|n['’]est\s+pas\s+(?:pr[ée]vue?|exig[ée]e?)\s+de)\s+retenue\s+de\s+garantie",
+        dce_s,
+        re.IGNORECASE,
+    ):
+        return 0.0
+    m = re.search(
+        r"retenue\s+de\s+garantie[^%\n.]{0,80}?(?:est\s+fix[ée]e?\s+[àa]|fix[ée]e?\s+[àa]|de|:)\s*(\d+(?:[.,]\d+)?)\s*%",
+        dce_s,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if m:
+        val = _to_float(m.group(1).replace(",", "."))
+        if val is not None and 0.0 <= val <= 20.0:
+            return round(val, 2)
+    return None
+
+
+def _strip_bpde_noise(text: str) -> List[str]:
+    out: List[str] = []
+    for raw in text.splitlines():
+        ln = _clean_ocr_line(raw)
+        if not ln:
+            continue
+        if re.search(r"prix\s+(?:unitaire|total)|total\s+ht|en\s+dh\s*\(?[ah]t\)?|\(?at\)?$", ln, re.IGNORECASE):
+            # Keep if it's clearly a designation line rather than a header
+            if len(ln) < 42 and not re.search(r"entretien|étalonnage|etalonnage|fourniture|réparation|reparation", ln, re.IGNORECASE):
+                continue
+        if re.match(r"^(?:d[ée]signation|n°\s*de|prix\b|unit[ée]\b|quantit[ée]\b|d[ée]tail\s+estimatif)", ln, re.IGNORECASE):
+            continue
+        if re.match(r"^[+=_\-|./\\0\s]{1,20}$", ln):
+            continue
+        out.append(ln)
+    return out
+
+
+def _extract_bpde_lines_deterministic(dce_s: str) -> List[Dict[str, Any]]:
+    """Extract BPDE line items & OCR qty status from scanned/digital DCE text.
+
+    Handles both row-ordered tables (inline `Unit Qty`) and column-separated OCR tables
+    (where `Unité Quantité` appears in a trailing block after descriptions). Never guesses
+    missing or misaligned quantities — flags them `missing_verify_pdf` or `ambiguous`.
+    """
+    if not dce_s:
+        return []
+    matches = list(_BPDE_HEADER_RE.finditer(dce_s))
+    results: List[Dict[str, Any]] = []
+    seen_sections: set[tuple[str, str]] = set()
+
+    for idx, m in enumerate(matches):
+        bpde_num = m.group(1)
+        sec_prefix = f"BPDE{int(bpde_num):02d}" if bpde_num else "BPDE"
+        start = m.end()
+        next_hdr = matches[idx + 1].start() if (idx + 1 < len(matches)) else len(dce_s)
+        chunk = dce_s[start : min(start + 3500, next_hdr)]
+        m_stop = _BPDE_STOP_RE.search(chunk)
+        if m_stop:
+            chunk = chunk[: m_stop.start()]
+
+        # Skip TOC entries (must contain real table column headers)
+        if not re.search(r"d[ée]signation|unit[ée]|quantit[ée]|prix\s+unitaire", chunk[:600], re.IGNORECASE):
+            continue
+
+        # De-duplicate repeated OCR copies of the same table body
+        sig = (sec_prefix, re.sub(r"\s+", " ", chunk[:180]).lower())
+        if sig in seen_sections:
+            continue
+        seen_sections.add(sig)
+
+        # Case 1: Column-separated OCR (descriptions first, trailing "Unité Quantité" block)
+        m_col = re.search(r"\bunit[ée]\s+quantit[ée]\b", chunk, re.IGNORECASE)
+        desc_before = chunk[: m_col.start()] if m_col else ""
+        m_des_hdr = re.search(r"d[ée]signation(?:\s+de\s+la\s+prestation)?", desc_before, re.IGNORECASE) if m_col else None
+        des_part = desc_before[m_des_hdr.end() :] if m_des_hdr else ""
+        if m_col and m_des_hdr and len(des_part.strip()) >= 80:
+            des_lines = _strip_bpde_noise(des_part)
+            des_blob = "\n".join(des_lines)
+            raw_items = [s.strip() for s in _BPDE_ITEM_LEAD_RE.split(des_blob) if len(s.strip()) >= 8]
+            qty_pairs = _UNIT_QTY_RE.findall(chunk[m_col.end() :])
+            aligned_ok = len(qty_pairs) == len(raw_items) and len(raw_items) > 0
+            for i, it_txt in enumerate(raw_items, start=1):
+                clean_des = re.sub(r"^\d{1,2}\s+", "", re.sub(r"\s+", " ", it_txt)).strip()
+                if aligned_ok:
+                    q_val = _to_float(qty_pairs[i - 1][1].replace(",", "."))
+                    results.append({
+                        "ref": f"{sec_prefix}-P{i}",
+                        "designation": clean_des[:110],
+                        "qty": q_val,
+                        "qty_ocr_status": "ok" if q_val is not None else "missing_verify_pdf",
+                    })
+                else:
+                    results.append({
+                        "ref": f"{sec_prefix}-P{i}",
+                        "designation": clean_des[:110],
+                        "qty": None,
+                        "qty_ocr_status": "ambiguous" if qty_pairs else "missing_verify_pdf",
+                    })
+            continue
+
+        # Case 2: Row-ordered OCR (header line contains Désignation + Unité + Quantité)
+        m_tbl = re.search(r"d[ée]signation[^\n]{0,80}(?:unit[ée]|quantit[ée])", chunk[:900], re.IGNORECASE)
+        body = chunk[m_tbl.end() :] if m_tbl else chunk
+        cleaned_lines = _strip_bpde_noise(body)
+
+        # Group lines into numbered rows (preserving wrapped header lines right before row number)
+        row_items: List[tuple[int, List[str]]] = []
+        pending_prefix: List[str] = []
+        for ln in cleaned_lines:
+            # Skip standalone short OCR noise like bare "0", "0 01", "11", etc.
+            if re.match(r"^(?:\d{1,2}(?:\s+\d{1,2})*|[+=_\-|.,/\\]+)$", ln):
+                continue
+            m_num = re.match(r"^(\d{1,2})\s+(.+)$", ln)
+            expected_next = (row_items[-1][0] + 1) if row_items else 1
+            if m_num:
+                n = int(m_num.group(1))
+                rest = m_num.group(2).strip()
+                if (not row_items and n in (1, 2)) or (row_items and expected_next <= n <= expected_next + 1):
+                    # If previous item had no prefix consumed and pending_prefix looks like a new item lead, attach to this row
+                    if n == 2 and not row_items and pending_prefix:
+                        row_items.append((1, pending_prefix))
+                        pending_prefix = []
+                        row_items.append((n, [rest]))
+                    else:
+                        row_items.append((n, pending_prefix + [rest]))
+                        pending_prefix = []
+                    continue
+            # Detect start of a new wrapped row heading (e.g. "Entretien systématique" / "Etalonnage annuel" / "Fourniture de")
+            if row_items and re.match(
+                r"^(?:Entretien\s+syst[ée]matique|[ÉE]talonnage\s+annuel|Fourniture\s+de|R[ée]paration\s+et\s+D[ée]pannage)",
+                ln,
+                re.IGNORECASE,
+            ):
+                # Only hold as prefix for the next numbered row if current row already has a qty or heading belongs to next item
+                if _UNIT_QTY_RE.search(" ".join(row_items[-1][1])):
+                    pending_prefix.append(ln)
+                    continue
+            if row_items:
+                row_items[-1][1].append(ln)
+            else:
+                pending_prefix.append(ln)
+
+        for n, parts in row_items:
+            blob = re.sub(r"\s+", " ", " ".join(parts)).strip()
+            # Keep the last unit+qty match on the row (trailing column)
+            uq_matches = list(_UNIT_QTY_RE.finditer(blob))
+            qty_val: Optional[float] = None
+            qty_status = "missing_verify_pdf"
+            if uq_matches:
+                # Filter out phrasing like "6 fois" (not in unit token) and pick the column unit+qty
+                raw_q = uq_matches[-1].group(2).replace(",", ".")
+                qty_val = _to_float(raw_q)
+                if qty_val is not None:
+                    qty_status = "ok"
+                    # Remove standalone unit+qty token from designation display
+                    blob = (blob[: uq_matches[-1].start()] + " " + blob[uq_matches[-1].end() :]).strip()
+                    blob = re.sub(r"\s+", " ", blob)
+            if len(blob) >= 5:
+                results.append({
+                    "ref": f"{sec_prefix}-P{n}",
+                    "designation": blob[:110],
+                    "qty": qty_val,
+                    "qty_ocr_status": qty_status,
+                })
+
+    return results[:40]
+
 
 def _to_float(val: Any) -> Optional[float]:
     if val is None or val == "":
@@ -145,6 +341,13 @@ def compute_pricing_limits(
         m_cd = re.search(r"cautionnement\s+d[ée]finitif.{0,90}?(\d+(?:[.,]\d+)?)\s*%", dce_s, re.IGNORECASE | re.DOTALL)
         if m_cd:
             caution_def_pct = float(m_cd.group(1).replace(",", "."))
+    retenue_garantie_pct = _to_float(ev.get("retenue_garantie_pct"))
+    retenue_source = "LLM_EVIDENCE" if retenue_garantie_pct is not None else "UNKNOWN"
+    if retenue_garantie_pct is None:
+        det_rg = _extract_retenue_garantie_pct(dce_s)
+        if det_rg is not None:
+            retenue_garantie_pct = det_rg
+            retenue_source = "DOCUMENT_REGEX"
     payment_days = _to_float(ev.get("payment_cadence_days")) or _to_float(gc_terms.get("payment_days"))
     if payment_days is None and re.search(r"tous\s+les\s+(?:six|6)\s+mois", dce_s, re.IGNORECASE):
         payment_days = 180.0
@@ -257,12 +460,24 @@ def compute_pricing_limits(
                 target_high_ttc = round(min(hard_ceiling_ttc, (est_ttc or hard_ceiling_ttc) * 1.00), 2)
             target_label = "Mieux-disante : cibler autour du prix de référence (estimation + offres)"
 
-    # BPDE OCR missing/ambiguous qty alerts
-    bpde_lines = [b for b in (ev.get("bpde_lines") or []) if isinstance(b, dict)]
+    # BPDE OCR missing/ambiguous qty alerts (merge deterministic regex extraction when richer than LLM recall)
+    llm_bpde_lines = [b for b in (ev.get("bpde_lines") or []) if isinstance(b, dict)]
+    det_bpde_lines = _extract_bpde_lines_deterministic(dce_s)
+    if len(det_bpde_lines) > len(llm_bpde_lines):
+        bpde_lines = det_bpde_lines
+        bpde_source = "DOCUMENT_REGEX"
+    elif llm_bpde_lines:
+        bpde_lines = llm_bpde_lines
+        bpde_source = "LLM_EVIDENCE"
+    else:
+        bpde_lines = []
+        bpde_source = "UNKNOWN"
     bpde_missing_alerts: List[str] = []
     for bl in bpde_lines:
-        if str(bl.get("qty_ocr_status") or "").lower() in ("missing_verify_pdf", "missing", "ambiguous") or bl.get("qty") is None:
-            bpde_missing_alerts.append(f"{bl.get('ref') or 'BPDE'} — {str(bl.get('designation') or '')[:60]} (quantité à vérifier sur PDF)")
+        st = str(bl.get("qty_ocr_status") or "").lower()
+        if st in ("missing_verify_pdf", "missing", "ambiguous") or bl.get("qty") is None:
+            reason = "quantité ambiguë (colonne OCR décalée)" if st == "ambiguous" else "quantité à vérifier sur PDF"
+            bpde_missing_alerts.append(f"{bl.get('ref') or 'BPDE'} — {str(bl.get('designation') or '')[:60]} ({reason})")
     for mf in (ev.get("missing_or_ambiguous_fields") or [])[:6]:
         ms = str(mf or "").strip()
         if ms and ms not in bpde_missing_alerts:
@@ -279,6 +494,8 @@ def compute_pricing_limits(
         "economic_floor": "GROUNDED_COST" if economic_floor_reliable else ("UNRELIABLE_" + cost_rel),
         "payment_days": "DOCUMENT_OR_CPS" if payment_days is not None else "UNKNOWN",
         "warranty_months": "DOCUMENT_OR_CPS" if warranty_months is not None else "UNKNOWN",
+        "retenue_garantie_pct": retenue_source,
+        "bpde_lines": bpde_source,
     }
 
     return {
@@ -314,6 +531,7 @@ def compute_pricing_limits(
         "caution_provisoire_mad": round(caution_mad, 2) if caution_mad else None,
         "caution_pct_of_estimation": caution_pct,
         "caution_definitive_pct": caution_def_pct,
+        "retenue_garantie_pct": retenue_garantie_pct,
         "payment_days": int(payment_days) if payment_days else None,
         "warranty_months": int(warranty_months) if warranty_months else None,
         "penalty_per_day_mad": penalty_day_mad,

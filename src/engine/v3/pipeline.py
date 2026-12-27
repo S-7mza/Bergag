@@ -330,8 +330,19 @@ async def run_v3_analysis_pipeline(
     # Attach deterministic 4-layer pricing_limits (merging Stage 1 LLM evidence -> DCE regex -> DB -> defaults)
     if isinstance(built.get("report"), dict):
         try:
+            from pathlib import Path
             from src.engine.v3.pricing_limits import compute_pricing_limits
             _dce_txt_all = "\n".join(str(f.get("text") or "") for f in ((dce_bundle or {}).get("files_included") or []))
+            _pid = getattr(tender, "portal_id", None)
+            if _pid is not None:
+                _full_txt_path = Path("data/attachments/extracted") / f"{int(_pid)}.txt"
+                if _full_txt_path.exists():
+                    try:
+                        _full_txt = _full_txt_path.read_text(encoding="utf-8", errors="ignore")
+                        if len(_full_txt) > len(_dce_txt_all):
+                            _dce_txt_all = _full_txt
+                    except OSError:
+                        pass
             built["report"]["pricing_limits"] = compute_pricing_limits(
                 source_type=source_type,
                 title=str(getattr(tender, "title", None) or ""),
