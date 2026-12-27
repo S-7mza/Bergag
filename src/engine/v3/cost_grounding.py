@@ -240,12 +240,15 @@ class WebSourceRef(BaseModel):
     currency: str = "MAD"
     tax_basis: str = "UNKNOWN"
     unit_ht_mad: Optional[float] = None
+    availability: str = "unknown"  # in_stock | on_order | out_of_stock | unknown
+    source_kind: str = "google_search_snippet"
     source_url: Optional[str] = None
     source_domain: Optional[str] = None
     verification_status: str = "SNIPPET_ONLY"
     match_type: str = "unknown"
     is_international_fallback: bool = False
     source_country: Optional[str] = None
+    checked_at: Optional[str] = None
 
 
 class GroundedLineCost(BaseModel):
@@ -263,6 +266,10 @@ class GroundedLineCost(BaseModel):
     web_query_used: Optional[str] = None
     is_international_fallback: bool = False
     source_country_note: Optional[str] = None
+    price_confidence_score: int = 0
+    price_confidence_level: str = "LOW"  # HIGH | MEDIUM | LOW
+    price_confidence_label_fr: str = "Confiance faible — devis requis"
+    price_confidence_reason: str = ""
 
 
 class IndirectCostsBreakdown(BaseModel):
@@ -277,6 +284,10 @@ class IndirectCostsBreakdown(BaseModel):
 class GroundedCostSummary(BaseModel):
     overall_evidence_tier: str = "REGEX_HEURISTIC"
     cost_reliability: str = "LOW_HEURISTIC"  # HIGH | MEDIUM | LOW_HEURISTIC | UNRELIABLE
+    price_confidence_score: int = 0
+    price_confidence_level: str = "LOW"  # HIGH | MEDIUM | LOW
+    price_confidence_label_fr: str = "Confiance faible — devis requis"
+    price_confidence_reason: str = ""
     regime_labels: Tuple[str, str, str] = (
         "Coût optimisé (-20%)",
         "Coût Base",
@@ -793,6 +804,17 @@ def compute_grounded_cost_scenarios(
                     web_query_used=str(pl.get("web_query") or "") or None,
                 )
 
+        # Compute deterministic 0..100 Price Confidence Score per line
+        c_score, c_lvl, c_lbl, c_rsn = compute_price_confidence(
+            evidence_tier=gline.evidence_tier,
+            sources=gline.web_sources,
+            is_international_fallback=gline.is_international_fallback,
+        )
+        gline.price_confidence_score = c_score
+        gline.price_confidence_level = c_lvl
+        gline.price_confidence_label_fr = c_lbl
+        gline.price_confidence_reason = c_rsn
+
         if gline.base_cost_ht is not None and gline.base_cost_ht > 0:
             has_any_priced_line = True
             total_low_dir += float(gline.low_cost_ht or gline.base_cost_ht)
@@ -887,9 +909,30 @@ def compute_grounded_cost_scenarios(
             tri_div_pct = round(((est_base_ttc - ref_p50) / ref_p50) * 100.0, 1)
             tri_note = f"Cohérent avec le corridor Annexe B (n={comparable_count}, P25={comparable_p25_ttc:,.0f} – P75={comparable_p75_ttc:,.0f} DH TTC)."
 
+    # Weighted overall price confidence across priced lines
+    priced_glines = [gl for gl in grounded_lines if gl.base_cost_ht and gl.base_cost_ht > 0]
+    if priced_glines:
+        w_sum = sum(float(gl.base_cost_ht or 0.0) for gl in priced_glines)
+        ov_score = int(round(sum(gl.price_confidence_score * float(gl.base_cost_ht or 0.0) for gl in priced_glines) / w_sum)) if w_sum > 0 else 0
+        if ov_score >= 75:
+            ov_lvl, ov_lbl = "HIGH", "Confiance élevée"
+        elif ov_score >= 45:
+            ov_lvl, ov_lbl = "MEDIUM", "Confiance moyenne"
+        else:
+            ov_lvl, ov_lbl = "LOW", "Confiance faible — devis requis"
+        weakest = min(priced_glines, key=lambda g: g.price_confidence_score)
+        ov_reason = weakest.price_confidence_reason
+    else:
+        ov_score, ov_lvl, ov_lbl = 0, "LOW", "Aucun prix trouvé — devis requis"
+        ov_reason = "Aucune source tarifaire exploitable n'a été trouvée."
+
     return GroundedCostSummary(
         overall_evidence_tier=overall_tier,
         cost_reliability=cost_rel,
+        price_confidence_score=ov_score,
+        price_confidence_level=ov_lvl,
+        price_confidence_label_fr=ov_lbl,
+        price_confidence_reason=ov_reason,
         regime_labels=regime_labels,
         direct_low_cost_ht=round(total_low_dir, 2) if has_any_priced_line else None,
         direct_base_cost_ht=round(total_base_dir, 2) if has_any_priced_line else None,
@@ -1080,6 +1123,89 @@ def compute_scenario_fit_and_breakeven(
 _INTL_NOTE_RE = re.compile(r"\[Source internationale\s*:\s*([^—\]]+?)(?:\s*—|\])", re.IGNORECASE)
 
 
+def compute_price_confidence(
+    *,
+    evidence_tier: str,
+    sources: List[WebSourceRef],
+    is_international_fallback: bool = False,
+) -> Tuple[int, str, str, str]:
+    """Deterministic 0..100 Price Confidence Score per line (never guessed by LLM).
+
+    Rubric:
+      - Source type (max 35): USER_QUOTE=+35, GROUNDED_WEB=+25, SNIPPET_ONLY=+10
+      - Product match (max 25): exact=+25, equivalent=+12, WBS=+18, heuristic=+5
+      - Market & origin (max 20): Morocco MAD=+20, WBS local TJM=+18, international=+8
+      - Multi-source agreement (max 15): >=2 sources within ±20%=+15, >=2 wider=+8, 1=+4
+      - Stock & freshness (max 5): in_stock=+5
+    """
+    reasons: List[str] = []
+    score = 0
+
+    if evidence_tier == "USER_QUOTE":
+        score = 95 if sources else 90
+        return score, "HIGH", "Confiance élevée (devis vérifié)", "Basé sur un devis fournisseur ou un coût saisi par votre équipe."
+
+    if evidence_tier == "CPS_WBS_ESTIMATE":
+        return 68, "MEDIUM", "Confiance moyenne (estimation par tâches)", "Estimé à partir des tâches du cahier des charges × grille PME Maroc."
+
+    if evidence_tier in ("REGEX_HEURISTIC", "NONE"):
+        if evidence_tier == "NONE":
+            return 0, "LOW", "Aucun prix trouvé — devis requis", "Aucune source fiable trouvée pour ce poste."
+        return 25, "LOW", "Confiance faible (estimation rapide)", "Estimation générique sans devis ni prix web vérifié."
+
+    # Web-backed line (WEB_GROUNDED or COMPARABLE_IMPLIED)
+    has_grounded_url = any(r.verification_status == "GROUNDED_WEB" and r.source_url for r in sources)
+    if has_grounded_url:
+        score += 25
+        reasons.append("lien web vérifié")
+    else:
+        score += 10
+        reasons.append("extrait web sans lien direct")
+
+    has_exact = any(r.match_type == "exact" for r in sources)
+    has_equiv = any(r.match_type == "equivalent" for r in sources)
+    if has_exact:
+        score += 25
+        reasons.append("référence exacte")
+    elif has_equiv:
+        score += 12
+        reasons.append("équivalent")
+
+    if is_international_fallback:
+        score += 8
+        reasons.append("prix international (hors transport/douane)")
+    else:
+        score += 20
+        reasons.append("source Maroc")
+
+    units = [float(r.unit_ht_mad) for r in sources if r.unit_ht_mad and float(r.unit_ht_mad) > 0]
+    if len(units) >= 2:
+        med = float(statistics.median(units))
+        spread = (max(units) - min(units)) / med if med > 0 else 1.0
+        if spread <= 0.40:
+            score += 15
+            reasons.append(f"{len(units)} sources cohérentes")
+        else:
+            score += 8
+            reasons.append(f"{len(units)} sources (écart large)")
+    elif len(units) == 1:
+        score += 4
+        reasons.append("1 seule source")
+
+    if any(r.availability == "in_stock" for r in sources):
+        score += 5
+        reasons.append("en stock")
+
+    score = max(0, min(100, score))
+    if score >= 75:
+        lvl, lbl = "HIGH", "Confiance élevée"
+    elif score >= 45:
+        lvl, lbl = "MEDIUM", "Confiance moyenne"
+    else:
+        lvl, lbl = "LOW", "Confiance faible — devis requis"
+    return score, lvl, lbl, " · ".join(reasons).capitalize() + "."
+
+
 def _to_web_source_ref(ev: Dict[str, Any], scaled_unit_ht: Optional[float]) -> WebSourceRef:
     notes_txt = str(ev.get("notes") or "")
     m_intl = _INTL_NOTE_RE.search(notes_txt)
@@ -1093,12 +1219,15 @@ def _to_web_source_ref(ev: Dict[str, Any], scaled_unit_ht: Optional[float]) -> W
         currency=cur,
         tax_basis=str(ev.get("tax_basis") or "UNKNOWN"),
         unit_ht_mad=round(scaled_unit_ht, 2) if scaled_unit_ht is not None else None,
+        availability=str(ev.get("availability") or "unknown").lower(),
+        source_kind=str(ev.get("source_kind") or "google_search_snippet").lower(),
         source_url=ev.get("source_url"),
         source_domain=ev.get("source_domain"),
         verification_status=str(ev.get("verification_status") or "SNIPPET_ONLY"),
         match_type=str(ev.get("match_type") or "unknown"),
         is_international_fallback=is_intl,
         source_country=src_country,
+        checked_at=str(ev.get("checked_at") or "")[:10] or None,
     )
 
 

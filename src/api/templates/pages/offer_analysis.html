@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227e"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227g"></script>
 {% endblock %}
 
 {% block content %}
@@ -493,159 +493,8 @@
                         </div>
                     </section>
 
-                    <!-- LAYER 3: Et moi, est-ce rentable ? (Mode simple par défaut, Réglages avancés repliés) -->
-                    <section x-show="simGroundedCost?.lines?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-6 space-y-4">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <h2 class="text-base font-bold text-slate-900 dark:text-white">Et moi, puis-je gagner à ce prix ?</h2>
-                                <p class="text-xs text-slate-500 dark:text-slate-400">Choisissez votre façon de travailler pour voir immédiatement si le marché est rentable pour vous.</p>
-                            </div>
-                            <button type="button" @click="initSimulatorFromReport()"
-                                    class="px-2.5 py-1 rounded-lg bg-analysis-inset border text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800">
-                                ↺ Réinitialiser
-                            </button>
-                        </div>
-
-                        <!-- 1-Click Plain-French Business Mode Cards -->
-                        <div x-show="simPresets.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-                            <template x-for="pr in simPresets" :key="pr.code">
-                                <button type="button" @click="applySimPreset(pr)"
-                                        class="text-left rounded-xl border p-3 transition-all space-y-0.5"
-                                        :class="activePresetCode === pr.code
-                                            ? 'bg-emerald-600/15 border-emerald-500 ring-1 ring-emerald-500/40'
-                                            : 'bg-analysis-inset hover:bg-slate-200/70 dark:hover:bg-slate-800/70'">
-                                    <div class="text-base leading-none" x-text="pmPresetIcon(pr.code)"></div>
-                                    <div class="text-xs font-bold text-slate-900 dark:text-white pt-1" x-text="pr.short_label || pr.label"></div>
-                                    <div class="text-[10px] text-slate-500 dark:text-slate-400 leading-tight" x-text="pmPresetShortDesc(pr)"></div>
-                                </button>
-                            </template>
-                        </div>
-
-                        <!-- 1 Big Clear Human Verdict Box -->
-                        <div x-show="simCurrentEval" class="rounded-xl border-2 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                             :class="(simCurrentEval?.gross_margin_pct ?? 0) >= 0 ? 'bg-emerald-500/10 border-emerald-500/45' : 'bg-amber-500/10 border-amber-500/45'">
-                            <div class="space-y-1">
-                                <div class="text-sm font-extrabold"
-                                     :class="(simCurrentEval?.gross_margin_pct ?? 0) >= 0 ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'"
-                                     x-text="(simCurrentEval?.gross_margin_pct ?? 0) >= 0
-                                         ? ('✅ Rentable à ' + formatMad(simOpts.awarded_amount_ht) + ' HT : vous gardez +' + formatMad(simCurrentEval.margin_dh) + ' (+' + simCurrentEval.gross_margin_pct + '%)')
-                                         : ('⚠️ À ce prix, il vous manque ' + formatMad(Math.abs(simCurrentEval?.margin_dh || 0)) + ' HT pour couvrir vos coûts')"></div>
-                                <div class="text-xs text-slate-700 dark:text-slate-200">
-                                    <span x-text="'Votre coût estimé : ' + formatMad(simCurrentEval?.total_ht) + ' HT'"></span>
-                                    <template x-if="simBreakEven0?.required_tjm_ht_avg != null && (simCurrentEval?.gross_margin_pct ?? 0) < 0">
-                                        <span x-text="' · Pour être à l\'équilibre : coût ≤ ' + formatMad(simBreakEven0.required_tjm_ht_avg) + '/jour ou ≤ ' + simBreakEven0.required_jh_total + ' jours.'"></span>
-                                    </template>
-                                    <template x-if="simBreakEven0?.required_discount_pct != null && (simCurrentEval?.gross_margin_pct ?? 0) < 0">
-                                        <span x-text="' · Pour être à l\'équilibre : remise fournisseur ≥ ' + simBreakEven0.required_discount_pct + '%.'"></span>
-                                    </template>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 1 Simple Quick Slider + Save -->
-                        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center rounded-xl bg-analysis-inset border p-3.5">
-                            <div class="md:col-span-7">
-                                <template x-if="simHasWbs">
-                                    <label class="space-y-1.5 block">
-                                        <div class="flex justify-between text-xs">
-                                            <span class="font-semibold text-slate-700 dark:text-slate-200">Mon coût moyen par jour (DH HT)</span>
-                                            <strong class="font-mono text-emerald-700 dark:text-emerald-300" x-text="formatMad(simQuickDailyRate) + ' / jour'"></strong>
-                                        </div>
-                                        <input type="range" min="350" max="2500" step="50"
-                                               :value="simQuickDailyRate"
-                                               @input="setSimQuickDailyRate($event.target.value)"
-                                               class="w-full accent-emerald-500">
-                                    </label>
-                                </template>
-                                <template x-if="!simHasWbs">
-                                    <label class="space-y-1.5 block">
-                                        <div class="flex justify-between text-xs">
-                                            <span class="font-semibold text-slate-700 dark:text-slate-200">Ma remise fournisseur (%)</span>
-                                            <strong class="font-mono text-emerald-700 dark:text-emerald-300" x-text="Number(simParams.discount_pct).toFixed(0) + '%'"></strong>
-                                        </div>
-                                        <input type="range" min="0" max="45" step="1"
-                                               x-model.number="simParams.discount_pct" @input="activePresetCode='custom'"
-                                               class="w-full accent-emerald-500">
-                                    </label>
-                                </template>
-                            </div>
-                            <div class="md:col-span-5 flex items-center gap-2">
-                                <input type="text" x-model="newScenarioName" placeholder="Nom (ex: Mon équipe 800 DH)"
-                                       class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border text-xs">
-                                <button type="button" @click="saveCurrentScenario()" :disabled="savingScenarios"
-                                        class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 disabled:opacity-50">
-                                    Sauver
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Collapsible Advanced Settings Drawer (Power Users) -->
-                        <div>
-                            <button type="button" @click="simAdvancedOpen = !simAdvancedOpen"
-                                    class="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-300 inline-flex items-center gap-1.5">
-                                <span x-text="simAdvancedOpen ? '⚙ Masquer les réglages avancés ▴' : '⚙ Ajuster les réglages avancés (profils, durée, délais, scénarios enregistrés) ▾'"></span>
-                            </button>
-                            <div x-show="simAdvancedOpen" x-cloak class="mt-3 space-y-3 rounded-xl bg-analysis-inset border p-4">
-                                <template x-if="simHasWbs">
-                                    <div class="space-y-3">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-[11px] font-bold text-slate-600 dark:text-slate-300">Coût par jour selon le profil (DH HT)</span>
-                                            <button type="button" @click="saveTjmAsDefault()" :disabled="savingDefaultTjm"
-                                                    x-show="$store.app.user?.role === 'admin'"
-                                                    class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline disabled:opacity-50">
-                                                <span x-text="savingDefaultTjm ? 'Enregistrement…' : 'Définir comme défaut'"></span>
-                                            </button>
-                                        </div>
-                                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500">Débutant</span><input type="number" min="100" max="10000" step="50" x-model.number="simParams.tjm_grid_ht.junior" @input="activePresetCode='custom'" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500">Confirmé</span><input type="number" min="100" max="15000" step="50" x-model.number="simParams.tjm_grid_ht.confirmed" @input="activePresetCode='custom'" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500">Senior</span><input type="number" min="100" max="20000" step="50" x-model.number="simParams.tjm_grid_ht.senior" @input="activePresetCode='custom'" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500">Chef de projet</span><input type="number" min="100" max="25000" step="50" x-model.number="simParams.tjm_grid_ht.lead" @input="activePresetCode='custom'" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                        </div>
-                                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500 flex justify-between"><span>Nombre de jours</span><strong class="font-mono" x-text="(simCurrentEval?.total_jh || 0) + ' j'"></strong></span><input type="range" min="0.25" max="1.5" step="0.05" x-model.number="simParams.jh_multiplier" @input="activePresetCode='custom'" class="w-full accent-emerald-500"></label>
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500 flex justify-between"><span>Frais de structure</span><strong class="font-mono" x-text="'×' + Number(simParams.overhead_multiplier).toFixed(2)"></strong></span><input type="range" min="0.8" max="1.4" step="0.05" x-model.number="simParams.overhead_multiplier" @input="activePresetCode='custom'" class="w-full accent-emerald-500"></label>
-                                            <label class="space-y-1"><span class="text-[10px] text-slate-500 flex justify-between"><span>Hébergement / outils</span><strong class="font-mono" x-text="'×' + Number(simParams.infra_multiplier).toFixed(2)"></strong></span><input type="range" min="0.0" max="2.0" step="0.1" x-model.number="simParams.infra_multiplier" @input="activePresetCode='custom'" class="w-full accent-emerald-500"></label>
-                                        </div>
-                                    </div>
-                                </template>
-                                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
-                                    <label class="space-y-1"><span class="text-[10px] text-slate-500">Délai paiement (j)</span><input type="number" min="0" max="240" step="15" x-model.number="simParams.payment_days" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                    <label class="space-y-1"><span class="text-[10px] text-slate-500">Garantie (mois)</span><input type="number" min="0" max="60" step="6" x-model.number="simParams.warranty_months" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                    <label class="space-y-1"><span class="text-[10px] text-slate-500">Retenue garantie (%)</span><input type="number" min="0" max="15" step="1" x-model.number="simParams.retenue_garantie_pct" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
-                                </div>
-
-                                <!-- Saved scenarios comparison -->
-                                <div x-show="savedScenarios.length" class="overflow-x-auto rounded-lg border bg-white dark:bg-slate-900 mt-2">
-                                    <table class="w-full text-[11px] font-mono text-left">
-                                        <thead class="border-b text-[10px] uppercase text-slate-500">
-                                            <tr>
-                                                <th class="px-3 py-2 font-sans">Scénario enregistré</th>
-                                                <th class="px-3 py-2 text-right">Coût HT</th>
-                                                <th class="px-3 py-2 text-right">Marge</th>
-                                                <th class="px-3 py-2 text-right font-sans">Actions</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
-                                            <template x-for="sc in savedScenarios" :key="sc.id">
-                                                <tr x-data="{ ev: null }" x-effect="ev = evalSavedScenario(sc)">
-                                                    <td class="px-3 py-2 font-sans font-semibold text-slate-800 dark:text-slate-100" x-text="sc.name"></td>
-                                                    <td class="px-3 py-2 text-right" x-text="ev ? formatMad(ev.total_ht) : '—'"></td>
-                                                    <td class="px-3 py-2 text-right font-bold"
-                                                        :class="(ev?.gross_margin_pct ?? 0) < 0 ? 'text-rose-600 dark:text-rose-300' : 'text-emerald-600 dark:text-emerald-300'"
-                                                        x-text="ev?.gross_margin_pct != null ? ((ev.gross_margin_pct > 0 ? '+' : '') + ev.gross_margin_pct + '%') : '—'"></td>
-                                                    <td class="px-3 py-2 text-right font-sans space-x-2">
-                                                        <button type="button" @click="loadSavedScenarioIntoSim(sc)" class="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline">Charger</button>
-                                                        <button type="button" @click="deleteSavedScenario(sc.id)" class="text-[10px] font-semibold text-rose-600 dark:text-rose-300 hover:underline">Suppr.</button>
-                                                    </td>
-                                                </tr>
-                                            </template>
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
+                    <!-- LAYER 3: Interactive Zero-LLM Cost Simulator (Shared with Pre-Bid) -->
+                    {% include "partials/cost_simulator_module.html" %}
 
                     <!-- LAYER 4: Quoi faire la prochaine fois ? -->
                     <section x-show="report.next_bid_actions?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-6 space-y-3">
@@ -660,6 +509,11 @@
                                 </div>
                             </template>
                         </div>
+                    </section>
+
+                    <!-- SHARED SOURCES PRIX, GROSSISTES, STOCK & CONFIANCE (toujours visible) -->
+                    <section x-show="simGroundedCost?.lines?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-6">
+                        {% include "partials/cost_price_module.html" %}
                     </section>
 
                     <!-- PROGRESSIVE DISCLOSURE: Full Technical Detail (collapsed by default) -->
@@ -703,57 +557,6 @@
                                     </table>
                                 </div>
                             </div>
-
-                            <!-- Per-Line Tasks & Web Sources -->
-                            <template x-for="gl in (report.cost_audit?.grounded_cost?.lines || [])" :key="'det-' + gl.item_order">
-                                <div class="rounded-xl bg-analysis-inset border p-3 space-y-2 text-xs">
-                                    <div class="flex flex-wrap items-center justify-between gap-2">
-                                        <span class="font-bold text-slate-900 dark:text-white" x-text="'#' + gl.item_order + ' · ' + gl.designation"></span>
-                                        <span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-                                              x-text="pmArchetypeLabel(gl.archetype) + ' · ' + pmTierLabel(gl.evidence_tier)"></span>
-                                    </div>
-                                    <template x-if="gl.wbs_tasks?.length">
-                                        <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                                            <table class="w-full text-[11px] font-mono text-left">
-                                                <thead class="border-b border-slate-200 dark:border-slate-700 text-slate-500">
-                                                    <tr>
-                                                        <th class="px-2.5 py-1.5 font-sans">Étape</th>
-                                                        <th class="px-2.5 py-1.5 font-sans">Profil</th>
-                                                        <th class="px-2.5 py-1.5 text-right">Jours (min / base / max)</th>
-                                                        <th class="px-2.5 py-1.5 text-right">Coût base HT</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
-                                                    <template x-for="wt in gl.wbs_tasks" :key="wt.task">
-                                                        <tr>
-                                                            <td class="px-2.5 py-1.5 font-sans text-slate-800 dark:text-slate-200" x-text="wt.task"></td>
-                                                            <td class="px-2.5 py-1.5 font-sans text-slate-500" x-text="pmProfileLabel(wt.profile)"></td>
-                                                            <td class="px-2.5 py-1.5 text-right" x-text="wt.min_jh + ' / ' + wt.likely_jh + ' / ' + wt.max_jh"></td>
-                                                            <td class="px-2.5 py-1.5 text-right font-semibold" x-text="formatMad(wt.base_ht)"></td>
-                                                        </tr>
-                                                    </template>
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    </template>
-                                    <template x-if="gl.source_country_note">
-                                        <div class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
-                                            🌍 <span x-text="gl.source_country_note"></span>
-                                        </div>
-                                    </template>
-                                    <template x-if="gl.web_sources?.length">
-                                        <div class="flex flex-wrap gap-1.5">
-                                            <template x-for="ws in gl.web_sources" :key="(ws.source_url || ws.supplier_name) + '-' + ws.unit_ht_mad">
-                                                <a x-show="ws.source_url" :href="ws.source_url" target="_blank" rel="noopener noreferrer"
-                                                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-[10px] text-cyan-700 dark:text-cyan-200 hover:underline"
-                                                   x-text="ws.supplier_name + (ws.unit_ht_mad ? ' · ' + formatMad(ws.unit_ht_mad) + ' HT' : '') + ' ↗'"></a>
-                                                <span x-show="!ws.source_url" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-300"
-                                                      x-text="ws.supplier_name + (ws.unit_ht_mad ? ' · ' + formatMad(ws.unit_ht_mad) + ' HT' : '')"></span>
-                                            </template>
-                                        </div>
-                                    </template>
-                                </div>
-                            </template>
 
                             <!-- Winner Profile Summary -->
                             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -1279,6 +1082,14 @@
 
                     <!-- TAB 3: PRIX & SOURCING -->
                     <section x-show="activeTab === 'pricing'" x-cloak class="space-y-3">
+                        <!-- Unified Grounded Cost, Wholesaler Stock & Confidence Module (same as Post-Mortem!) -->
+                        <div x-show="simGroundedCost?.lines?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-5">
+                            {% include "partials/cost_price_module.html" %}
+                        </div>
+
+                        <!-- Unified Interactive Zero-LLM Cost Simulator (same as Post-Mortem!) -->
+                        {% include "partials/cost_simulator_module.html" %}
+
                         <!-- 3 Pricing Scenarios -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">

@@ -330,7 +330,13 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
     gc_base = float(gc["total_base_cost_ht"]) if (gc and gc.get("total_base_cost_ht") and float(gc["total_base_cost_ht"]) > 0) else None
     gc_high = float(gc["total_high_cost_ht"]) if (gc and gc.get("total_high_cost_ht") and float(gc["total_high_cost_ht"]) > 0) else None
     gc_labels = tuple(gc.get("regime_labels") or ()) if gc else ()
-    has_grounded_override = bool(gc and gc_base is not None and gc_tier in ("USER_QUOTE", "WEB_GROUNDED", "CPS_WBS_ESTIMATE"))
+    has_web_snippet_override = bool(
+        gc and gc_base is not None and gc_tier == "COMPARABLE_IMPLIED"
+        and any(ln.get("web_sources") for ln in (gc.get("lines") or []))
+    )
+    has_grounded_override = bool(
+        gc and gc_base is not None and gc_tier in ("USER_QUOTE", "WEB_GROUNDED", "CPS_WBS_ESTIMATE")
+    ) or has_web_snippet_override
 
     our_cost_ht = (
         gc_base
@@ -380,9 +386,12 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
         elif gc_tier == "WEB_GROUNDED":
             cost_reliability = "MEDIUM"
             cost_reason = "Coût sourcé via recherche web vérifiée (normalisé MAD HT) + coûts indirects Maroc."
+        elif gc_tier == "COMPARABLE_IMPLIED":
+            cost_reliability = "LOW_HEURISTIC"
+            cost_reason = "Coût basé sur des extraits web (sans lien direct vérifié) — à confirmer par un devis fournisseur."
         else:
             cost_reliability = "MEDIUM"
-            cost_reason = "Coût estimé par décomposition WBS (JH × grille TJM Maroc) à partir des pièces DCE/CPS + coûts indirects."
+            cost_reason = "Coût estimé par décomposition des tâches du cahier des charges (grille PME Maroc) + frais indirects."
     elif (
         not ctx.is_priceable
         or ctx.has_unquantified_lots

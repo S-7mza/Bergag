@@ -404,3 +404,120 @@ def test_provenance_hierarchy_downgrades_regex_heuristic_and_uses_grounded_regim
     assert [s.label for s in econ_gc.margin_sensitivity] == ["Optimisé / CMS", "Réaliste", "Sur-mesure"]
     assert [s.assumed_cost_ht for s in econ_gc.margin_sensitivity] == [26000.0, 51000.0, 86000.0]
     assert "TRIANGULATION_MISMATCH" in {s.code for s in econ_gc.signals}
+
+
+def test_compute_price_confidence_rubric_all_tiers():
+    from src.engine.v3.cost_grounding import WebSourceRef, compute_price_confidence
+
+    # 1. USER_QUOTE -> HIGH (90 without source row, 95 with source row)
+    s0, l0, _, _ = compute_price_confidence(evidence_tier="USER_QUOTE", sources=[])
+    assert (s0, l0) == (90, "HIGH")
+    s1, l1, _, _ = compute_price_confidence(
+        evidence_tier="USER_QUOTE",
+        sources=[WebSourceRef(supplier_name="Mon Grossiste", unit_ht_mad=100.0)],
+    )
+    assert (s1, l1) == (95, "HIGH")
+
+    # 2. WEB_GROUNDED Morocco exact, 2 coherent sources, in_stock -> 25+25+20+15+5 = 90 HIGH
+    s_ma, l_ma, lbl_ma, rsn_ma = compute_price_confidence(
+        evidence_tier="WEB_GROUNDED",
+        sources=[
+            WebSourceRef(
+                supplier_name="DistriMA 1",
+                unit_ht_mad=1000.0,
+                source_url="https://distri1.ma/p",
+                verification_status="GROUNDED_WEB",
+                match_type="exact",
+                availability="in_stock",
+            ),
+            WebSourceRef(
+                supplier_name="DistriMA 2",
+                unit_ht_mad=1080.0,
+                source_url="https://distri2.ma/p",
+                verification_status="GROUNDED_WEB",
+                match_type="exact",
+                availability="unknown",
+            ),
+        ],
+        is_international_fallback=False,
+    )
+    assert (s_ma, l_ma) == (90, "HIGH")
+    assert "Confiance élevée" in lbl_ma
+    assert "en stock" in rsn_ma.lower()
+
+    # 3. SNIPPET_ONLY international single-source equivalent -> 10+12+8+4 = 34 LOW
+    s_intl, l_intl, lbl_intl, rsn_intl = compute_price_confidence(
+        evidence_tier="COMPARABLE_IMPLIED",
+        sources=[
+            WebSourceRef(
+                supplier_name="UK Supplier",
+                currency="GBP",
+                unit_ht_mad=950.0,
+                verification_status="SNIPPET_ONLY",
+                match_type="equivalent",
+                is_international_fallback=True,
+                source_country="Royaume-Uni",
+            )
+        ],
+        is_international_fallback=True,
+    )
+    assert (s_intl, l_intl) == (34, "LOW")
+    assert "devis requis" in lbl_intl.lower()
+    assert "international" in rsn_intl.lower()
+
+    # 4. CPS_WBS_ESTIMATE -> 68 MEDIUM
+    s_wbs, l_wbs, _, _ = compute_price_confidence(evidence_tier="CPS_WBS_ESTIMATE", sources=[])
+    assert (s_wbs, l_wbs) == (68, "MEDIUM")
+
+    # 5. REGEX_HEURISTIC -> 25 LOW; NONE -> 0 LOW
+    assert compute_price_confidence(evidence_tier="REGEX_HEURISTIC", sources=[])[:2] == (25, "LOW")
+    assert compute_price_confidence(evidence_tier="NONE", sources=[])[:2] == (0, "LOW")
+
+
+def test_comparable_implied_web_snippet_promoted_to_low_heuristic_in_post_mortem():
+    ctx_base = PostMortemContext(
+        portal_id=434764,
+        title="Films radiologie FUJIFILM",
+        source_type="bdc",
+        outcome_status="attribue",
+        winner_name="RADIOLOMED",
+        awarded_amount_ttc=69030.0,
+        tva_rate=20.0,
+        our_total_cost_ht=9720.0,
+        estimation_source="auto_specs_heuristic",
+        is_priceable=True,
+    )
+    gc_snippet = {
+        "overall_evidence_tier": "COMPARABLE_IMPLIED",
+        "regime_labels": ["Tier-1 (-15%)", "Base Web", "Prudent (+10%)"],
+        "total_low_cost_ht": 57405.0,
+        "total_base_cost_ht": 67536.0,
+        "total_high_cost_ht": 74289.0,
+        "lines": [
+            {
+                "item_order": 1,
+                "designation": "Films FUJIFILM 8x10",
+                "evidence_tier": "COMPARABLE_IMPLIED",
+                "web_sources": [
+                    {
+                        "supplier_name": "MedSupply UK",
+                        "unit_ht_mad": 950.0,
+                        "verification_status": "SNIPPET_ONLY",
+                        "is_international_fallback": True,
+                        "source_country": "Royaume-Uni",
+                    }
+                ],
+            }
+        ],
+    }
+    econ = compute_post_mortem_economics(ctx_base.model_copy(update={"grounded_cost": gc_snippet}))
+    assert econ.cost_reliability == "LOW_HEURISTIC"
+    assert econ.evidence_tier == "COMPARABLE_IMPLIED"
+    assert [s.assumed_cost_ht for s in econ.margin_sensitivity] == [57405.0, 67536.0, 74289.0]
+
+    # Without web_sources, COMPARABLE_IMPLIED stays ignored; absurd 9,720 DH heuristic falls back to UNRELIABLE
+    gc_empty = {**gc_snippet, "lines": [{"item_order": 1, "web_sources": []}]}
+    econ_no_src = compute_post_mortem_economics(ctx_base.model_copy(update={"grounded_cost": gc_empty}))
+    assert econ_no_src.cost_reliability == "UNRELIABLE"
+    assert econ_no_src.evidence_tier == "NONE"
+

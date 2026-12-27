@@ -780,43 +780,81 @@ async def run_ai_auto_analysis(
             except Exception as _hub_exc:
                 logger.debug(f"Documents Hub match skipped during V3 run for #{portal_id}: {_hub_exc}")
             prebid_grounded_cost = None
+            prebid_cg_metrics: Dict[str, Any] = {}
             if bool(cfg.get("cost_grounding_enabled", True)):
                 try:
                     from src.engine.v3.cost_grounding import (
                         compute_grounded_cost_scenarios,
+                        extract_cost_grounding_plan,
                         ground_top_lines_via_web,
                     )
                     _li_dicts = [
                         {
                             "item_order": getattr(it, "item_order", i + 1),
                             "designation": str(getattr(it, "designation", None) or ""),
+                            "technical_specs": str(getattr(it, "technical_specs", None) or getattr(it, "description", None) or "").strip()[:240] or None,
                             "quantity": float(getattr(it, "quantity", 1) or 1),
                             "unit": getattr(it, "unit", None),
                         }
                         for i, it in enumerate(getattr(t, "line_items", None) or [])
                     ]
+                    _dce_excerpts = [
+                        f"[{f.get('filename') or 'piece'}] {str(f.get('text') or '')[:900]}"
+                        for f in ((dce_bundle or {}).get("files_included") or [])[:4]
+                        if str(f.get("text") or "").strip()
+                    ]
+                    _plan_res = await extract_cost_grounding_plan(
+                        title=str(getattr(t, "title", None) or ""),
+                        source_type=source_type,
+                        line_items=_li_dicts,
+                        dce_excerpts=_dce_excerpts,
+                        config=cfg,
+                    )
+                    _plan = _plan_res.get("plan") or {"lines": []}
                     _ev_rows, _w_exec, _w_cached = await ground_top_lines_via_web(
                         session,
                         tenant_id=tenant_id,
                         portal_id=portal_id,
-                        plan={"lines": []},
+                        plan=_plan,
                         line_items=_li_dicts,
-                        config={**cfg, "price_research_enabled": False},  # Pre-Bid reuses cached evidence here (0 extra latency)
+                        config=cfg,  # Uses real price_research_enabled (capped at 3 unique queries, cached in DB!)
                         created_by_email=user.email,
                     )
-                    if _ev_rows:
-                        prebid_grounded_cost = compute_grounded_cost_scenarios(
-                            line_items=_li_dicts,
-                            plan={"lines": []},
-                            evidence_rows=_ev_rows,
-                            config=cfg,
-                            source_type=source_type,
-                            title=str(getattr(t, "title", None) or ""),
-                            web_queries_executed=_w_exec,
-                            web_queries_cached=_w_cached,
-                        ).model_dump()
+                    _sim_amts = sorted(
+                        float(a.get("amount_ttc") or a.get("amount") or 0)
+                        for a in ((similarity_data or {}).get("similar_awards") or [])
+                        if float(a.get("amount_ttc") or a.get("amount") or 0) > 0
+                    )
+                    _p25 = _sim_amts[len(_sim_amts) // 4] if len(_sim_amts) >= 3 else None
+                    _p50 = _sim_amts[len(_sim_amts) // 2] if len(_sim_amts) >= 3 else None
+                    _p75 = _sim_amts[(len(_sim_amts) * 3) // 4] if len(_sim_amts) >= 3 else None
+                    prebid_grounded_cost = compute_grounded_cost_scenarios(
+                        line_items=_li_dicts,
+                        plan=_plan,
+                        evidence_rows=_ev_rows,
+                        config=cfg,
+                        source_type=source_type,
+                        title=str(getattr(t, "title", None) or ""),
+                        comparable_count=len(_sim_amts),
+                        comparable_p25_ttc=_p25,
+                        comparable_p50_ttc=_p50,
+                        comparable_p75_ttc=_p75,
+                        web_queries_executed=_w_exec,
+                        web_queries_cached=_w_cached,
+                    ).model_dump()
+                    prebid_cg_metrics = {
+                        "model": _plan_res.get("model"),
+                        "in": int(_plan_res.get("input_tokens") or 0),
+                        "out": int(_plan_res.get("output_tokens") or 0),
+                        "cost_usd": round(float(_plan_res.get("cost_usd") or 0.0), 6),
+                        "latency_ms": int(_plan_res.get("latency_ms") or 0),
+                        "evidence_tier": prebid_grounded_cost.get("overall_evidence_tier"),
+                        "price_confidence_score": prebid_grounded_cost.get("price_confidence_score"),
+                        "web_executed": _w_exec,
+                        "web_cached": _w_cached,
+                    }
                 except Exception as _cg_exc:
-                    logger.debug(f"Pre-bid grounded cost skipped for #{portal_id}: {_cg_exc}")
+                    logger.warning(f"Pre-bid grounded cost skipped for #{portal_id}: {_cg_exc}")
             try:
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
@@ -864,6 +902,8 @@ async def run_ai_auto_analysis(
             used_model = v3_res["model"]
             verdict_val = _verdict_for_brief(((report_v3.get("decision") or {}).get("verdict")))
             stage_metrics_store = dict(v3_res.get("stage_metrics") or {})
+            if prebid_cg_metrics:
+                stage_metrics_store["cost_grounding"] = prebid_cg_metrics
             stage_metrics_store["cached_outputs"] = {
                 "stage1": v3_res["stage1"],
                 "stage2": v3_res["stage2"],
@@ -888,11 +928,11 @@ async def run_ai_auto_analysis(
                 model=used_model,
                 schema_version="3.0",
                 stage_metrics=stage_metrics_store,
-                input_tokens=v3_res["input_tokens"],
-                output_tokens=v3_res["output_tokens"],
+                input_tokens=int(v3_res["input_tokens"] or 0) + int(prebid_cg_metrics.get("in") or 0),
+                output_tokens=int(v3_res["output_tokens"] or 0) + int(prebid_cg_metrics.get("out") or 0),
                 thinking_tokens=v3_res["thinking_tokens"],
-                cost_usd=v3_res["cost_usd"],
-                latency_ms=v3_res["latency_ms"],
+                cost_usd=round(float(v3_res["cost_usd"] or 0.0) + float(prebid_cg_metrics.get("cost_usd") or 0.0), 6),
+                latency_ms=int(v3_res["latency_ms"] or 0) + int(prebid_cg_metrics.get("latency_ms") or 0),
                 status="ok",
                 counted=True,
                 content_hash=content_hash,

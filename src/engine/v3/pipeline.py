@@ -298,6 +298,8 @@ async def run_v3_analysis_pipeline(
         evidence_overrides=evidence_overrides,
         hub_compliance_matrix=hub_compliance_matrix,
     )
+    if isinstance(grounded_cost, dict) and grounded_cost and isinstance(built.get("report"), dict):
+        built["report"]["grounded_cost"] = grounded_cost
     return {
         **built,
         "dce_digest": dce_digest,

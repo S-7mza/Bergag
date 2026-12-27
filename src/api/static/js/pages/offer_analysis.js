@@ -235,6 +235,7 @@ function offerAnalysisPage(portalId) {
                                 schema_version: data.schema_version,
                                 created_at: data.created_at,
                             };
+                            this.initSimulatorFromReport();
                             this.running = false;
                             this.runningMsg = '';
                             return;
@@ -372,7 +373,7 @@ function offerAnalysisPage(portalId) {
         },
 
         get pmInternationalFallbackNote() {
-            const lines = this.report?.cost_audit?.grounded_cost?.lines || [];
+            const lines = this.simGroundedCost?.lines || [];
             const noteLine = lines.find((l) => l && l.is_international_fallback && l.source_country_note);
             return noteLine ? noteLine.source_country_note : null;
         },
@@ -443,7 +444,37 @@ function offerAnalysisPage(portalId) {
         },
 
         get simGroundedCost() {
-            return this.report?.cost_audit?.grounded_cost || this.postMortemEconomics?.grounded_cost || null;
+            return this.report?.cost_audit?.grounded_cost || this.report?.grounded_cost || this.postMortemEconomics?.grounded_cost || null;
+        },
+
+        pmConfidenceBadgeClass(lvl) {
+            const k = String(lvl || '').toUpperCase();
+            if (k === 'HIGH') return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-800 dark:text-emerald-200';
+            if (k === 'MEDIUM') return 'bg-cyan-500/15 border-cyan-500/40 text-cyan-800 dark:text-cyan-200';
+            return 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-200';
+        },
+
+        pmLikelihoodShortConf(lvl) {
+            const k = String(lvl || '').toUpperCase();
+            if (k === 'HIGH') return 'Fiable';
+            if (k === 'MEDIUM') return 'Moyenne';
+            return 'À confirmer';
+        },
+
+        pmStockLabel(av) {
+            const k = String(av || '').toLowerCase();
+            if (k === 'in_stock') return 'En stock';
+            if (k === 'on_order') return 'Sur commande';
+            if (k === 'out_of_stock') return 'Rupture';
+            return 'Non précisé';
+        },
+
+        pmCountryLabel(ws) {
+            const c = String(ws?.source_country || '').trim();
+            if (!ws?.is_international_fallback || c.toLowerCase() === 'maroc') {
+                return '🇲🇦 Maroc';
+            }
+            return `🌍 ${c || ws?.currency || 'International'}`;
         },
 
         get simHasWbs() {
@@ -452,10 +483,19 @@ function offerAnalysisPage(portalId) {
         },
 
         get simOpts() {
+            const recScenario = Array.isArray(this.commercial?.pricing_scenarios)
+                ? (this.commercial.pricing_scenarios[1] || this.commercial.pricing_scenarios[0])
+                : null;
+            const refPriceHt = this.report?.awarded_amount_ht
+                ?? this.postMortemEconomics?.awarded_amount_ht
+                ?? this.commercial?.recommended_bid_ht
+                ?? recScenario?.selling_price_ht
+                ?? null;
             return {
                 source_type: this.report?.source_type || this.tender?.source_type || 'bdc',
                 tva_rate: this.report?.economics?.tva_rate ?? 20,
-                awarded_amount_ht: this.report?.awarded_amount_ht ?? this.postMortemEconomics?.awarded_amount_ht ?? null,
+                awarded_amount_ht: refPriceHt != null ? Number(refPriceHt) : null,
+                price_label_fr: this.isPostMortemReport ? 'prix attribué' : 'prix cible recommandé',
             };
         },
 
@@ -1301,6 +1341,7 @@ function offerAnalysisPage(portalId) {
                                 created_at: rData.created_at,
                             };
                             this.activeTab = 'synthesis';
+                            this.initSimulatorFromReport();
                         }
                     }
                 }
@@ -1422,6 +1463,19 @@ function offerAnalysisPage(portalId) {
             } finally {
                 this.priceEvidenceLoading = false;
             }
+        },
+
+        async researchPrices() {
+            if (this.researchingPrices) return;
+            const lines = Array.isArray(this.simGroundedCost?.lines) ? this.simGroundedCost.lines : [];
+            const preferred = lines.find((l) => l && l.archetype !== 'EFFORT_WBS' && (l.web_query_used || l.designation))
+                || lines.find((l) => l && (l.web_query_used || l.designation))
+                || null;
+            const fallbackQ = (preferred?.web_query_used || preferred?.designation || this.tender?.title || '').trim().slice(0, 120);
+            if (!(this.researchQuery || '').trim() && fallbackQ.length >= 2) {
+                this.researchQuery = fallbackQ;
+            }
+            return this.runWebPriceResearch();
         },
 
         async runWebPriceResearch() {

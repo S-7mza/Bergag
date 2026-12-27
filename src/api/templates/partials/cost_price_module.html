@@ -1,0 +1,163 @@
+<!-- Shared Cost, Price Sources, Wholesaler Stock & Confidence Module (Pre-Bid & Post-Mortem) -->
+<div x-show="simGroundedCost?.lines?.length" class="space-y-4">
+    <!-- 1. Global Price Confidence Banner -->
+    <div class="rounded-xl border p-4 space-y-2.5"
+         :class="simGroundedCost?.price_confidence_level === 'HIGH'
+             ? 'bg-emerald-500/10 border-emerald-500/35'
+             : (simGroundedCost?.price_confidence_level === 'MEDIUM'
+                 ? 'bg-cyan-500/10 border-cyan-500/35'
+                 : 'bg-amber-500/10 border-amber-500/35')">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-bold text-slate-900 dark:text-white">Sources des prix &amp; niveau de confiance</span>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                      :class="pmConfidenceBadgeClass(simGroundedCost?.price_confidence_level)"
+                      x-text="(simGroundedCost?.price_confidence_label_fr || 'Confiance à confirmer') + ' · ' + (simGroundedCost?.price_confidence_score ?? 0) + '/100'"></span>
+            </div>
+            <button type="button" @click="researchPrices()" :disabled="researchingPrices"
+                    class="no-print px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50">
+                <span x-text="researchingPrices ? 'Recherche en cours…' : '↻ Actualiser les prix web'"></span>
+            </button>
+        </div>
+
+        <!-- Score Bar -->
+        <div class="h-2 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+            <div class="h-full rounded-full transition-all duration-500"
+                 :class="simGroundedCost?.price_confidence_level === 'HIGH'
+                     ? 'bg-emerald-500'
+                     : (simGroundedCost?.price_confidence_level === 'MEDIUM' ? 'bg-cyan-500' : 'bg-amber-500')"
+                 :style="`width: ${Math.max(4, Math.min(100, Number(simGroundedCost?.price_confidence_score || 0)))}%;`"></div>
+        </div>
+
+        <p class="text-xs text-slate-700 dark:text-slate-200" x-text="simGroundedCost?.price_confidence_reason || 'Ajoutez un devis fournisseur pour atteindre une confiance maximale.'"></p>
+
+        <!-- International Fallback Disclosure -->
+        <div x-show="pmInternationalFallbackNote" x-cloak
+             class="rounded-lg bg-white/70 dark:bg-slate-950/60 border border-amber-500/35 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+            🌍 <span x-text="pmInternationalFallbackNote"></span>
+        </div>
+    </div>
+
+    <!-- 2. Transparent Cost Calculation Breakdown (Step-by-Step per Product) -->
+    <div class="rounded-xl bg-analysis-inset border p-3.5 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-slate-900 dark:text-white">Comment le coût est calculé (ligne par ligne)</span>
+            <span class="font-mono text-[11px] text-slate-600 dark:text-slate-300"
+                  x-text="simGroundedCost?.total_base_cost_ht != null
+                      ? ('Total estimé HT : ' + formatMad(simGroundedCost.total_low_cost_ht) + ' (bas) · ' + formatMad(simGroundedCost.total_base_cost_ht) + ' (base) · ' + formatMad(simGroundedCost.total_high_cost_ht) + ' (haut)')
+                      : 'Coûts à sourcer'"></span>
+        </div>
+
+        <div class="space-y-3">
+            <template x-for="gl in (simGroundedCost?.lines || [])" :key="'cpm-line-' + gl.item_order">
+                <div class="rounded-xl bg-white dark:bg-slate-900 border p-3 space-y-2.5">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="text-xs font-bold text-slate-900 dark:text-white"
+                                 x-text="'Ligne #' + gl.item_order + ' · ' + gl.designation + ' (×' + gl.quantity + ')'"></div>
+                            <div class="text-[11px] text-slate-600 dark:text-slate-300" x-text="gl.formula_note"></div>
+                        </div>
+                        <div class="flex flex-col items-end gap-1 shrink-0">
+                            <span class="font-mono text-xs font-bold text-slate-900 dark:text-white"
+                                  x-text="gl.base_cost_ht != null ? (formatMad(gl.base_cost_ht) + ' HT') : 'À sourcer'"></span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                  :class="pmConfidenceBadgeClass(gl.price_confidence_level)"
+                                  x-text="(gl.price_confidence_score ?? 0) + '/100 · ' + pmLikelihoodShortConf(gl.price_confidence_level)"></span>
+                        </div>
+                    </div>
+
+                    <div x-show="gl.source_country_note" class="rounded-lg bg-amber-500/10 border border-amber-500/25 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+                        🌍 <span x-text="gl.source_country_note"></span>
+                    </div>
+
+                    <!-- Per-Wholesaler Comparison Table (when web/quote sources exist) -->
+                    <template x-if="gl.web_sources?.length">
+                        <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                            <table class="w-full text-[11px] text-left">
+                                <thead class="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase text-slate-500">
+                                    <tr>
+                                        <th class="px-2.5 py-1.5">Fournisseur / Grossiste</th>
+                                        <th class="px-2.5 py-1.5">Origine</th>
+                                        <th class="px-2.5 py-1.5 text-right">Prix affiché</th>
+                                        <th class="px-2.5 py-1.5 text-right">Équiv. DH HT</th>
+                                        <th class="px-2.5 py-1.5">Stock</th>
+                                        <th class="px-2.5 py-1.5">Match</th>
+                                        <th class="px-2.5 py-1.5">Preuve</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
+                                    <template x-for="ws in gl.web_sources" :key="(ws.source_url || ws.supplier_name) + '-' + ws.unit_ht_mad + '-' + ws.source_country">
+                                        <tr>
+                                            <td class="px-2.5 py-1.5 font-sans">
+                                                <div class="font-semibold text-slate-900 dark:text-white" x-text="ws.supplier_name"></div>
+                                                <div x-show="ws.product_title" class="text-[10px] text-slate-500 truncate max-w-[200px]" x-text="ws.product_title"></div>
+                                            </td>
+                                            <td class="px-2.5 py-1.5 font-sans whitespace-nowrap text-slate-700 dark:text-slate-200"
+                                                x-text="pmCountryLabel(ws)"></td>
+                                            <td class="px-2.5 py-1.5 text-right whitespace-nowrap text-slate-700 dark:text-slate-200"
+                                                x-text="ws.price_raw != null ? (ws.price_raw + ' ' + (ws.currency || 'MAD') + (ws.tax_basis && ws.tax_basis !== 'UNKNOWN' ? ' ' + ws.tax_basis : '')) : '—'"></td>
+                                            <td class="px-2.5 py-1.5 text-right whitespace-nowrap font-bold text-slate-900 dark:text-white"
+                                                x-text="ws.unit_ht_mad != null ? (formatMad(ws.unit_ht_mad)) : '—'"></td>
+                                            <td class="px-2.5 py-1.5 font-sans whitespace-nowrap">
+                                                <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold border"
+                                                      :class="ws.availability === 'in_stock'
+                                                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                                                          : (ws.availability === 'out_of_stock'
+                                                              ? 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300'
+                                                              : 'bg-slate-200/70 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300')"
+                                                      x-text="pmStockLabel(ws.availability)"></span>
+                                            </td>
+                                            <td class="px-2.5 py-1.5 font-sans whitespace-nowrap text-[10px] text-slate-600 dark:text-slate-300"
+                                                x-text="ws.match_type === 'exact' ? 'Exact' : (ws.match_type === 'equivalent' ? 'Équivalent' : 'À vérifier')"></td>
+                                            <td class="px-2.5 py-1.5 font-sans whitespace-nowrap">
+                                                <a x-show="ws.source_url" :href="ws.source_url" target="_blank" rel="noopener noreferrer"
+                                                   class="text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 hover:underline">Voir le site ↗</a>
+                                                <span x-show="!ws.source_url" class="text-[10px] text-slate-500">Extrait web</span>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+
+                    <!-- WBS Tasks Table (when EFFORT_WBS) -->
+                    <template x-if="gl.wbs_tasks?.length">
+                        <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                            <table class="w-full text-[11px] font-mono text-left">
+                                <thead class="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase text-slate-500">
+                                    <tr>
+                                        <th class="px-2.5 py-1.5 font-sans">Étape</th>
+                                        <th class="px-2.5 py-1.5 font-sans">Profil</th>
+                                        <th class="px-2.5 py-1.5 text-right">Jours (min / base / max)</th>
+                                        <th class="px-2.5 py-1.5 text-right">Coût base HT</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+                                    <template x-for="wt in gl.wbs_tasks" :key="wt.task">
+                                        <tr>
+                                            <td class="px-2.5 py-1.5 font-sans text-slate-800 dark:text-slate-200" x-text="wt.task"></td>
+                                            <td class="px-2.5 py-1.5 font-sans text-slate-500" x-text="pmProfileLabel(wt.profile)"></td>
+                                            <td class="px-2.5 py-1.5 text-right" x-text="wt.min_jh + ' / ' + wt.likely_jh + ' / ' + wt.max_jh"></td>
+                                            <td class="px-2.5 py-1.5 text-right font-semibold" x-text="formatMad(wt.base_ht)"></td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        <!-- Indirects Summary -->
+        <div x-show="simGroundedCost?.indirects?.total_indirects_ht > 0"
+             class="rounded-lg bg-white dark:bg-slate-900 border px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
+            <strong class="text-slate-900 dark:text-white" x-text="'Frais indirects inclus : +' + formatMad(simGroundedCost.indirects.total_indirects_ht) + ' HT'"></strong>
+            <span x-show="simGroundedCost.indirects.logistics_ht > 0" x-text="'Livraison : ' + formatMad(simGroundedCost.indirects.logistics_ht)"></span>
+            <span x-show="simGroundedCost.indirects.bfr_financing_ht > 0" x-text="'Trésorerie / BFR : ' + formatMad(simGroundedCost.indirects.bfr_financing_ht)"></span>
+            <span x-show="simGroundedCost.indirects.sav_warranty_reserve_ht > 0" x-text="'Garantie / SAV : ' + formatMad(simGroundedCost.indirects.sav_warranty_reserve_ht)"></span>
+            <span x-show="simGroundedCost.indirects.caution_bank_fee_ht > 0" x-text="'Frais caution : ' + formatMad(simGroundedCost.indirects.caution_bank_fee_ht)"></span>
+        </div>
+    </div>
+</div>
