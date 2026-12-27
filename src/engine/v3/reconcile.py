@@ -286,8 +286,9 @@ def reconcile_v3_report(
             dec["reasons"] = filtered_reasons
             if rollup.get("complete"):
                 basis_lbl = "devis vérifiés" if rollup.get("all_user_quoted") else "estimation IA BPDE à confirmer par devis"
+                sell_fmt = f"{int(round(sell_ttc)):,}".replace(",", " ")
                 dec["reasons"].append(
-                    f"Prix recommandé ({int(round(sell_ttc)):,} DH TTC, {basis_lbl}) dans le corridor indicatif.".replace(",", " ")
+                    f"Prix recommandé ({sell_fmt} DH TTC, {basis_lbl}) dans le corridor indicatif."
                 )
     rep["decision"] = dec
 
