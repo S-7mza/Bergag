@@ -965,11 +965,9 @@ async def build_post_mortem_context_from_db(
         except Exception:
             cps_alerts = []
 
-    dce_excerpts = [
-        f"[{f.get('filename') or 'piece'}] {str(f.get('text') or '')[:900]}"
-        for f in files_inc[:4]
-        if str(f.get("text") or "").strip()
-    ]
+    from src.engine.v3.cost_grounding import select_high_signal_dce_excerpts
+
+    dce_excerpts = select_high_signal_dce_excerpts(dce_bundle, max_excerpts=8, snippet_chars=900)
 
     ao_est = (
         float(ao_detail.estimation_mad)

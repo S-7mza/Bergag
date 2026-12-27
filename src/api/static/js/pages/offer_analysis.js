@@ -497,6 +497,21 @@ function offerAnalysisPage(portalId) {
             return lines.some((l) => l && l.archetype === 'EFFORT_WBS' && Array.isArray(l.wbs_tasks) && l.wbs_tasks.length > 0);
         },
 
+        get simArchetypeInputs() {
+            const lines = this.simGroundedCost?.lines || [];
+            const found = lines.find((l) => l && l.archetype_inputs && l.archetype_inputs.kind);
+            return found ? found.archetype_inputs : null;
+        },
+
+        get simArchetypeKind() {
+            return this.simArchetypeInputs?.kind || null;
+        },
+
+        get simComplianceWarnings() {
+            if (!window.BergagCostSim || !this.simCurrentEval) return [];
+            return window.BergagCostSim.checkComplianceWarnings(this.simGroundedCost, this.simCurrentEval, this.simOpts);
+        },
+
         get simOpts() {
             const recScenario = Array.isArray(this.commercial?.pricing_scenarios)
                 ? (this.commercial.pricing_scenarios[1] || this.commercial.pricing_scenarios[0])
@@ -506,10 +521,16 @@ function offerAnalysisPage(portalId) {
                 ?? this.commercial?.recommended_bid_ht
                 ?? recScenario?.selling_price_ht
                 ?? null;
+            const estTtc = this.opportunity?.estimate_ttc
+                ?? this.report?.estimate_ttc
+                ?? this.tender?.ao_detail?.estimation_mad
+                ?? this.tender?.estimation_mad
+                ?? null;
             return {
                 source_type: this.report?.source_type || this.tender?.source_type || 'bdc',
-                tva_rate: this.report?.economics?.tva_rate ?? 20,
+                tva_rate: this.simGroundedCost?.tva_rate_used ?? this.report?.economics?.tva_rate ?? 20,
                 awarded_amount_ht: refPriceHt != null ? Number(refPriceHt) : null,
+                estimate_ttc: estTtc != null ? Number(estTtc) : null,
                 price_label_fr: this.isPostMortemReport ? 'prix attribué' : 'prix cible recommandé',
             };
         },
@@ -543,6 +564,8 @@ function offerAnalysisPage(portalId) {
             if (!gc) return;
             const g = gc.tjm_grid_used || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
             const t = gc.cps_terms || {};
+            const ai = this.simArchetypeInputs;
+            const archOv = ai ? Object.assign({}, ai) : null;
             this.simParams = {
                 tjm_grid_ht: {
                     junior: Number(g.junior ?? 600),
@@ -557,6 +580,7 @@ function offerAnalysisPage(portalId) {
                 payment_days: Number(t.payment_days ?? 90),
                 warranty_months: Number(t.warranty_months ?? 12),
                 retenue_garantie_pct: Number(t.retenue_garantie_pct ?? 0),
+                archetype_overrides: archOv,
             };
             this.activePresetCode = 'baseline';
         },

@@ -1034,6 +1034,64 @@ def test_p2_volume_aware_b2b_discount_bands():
     assert saas_bulk.base_cost_ht == 92000.0
 
 
+def test_select_high_signal_dce_excerpts_finds_buried_staffing_and_bpde():
+    from src.engine.v3.cost_grounding import select_high_signal_dce_excerpts
+
+    filler = "Conditions générales administratives standard sans information chiffrée. " * 25
+    buried_staff = (
+        "Article 14 : Consistance de la prestation. Effectif minimum requis : 4 postes de gardiennage 24h/24 et 7j/7 "
+        "pendant une durée de 12 mois avec tenue réglementaire et retenue de garantie 7%."
+    )
+    bpde_xls = "BPDE Bordereau des prix détail estimatif N°1 Gardiennage 4 postes Quantité 12 mois Prix unitaire HT"
+    bundle = {
+        "files_included": [
+            {"filename": "CPS.pdf", "text": filler + "\n" + filler + "\n" + buried_staff},
+            {"filename": "BPDE_chiffrage.xlsx", "text": bpde_xls},
+        ]
+    }
+    excerpts = select_high_signal_dce_excerpts(bundle, max_excerpts=3, snippet_chars=400)
+    joined = "\n".join(excerpts)
+    assert "4 postes de gardiennage" in joined
+    assert "BPDE_chiffrage.xlsx" in joined
+
+
+def test_archetype_inputs_and_js_smig_oab_warnings():
+    import json
+    import subprocess
+
+    # 1. Even on a `1 F` AO missing postes, archetype_inputs is populated for instant 0-LLM simulation
+    gc_lab = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Gardiennage 24/7", "quantity": 1.0, "unit": "F"}],
+        plan={"lines": [{"item_order": 1, "archetype": "LABOR_FTE_FLOOR", "labor_plan": {"postes": None, "coverage": "24_7"}}]},
+        title="Gardiennage Dakhla",
+        source_type="ao",
+    )
+    ai = gc_lab.lines[0].archetype_inputs
+    assert ai is not None and ai["kind"] == "labor_fte" and ai["postes"] == 0 and ai["smig_floor_monthly"] == 4144.56
+
+    # 2. Verify JS simulator evaluates user-typed postes=2 & triggers SMIG floor violation on aggressive discount
+    js_script = (
+        "const sim = require('./src/api/static/js/components/cost_simulator.js');"
+        f"const gc = {json.dumps(gc_lab.model_dump())};"
+        "const evOk = sim.evaluateScenario(gc, {archetype_overrides: {postes: 2, coverage: '24_7', months: 12, night_pct: 10}, discount_pct: 0}, {source_type: 'ao'});"
+        "const evBad = sim.evaluateScenario(gc, {archetype_overrides: {postes: 2, coverage: '24_7', months: 12, night_pct: 0}, discount_pct: 25}, {source_type: 'ao'});"
+        "const wBad = sim.checkComplianceWarnings(gc, evBad, {source_type: 'ao'});"
+        "const wOab = sim.checkComplianceWarnings({dominant_archetype: 'SKU_HARDWARE'}, {direct_ht: 70000, legal_floor_ht: 0}, {source_type: 'ao', tva_rate: 20, estimate_ttc: 100000, awarded_amount_ht: 60000});"
+        "const wEtude = sim.checkComplianceWarnings({dominant_archetype: 'EFFORT_WBS'}, {direct_ht: 70000, legal_floor_ht: 0}, {source_type: 'ao', is_etudes: true, tva_rate: 20, estimate_ttc: 100000, awarded_amount_ht: 60000});"
+        "console.log(JSON.stringify({evOk, evBad, wBad, wOab, wEtude}));"
+    )
+    out = json.loads(subprocess.check_output(["node", "-e", js_script], text=True).strip())
+
+    # Exact parity with Python legal floor formula for 2 postes × 3.8 × 12m + uniforms
+    py_floor = round((2 * 3.8 * 4144.56 * 12) + (2 * 3.8 * 600.0), 2)
+    assert abs(out["evOk"]["legal_floor_ht"] - py_floor) <= 0.05
+    assert out["evOk"]["total_ht"] > py_floor
+    assert any(w["code"] == "SMIG_FLOOR_VIOLATION" for w in out["wBad"])
+    assert any(w["code"] == "OAB_ART44_RISK" for w in out["wOab"])
+    assert out["wEtude"] == []  # Art. 44 excludes études
+
+
+
 
 
 

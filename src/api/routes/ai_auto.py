@@ -787,6 +787,7 @@ async def run_ai_auto_analysis(
                         compute_grounded_cost_scenarios,
                         extract_cost_grounding_plan,
                         ground_top_lines_via_web,
+                        select_high_signal_dce_excerpts,
                     )
                     _li_dicts = [
                         {
@@ -798,11 +799,7 @@ async def run_ai_auto_analysis(
                         }
                         for i, it in enumerate(getattr(t, "line_items", None) or [])
                     ]
-                    _dce_excerpts = [
-                        f"[{f.get('filename') or 'piece'}] {str(f.get('text') or '')[:900]}"
-                        for f in ((dce_bundle or {}).get("files_included") or [])[:4]
-                        if str(f.get("text") or "").strip()
-                    ]
+                    _dce_excerpts = select_high_signal_dce_excerpts(dce_bundle, max_excerpts=8, snippet_chars=900)
                     _plan_res = await extract_cost_grounding_plan(
                         title=str(getattr(t, "title", None) or ""),
                         source_type=source_type,

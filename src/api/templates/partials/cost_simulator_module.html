@@ -42,9 +42,14 @@
                      ? ('✅ Rentable au ' + simOpts.price_label_fr + ' (' + formatMad(simOpts.awarded_amount_ht) + ' HT) : +' + formatMad(simCurrentEval.margin_dh) + ' (+' + simCurrentEval.gross_margin_pct + '%)')
                      : ('⚠️ Au ' + simOpts.price_label_fr + ', il vous manque ' + formatMad(Math.abs(simCurrentEval?.margin_dh || 0)) + ' HT pour couvrir vos coûts')"></div>
             <div x-show="!simOpts.awarded_amount_ht" class="text-sm font-extrabold text-slate-900 dark:text-white"
-                 x-text="'Coût complet simulé : ' + formatMad(simCurrentEval?.total_ht) + ' HT'"></div>
-            <div class="text-xs text-slate-700 dark:text-slate-200">
+                 x-text="simCurrentEval?.total_ht > 0
+                     ? ('Coût complet simulé : ' + formatMad(simCurrentEval.total_ht) + ' HT')
+                     : 'Renseignez les paramètres ci-dessous pour simuler votre coût instantanément'"></div>
+            <div class="text-xs text-slate-700 dark:text-slate-200" x-show="simCurrentEval?.total_ht > 0">
                 <span x-text="'Votre coût estimé : ' + formatMad(simCurrentEval?.total_ht) + ' HT'"></span>
+                <template x-if="simCurrentEval?.legal_floor_ht > 0">
+                    <span x-text="' · Plancher légal SMIG 2026 : ' + formatMad(simCurrentEval.legal_floor_ht) + ' HT'"></span>
+                </template>
                 <template x-if="simBreakEven0?.required_tjm_ht_avg != null && simOpts.awarded_amount_ht && (simCurrentEval?.gross_margin_pct ?? 0) < 0">
                     <span x-text="' · Pour être à l\'équilibre : coût ≤ ' + formatMad(simBreakEven0.required_tjm_ht_avg) + '/jour ou ≤ ' + simBreakEven0.required_jh_total + ' jours.'"></span>
                 </template>
@@ -52,6 +57,58 @@
                     <span x-text="' · Pour être à l\'équilibre : remise fournisseur ≥ ' + simBreakEven0.required_discount_pct + '%.'"></span>
                 </template>
             </div>
+        </div>
+    </div>
+
+    <!-- Instant Legal Floor (SMIG 2026) & Art. 44 Abnormally Low Bid (OAB) Alerts -->
+    <template x-for="w in simComplianceWarnings" :key="w.code">
+        <div class="rounded-xl border px-3.5 py-2.5 text-xs space-y-0.5"
+             :class="w.severity === 'critical'
+                 ? 'bg-rose-500/12 border-rose-500/45 text-rose-900 dark:text-rose-200'
+                 : 'bg-amber-500/12 border-amber-500/45 text-amber-900 dark:text-amber-200'">
+            <div class="font-bold" x-text="(w.severity === 'critical' ? '⛔ ' : '⚠️ ') + w.title"></div>
+            <div class="text-[11px] opacity-90" x-text="w.detail"></div>
+        </div>
+    </template>
+
+    <!-- Instant Archetype-Specific Controls (0 LLM — unlocks `1 F` AOs immediately!) -->
+    <div x-show="simArchetypeKind && simParams.archetype_overrides" x-cloak
+         class="rounded-xl bg-indigo-500/5 border border-indigo-500/25 p-3.5 space-y-2">
+        <div class="text-[11px] font-bold text-indigo-800 dark:text-indigo-200"
+             x-text="simArchetypeKind === 'labor_fte'
+                 ? 'Paramètres agents & SMIG 2026 (calcul immédiat)'
+                 : (simArchetypeKind === 'ad_media'
+                     ? 'Paramètres campagne média (calcul immédiat)'
+                     : 'Paramètres participants & durée (calcul immédiat)')"></div>
+
+        <!-- LABOR_FTE_FLOOR -->
+        <div x-show="simArchetypeKind === 'labor_fte'" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Postes</span><input type="number" min="0" max="500" step="1" x-model.number="simParams.archetype_overrides.postes" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Couverture</span>
+                <select x-model="simParams.archetype_overrides.coverage" @change="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border text-xs">
+                    <option value="24_7">24h/24 · 7j/7 (×3,8 ETP)</option>
+                    <option value="day_6d">Jour 6j/7 (×1,15 ETP)</option>
+                    <option value="day_5d">Jour 5j/7 (×1,08 ETP)</option>
+                </select>
+            </label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Durée (mois)</span><input type="number" min="1" max="60" step="1" x-model.number="simParams.archetype_overrides.months" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Primes nuit/fériés (%)</span><input type="number" min="0" max="40" step="1" x-model.number="simParams.archetype_overrides.night_pct" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+        </div>
+
+        <!-- AD_MEDIA_SPEND -->
+        <div x-show="simArchetypeKind === 'ad_media'" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Volume cible</span><input type="number" min="0" max="5000000" step="1000" x-model.number="simParams.archetype_overrides.target_volume" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Coût unitaire (CPI/CPC HT)</span><input type="number" min="0" max="500" step="0.5" x-model.number="simParams.archetype_overrides.unit_rate_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Frais agence HT</span><input type="number" min="0" max="200000" step="1000" x-model.number="simParams.archetype_overrides.agency_fee_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Créatifs HT</span><input type="number" min="0" max="200000" step="1000" x-model.number="simParams.archetype_overrides.creative_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+        </div>
+
+        <!-- PER_DIEM_UNIT -->
+        <div x-show="simArchetypeKind === 'per_diem'" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Personnes</span><input type="number" min="0" max="5000" step="5" x-model.number="simParams.archetype_overrides.headcount" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Jours / nuitées</span><input type="number" min="1" max="365" step="1" x-model.number="simParams.archetype_overrides.days" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Tarif / pers. / jour HT</span><input type="number" min="0" max="10000" step="10" x-model.number="simParams.archetype_overrides.unit_rate_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
+            <label class="space-y-1"><span class="text-[10px] text-slate-500">Logistique / AV HT</span><input type="number" min="0" max="500000" step="500" x-model.number="simParams.archetype_overrides.fixed_logistics_ht" @input="activePresetCode='custom'" class="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-xs"></label>
         </div>
     </div>
 

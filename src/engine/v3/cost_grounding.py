@@ -392,6 +392,7 @@ class GroundedLineCost(BaseModel):
     price_confidence_level: str = "LOW"  # HIGH | MEDIUM | LOW
     price_confidence_label_fr: str = "Confiance faible — devis requis"
     price_confidence_reason: str = ""
+    archetype_inputs: Optional[Dict[str, Any]] = None
 
 
 class IndirectCostsBreakdown(BaseModel):
@@ -776,6 +777,59 @@ def _infer_line_archetype_heuristic(text: str) -> str:
     return "SKU_HARDWARE"
 
 
+_DCE_SIGNAL_TERMS = (
+    "bpde", "bordereau", "detail estimatif", "détail estimatif", "prix unitaire",
+    "quantité", "quantite", "nombre de", "nombre d'", "effectif", "poste", "agent",
+    "gardien", "technicien", "personne", "participant", "élève", "eleve", "repas",
+    "nuitée", "nuitee", "pause café", "pause-café", "durée", "duree", "mois",
+    "24h", "24/24", "7j/7", "garantie", "tva", "exonér", "retenue", "caution",
+    "pénalité", "penalite", "livraison", "délai", "delai", "téléchargement",
+)
+
+
+def select_high_signal_dce_excerpts(
+    dce_bundle: Optional[Dict[str, Any]],
+    *,
+    max_excerpts: int = 8,
+    snippet_chars: int = 900,
+) -> List[str]:
+    """Extract highest-signal pricing/sizing snippets across ALL PDF & Excel DCE files (fixes `1 F` AOs)."""
+    files = list((dce_bundle or {}).get("files_included") or [])
+    if not files:
+        return []
+
+    scored_chunks: List[Tuple[int, int, str]] = []
+    seq = 0
+    for f in files[:10]:
+        fname = str(f.get("filename") or "piece")
+        txt = str(f.get("text") or "").strip()
+        if not txt:
+            continue
+        fn_low = fname.lower()
+        file_bonus = 6 if any(k in fn_low for k in ("bpde", "bpu", "détail", "detail", "bordereau", "xlsx", "xls", "csv", "prix")) else (3 if "cps" in fn_low else 0)
+        # Slide overlapping-free windows across up to 36k chars per file
+        capped = txt[:36000]
+        for start in range(0, len(capped), snippet_chars):
+            win = capped[start : start + snippet_chars].strip()
+            if len(win) < 40:
+                continue
+            w_low = win.lower()
+            kw_hits = sum(1 for kw in _DCE_SIGNAL_TERMS if kw in w_low)
+            num_hits = min(6, len(re.findall(r"\b\d{1,6}\b", win)))
+            # Always keep opening slice slightly boosted for context
+            pos_bonus = 2 if start == 0 else 0
+            score = file_bonus + kw_hits * 3 + num_hits + pos_bonus
+            scored_chunks.append((score, seq, f"[{fname}] {win}"))
+            seq += 1
+
+    if not scored_chunks:
+        return []
+    top = sorted(scored_chunks, key=lambda x: (-x[0], x[1]))[:max_excerpts]
+    # Restore original document order for coherent reading by the planner LLM
+    top.sort(key=lambda x: x[1])
+    return [c[2] for c in top]
+
+
 def _compute_ad_media_line(
     *,
     order: int,
@@ -815,6 +869,14 @@ def _compute_ad_media_line(
                 f"Volume cible non précisé dans l'avis — CPS / termes de référence requis. "
                 f"Repère Maroc : {low_r:g}–{high_r:g} DH HT / {m_lbl} + frais d'agence."
             ),
+            archetype_inputs={
+                "kind": "ad_media",
+                "metric": metric,
+                "target_volume": 0,
+                "unit_rate_ht": base_r,
+                "agency_fee_ht": 10000.0,
+                "creative_ht": 0.0,
+            },
         )
 
     bill_units = (eff_vol / 1000.0) if metric == "impression_1k" else eff_vol
@@ -844,6 +906,14 @@ def _compute_ad_media_line(
             f"Budget média : {eff_vol:,.0f} × {base_r:g} DH HT ({low_r:g}–{high_r:g} DH / {m_lbl}) "
             f"+ gestion agence {agency_fee:,.0f} DH{crea_txt}"
         ),
+        archetype_inputs={
+            "kind": "ad_media",
+            "metric": metric,
+            "target_volume": float(eff_vol),
+            "unit_rate_ht": base_r,
+            "agency_fee_ht": round(float(agency_fee), 2),
+            "creative_ht": round(float(creative), 2),
+        },
     )
 
 
@@ -884,6 +954,17 @@ def _compute_labor_fte_line(
                 f"Plancher légal SMIG 2026 : {MOROCCAN_SMIG_2026_EMPLOYER_HT:,.0f} DH HT/agent/mois "
                 f"(≈ {floor_per_poste_mo:,.0f} DH/mois par poste en {cov_lbl})."
             ),
+            archetype_inputs={
+                "kind": "labor_fte",
+                "postes": 0,
+                "coverage": cov,
+                "months": float(months),
+                "night_pct": 10.0 if cov == "24_7" else 0.0,
+                "consumables_monthly_ht": 0.0,
+                "uniforms_per_fte_ht": 600.0,
+                "smig_floor_monthly": MOROCCAN_SMIG_2026_EMPLOYER_HT,
+                "loaded_monthly": MOROCCAN_SMIG_2026_LOADED_FTE_HT,
+            },
         )
 
     fte_total = postes * fte_factor
@@ -892,7 +973,8 @@ def _compute_labor_fte_line(
     if cov == "24_7" and night_pct == 0.0:
         night_pct = 10.0  # Moroccan night/holiday shift allowance buffer on 24/7 guarding
     cons_mo = max(0.0, _safe_float(lp.get("consumables_monthly_ht"), 0.0) or 0.0)
-    uniforms = max(0.0, _safe_float(lp.get("uniforms_per_fte_ht"), 600.0) or 600.0) * fte_total
+    uniforms_unit = max(0.0, _safe_float(lp.get("uniforms_per_fte_ht"), 600.0) or 600.0)
+    uniforms = uniforms_unit * fte_total
 
     # Legal floor NEVER drops below SMIG 2026 + CNSS + AMO employer cost
     floor_total = round((fte_total * MOROCCAN_SMIG_2026_EMPLOYER_HT * months) + (cons_mo * months) + uniforms, 2)
@@ -916,6 +998,17 @@ def _compute_labor_fte_line(
             f"Plancher légal SMIG 2026 : {postes:g} poste(s) × {fte_factor:g} ETP ({cov_lbl}) = {fte_total:.1f} agents "
             f"× {months:g} mois (plancher employeur {MOROCCAN_SMIG_2026_EMPLOYER_HT:,.0f} DH/mois, base chargée {MOROCCAN_SMIG_2026_LOADED_FTE_HT:,.0f} DH +{night_pct:g}% primes)"
         ),
+        archetype_inputs={
+            "kind": "labor_fte",
+            "postes": float(postes),
+            "coverage": cov,
+            "months": float(months),
+            "night_pct": float(night_pct),
+            "consumables_monthly_ht": float(cons_mo),
+            "uniforms_per_fte_ht": float(uniforms_unit),
+            "smig_floor_monthly": MOROCCAN_SMIG_2026_EMPLOYER_HT,
+            "loaded_monthly": MOROCCAN_SMIG_2026_LOADED_FTE_HT,
+        },
     )
 
 
@@ -958,6 +1051,14 @@ def _compute_per_diem_line(
                 f"Effectif / nombre de jours non précisés dans l'avis — CPS requis. "
                 f"Repère Maroc : {low_r:g}–{high_r:g} DH HT / {k_lbl} (TVA 10% indicative)."
             ),
+            archetype_inputs={
+                "kind": "per_diem",
+                "service_kind": kind,
+                "headcount": 0,
+                "days": float(days or 1.0),
+                "unit_rate_ht": base_r,
+                "fixed_logistics_ht": 0.0,
+            },
         )
     eff_days = max(1.0, days or 1.0)
     fixed_log = max(0.0, _safe_float(pp.get("fixed_logistics_ht"), 0.0) or 0.0)
@@ -976,6 +1077,14 @@ def _compute_per_diem_line(
             f"({low_r:g}–{high_r:g} DH / {k_lbl})"
             + (f" + logistique/AV {fixed_log:,.0f} DH" if fixed_log > 0 else "")
         ),
+        archetype_inputs={
+            "kind": "per_diem",
+            "service_kind": kind,
+            "headcount": float(headcount),
+            "days": float(eff_days),
+            "unit_rate_ht": base_r,
+            "fixed_logistics_ht": float(fixed_log),
+        },
     )
 
 

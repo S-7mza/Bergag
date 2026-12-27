@@ -86,6 +86,104 @@
         };
     }
 
+    const FTE_FACTORS = {
+        '24_7': 3.8,
+        day_6d: 1.15,
+        day_5d: 1.08,
+    };
+    const SMIG_2026_EMPLOYER_HT = 4144.56;
+    const SMIG_2026_LOADED_HT = 4560.0;
+
+    function computeArchetypeLineHt(ln, overrides, discountPct) {
+        const ai = (ln && ln.archetype_inputs) || null;
+        if (!ai || !ai.kind) return null;
+        const ov = (overrides && typeof overrides === 'object') ? overrides : {};
+        const disc = Math.max(-30, Math.min(60, Number(discountPct || 0)));
+        if (ai.kind === 'ad_media') {
+            const vol = Math.max(0, Number(ov.target_volume ?? ai.target_volume ?? 0));
+            const rate = Math.max(0, Number(ov.unit_rate_ht ?? ai.unit_rate_ht ?? 0));
+            const fee = Math.max(0, Number(ov.agency_fee_ht ?? ai.agency_fee_ht ?? 0));
+            const crea = Math.max(0, Number(ov.creative_ht ?? ai.creative_ht ?? 0));
+            if (vol <= 0 || rate <= 0) return { cost_ht: 0, legal_floor_ht: 0, kind: 'ad_media' };
+            const units = ai.metric === 'impression_1k' ? (vol / 1000) : vol;
+            const mediaHt = units * rate * (1 - disc / 100);
+            return { cost_ht: r2(mediaHt + fee + crea), legal_floor_ht: 0, kind: 'ad_media' };
+        }
+        if (ai.kind === 'labor_fte') {
+            const postes = Math.max(0, Number(ov.postes ?? ai.postes ?? 0));
+            const cov = Object.prototype.hasOwnProperty.call(FTE_FACTORS, ov.coverage || ai.coverage)
+                ? (ov.coverage || ai.coverage)
+                : '24_7';
+            const factor = FTE_FACTORS[cov];
+            const months = Math.max(1, Math.min(60, Number(ov.months ?? ai.months ?? 12)));
+            const nightPct = Math.max(0, Math.min(40, Number(ov.night_pct ?? ai.night_pct ?? 0)));
+            const consMo = Math.max(0, Number(ov.consumables_monthly_ht ?? ai.consumables_monthly_ht ?? 0));
+            const uniUnit = Math.max(0, Number(ai.uniforms_per_fte_ht ?? 600));
+            const floorMonthly = Number(ai.smig_floor_monthly ?? SMIG_2026_EMPLOYER_HT);
+            const loadedMonthly = Number(ai.loaded_monthly ?? SMIG_2026_LOADED_HT);
+            if (postes <= 0) return { cost_ht: 0, legal_floor_ht: 0, kind: 'labor_fte' };
+            const fte = postes * factor;
+            const legalFloor = r2((fte * floorMonthly * months) + (consMo * months) + (fte * uniUnit));
+            const baseHt = r2(((fte * loadedMonthly * (1 + nightPct / 100) * months) + (consMo * months) + (fte * uniUnit)) * (1 - disc / 100));
+            return { cost_ht: baseHt, legal_floor_ht: legalFloor, kind: 'labor_fte', fte: Math.round(fte * 10) / 10 };
+        }
+        if (ai.kind === 'per_diem') {
+            const hc = Math.max(0, Number(ov.headcount ?? ai.headcount ?? 0));
+            const days = Math.max(1, Number(ov.days ?? ai.days ?? 1));
+            const rate = Math.max(0, Number(ov.unit_rate_ht ?? ai.unit_rate_ht ?? 0));
+            const fixed = Math.max(0, Number(ov.fixed_logistics_ht ?? ai.fixed_logistics_ht ?? 0));
+            if (hc <= 0 || rate <= 0) return { cost_ht: 0, legal_floor_ht: 0, kind: 'per_diem' };
+            return { cost_ht: r2((hc * days * rate * (1 - disc / 100)) + fixed), legal_floor_ht: 0, kind: 'per_diem' };
+        }
+        return null;
+    }
+
+    function checkComplianceWarnings(groundedCost, simEval, opts) {
+        const warnings = [];
+        if (!simEval) return warnings;
+        const gc = groundedCost || {};
+        const domArch = String(gc.dominant_archetype || '');
+        const isAo = String(opts?.source_type || 'bdc').toLowerCase() === 'ao';
+        const isEtudes = Boolean(opts?.is_etudes);
+        const tvaRate = Number(opts?.tva_rate ?? gc.tva_rate_used ?? 20);
+        const estimateTtc = Number(opts?.estimate_ttc || 0);
+        const refPriceHt = Number(opts?.awarded_amount_ht || 0);
+        const refPriceTtc = refPriceHt > 0 ? refPriceHt * (1 + tvaRate / 100) : 0;
+
+        // 1. SMIG 2026 legal employer floor violation
+        if (simEval.legal_floor_ht > 0 && simEval.direct_ht > 0 && simEval.direct_ht < simEval.legal_floor_ht) {
+            warnings.push({
+                code: 'SMIG_FLOOR_VIOLATION',
+                severity: 'critical',
+                title: 'Sous le plancher légal SMIG 2026',
+                detail: `Votre coût direct (${Math.round(simEval.direct_ht).toLocaleString('fr-FR')} DH HT) est inférieur au minimum légal employeur (${Math.round(simEval.legal_floor_ht).toLocaleString('fr-FR')} DH HT — SMIG 3 423 DH brut + CNSS/AMO + relève).`,
+            });
+        } else if (domArch === 'LABOR_FTE_FLOOR' && refPriceHt > 0 && simEval.legal_floor_ht > 0 && refPriceHt < simEval.legal_floor_ht) {
+            warnings.push({
+                code: 'SMIG_PRICE_VIOLATION',
+                severity: 'critical',
+                title: 'Prix cible inférieur au plancher légal SMIG 2026',
+                detail: `Le prix de référence (${Math.round(refPriceHt).toLocaleString('fr-FR')} DH HT) ne couvre pas le minimum légal SMIG + CNSS/AMO (${Math.round(simEval.legal_floor_ht).toLocaleString('fr-FR')} DH HT).`,
+            });
+        }
+
+        // 2. Moroccan Decree 2-22-431 Art. 44 abnormally low bid (OAB) warning on AO (excluding études)
+        if (isAo && !isEtudes && estimateTtc > 0 && refPriceTtc > 0) {
+            const isWorks = domArch === 'WORKS_SDP' || Boolean(opts?.is_works);
+            const dropPct = isWorks ? 20 : 25;
+            const oabFloorTtc = estimateTtc * (1 - dropPct / 100);
+            if (refPriceTtc < oabFloorTtc) {
+                warnings.push({
+                    code: 'OAB_ART44_RISK',
+                    severity: 'warning',
+                    title: `Risque d'offre anormalement basse (-${dropPct}% sous l'estimation)`,
+                    detail: `Ce montant (${Math.round(refPriceTtc).toLocaleString('fr-FR')} DH TTC) passe sous le seuil indicatif de l'article 44 (${Math.round(oabFloorTtc).toLocaleString('fr-FR')} DH TTC). Préparez un sous-détail de prix justificatif.`,
+                });
+            }
+        }
+        return warnings;
+    }
+
     function evaluateScenario(groundedCost, params, opts) {
         const gc = groundedCost || {};
         const lines = Array.isArray(gc.lines) ? gc.lines : [];
@@ -119,6 +217,8 @@
         let infraHt = 0;
         let catalogHt = 0;
         let totalJh = 0;
+        let legalFloorHt = 0;
+        const archOverrides = p.archetype_overrides || null;
 
         for (const ln of lines) {
             const arch = String(ln?.archetype || 'SKU_HARDWARE');
@@ -141,9 +241,15 @@
                 const infraBase = Math.max(0, lineBase - taskBaseSum);
                 infraHt += infraBase * infraMult;
             } else {
-                const b = Number(ln?.base_cost_ht || 0);
-                if (b > 0) {
-                    catalogHt += b * (1 - discountPct / 100);
+                const archRes = computeArchetypeLineHt(ln, archOverrides, discountPct);
+                if (archRes !== null) {
+                    catalogHt += archRes.cost_ht;
+                    legalFloorHt += Number(archRes.legal_floor_ht || 0);
+                } else {
+                    const b = Number(ln?.base_cost_ht || 0);
+                    if (b > 0) {
+                        catalogHt += b * (1 - discountPct / 100);
+                    }
                 }
             }
         }
@@ -182,6 +288,7 @@
             markup_pct: markupPct,
             total_jh: Math.round(totalJh * 10) / 10,
             avg_effective_tjm: avgEffectiveTjm,
+            legal_floor_ht: r2(legalFloorHt),
         };
     }
 
@@ -218,6 +325,8 @@
     return {
         DEFAULT_TJM_GRID_HT,
         computeMoroccanIndirectsHt,
+        computeArchetypeLineHt,
+        checkComplianceWarnings,
         evaluateScenario,
         solveBreakEven,
     };
