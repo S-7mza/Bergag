@@ -145,7 +145,8 @@ def normalize_company_key(name: str) -> str:
         c for c in unicodedata.normalize("NFKD", unescaped.lower().strip())
         if not unicodedata.combining(c)
     )
-    # Collapse dotted acronyms ("s.a.r.l." -> "sarl", "s.a" -> "sa", "a.u." -> "au") while keeping "tera.ma" intact
+    # Collapse dotted or spaced-out legal acronyms ("s.a.r.l." / "s.a.r. l" / "s a r l" -> "sarl", "a.u." -> "au")
+    plain = re.sub(r"\bs(?:\s*\.?\s*)a(?:\s*\.?\s*)r(?:\s*\.?\s*)l(?:\s*\.?\s*a(?:\s*\.?\s*)u)?\b\.?", lambda m: "sarl au" if m.group(0).rstrip(".").strip().endswith("u") else "sarl", plain)
     plain = re.sub(r"\b(?:[a-z]\.){2,}[a-z]?\b\.?", lambda m: m.group(0).replace(".", ""), plain)
     plain = re.sub(r"\ba\.u\b\.?", "au", plain)
     plain = re.sub(r"\bs\.a\.r\.l\b\.?", "sarl", plain)
@@ -185,7 +186,19 @@ def normalize_company_key(name: str) -> str:
     # Handle "sarl au", "sarl d'au", "sarl a associe unique" BEFORE dropping standalone tokens
     base = _LEGAL_AU_RE.sub(r"\1", base)
     base = _TRAILING_ASSOCIE_UNIQUE_RE.sub(" ", base)
-    tokens = [t for t in base.split() if t and t not in _LEGAL_TOKENS]
+    # Strip glued unambiguous legal-form suffixes (e.g. "ISOMEDSARL" -> "isomed", "LINDIASARLAU" -> "lindia")
+    _glued_suffixes = ("sarlau", "suarl", "sarl", "eurl")
+    cleaned_tokens = []
+    for t in base.split():
+        if not t or t in _LEGAL_TOKENS or t == "sarlau":
+            continue
+        for suf in _glued_suffixes:
+            if t.endswith(suf) and len(t) >= len(suf) + 2:
+                t = t[: -len(suf)]
+                break
+        if t and t not in _LEGAL_TOKENS:
+            cleaned_tokens.append(t)
+    tokens = cleaned_tokens
     if tokens:
         return " ".join(tokens)
     fallback = re.sub(r"[^a-z0-9]+", " ", plain).strip()

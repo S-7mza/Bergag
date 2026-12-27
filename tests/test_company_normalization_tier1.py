@@ -92,3 +92,18 @@ def test_groupement_member_order_normalized_and_separate_from_solo():
     assert g1 != company_group_key("PROMAMEC")
     assert g1 != company_group_key("BRONCAMED")
 
+
+
+def test_glued_and_spaced_legal_form_suffixes_unify():
+    assert company_group_key("STE ISOMED SARL") == "isomed"
+    assert company_group_key("STE ISOMEDSARL") == "isomed"
+    assert company_group_key("ISOMED") == "isomed"
+    assert company_group_key("STE SONACER TRAVSARL") == company_group_key("SONACER TRAV")
+    assert company_group_key("LINDIASARLAU") == "lindia"
+    assert company_group_key("NMNsarl") == "nmn"
+    assert company_group_key("SMAILIA STRUCTURE S A R L AU") == "smailiastructure"
+    assert company_group_key("Société SMAILIA STRUCTURE, S A R L AU") == "smailiastructure"
+    assert company_group_key("F.R.E.T.E.L S.A.R. L") == "fretel"
+    assert company_group_key("STE LIBRAIRIE IQRAE S.A.R. L") == "librairieiqrae"
+    # Bare "SARL AU" falls back cleanly without crashing
+    assert normalize_company_key("SARL AU") != ""
