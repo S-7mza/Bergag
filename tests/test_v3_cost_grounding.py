@@ -837,5 +837,128 @@ def test_p0_bpde_qty_never_overwritten_by_llm_pack_unit_multiplier():
     assert round(gc.lines[0].base_cost_ht, 2) == round(541.67 * 43, 2)
 
 
+def test_p1_ad_media_spend_artisway_436726():
+    """#436726 ARTISWAY: 50,000 mobile app downloads MUST be priced as paid media (CPI × 50,000 + agency fee),
+    NEVER as agency TJM man-days or with truck delivery indirects."""
+    gc = compute_grounded_cost_scenarios(
+        line_items=[{
+            "item_order": 1,
+            "designation": "Publicité et référencement de l’Application Mobile ARTISWAY sur App Store et Google Play Store.",
+            "quantity": 50000.0,
+            "unit": "Téléchargement",
+        }],
+        plan={
+            "lines": [{
+                "item_order": 1,
+                "archetype": "AD_MEDIA_SPEND",
+                "ad_media_plan": {"metric": "app_install", "target_volume": 50000, "months": 2},
+            }],
+            "cps_terms": {"requires_site_delivery": True, "payment_days": 90, "warranty_months": 0},
+        },
+        title="Publicité et référencement de l’Application Mobile ARTISWAY",
+        source_type="bdc",
+    )
+    assert gc.dominant_archetype == "AD_MEDIA_SPEND"
+    assert gc.overall_evidence_tier == "CPS_WBS_ESTIMATE"
+    assert gc.price_confidence_level == "MEDIUM"
+    assert gc.indirects.logistics_ht == 0.0  # No physical delivery on digital ads!
+    # 50,000 × 5.5 = 275,000 + agency fee 33,000 (12%, capped 35,000) = 308,000 direct base HT
+    assert gc.direct_base_cost_ht == 308000.0
+    assert gc.direct_low_cost_ht < gc.direct_base_cost_ht < gc.direct_high_cost_ht
+    assert "50,000" in gc.lines[0].formula_note
+    assert "agence" in gc.lines[0].formula_note.lower()
+    assert {p["code"] for p in gc.presets} == {"ad_agency_managed", "ad_performance_direct"}
+
+
+def test_p1_labor_fte_floor_smig_2026_and_missing_postes_guard():
+    """Moroccan SMIG 2026 guarding/cleaning: computes legal FTE floor when postes given,
+    and refuses to invent fake totals on `1 F` AO without postes (still surfaces SMIG unit floor!)."""
+    # 1. Missing postes (typical `1 F` AO #10001076905 without parsed CPS PDF)
+    gc_missing = compute_grounded_cost_scenarios(
+        line_items=[{
+            "item_order": 1,
+            "designation": "PRESTATIONS DE GARDIENNAGE, SURVEILLANCE DES EQUIPEMENTS PUBLICS DE LA VILLE DE DAKHLA",
+            "quantity": 1.0,
+            "unit": "F",
+        }],
+        plan={"lines": [{"item_order": 1, "archetype": "LABOR_FTE_FLOOR", "labor_plan": {"postes": None, "coverage": "24_7"}}]},
+        title="PRESTATIONS DE GARDIENNAGE DAKHLA",
+        source_type="ao",
+    )
+    assert gc_missing.overall_evidence_tier == "NONE"
+    assert gc_missing.lines[0].base_cost_ht is None
+    assert "4,145" in gc_missing.lines[0].formula_note or "4145" in gc_missing.lines[0].formula_note
+    assert "24h/24" in gc_missing.lines[0].formula_note
+
+    # 2. Explicit 2 postes 24/7 × 12 months -> legal floor = 2 × 3.8 × 4,144.56 × 12 + uniforms
+    gc_ok = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Gardiennage 2 postes 24/7", "quantity": 1.0, "unit": "F"}],
+        plan={
+            "lines": [{
+                "item_order": 1,
+                "archetype": "LABOR_FTE_FLOOR",
+                "labor_plan": {"postes": 2, "coverage": "24_7", "months": 12},
+            }],
+            "cps_terms": {"requires_site_delivery": True, "payment_days": 60, "warranty_months": 0},
+        },
+        title="Prestation de gardiennage",
+        source_type="ao",
+    )
+    assert gc_ok.dominant_archetype == "LABOR_FTE_FLOOR"
+    assert gc_ok.indirects.logistics_ht == 0.0  # Staffing != truck delivery
+    min_legal = round((2 * 3.8 * 4144.56 * 12) + (2 * 3.8 * 600.0), 2)
+    assert gc_ok.lines[0].low_cost_ht == min_legal
+    assert gc_ok.lines[0].base_cost_ht > gc_ok.lines[0].low_cost_ht
+    assert "SMIG 2026" in gc_ok.lines[0].formula_note
+
+
+def test_p1_per_diem_unit_catering_uses_10pct_tva_and_missing_headcount_guard():
+    """#10001076736 catering/hotel: missing headcount stays NONE (no invented total);
+    explicit headcount × days computes clean HT cost with automatic 10% Moroccan TVA."""
+    gc_missing = compute_grounded_cost_scenarios(
+        line_items=[{
+            "item_order": 1,
+            "designation": "PRESTATION D'HEBERGEMENT ET DE RESTAURATION",
+            "quantity": 1.0,
+            "unit": "F",
+        }],
+        plan={"lines": [{"item_order": 1, "archetype": "PER_DIEM_UNIT", "per_diem_plan": {"headcount": None}}]},
+        title="PRESTATION D’HEBERGEMENT ET DE RESTAURATION",
+        source_type="ao",
+    )
+    assert gc_missing.overall_evidence_tier == "NONE"
+    assert gc_missing.tva_rate_used == 10.0
+    assert "10%" in gc_missing.lines[0].formula_note
+
+    gc_ok = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Hébergement et restauration séminaire", "quantity": 1.0, "unit": "F"}],
+        plan={
+            "lines": [{
+                "item_order": 1,
+                "archetype": "PER_DIEM_UNIT",
+                "per_diem_plan": {"service_kind": "pension_complete", "headcount": 40, "days": 3, "fixed_logistics_ht": 5000.0},
+            }]
+        },
+        title="PRESTATION D’HEBERGEMENT ET DE RESTAURATION",
+        source_type="ao",
+    )
+    assert gc_ok.tva_rate_used == 10.0
+    assert gc_ok.overall_evidence_tier == "CPS_WBS_ESTIMATE"
+    # 40 × 3 × 1050 + 5000 = 131,000 DH HT
+    assert gc_ok.direct_base_cost_ht == 131000.0
+    assert {p["code"] for p in gc_ok.presets} == {"catering_standard", "catering_volume"}
+
+
+def test_p1_heuristic_archetype_classification():
+    from src.engine.v3.cost_grounding import _infer_line_archetype_heuristic
+
+    assert _infer_line_archetype_heuristic("Publicité et référencement de l'Application Mobile ARTISWAY") == "AD_MEDIA_SPEND"
+    assert _infer_line_archetype_heuristic("PRESTATIONS DE GARDIENNAGE, SURVEILLANCE") == "LABOR_FTE_FLOOR"
+    assert _infer_line_archetype_heuristic("Entretien et nettoyage des locaux") == "LABOR_FTE_FLOOR"
+    assert _infer_line_archetype_heuristic("Hébergement et restauration des invités") == "PER_DIEM_UNIT"
+    assert _infer_line_archetype_heuristic("Gestion du service de restauration internat") == "PER_DIEM_UNIT"
+
+
+
 
 

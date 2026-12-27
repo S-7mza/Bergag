@@ -139,7 +139,7 @@
             retenue_garantie_pct: rgPct,
             caution_pct: Number(baseTerms.caution_pct || 0),
             has_effort_wbs: domArch === 'EFFORT_WBS',
-            requires_site_delivery: baseTerms.requires_site_delivery !== false && domArch !== 'SAAS_LICENSE',
+            requires_site_delivery: baseTerms.requires_site_delivery !== false && !['SAAS_LICENSE', 'AD_MEDIA_SPEND', 'LABOR_FTE_FLOOR'].includes(domArch),
         });
         const totalHt = r2(directHt + indirects.total_indirects_ht);
         const totalTtc = r2(totalHt * (1 + tvaRate / 100));

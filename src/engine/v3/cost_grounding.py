@@ -138,7 +138,105 @@ MOROCCAN_OPERATING_PRESETS: List[Dict[str, Any]] = [
         "infra_multiplier": 1.0,
         "discount_pct": 0.0,
     },
+    {
+        "code": "ad_agency_managed",
+        "label": "Agence + achat média standard",
+        "short_label": "Agence média",
+        "archetypes": ["AD_MEDIA_SPEND"],
+        "description": "Budget média réel (CPI/CPC) + frais de gestion d'agence et créatifs.",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "ad_performance_direct",
+        "label": "Optimisation ciblage (-20% CPI)",
+        "short_label": "Ciblage opti.",
+        "archetypes": ["AD_MEDIA_SPEND"],
+        "description": "Meilleur ciblage / ASO organique réduisant le coût média unitaire d'environ 20%.",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 20.0,
+    },
+    {
+        "code": "labor_smig_strict",
+        "label": "Conformité SMIG + charges",
+        "short_label": "SMIG légal",
+        "archetypes": ["LABOR_FTE_FLOOR"],
+        "description": "Plancher légal Maroc 2026 (SMIG 3 423 DH brut + CNSS/AMO + remplacements).",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "labor_optimized_ops",
+        "label": "Exploitation mutualisée (-8%)",
+        "short_label": "Mutualisé",
+        "archetypes": ["LABOR_FTE_FLOOR"],
+        "description": "Mutualisation de la relève / supervision sur plusieurs sites voisins.",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 8.0,
+    },
+    {
+        "code": "catering_standard",
+        "label": "Tarif traiteur / hôtel standard",
+        "short_label": "Standard",
+        "archetypes": ["PER_DIEM_UNIT"],
+        "description": "Tarif unitaire moyen par personne et par jour (hors TVA 10%).",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 0.0,
+    },
+    {
+        "code": "catering_volume",
+        "label": "Achat volume / convention (-15%)",
+        "short_label": "Tarif volume",
+        "archetypes": ["PER_DIEM_UNIT"],
+        "description": "Tarif négocié groupe / convention hôtelière ou restauration collective.",
+        "tjm_grid_ht": {"junior": 600.0, "confirmed": 1000.0, "senior": 1500.0, "lead": 2000.0},
+        "jh_multiplier": 1.0,
+        "overhead_multiplier": 1.0,
+        "infra_multiplier": 1.0,
+        "discount_pct": 15.0,
+    },
 ]
+
+# Official Morocco 2026 SMIG floor (Decree n° 2.25.983, effective 1 Jan 2026: 17.92 DH/h × 191 h)
+MOROCCAN_SMIG_2026_GROSS_MAD: float = 3422.72
+MOROCCAN_SMIG_2026_EMPLOYER_HT: float = 4144.56  # Gross + CNSS (581.17) + AMO (140.67)
+MOROCCAN_SMIG_2026_LOADED_FTE_HT: float = 4560.0  # Incl. ~10% AT/TFP/congés payés provision
+
+FTE_COVERAGE_FACTORS: Dict[str, Tuple[float, str]] = {
+    "24_7": (3.8, "24h/24 · 7j/7 (relève + repos + congés)"),
+    "day_6d": (1.15, "poste de jour 6j/7 (avec relève congés)"),
+    "day_5d": (1.08, "poste de jour 5j/7 (avec relève congés)"),
+}
+
+AD_MEDIA_BENCHMARKS_HT: Dict[str, Tuple[float, float, float, str]] = {
+    "app_install": (3.5, 5.5, 8.0, "installation mobile (CPI Maroc)"),
+    "lead": (15.0, 35.0, 75.0, "contact qualifié (CPL Maroc)"),
+    "click": (1.2, 2.8, 5.5, "clic publicitaire (CPC Maroc)"),
+    "impression_1k": (18.0, 35.0, 65.0, "1 000 impressions (CPM Maroc)"),
+}
+
+PER_DIEM_BENCHMARKS_HT: Dict[str, Tuple[float, float, float, str]] = {
+    "pause_cafe": (35.0, 60.0, 95.0, "pause-café / personne"),
+    "meal": (90.0, 140.0, 220.0, "repas / personne"),
+    "hotel_night": (450.0, 750.0, 1200.0, "nuitée hôtel / personne"),
+    "pension_complete": (650.0, 1050.0, 1650.0, "pension complète / pers. / jour"),
+    "internat_meal_day": (22.0, 35.0, 50.0, "ration quotidienne internat / élève"),
+}
 
 # Provenance priority ranking (higher = more trustworthy)
 EVIDENCE_TIER_RANK: Dict[str, int] = {
@@ -171,24 +269,45 @@ ARCHETYPE_REGIME_LABELS: Dict[str, Tuple[str, str, str]] = {
         "Sous-détail de prix (Base)",
         "Aléas chantier (+20%)",
     ),
+    "AD_MEDIA_SPEND": (
+        "Ciblage optimisé / ASO (-25%)",
+        "Budget média Maroc (Base)",
+        "Enchères élevées (+40%)",
+    ),
+    "LABOR_FTE_FLOOR": (
+        "Plancher légal SMIG 2026",
+        "Coût complet chargé (Base)",
+        "Marge & aléas relève (+15%)",
+    ),
+    "PER_DIEM_UNIT": (
+        "Tarif négocié volume (-20%)",
+        "Tarif unitaire Maroc (Base)",
+        "Haute saison / urgence (+25%)",
+    ),
 }
 
 COST_ARCHETYPE_AND_WBS_SYSTEM_PROMPT = """Tu es un ingénieur chiffreur senior (Avant-vente & Post-Mortem) spécialisé en marchés publics marocains (BDC & AO).
 MISSION : Décomposer le dossier à partir des LIGNES BPDE et des EXTRAITS PDF/CPS pour préparer un chiffrage déterministe en Python.
-NE CALCULE AUCUN MONTANT TOTAL FINAL. Tu classifies, tu extrais les multiplicateurs cachés, tu décomposes l'effort en Jours-Hommes (JH), et tu proposes au maximum 3 requêtes de recherche prix web.
+NE CALCULE AUCUN MONTANT TOTAL FINAL. Tu classifies, tu extrais les multiplicateurs cachés, tu décomposes l'effort en Jours-Hommes (JH) ou unités métier, et tu proposes au maximum 3 requêtes de recherche prix web.
 
 ARCHÉTYPES AUTORISÉS (`archetype`) :
 - `SKU_HARDWARE` : matériel, fournitures, écrans, PC, caméras, consommables.
 - `SAAS_LICENSE` : licences logicielles, abonnements Cloud/IA (Microsoft 365, Copilot, Adobe, antivirus, SSL, hébergement SaaS).
 - `EFFORT_WBS` : développement web/mobile, portail, intégration, audit, étude, conseil, formation, assistance technique, maintenance applicative.
 - `WORKS_SDP` : travaux, câblage, installation climatisation/électricité, génie civil, aménagement.
+- `AD_MEDIA_SPEND` : campagnes publicitaires payantes / acquisition (Google Ads, Apple Search Ads, Meta Ads, téléchargements d'application, référencement payant, achat d'espace média).
+- `LABOR_FTE_FLOOR` : gardiennage, surveillance, nettoyage, entretien des locaux, jardinage, mise à disposition d'agents récurrents (soumis au SMIG Maroc).
+- `PER_DIEM_UNIT` : restauration, traiteur, pause-café, hébergement hôtelier, séminaire, pension complète, internat.
 
 RÈGLES STRICTES :
 1. Lis TOUS les extraits DCE/CPS pour repérer les coûts cachés : durée (12 vs 24 mois), SLA, délai d'intervention, visites préventives/an, formation, garantie, hébergement, pièces de rechange, livraison multi-sites.
-2. Pour chaque ligne `EFFORT_WBS`, décompose en 3 à 7 tâches concrètes dans `wbs_tasks` avec `profile` (`junior` | `confirmed` | `senior` | `lead`), `min_jh` (régime optimisé / CMS / template réutilisé), `likely_jh` (réaliste), `max_jh` (sur-mesure / SLA strict), et `template_allowed` (bool).
-3. Pour chaque ligne `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte et précise orientée Maroc : ajoute `"Maroc"`, le code modèle/gamme exact si identifiable (ex: `DI-HL` pour films radiologie Fujifilm 150 feuilles), ET les deux unités `inch` + `cm` si des dimensions apparaissent (ex: `"Films Fujifilm DI-HL 10x14 inch 26x36 cm boite 150 Maroc prix"`, `"HP EliteBook 840 G10 i7 16GB Maroc prix"`, `"Microsoft 365 Copilot annual license price USD"`). Renseigne aussi `billing_months` (ex: 12 pour un abonnement annuel si le prix unitaire web est mensuel) et `unit_multiplier` (nombre de licences/unités exact extrait du CPS/BPDE, sinon la quantité BPDE).
-4. Pour `EFFORT_WBS` nécessitant un hébergement/cloud/plugin payant tiers, indique le montant pass-through mensuel ou annuel dans `infra_pass_through_ht` (low/base/high en DH HT) UNIQUEMENT s'il est clairement standard (ex: VPS/nom de domaine/SSL) — sinon laisse `null`.
-5. Retourne UNIQUEMENT un JSON valide (aucun markdown autour) :
+2. Pour `EFFORT_WBS`, décompose en 3 à 7 tâches concrètes dans `wbs_tasks` avec `profile` (`junior` | `confirmed` | `senior` | `lead`), `min_jh`, `likely_jh`, `max_jh`, `template_allowed`.
+3. Pour `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte et précise orientée Maroc (`"Maroc"`, code modèle/gamme exact, `inch` + `cm` si applicable). Renseigne `billing_months` et `unit_multiplier`.
+4. Pour `AD_MEDIA_SPEND`, remplis `ad_media_plan` : `metric` (`app_install|lead|click|impression_1k`), `target_volume` (ex: 50000 téléchargements), `agency_fee_ht` (optionnel), `creative_ht` (optionnel), `months`. Ne laisse JAMAIS une campagne d'acquisition en `EFFORT_WBS` !
+5. Pour `LABOR_FTE_FLOOR`, remplis `labor_plan` : `postes` (nombre d'agents/postes EXACTEMENT lu dans le CPS/BPDE, sinon `null` — N'INVENTE JAMAIS le nombre de postes), `coverage` (`24_7|day_6d|day_5d`), `months` (durée du marché en mois), `night_holiday_premium_pct`, `consumables_monthly_ht`.
+6. Pour `PER_DIEM_UNIT`, remplis `per_diem_plan` : `service_kind` (`pause_cafe|meal|hotel_night|pension_complete|internat_meal_day`), `headcount` (nombre de personnes lu dans le CPS/BPDE, sinon `null` — N'INVENTE JAMAIS), `days` (nombre de jours/nuitées, sinon `null`), `fixed_logistics_ht`.
+7. Pour `EFFORT_WBS` nécessitant hébergement/cloud tiers, indique `infra_pass_through_ht` UNIQUEMENT s'il est standard — sinon `null`.
+8. Retourne UNIQUEMENT un JSON valide (aucun markdown autour) :
 {
   "hidden_cost_drivers": [
     {"driver": "string", "impact": "LOW|MEDIUM|HIGH", "source": "Avis/CPS/BPDE"}
@@ -196,7 +315,7 @@ RÈGLES STRICTES :
   "lines": [
     {
       "item_order": 1,
-      "archetype": "SKU_HARDWARE|SAAS_LICENSE|EFFORT_WBS|WORKS_SDP",
+      "archetype": "SKU_HARDWARE|SAAS_LICENSE|EFFORT_WBS|WORKS_SDP|AD_MEDIA_SPEND|LABOR_FTE_FLOOR|PER_DIEM_UNIT",
       "unit_multiplier": 1.0,
       "billing_months": null,
       "web_price_period": "unit|monthly|annual|null",
@@ -207,6 +326,9 @@ RÈGLES STRICTES :
       ],
       "infra_pass_through_ht": {"low": 0, "base": 0, "high": 0},
       "works_breakdown_ht": {"material_ht": 0, "labor_ht": 0, "equipment_ht": 0},
+      "ad_media_plan": {"metric": "app_install|lead|click|impression_1k", "target_volume": null, "agency_fee_ht": null, "creative_ht": null, "months": null},
+      "labor_plan": {"postes": null, "coverage": "24_7|day_6d|day_5d", "months": 12, "night_holiday_premium_pct": 0, "consumables_monthly_ht": 0},
+      "per_diem_plan": {"service_kind": "pause_cafe|meal|hotel_night|pension_complete|internat_meal_day", "headcount": null, "days": null, "fixed_logistics_ht": 0},
       "notes": "string"
     }
   ],
@@ -564,6 +686,23 @@ def compute_moroccan_indirects_ht(
 
 def _infer_line_archetype_heuristic(text: str) -> str:
     low = (text or "").lower()
+    if any(k in low for k in (
+        "publicité", "publicite", "téléchargement", "telechargement", "app install",
+        "google ads", "apple search ads", "meta ads", "facebook ads", "campagne digitale",
+        "campagne publicitaire", "référencement", "referencement", "achat d'espace", "achat espace",
+    )):
+        return "AD_MEDIA_SPEND"
+    if any(k in low for k in (
+        "gardiennage", "surveillance", "nettoyage", "entretien des locaux",
+        "jardinage", "agent de sécurité", "agent de securite", "agents d'entretien",
+    )):
+        return "LABOR_FTE_FLOOR"
+    if any(k in low for k in (
+        "restauration", "traiteur", "pause café", "pause-café", "pause cafe",
+        "hébergement et de restauration", "hebergement et de restauration", "hôtellerie",
+        "hotellerie", "nuitée", "nuitee", "pension complète", "pension complete", "repas", "internat",
+    )):
+        return "PER_DIEM_UNIT"
     if any(k in low for k in ("licence", "license", "microsoft 365", "copilot", "office 365", "adobe", "antivirus", "abonnement", "saas", "cloud", "subscription", "renouvellement licence")):
         return "SAAS_LICENSE"
     if any(k in low for k in ("portail web", "site web", "application", "développement", "developpement", "maintenance", "hébergement", "hebergement", "audit", "étude", "etude", "conseil", "assistance technique", "formation", "conception", "réalisation", "realisation", "intégration", "integration")):
@@ -571,6 +710,209 @@ def _infer_line_archetype_heuristic(text: str) -> str:
     if any(k in low for k in ("travaux", "câblage", "cablage", "climatisation", "électricité", "electricite", "plomberie", "peinture", "aménagement", "amenagement", "installation", "génie civil", "genie civil")):
         return "WORKS_SDP"
     return "SKU_HARDWARE"
+
+
+def _compute_ad_media_line(
+    *,
+    order: int,
+    desig: str,
+    bpde_qty: float,
+    bpde_unit: Optional[str],
+    title: str,
+    ad_plan: Optional[Dict[str, Any]],
+) -> Optional[GroundedLineCost]:
+    """Deterministic paid-media spend calculator: volume × CPI/CPC/CPM + agency fee + creative."""
+    ap = ad_plan if isinstance(ad_plan, dict) else {}
+    blob = f"{title} {desig} {bpde_unit or ''}".lower()
+
+    metric = str(ap.get("metric") or "").strip().lower()
+    if metric not in AD_MEDIA_BENCHMARKS_HT:
+        if any(k in blob for k in ("télécharg", "telecharg", "install", "app store", "google play")):
+            metric = "app_install"
+        elif any(k in blob for k in ("lead", "inscription", "formulaire", "contact")):
+            metric = "lead"
+        elif any(k in blob for k in ("impression", "affichage", "cpm", "vue")):
+            metric = "impression_1k"
+        else:
+            metric = "click"
+
+    low_r, base_r, high_r, m_lbl = AD_MEDIA_BENCHMARKS_HT[metric]
+    # Trust real BPDE qty > 1 (e.g. #436726 qty=50,000 Téléchargements)!
+    plan_vol = _safe_float(ap.get("target_volume"), None)
+    eff_vol = bpde_qty if bpde_qty > 1.0 else (plan_vol if (plan_vol and plan_vol > 0) else None)
+    if not eff_vol:
+        return GroundedLineCost(
+            item_order=order,
+            designation=desig[:220],
+            quantity=bpde_qty,
+            archetype="AD_MEDIA_SPEND",
+            evidence_tier="NONE",
+            formula_note=(
+                f"Volume cible non précisé dans l'avis — CPS / termes de référence requis. "
+                f"Repère Maroc : {low_r:g}–{high_r:g} DH HT / {m_lbl} + frais d'agence."
+            ),
+        )
+
+    bill_units = (eff_vol / 1000.0) if metric == "impression_1k" else eff_vol
+    media_low = bill_units * low_r
+    media_base = bill_units * base_r
+    media_high = bill_units * high_r
+
+    raw_fee = _safe_float(ap.get("agency_fee_ht"), None)
+    agency_fee = raw_fee if (raw_fee is not None and raw_fee >= 0) else min(max(media_base * 0.12, 5000.0), 35000.0)
+    raw_crea = _safe_float(ap.get("creative_ht"), None)
+    creative = raw_crea if (raw_crea is not None and raw_crea >= 0) else 0.0
+
+    tot_low = round(media_low + agency_fee + creative, 2)
+    tot_base = round(media_base + agency_fee + creative, 2)
+    tot_high = round(media_high + agency_fee + creative, 2)
+    crea_txt = f" + créatifs {creative:,.0f} DH" if creative > 0 else ""
+    return GroundedLineCost(
+        item_order=order,
+        designation=desig[:220],
+        quantity=eff_vol,
+        archetype="AD_MEDIA_SPEND",
+        evidence_tier="CPS_WBS_ESTIMATE",
+        low_cost_ht=tot_low,
+        base_cost_ht=tot_base,
+        high_cost_ht=tot_high,
+        formula_note=(
+            f"Budget média : {eff_vol:,.0f} × {base_r:g} DH HT ({low_r:g}–{high_r:g} DH / {m_lbl}) "
+            f"+ gestion agence {agency_fee:,.0f} DH{crea_txt}"
+        ),
+    )
+
+
+def _compute_labor_fte_line(
+    *,
+    order: int,
+    desig: str,
+    bpde_qty: float,
+    title: str,
+    labor_plan: Optional[Dict[str, Any]],
+) -> Optional[GroundedLineCost]:
+    """Deterministic Moroccan SMIG 2026 labor floor calculator (never drops below legal employer floor)."""
+    lp = labor_plan if isinstance(labor_plan, dict) else {}
+    blob = f"{title} {desig}".lower()
+
+    cov = str(lp.get("coverage") or "").strip().lower()
+    if cov not in FTE_COVERAGE_FACTORS:
+        if any(k in blob for k in ("24/24", "24h", "7/7", "7j/7", "gardiennage", "surveillance")):
+            cov = "24_7"
+        else:
+            cov = "day_6d"
+    fte_factor, cov_lbl = FTE_COVERAGE_FACTORS[cov]
+
+    postes = _safe_float(lp.get("postes"), None)
+    months = _safe_float(lp.get("months"), None) or _extract_months_from_text(blob) or 12.0
+    months = max(1.0, min(months, 60.0))
+
+    floor_per_poste_mo = round(MOROCCAN_SMIG_2026_EMPLOYER_HT * fte_factor, 2)
+    if not postes or postes <= 0:
+        return GroundedLineCost(
+            item_order=order,
+            designation=desig[:220],
+            quantity=bpde_qty,
+            archetype="LABOR_FTE_FLOOR",
+            evidence_tier="NONE",
+            formula_note=(
+                f"Nombre d'agents / postes non précisé dans l'avis — CPS requis. "
+                f"Plancher légal SMIG 2026 : {MOROCCAN_SMIG_2026_EMPLOYER_HT:,.0f} DH HT/agent/mois "
+                f"(≈ {floor_per_poste_mo:,.0f} DH/mois par poste en {cov_lbl})."
+            ),
+        )
+
+    fte_total = postes * fte_factor
+    raw_night = _safe_float(lp.get("night_holiday_premium_pct"), 0.0) or 0.0
+    night_pct = max(0.0, min(raw_night, 40.0))
+    if cov == "24_7" and night_pct == 0.0:
+        night_pct = 10.0  # Moroccan night/holiday shift allowance buffer on 24/7 guarding
+    cons_mo = max(0.0, _safe_float(lp.get("consumables_monthly_ht"), 0.0) or 0.0)
+    uniforms = max(0.0, _safe_float(lp.get("uniforms_per_fte_ht"), 600.0) or 600.0) * fte_total
+
+    # Legal floor NEVER drops below SMIG 2026 + CNSS + AMO employer cost
+    floor_total = round((fte_total * MOROCCAN_SMIG_2026_EMPLOYER_HT * months) + (cons_mo * months) + uniforms, 2)
+    base_total = round(
+        (fte_total * MOROCCAN_SMIG_2026_LOADED_FTE_HT * (1.0 + night_pct / 100.0) * months)
+        + (cons_mo * months)
+        + uniforms,
+        2,
+    )
+    high_total = round(base_total * 1.15, 2)
+    return GroundedLineCost(
+        item_order=order,
+        designation=desig[:220],
+        quantity=postes,
+        archetype="LABOR_FTE_FLOOR",
+        evidence_tier="CPS_WBS_ESTIMATE",
+        low_cost_ht=floor_total,
+        base_cost_ht=base_total,
+        high_cost_ht=high_total,
+        formula_note=(
+            f"Plancher légal SMIG 2026 : {postes:g} poste(s) × {fte_factor:g} ETP ({cov_lbl}) = {fte_total:.1f} agents "
+            f"× {months:g} mois (plancher employeur {MOROCCAN_SMIG_2026_EMPLOYER_HT:,.0f} DH/mois, base chargée {MOROCCAN_SMIG_2026_LOADED_FTE_HT:,.0f} DH +{night_pct:g}% primes)"
+        ),
+    )
+
+
+def _compute_per_diem_line(
+    *,
+    order: int,
+    desig: str,
+    bpde_qty: float,
+    title: str,
+    per_diem_plan: Optional[Dict[str, Any]],
+) -> Optional[GroundedLineCost]:
+    """Deterministic catering / hotel / seminar calculator: headcount × days × unit rate (before 10% TVA)."""
+    pp = per_diem_plan if isinstance(per_diem_plan, dict) else {}
+    blob = f"{title} {desig}".lower()
+
+    kind = str(pp.get("service_kind") or "").strip().lower()
+    if kind not in PER_DIEM_BENCHMARKS_HT:
+        if "internat" in blob:
+            kind = "internat_meal_day"
+        elif any(k in blob for k in ("pension complète", "pension complete")) or ("héberg" in blob and "restaur" in blob) or ("heberg" in blob and "restaur" in blob):
+            kind = "pension_complete"
+        elif any(k in blob for k in ("nuitée", "nuitee", "hôtel", "hotel", "héberg", "heberg")):
+            kind = "hotel_night"
+        elif any(k in blob for k in ("pause café", "pause-café", "pause cafe")):
+            kind = "pause_cafe"
+        else:
+            kind = "meal"
+
+    low_r, base_r, high_r, k_lbl = PER_DIEM_BENCHMARKS_HT[kind]
+    headcount = _safe_float(pp.get("headcount"), None)
+    days = _safe_float(pp.get("days"), None)
+    if not headcount or headcount <= 0:
+        return GroundedLineCost(
+            item_order=order,
+            designation=desig[:220],
+            quantity=bpde_qty,
+            archetype="PER_DIEM_UNIT",
+            evidence_tier="NONE",
+            formula_note=(
+                f"Effectif / nombre de jours non précisés dans l'avis — CPS requis. "
+                f"Repère Maroc : {low_r:g}–{high_r:g} DH HT / {k_lbl} (TVA 10% indicative)."
+            ),
+        )
+    eff_days = max(1.0, days or 1.0)
+    fixed_log = max(0.0, _safe_float(pp.get("fixed_logistics_ht"), 0.0) or 0.0)
+    vol = headcount * eff_days
+    return GroundedLineCost(
+        item_order=order,
+        designation=desig[:220],
+        quantity=vol,
+        archetype="PER_DIEM_UNIT",
+        evidence_tier="CPS_WBS_ESTIMATE",
+        low_cost_ht=round(vol * low_r + fixed_log, 2),
+        base_cost_ht=round(vol * base_r + fixed_log, 2),
+        high_cost_ht=round(vol * high_r + fixed_log, 2),
+        formula_note=(
+            f"Unitaire : {headcount:g} pers. × {eff_days:g} j × {base_r:g} DH HT "
+            f"({low_r:g}–{high_r:g} DH / {k_lbl})"
+            + (f" + logistique/AV {fixed_log:,.0f} DH" if fixed_log > 0 else "")
+        ),
+    )
 
 
 _DURATION_MONTHS_RE = re.compile(r"\b(\d{1,2})\s*mois\b", re.IGNORECASE)
@@ -938,6 +1280,34 @@ def compute_grounded_cost_scenarios(
                     wbs_tasks=tasks_out,
                 )
 
+        if gline is None and archetype == "AD_MEDIA_SPEND":
+            gline = _compute_ad_media_line(
+                order=order,
+                desig=desig,
+                bpde_qty=eff_qty,
+                bpde_unit=li.get("unit"),
+                title=title,
+                ad_plan=pl.get("ad_media_plan"),
+            )
+
+        if gline is None and archetype == "LABOR_FTE_FLOOR":
+            gline = _compute_labor_fte_line(
+                order=order,
+                desig=desig,
+                bpde_qty=eff_qty,
+                title=title,
+                labor_plan=pl.get("labor_plan"),
+            )
+
+        if gline is None and archetype == "PER_DIEM_UNIT":
+            gline = _compute_per_diem_line(
+                order=order,
+                desig=desig,
+                bpde_qty=eff_qty,
+                title=title,
+                per_diem_plan=pl.get("per_diem_plan"),
+            )
+
         if gline is None and archetype == "WORKS_SDP" and isinstance(pl.get("works_breakdown_ht"), dict):
             wb = pl["works_breakdown_ht"]
             mat = max(0.0, _safe_float(wb.get("material_ht"), 0.0) or 0.0)
@@ -1058,7 +1428,11 @@ def compute_grounded_cost_scenarios(
                 retenue_garantie_pct=float(_safe_float(cps_terms.get("retenue_garantie_pct"), 0.0) or 0.0),
                 caution_pct=float(_safe_float(cps_terms.get("caution_pct"), 0.0) or 0.0),
                 has_effort_wbs=has_effort_wbs,
-                requires_site_delivery=bool(cps_terms.get("requires_site_delivery", dominant_arch != "SAAS_LICENSE")),
+                requires_site_delivery=(
+                    False
+                    if dominant_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
+                    else bool(cps_terms.get("requires_site_delivery", True))
+                ),
             )
         ind_tot = indirects.total_indirects_ht
         total_low_ht = round(total_low_dir + ind_tot * 0.85, 2)
@@ -1151,7 +1525,11 @@ def compute_grounded_cost_scenarios(
             "payment_days": int(payment_days_override or _safe_float(cps_terms.get("payment_days"), 90) or 90),
             "retenue_garantie_pct": float(_safe_float(cps_terms.get("retenue_garantie_pct"), 0.0) or 0.0),
             "caution_pct": float(_safe_float(cps_terms.get("caution_pct"), 0.0) or 0.0),
-            "requires_site_delivery": bool(cps_terms.get("requires_site_delivery", dominant_arch != "SAAS_LICENSE")),
+            "requires_site_delivery": (
+                False
+                if dominant_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
+                else bool(cps_terms.get("requires_site_delivery", True))
+            ),
         },
     )
 
@@ -1219,7 +1597,11 @@ def compute_scenario_fit_and_breakeven(
             retenue_garantie_pct=float(cps_terms.get("retenue_garantie_pct") or 0.0),
             caution_pct=float(cps_terms.get("caution_pct") or 0.0),
             has_effort_wbs=(dom_arch == "EFFORT_WBS"),
-            requires_site_delivery=bool(cps_terms.get("requires_site_delivery", dom_arch != "SAAS_LICENSE")),
+            requires_site_delivery=(
+                False
+                if dom_arch in ("SAAS_LICENSE", "AD_MEDIA_SPEND", "LABOR_FTE_FLOOR")
+                else bool(cps_terms.get("requires_site_delivery", True))
+            ),
         )
         total_ht = round(direct_ht + ind.total_indirects_ht, 2)
         margin_dh = round(awarded_amount_ht - total_ht, 2)
@@ -1338,7 +1720,7 @@ def compute_price_confidence(
         return score, "HIGH", "Confiance élevée (devis vérifié)", "Basé sur un devis fournisseur ou un coût saisi par votre équipe."
 
     if evidence_tier == "CPS_WBS_ESTIMATE":
-        return 68, "MEDIUM", "Confiance moyenne (estimation par tâches)", "Estimé à partir des tâches du cahier des charges × grille PME Maroc."
+        return 68, "MEDIUM", "Confiance moyenne (modèle métier Maroc)", "Estimé de manière déterministe selon le modèle métier applicable (tâches, média, SMIG ou tarif unitaire Maroc)."
 
     if evidence_tier in ("REGEX_HEURISTIC", "NONE"):
         if evidence_tier == "NONE":

@@ -298,6 +298,9 @@ function offerAnalysisPage(portalId) {
                 SAAS_LICENSE: 'Licences / Abonnements',
                 SKU_HARDWARE: 'Matériel & fournitures',
                 WORKS_SDP: 'Travaux & installation',
+                AD_MEDIA_SPEND: 'Campagne publicitaire / média',
+                LABOR_FTE_FLOOR: 'Main-d\'œuvre & agents (SMIG)',
+                PER_DIEM_UNIT: 'Restauration & hôtellerie',
             };
             return m[String(arch || '').toUpperCase()] || 'Prestation';
         },
@@ -354,6 +357,12 @@ function offerAnalysisPage(portalId) {
                 tier1_csp: '🏭',
                 local_stock_wholesale: '📦',
                 public_retail: '🏷️',
+                ad_agency_managed: '📢',
+                ad_performance_direct: '🎯',
+                labor_smig_strict: '🛡️',
+                labor_optimized_ops: '🤝',
+                catering_standard: '🍽️',
+                catering_volume: '📦',
             };
             return m[String(code || '').toLowerCase()] || '⚙️';
         },
@@ -368,6 +377,12 @@ function offerAnalysisPage(portalId) {
                 tier1_csp: 'Remise partenaire (-15%)',
                 local_stock_wholesale: 'Grossiste Maroc (-5%)',
                 public_retail: 'Prix catalogue',
+                ad_agency_managed: 'Achat média + agence',
+                ad_performance_direct: 'Ciblage opti. (-20% CPI)',
+                labor_smig_strict: 'Plancher SMIG 2026',
+                labor_optimized_ops: 'Mutualisation (-8%)',
+                catering_standard: 'Tarif standard HT',
+                catering_volume: 'Convention volume (-15%)',
             };
             return m[String(pr?.code || '').toLowerCase()] || pr?.description || '';
         },
