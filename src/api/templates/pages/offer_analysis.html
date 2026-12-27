@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227b"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227c"></script>
 {% endblock %}
 
 {% block content %}
@@ -145,7 +145,8 @@
                     ⏳
                 </div>
                 <div class="space-y-1">
-                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Analyse en cours…</h1>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white"
+                        x-text="(isPostMortemReport || isPostMortemEligible) ? 'Forensique post-mortem en cours…' : 'Analyse en cours…'"></h1>
                     <p class="text-xs sm:text-[13px] text-slate-300 max-w-xl mx-auto" x-text="runningMsg || 'Extraction des pièces, éligibilité, risques et fourchettes de prix…'"></p>
                 </div>
                 <div class="max-w-md mx-auto space-y-2">

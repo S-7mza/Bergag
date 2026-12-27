@@ -193,10 +193,15 @@ function offerAnalysisPage(portalId) {
             this._runTimer = setInterval(() => {
                 this.runningElapsed += 1;
                 this.runningProgress = Math.min(90, 18 + this.runningElapsed * 3);
+                const isPm = Boolean(this.isPostMortemReport || this.isPostMortemEligible);
                 if (this.runningElapsed >= 20) {
-                    this.runningMsg = 'Finalisation du verdict et de la synthèse…';
+                    this.runningMsg = isPm
+                        ? 'Finalisation des hypothèses et du scénario gagnant…'
+                        : 'Finalisation du verdict et de la synthèse…';
                 } else if (this.runningElapsed >= 10) {
-                    this.runningMsg = 'Analyse financière, concurrence et risques…';
+                    this.runningMsg = isPm
+                        ? 'Comparaison des modèles marocains et calcul break-even…'
+                        : 'Analyse financière, concurrence et risques…';
                 }
             }, 1000);
         },
@@ -1053,7 +1058,12 @@ function offerAnalysisPage(portalId) {
             if (this.running) return;
             this.runError = '';
             this.runErrorReason = '';
-            this.startRunProgressTimer('Analyse avant-vente en cours (pièces → éligibilité → prix → synthèse)…');
+            const isPm = Boolean(this.isPostMortemReport || this.isPostMortemEligible);
+            this.startRunProgressTimer(
+                isPm
+                    ? 'Forensique post-mortem en cours (audit coût → WBS/web → scénarios → synthèse)…'
+                    : 'Analyse avant-vente en cours (pièces → éligibilité → prix → synthèse)…'
+            );
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || null;
                 const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/ai-auto/run`, {
