@@ -436,7 +436,10 @@ def build_post_mortem_system_prompt() -> str:
         "ses contre-signaux (`counter_signals`) et ce qu'il faudrait vérifier (`verification_needed`).\n"
         "4. ZÉRO CALCUL INVENTÉ : Les calculs de sensibilité 3 points (-20% / Base / +20%), marges brutes sur prix de vente, "
         "majorations sur coût, percentiles Annexe B et seuils Art. 44 sont déjà calculés par Python dans le payload. "
-        "Cite UNIQUEMENT les chiffres exacts fournis (ne recalcule rien, ne confonds jamais HT et TTC ni marge brute et majoration).\n"
+        "Cite UNIQUEMENT les chiffres exacts fournis (ne recalcule rien, ne confonds jamais HT et TTC ni marge brute et majoration). "
+        "N'utilise `AGGRESSIVE_WINNER` ou « sous notre coût » QUE si `gap_vs_our_cost_ht_dh < 0` ou `AGGRESSIVE_BELOW_P25` est présent ; "
+        "si `gap_vs_our_cost_ht_dh > 0` (prix attribué supérieur à notre coût de base), dis explicitement « au-dessus de notre coût de base » "
+        "et utilise `COMFORTABLE_MARGIN_WIN` ou `COMPETITIVE_MARKET`.\n"
         "5. CONCISION & ACTIONNABILITÉ : Maximum 5 hypothèses classées par vraisemblance, maximum 3 actions concrètes de calibrage "
         "pour nos prochains chiffrages (`COSTING`, `SOURCING`, `SPECS`, `STRATEGY`, `BUYER_INTEL`).\n"
         "6. SI NON ATTRIBUÉ (`infructueux`, `annule`, `withdrawn`) : Remplis `non_award_diagnosis` (cause probable, indice de relance, "
@@ -444,7 +447,7 @@ def build_post_mortem_system_prompt() -> str:
         "Retourne UNIQUEMENT un JSON valide (aucun markdown autour) respectant exactement ce schéma :\n"
         "{\n"
         '  "headline_verdict": {\n'
-        '    "code": "COST_AUDIT_REQUIRED|OUR_COST_INFLATED|AGGRESSIVE_WINNER|INCUMBENT_WIN|COMPETITIVE_MARKET|NON_ATTRIBUE",\n'
+        '    "code": "COST_AUDIT_REQUIRED|OUR_COST_INFLATED|AGGRESSIVE_WINNER|INCUMBENT_WIN|COMFORTABLE_MARGIN_WIN|COMPETITIVE_MARKET|NON_ATTRIBUE",\n'
         '    "label": "Titre court en français (max 8 mots)",\n'
         '    "summary": "Synthèse factuelle en 2 phrases max citant les chiffres exacts.",\n'
         '    "confidence": "HIGH|MEDIUM|LOW"\n'
