@@ -89,6 +89,17 @@ function offerAnalysisPage(portalId) {
         newScenarioName: '',
         savingScenarios: false,
         savingDefaultTjm: false,
+        // Guided Per-BPDE Line Simulator & PDF Evidence state
+        bpdeSimIdx: 0,
+        bpdeSimEvidenceByRef: {},
+        bpdeSimPlansByRef: {},
+        bpdeSimLoadingEvidence: false,
+        bpdeSimAnalyzingRef: null,
+        bpdeSimError: '',
+        bpdeSimExcerptsOpen: true,
+        bpdeSimDraftPuHt: '',
+        bpdeSimDraftNote: '',
+        bpdeSimValidating: false,
         // Progressive disclosure toggles (simple view first!)
         pmDetailsOpen: false,
         simAdvancedOpen: false,
@@ -695,6 +706,221 @@ function offerAnalysisPage(portalId) {
                 discount_pct: Number(preset.discount_pct ?? preset.params?.discount_pct ?? 0.0),
             };
             this.activePresetCode = preset.code || 'custom';
+            // If guided BPDE line simulator has WBS tasks loaded, update draft PU live!
+            if (this.bpdeSimCurrentWbsTotal != null && this.bpdeSimCurrentLine) {
+                const q = Math.max(1, Number(this.bpdeSimCurrentLine.qty || 1));
+                this.bpdeSimDraftPuHt = Math.round(this.bpdeSimCurrentWbsTotal / q);
+            }
+        },
+
+        // ---- Guided Step-by-Step BPDE Simulator (PDF-grounded, 0 hallucination!) ----
+        get bpdeSimLines() {
+            return Array.isArray(this.pricingLimits?.bpde_lines) ? this.pricingLimits.bpde_lines : [];
+        },
+
+        get bpdeSimMode() {
+            return !this.isPostMortemReport && this.bpdeSimLines.length > 0;
+        },
+
+        get bpdeSimCurrentLine() {
+            const lines = this.bpdeSimLines;
+            if (!lines.length) return null;
+            const i = Math.max(0, Math.min(this.bpdeSimIdx, lines.length - 1));
+            return lines[i] || null;
+        },
+
+        get bpdeSimValidatedCount() {
+            return this.bpdeSimLines.filter(l => l && l.pu_source === 'manual_quote' && l.pu_ht != null).length;
+        },
+
+        get bpdeSimCurrentRef() {
+            return String(this.bpdeSimCurrentLine?.ref || '').trim();
+        },
+
+        get bpdeSimCurrentEvidence() {
+            const ref = this.bpdeSimCurrentRef;
+            return ref ? (this.bpdeSimEvidenceByRef[ref] || null) : null;
+        },
+
+        get bpdeSimCurrentPlan() {
+            const ref = this.bpdeSimCurrentRef;
+            return ref ? (this.bpdeSimPlansByRef[ref] || null) : null;
+        },
+
+        get bpdeSimCurrentWbsTotal() {
+            const plan = this.bpdeSimCurrentPlan;
+            const tasks = Array.isArray(plan?.wbs_tasks) ? plan.wbs_tasks : [];
+            if (!tasks.length) return null;
+            const g = this.simParams?.tjm_grid_ht || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
+            const jhMult = Math.max(0.1, Number(this.simParams?.jh_multiplier ?? 1.0));
+            const ovMult = Math.max(0.5, Number(this.simParams?.overhead_multiplier ?? 1.0));
+            let sum = 0;
+            for (const wt of tasks) {
+                const prof = String(wt?.profile || 'confirmed').toLowerCase();
+                const tjm = Number(g[prof] ?? g.confirmed ?? 1000);
+                const jh = Math.max(0, Number(wt?.likely_jh || 0)) * jhMult;
+                sum += jh * tjm * ovMult;
+            }
+            return Math.round(sum);
+        },
+
+        get bpdeSimCurrentWbsJh() {
+            const tasks = Array.isArray(this.bpdeSimCurrentPlan?.wbs_tasks) ? this.bpdeSimCurrentPlan.wbs_tasks : [];
+            if (!tasks.length) return 0;
+            const jhMult = Math.max(0.1, Number(this.simParams?.jh_multiplier ?? 1.0));
+            return Math.round(tasks.reduce((a, wt) => a + Math.max(0, Number(wt?.likely_jh || 0)) * jhMult, 0) * 10) / 10;
+        },
+
+        get bpdeSimDraftLineTotal() {
+            const q = Math.max(0, Number(this.bpdeSimCurrentLine?.qty || 1));
+            const pu = Number(this.bpdeSimDraftPuHt);
+            if (!Number.isFinite(pu) || pu < 0) return null;
+            return Math.round(pu * q);
+        },
+
+        syncBpdeDraftFromWbs() {
+            if (this.bpdeSimCurrentWbsTotal != null && this.bpdeSimCurrentLine) {
+                const q = Math.max(1, Number(this.bpdeSimCurrentLine.qty || 1));
+                this.bpdeSimDraftPuHt = Math.round(this.bpdeSimCurrentWbsTotal / q);
+            }
+        },
+
+        async selectBpdeSimLine(idx, autoLoad = true) {
+            const lines = this.bpdeSimLines;
+            if (!lines.length) return;
+            const safeIdx = Math.max(0, Math.min(Number(idx) || 0, lines.length - 1));
+            this.bpdeSimIdx = safeIdx;
+            this.bpdeSimError = '';
+            const ln = lines[safeIdx];
+            this.bpdeSimDraftPuHt = ln.pu_ht != null ? Math.round(Number(ln.pu_ht)) : '';
+            this.bpdeSimDraftNote = ln.note || '';
+            if (autoLoad && ln.ref) {
+                await this.loadBpdeLineEvidence(ln, false);
+            }
+        },
+
+        async loadBpdeLineEvidence(ln, forceReload = false) {
+            const target = ln || this.bpdeSimCurrentLine;
+            if (!target || !target.ref) return;
+            const ref = String(target.ref).trim();
+            if (!forceReload && this.bpdeSimEvidenceByRef[ref]) {
+                // Ensure saved plan populates draft if current draft wasn't manually quoted yet
+                if (target.pu_source !== 'manual_quote' && this.bpdeSimPlansByRef[ref]?.pu_ht_base != null) {
+                    this.bpdeSimDraftPuHt = Math.round(Number(this.bpdeSimPlansByRef[ref].pu_ht_base));
+                }
+                return;
+            }
+            this.bpdeSimLoadingEvidence = true;
+            this.bpdeSimError = '';
+            try {
+                const qs = new URLSearchParams({
+                    ref,
+                    designation: String(target.designation || ''),
+                    unit: String(target.unit || ''),
+                    qty: target.qty != null ? String(target.qty) : '1',
+                });
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}/bpde/line-evidence?${qs.toString()}`);
+                const data = await res.json().catch(() => ({}));
+                if (res && res.ok && data.success) {
+                    this.bpdeSimEvidenceByRef = { ...this.bpdeSimEvidenceByRef, [ref]: data };
+                    if (data.saved_plan) {
+                        this.bpdeSimPlansByRef = { ...this.bpdeSimPlansByRef, [ref]: data.saved_plan };
+                        if (target.pu_source !== 'manual_quote' && data.saved_plan.pu_ht_base != null) {
+                            this.bpdeSimDraftPuHt = Math.round(Number(data.saved_plan.pu_ht_base));
+                        }
+                    }
+                } else {
+                    this.bpdeSimError = data?.detail || 'Impossible de charger les extraits PDF pour cette ligne.';
+                }
+            } catch (_) {
+                this.bpdeSimError = 'Erreur réseau lors du chargement des extraits PDF.';
+            } finally {
+                this.bpdeSimLoadingEvidence = false;
+            }
+        },
+
+        async analyzeCurrentBpdeLine(force = false) {
+            const ln = this.bpdeSimCurrentLine;
+            if (!ln || !ln.ref || this.bpdeSimAnalyzingRef) return;
+            const ref = String(ln.ref).trim();
+            this.bpdeSimAnalyzingRef = ref;
+            this.bpdeSimError = '';
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/line-analyze`, {
+                    ref,
+                    designation: String(ln.designation || ''),
+                    unit: ln.unit || null,
+                    qty: ln.qty != null ? Number(ln.qty) : 1,
+                    force: Boolean(force),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res && res.ok && data.success) {
+                    if (data.evidence) {
+                        this.bpdeSimEvidenceByRef = { ...this.bpdeSimEvidenceByRef, [ref]: data.evidence };
+                    }
+                    if (data.plan) {
+                        this.bpdeSimPlansByRef = { ...this.bpdeSimPlansByRef, [ref]: data.plan };
+                        if (data.plan.pu_ht_base != null) {
+                            this.bpdeSimDraftPuHt = Math.round(Number(data.plan.pu_ht_base));
+                        }
+                    }
+                    const msg = data.cache_hit
+                        ? `Analyse PDF chargée depuis le cache pour ${ref}.`
+                        : `Analyse PDF terminée pour ${ref} ($${Number(data.plan?.cost_usd || 0).toFixed(4)}).`;
+                    Alpine.store('app')?.showToast?.(msg, 'success');
+                } else {
+                    this.bpdeSimError = data?.detail || 'Analyse PDF indisponible pour cette ligne.';
+                }
+            } catch (_) {
+                this.bpdeSimError = 'Erreur réseau pendant l’analyse PDF de cette ligne.';
+            } finally {
+                this.bpdeSimAnalyzingRef = null;
+            }
+        },
+
+        async validateCurrentBpdeLineAndNext() {
+            const ln = this.bpdeSimCurrentLine;
+            if (!ln || !ln.ref || this.bpdeSimValidating) return;
+            const puVal = Number(this.bpdeSimDraftPuHt);
+            if (!Number.isFinite(puVal) || puVal <= 0) {
+                this.bpdeSimError = 'Saisissez un PU HT valide supérieur à 0 DH avant de valider.';
+                return;
+            }
+            this.bpdeSimValidating = true;
+            this.bpdeSimError = '';
+            try {
+                const ref = String(ln.ref).trim();
+                const payloadItem = {
+                    ref,
+                    designation: ln.designation || '',
+                    unit: ln.unit || null,
+                    qty: ln.qty != null ? Number(ln.qty) : null,
+                    pu_ht: puVal,
+                    pu_source: 'manual_quote',
+                    page: ln.page != null ? Number(ln.page) : null,
+                    source: 'manual_user',
+                    note: (this.bpdeSimDraftNote || '').trim().slice(0, 160) || (this.bpdeSimCurrentPlan ? 'Validé depuis analyse PDF + simulation interne' : 'Validé dans le simulateur BPDE'),
+                };
+                await this._persistBpdeOverrides([payloadItem], 'manual');
+
+                // Auto-advance to the next unvalidated BPDE line (or next index)
+                const lines = this.bpdeSimLines;
+                let nextIdx = -1;
+                for (let offset = 1; offset < lines.length; offset++) {
+                    const cand = (this.bpdeSimIdx + offset) % lines.length;
+                    if (lines[cand]?.pu_source !== 'manual_quote') {
+                        nextIdx = cand;
+                        break;
+                    }
+                }
+                if (nextIdx >= 0) {
+                    await this.selectBpdeSimLine(nextIdx, true);
+                } else {
+                    Alpine.store('app')?.showToast?.('Toutes les lignes BPDE sont validées !', 'success');
+                }
+            } finally {
+                this.bpdeSimValidating = false;
+            }
         },
 
         loadSavedScenarioIntoSim(sc) {

@@ -2934,3 +2934,170 @@ async def verify_avis_with_vision(
         "cost_usd": vision_res.get("cost_usd"),
         "latency_ms": vision_res.get("latency_ms"),
     }
+
+
+class BpdeLineAnalyzeRequest(BaseModel):
+    ref: str
+    designation: str = ""
+    unit: Optional[str] = None
+    qty: Optional[float] = 1.0
+    force: bool = False
+
+
+@router.get("/api/tenders/{portal_id}/bpde/line-evidence")
+async def get_bpde_line_evidence(
+    portal_id: int,
+    ref: str,
+    designation: str = "",
+    unit: Optional[str] = None,
+    qty: Optional[float] = None,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return verbatim PDF excerpts (CPS/RC/Avis/BPDE) for ONE BPDE line + any cached AI breakdown (0 LLM)."""
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.bpde_line_grounder import _norm_ref, extract_bpde_line_pdf_evidence
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+    t = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
+    src_type = str(getattr(t, "source_type", "ao") or "ao") if t is not None else "ao"
+
+    dce_bundle: Dict[str, Any] = {}
+    if zip_path.exists():
+        dce_bundle = await asyncio.to_thread(
+            extract_dce_texts_for_prompt, zip_path, max_chars=80000, source_type=src_type
+        )
+    ev = await asyncio.to_thread(
+        extract_bpde_line_pdf_evidence,
+        dce_bundle,
+        ref=ref,
+        designation=designation or ref,
+        unit=unit,
+        qty=qty,
+    )
+
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == user.tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    saved_plans = meta.get("bpde_line_plans") if isinstance(meta.get("bpde_line_plans"), dict) else {}
+    saved_plan = saved_plans.get(_norm_ref(ref))
+
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "zip_available": zip_path.exists(),
+        **ev,
+        "saved_plan": saved_plan,
+    }
+
+
+@router.post("/api/tenders/{portal_id}/bpde/line-analyze")
+async def analyze_bpde_line_endpoint(
+    portal_id: int,
+    payload: BpdeLineAnalyzeRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Run strictly PDF-grounded breakdown for ONE BPDE line and cache it in analysis_meta['bpde_line_plans']."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.bpde_line_grounder import (
+        _norm_ref,
+        analyze_bpde_line_from_pdfs,
+        extract_bpde_line_pdf_evidence,
+    )
+
+    tenant_id = user.tenant_id
+    ref_key = _norm_ref(payload.ref)
+    if not ref_key:
+        raise HTTPException(status_code=400, detail="Référence BPDE requise.")
+
+    t = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
+    src_type = str(getattr(t, "source_type", "ao") or "ao") if t is not None else "ao"
+    title = str(getattr(t, "title", "") or "") if t is not None else ""
+
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    plans = dict(meta.get("bpde_line_plans") or {}) if isinstance(meta.get("bpde_line_plans"), dict) else {}
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+    dce_bundle: Dict[str, Any] = {}
+    if zip_path.exists():
+        dce_bundle = await asyncio.to_thread(
+            extract_dce_texts_for_prompt, zip_path, max_chars=80000, source_type=src_type
+        )
+    ev = await asyncio.to_thread(
+        extract_bpde_line_pdf_evidence,
+        dce_bundle,
+        ref=payload.ref,
+        designation=payload.designation or payload.ref,
+        unit=payload.unit,
+        qty=payload.qty,
+    )
+
+    if not payload.force and ref_key in plans and isinstance(plans[ref_key], dict):
+        return {
+            "success": True,
+            "cache_hit": True,
+            "portal_id": int(portal_id),
+            "evidence": ev,
+            "plan": plans[ref_key],
+        }
+
+    cfg = await load_ai_runtime_config(session)
+    eff_qty = float(payload.qty) if (payload.qty is not None and payload.qty > 0) else 1.0
+    try:
+        plan = await analyze_bpde_line_from_pdfs(
+            ref=payload.ref,
+            designation=payload.designation or payload.ref,
+            unit=payload.unit,
+            qty=eff_qty,
+            excerpts=ev.get("excerpts") or [],
+            title=title,
+            config=cfg,
+        )
+    except Exception as exc:
+        logger.exception("Per-BPDE line analyze failed for #%s %s: %s", portal_id, payload.ref, exc)
+        return {
+            "success": False,
+            "detail": f"Analyse PDF de la ligne indisponible : {type(exc).__name__}.",
+            "evidence": ev,
+        }
+
+    plans[ref_key] = plan
+    meta["bpde_line_plans"] = plans
+    if prep is None:
+        prep = TenderPreparation(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            source_type=src_type,
+            analysis_meta=meta,
+            updated_by=f"bpde_line_ai:{user.email}",
+        )
+        session.add(prep)
+    else:
+        prep.analysis_meta = meta
+        prep.updated_by = f"bpde_line_ai:{user.email}"
+        flag_modified(prep, "analysis_meta")
+    await session.commit()
+
+    return {
+        "success": True,
+        "cache_hit": False,
+        "portal_id": int(portal_id),
+        "evidence": ev,
+        "plan": plan,
+    }
