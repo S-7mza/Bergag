@@ -166,6 +166,7 @@ def _parse_json_object(raw_text: str) -> Dict[str, Any]:
                 return parsed if isinstance(parsed, dict) else {"offers": []}
             except Exception:
                 pass
+    logger.warning("[PriceResearch] Failed to parse JSON (len=%d): %r", len(txt), txt[:220])
     return {"offers": []}
 
 
@@ -444,11 +445,14 @@ async def _default_gemini_google_search_caller(
                 "system_instruction": sys_prompt,
                 "tools": [types.Tool(google_search=types.GoogleSearch())],
                 "temperature": 0.1,
-                "max_output_tokens": 1600,
+                "max_output_tokens": 4096,
             }
-            # Only Gemini 2.5 Flash variants reliably accept thinking_budget=0; 2.5-Pro / 3.x / 2.0 may reject it
-            if "2.5-flash" in attempt_model.lower():
+            # Gemini 3.x thinking tokens share max_output_tokens; cap thinking so JSON never truncates mid-string!
+            m_low = attempt_model.lower()
+            if "2.5-flash" in m_low:
                 cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            elif "3." in m_low or "gemini-3" in m_low:
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="low")
 
             try:
                 resp = await asyncio.wait_for(
