@@ -649,3 +649,163 @@ def test_moroccan_unknown_tax_mad_beats_international_fallback_and_never_mixes_m
     assert round(l2.base_cost_ht, 2) == round(1625.0 * 15, 2)
 
 
+def test_p0_pack_size_reconciliation_and_mismatch_penalty():
+    # Case 1: BPDE asks for RAMETTE, web quote is carton de 5 ramettes (520.83 DH HT) -> divides by 5
+    gc_carton = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Papier A3 80 g", "quantity": 43, "unit": "RAMETTE"}],
+        plan={"lines": [{"item_order": 1, "archetype": "SKU_HARDWARE"}]},
+        evidence_rows=[{
+            "line_order": 1,
+            "supplier_name": "PaperMA",
+            "product_title": "Papier A3 80g carton de 5 ramettes",
+            "match_type": "exact",
+            "price_raw": 520.83,
+            "currency": "MAD",
+            "tax_basis": "HT",
+            "price_ht_normalized": 520.83,
+            "verification_status": "GROUNDED_WEB",
+            "source_url": "https://paper.ma/a3",
+            "notes": "[PACK: 5 ramettes]",
+        }],
+        source_type="bdc",
+    )
+    assert round(gc_carton.lines[0].base_cost_ht, 2) == round(104.17 * 43, 2)
+    assert "÷ 5" in gc_carton.lines[0].formula_note
+
+    # Case 2: Extreme pack mismatch (boîte de 150 films vs. lot de 50 films -> ratio 3.0) flags mismatch & -10 confidence
+    gc_mismatch = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Films (boîte de 150 films) FUJIFILM", "quantity": 10, "unit": "BOITE"}],
+        plan={"lines": [{"item_order": 1, "archetype": "SKU_HARDWARE"}]},
+        evidence_rows=[{
+            "line_order": 1,
+            "supplier_name": "MedMA",
+            "product_title": "Films FUJIFILM boîte de 50 films",
+            "match_type": "exact",
+            "price_raw": 300.0,
+            "currency": "MAD",
+            "tax_basis": "HT",
+            "price_ht_normalized": 300.0,
+            "verification_status": "GROUNDED_WEB",
+            "source_url": "https://med.ma/fuji",
+            "notes": "[PACK: 50 films]",
+        }],
+        source_type="bdc",
+    )
+    assert "conditionnement" in gc_mismatch.lines[0].price_confidence_reason.lower()
+    # Base score without mismatch would be 25+25+20+4 = 74; with -10 mismatch -> 64 MEDIUM
+    assert gc_mismatch.lines[0].price_confidence_score == 64
+
+
+def test_p0_moroccan_tva_resolver_and_ttc_recalculation():
+    from src.engine.v3.cost_grounding import resolve_moroccan_tva_rate
+
+    assert resolve_moroccan_tva_rate(title="Fourniture de médicaments essentiels")[0] == 0.0
+    assert resolve_moroccan_tva_rate(title="Prestation de restauration et pause café")[0] == 10.0
+    assert resolve_moroccan_tva_rate(title="Transport de voyageurs interurbain")[0] == 14.0
+    assert resolve_moroccan_tva_rate(title="Achat de PC portables")[0] == 20.0
+    assert resolve_moroccan_tva_rate(title="Achat équipements (exonéré de TVA)")[0] == 0.0
+    assert resolve_moroccan_tva_rate(title="Prestation IT", cps_terms={"tva_rate": 10})[0] == 10.0
+
+    # Verify catering TTC quote (110 MAD TTC) normalizes at 10% -> 100.00 DH HT (not 91.67 DH HT!)
+    gc_cat = compute_grounded_cost_scenarios(
+        line_items=[{"item_order": 1, "designation": "Pause café et repas buffet", "quantity": 10}],
+        plan={"lines": [{"item_order": 1, "archetype": "SKU_HARDWARE"}]},
+        evidence_rows=[{
+            "line_order": 1,
+            "supplier_name": "TraiteurMA",
+            "match_type": "exact",
+            "price_raw": 110.0,
+            "currency": "MAD",
+            "tax_basis": "TTC",
+            "price_ht_normalized": 91.67,
+            "verification_status": "GROUNDED_WEB",
+            "source_url": "https://traiteur.ma/offre",
+        }],
+        title="Prestation de restauration et hébergement hôtel",
+    )
+    assert gc_cat.tva_rate_used == 10.0
+    assert round(gc_cat.lines[0].base_cost_ht, 2) == 1000.0
+
+
+@pytest.mark.asyncio
+async def test_p0_spend_ranked_queries_and_cache_ttl(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from src.engine.v3 import cost_grounding as cg
+
+    now = datetime.now(timezone.utc)
+    stale_ts = (now - timedelta(days=45)).isoformat()
+    fresh_ts = (now - timedelta(days=5)).isoformat()
+
+    existing = [
+        # L1: fresh GROUNDED_WEB -> stays cached
+        {"line_order": 1, "verification_status": "GROUNDED_WEB", "checked_at": fresh_ts, "price_ht_normalized": 50.0},
+        # L2: stale GROUNDED_WEB (45d) -> eligible for retry
+        {"line_order": 2, "verification_status": "GROUNDED_WEB", "checked_at": stale_ts, "price_ht_normalized": 20.0},
+        # L3: SNIPPET_ONLY -> eligible for retry
+        {"line_order": 3, "verification_status": "SNIPPET_ONLY", "checked_at": fresh_ts, "price_ht_normalized": 100.0},
+        # L5: VERIFIED_QUOTE -> ALWAYS stays cached
+        {"line_order": 5, "verification_status": "VERIFIED_QUOTE", "checked_at": stale_ts, "price_ht_normalized": 50000.0},
+    ]
+
+    async def fake_list(*args, **kwargs):
+        return {"items": list(existing)}
+
+    called_orders = []
+
+    async def fake_run_and_store(*args, line_order=None, **kwargs):
+        called_orders.append(line_order)
+        return {"items": [{"line_order": line_order, "verification_status": "GROUNDED_WEB", "price_ht_normalized": 1000.0}]}
+
+    monkeypatch.setattr(cg, "list_price_evidence", fake_list)
+    monkeypatch.setattr(cg, "run_and_store_price_research", fake_run_and_store)
+
+    rows, w_exec, w_cached = await cg.ground_top_lines_via_web(
+        session=None,
+        tenant_id="t1",
+        portal_id=999,
+        plan={
+            "lines": [
+                {"item_order": 1, "archetype": "SKU_HARDWARE", "web_query": "cable rj45 maroc"},
+                {"item_order": 2, "archetype": "SKU_HARDWARE", "web_query": "stylo bic maroc"},
+                {"item_order": 3, "archetype": "SKU_HARDWARE", "web_query": "souris usb maroc"},
+                {"item_order": 4, "archetype": "SKU_HARDWARE", "web_query": "serveur dell poweredge maroc"},
+                {"item_order": 5, "archetype": "SKU_HARDWARE", "web_query": "baie stockage maroc"},
+            ]
+        },
+        line_items=[
+            {"item_order": 1, "quantity": 5, "unit_cost_ht": 50.0},
+            {"item_order": 2, "quantity": 10, "unit_cost_ht": 15.0},
+            {"item_order": 3, "quantity": 5, "unit_cost_ht": 40.0},
+            {"item_order": 4, "quantity": 2, "unit_cost_ht": 60000.0},  # 120,000 DH -> MUST BE PICKED FIRST!
+            {"item_order": 5, "quantity": 1, "unit_cost_ht": 50000.0},
+        ],
+        config={"price_research_enabled": True, "cost_grounding_max_web_queries": 2, "price_evidence_ttl_days": 30},
+    )
+    assert w_cached == 2  # L1 (fresh) + L5 (VERIFIED_QUOTE)
+    assert w_exec == 2
+    assert called_orders[0] == 4  # Highest spend picked first!
+    assert called_orders[1] == 3  # Next highest eligible (L3=200 > L2=150)
+
+
+def test_p0_generic_pack_guard_blocks_industrial_keeps_stationery():
+    from types import SimpleNamespace
+    from src.engine.cost_estimator import CostEstimator
+
+    est = CostEstimator.estimate_tender(
+        portal_id=999001,
+        source_type="bdc",
+        title="Fournitures diverses",
+        line_items=[
+            SimpleNamespace(item_order=1, designation="Peinture glycéro blanche 25L", quantity=10, unit="BIDON"),
+            SimpleNamespace(item_order=2, designation="Filtre à huile moteur diesel", quantity=8, unit="BOITE"),
+            SimpleNamespace(item_order=3, designation="Paquet d'enveloppes kraft A4", quantity=10, unit="PAQUET"),
+        ],
+    )
+    by_order = {e["item_order"]: e for e in est["line_estimates"]}
+    assert by_order[1]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[2]["price_status"] == "NEEDS_SOURCE"
+    assert by_order[3]["price_status"] != "NEEDS_SOURCE"
+    assert by_order[3]["unit_cost_ht"] == 110.0
+
+
+

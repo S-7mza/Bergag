@@ -41,7 +41,13 @@
     <!-- 2. Transparent Cost Calculation Breakdown (Step-by-Step per Product) -->
     <div class="rounded-xl bg-analysis-inset border p-3.5 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="font-bold text-slate-900 dark:text-white">Comment le coût est calculé (ligne par ligne)</span>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-bold text-slate-900 dark:text-white">Comment le coût est calculé (ligne par ligne)</span>
+                <span x-show="simGroundedCost?.tva_rate_used != null"
+                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                      :title="simGroundedCost?.tva_rate_reason || ''"
+                      x-text="'TVA ' + simGroundedCost.tva_rate_used + '%' + (simGroundedCost.tva_rate_used === 0 ? ' (exonéré)' : '')"></span>
+            </div>
             <span class="font-mono text-[11px] text-slate-600 dark:text-slate-300"
                   x-text="simGroundedCost?.total_base_cost_ht != null
                       ? ('Total estimé HT : ' + formatMad(simGroundedCost.total_low_cost_ht) + ' (bas) · ' + formatMad(simGroundedCost.total_base_cost_ht) + ' (base) · ' + formatMad(simGroundedCost.total_high_cost_ht) + ' (haut)')

@@ -287,6 +287,20 @@ def _estimate_line_with_trace(
                 pricing_basis=basis,
                 match_trace={"field": med_field, "rule": "2_pack_medical_needs_source", "keyword": med_hit},
             )
+        # Never price bulk industrial/chemical containers or technical spare parts as 110 DH office boxes!
+        ind_hit, ind_field = _find_in_fields(
+            ("bidon", "fut", "peinture", "vernis", "resine", "solvant", "huile moteur", "lubrifiant", "extincteur", "recharge", "filtre", "courroie", "batterie", "detecteur", "capteur", "soupape", "vanne", "pompe", "acide", "desinfectant", "chlore", "gaz"),
+            desig_norm, specs_clean, title_norm, allow_title=True,
+        )
+        if not ind_hit and unit_raw in ("bidon", "fut", "fût"):
+            ind_hit, ind_field = unit_raw, "unit_only"
+        if ind_hit:
+            return _needs_source_result(
+                category="Consommable industriel / pièce technique (À sourcer)",
+                rationale="Conditionnement industriel / bidon / pièce technique — prix variable selon volume et marque, devis requis",
+                pricing_basis=basis,
+                match_trace={"field": ind_field, "rule": "2_pack_industrial_needs_source", "keyword": ind_hit},
+            )
         return _estimated_result(45.0, 110.0, 280.0, "Fournitures / Boîtes", "low", "Conditionnement consommable (boîte/ramette)", pricing_basis=basis, match_trace={"field": "unit_only", "rule": "2_pack_default", "keyword": unit_raw})
 
     # 3. Time-based services (J/H, mois, an)

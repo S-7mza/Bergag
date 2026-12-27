@@ -315,6 +315,129 @@ class GroundedCostSummary(BaseModel):
     break_even: Optional[Dict[str, Any]] = None
     cps_terms: Dict[str, Any] = Field(default_factory=dict)
     fx_rates_used: Dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_FX_TO_MAD))
+    tva_rate_used: float = 20.0
+    tva_rate_reason: str = "Taux normal Maroc (20%)"
+
+
+_TVA_EXPLICIT_RE = re.compile(r"\btva\s*(?:à|a|:)?\s*(\d{1,2})\s*%", re.IGNORECASE)
+_PACK_TAG_RE = re.compile(r"\[PACK\s*:\s*(\d+(?:[.,]\d+)?)\s+([a-zà-ÿ]+)\s*\]", re.IGNORECASE)
+_PACK_TEXT_RE = re.compile(
+    r"\b(?:carton|bo[iî]te|pack|lot|paquet|coffret|caisse)\s+(?:de|d')\s*(\d{1,4})\s*"
+    r"(ramettes?|films?|feuilles?|pi[eè]ces?|unit[eé]s?|bo[iî]tes?|flacons?|cartouches?|stylos?|rouleaux?|bouteilles?)\b",
+    re.IGNORECASE,
+)
+
+
+def _norm_pack_unit(u: Optional[str]) -> str:
+    txt = str(u or "").strip().lower()
+    for a, b in (("é", "e"), ("è", "e"), ("ê", "e"), ("î", "i"), ("ï", "i"), ("û", "u")):
+        txt = txt.replace(a, b)
+    if txt.startswith("ramet"):
+        return "ramette"
+    if txt.startswith("film") or txt.startswith("feuill"):
+        return "film"
+    if txt.startswith("piec") or txt.startswith("unit") or txt in ("u", "pcs"):
+        return "piece"
+    if txt.startswith("boit"):
+        return "boite"
+    if txt.startswith("flacon"):
+        return "flacon"
+    if txt.startswith("cartouch"):
+        return "cartouche"
+    if txt.startswith("stylo"):
+        return "stylo"
+    if txt.startswith("roul"):
+        return "rouleau"
+    return txt
+
+
+def _extract_pack_info(notes: Optional[str], product_title: Optional[str]) -> Tuple[Optional[float], Optional[str]]:
+    m_tag = _PACK_TAG_RE.search(notes or "")
+    if m_tag:
+        qty = _safe_float(m_tag.group(1).replace(",", "."), None)
+        if qty and qty > 1:
+            return qty, _norm_pack_unit(m_tag.group(2))
+    m_txt = _PACK_TEXT_RE.search(f"{product_title or ''} {notes or ''}")
+    if m_txt:
+        qty = _safe_float(m_txt.group(1), None)
+        if qty and qty > 1:
+            return qty, _norm_pack_unit(m_txt.group(2))
+    return None, None
+
+
+def _reconcile_pack_unit_price(
+    unit_price_ht: float,
+    *,
+    bpde_unit: Optional[str],
+    bpde_desig: str,
+    ev_notes: Optional[str],
+    ev_product_title: Optional[str],
+) -> Tuple[float, Optional[str], bool]:
+    """Adjust web unit price when web listing is a multi-pack vs. single BPDE unit, or flag pack-size mismatch.
+
+    Returns `(adjusted_unit_ht, adjustment_note, has_pack_mismatch)`.
+    """
+    web_pq, web_pu = _extract_pack_info(ev_notes, ev_product_title)
+    if not web_pq or not web_pu:
+        return unit_price_ht, None, False
+    bpde_u_norm = _norm_pack_unit(bpde_unit)
+    bpde_pq, bpde_pu = _extract_pack_info(None, bpde_desig)
+
+    # Case 1: BPDE asks for single unit (e.g. RAMETTE), web price is a multi-pack (e.g. carton de 5 ramettes)
+    if bpde_u_norm and bpde_u_norm == web_pu and not bpde_pq:
+        adj = round(unit_price_ht / web_pq, 2)
+        pq_lbl = f"{int(web_pq)}" if web_pq.is_integer() else f"{web_pq:g}"
+        return adj, f"ajusté pack ÷ {pq_lbl} ({pq_lbl} {web_pu}s)", False
+
+    # Case 2: Both specify pack counts of the same unit (e.g. boîte de 150 films vs. boîte de 100 films)
+    if bpde_pq and bpde_pu and bpde_pu == web_pu and abs(bpde_pq - web_pq) >= 1:
+        ratio = bpde_pq / web_pq
+        if 0.5 <= ratio <= 2.0:
+            adj = round(unit_price_ht * ratio, 2)
+            return adj, f"ajusté conditionnement ({int(web_pq)}→{int(bpde_pq)} {web_pu}s)", False
+        return unit_price_ht, f"conditionnement différent ({int(web_pq)} vs {int(bpde_pq)} {web_pu}s) — à vérifier", True
+
+    return unit_price_ht, None, False
+
+
+def resolve_moroccan_tva_rate(
+    *,
+    title: str = "",
+    line_items: Optional[List[Dict[str, Any]]] = None,
+    cps_terms: Optional[Dict[str, Any]] = None,
+    fallback_tva_rate: Optional[float] = None,
+) -> Tuple[float, str]:
+    """Deterministic Moroccan TVA rate resolver (0 / 7 / 10 / 14 / 20%) with plain-French justification."""
+    cps = cps_terms if isinstance(cps_terms, dict) else {}
+    # 1. Explicit numeric override in cps_terms
+    cps_tva = _safe_float(cps.get("tva_rate"), None)
+    if cps_tva is not None and cps_tva in (0.0, 7.0, 10.0, 14.0, 20.0):
+        return float(cps_tva), f"Taux précisé dans le CPS ({int(cps_tva)}%)"
+
+    blob = " ".join(
+        [title or ""]
+        + [str((it or {}).get("designation") or "") + " " + str((it or {}).get("technical_specs") or "") for it in (line_items or [])[:12]]
+    ).lower()
+
+    # 2. Explicit mention in tender text
+    if any(k in blob for k in ("exonéré de tva", "exonere de tva", "hors tva", "tva 0%", "sans tva")):
+        return 0.0, "Exonéré de TVA (mentionné dans l'avis)"
+    m_exp = _TVA_EXPLICIT_RE.search(blob)
+    if m_exp:
+        val = int(m_exp.group(1))
+        if val in (0, 7, 10, 14, 20):
+            return float(val), f"Taux mentionné dans l'avis ({val}%)"
+
+    # 3. Domain priors (clearly labeled indicative — buyer verifies on CPS)
+    if any(k in blob for k in ("médicament", "medicament", "pharmaceutique", "vaccin", "manuel scolaire", "livre scolaire")):
+        return 0.0, "Taux indicatif 0% (médicaments / livres exonérés — vérifier sur CPS)"
+    if any(k in blob for k in ("restauration", "traiteur", "hébergement hôtel", "hebergement hotel", "hôtellerie", "hotellerie", "pause café", "pause-café", "repas", "buffet", "pension complète")):
+        return 10.0, "Taux indicatif 10% (restauration / hôtellerie — vérifier sur CPS)"
+    if any(k in blob for k in ("transport de voyageur", "billet d'avion", "énergie électrique")):
+        return 14.0, "Taux indicatif 14% (transport / énergie — vérifier sur CPS)"
+
+    eff = float(fallback_tva_rate) if fallback_tva_rate is not None and fallback_tva_rate >= 0 else 20.0
+    return eff, f"Taux normal Maroc ({int(round(eff))}%)"
 
 
 def _resolve_tjm_grid(config: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
@@ -514,6 +637,14 @@ def compute_grounded_cost_scenarios(
     tjm_grid = _resolve_tjm_grid(config)
     fx_rates = _resolve_fx_rates(config)
     plan_dict = plan if isinstance(plan, dict) else {}
+    cps_terms_in = plan_dict.get("cps_terms") if isinstance(plan_dict.get("cps_terms"), dict) else {}
+    eff_tva_rate, tva_rate_reason = resolve_moroccan_tva_rate(
+        title=title,
+        line_items=line_items,
+        cps_terms=cps_terms_in,
+        fallback_tva_rate=tva_rate,
+    )
+    tva_rate = eff_tva_rate
     plan_lines_by_order: Dict[int, Dict[str, Any]] = {}
     for pl in (plan_dict.get("lines") or []):
         if isinstance(pl, dict) and pl.get("item_order") is not None:
@@ -635,11 +766,13 @@ def compute_grounded_cost_scenarios(
                     or pool
                 )
 
-            def _extract_priced_refs(pool: List[Dict[str, Any]], *, allow_unknown_mad_ttc: bool) -> Tuple[List[float], List[WebSourceRef], str, bool]:
+            def _extract_priced_refs(pool: List[Dict[str, Any]], *, allow_unknown_mad_ttc: bool) -> Tuple[List[float], List[WebSourceRef], str, bool, List[str], bool]:
                 units_out: List[float] = []
                 refs_out: List[WebSourceRef] = []
                 p_suffix = ""
                 used_assumed_ttc = False
+                pack_notes: List[str] = []
+                has_pack_mismatch = False
                 for ev in pool[:6]:
                     u_ht = _safe_float(ev.get("price_ht_normalized"))
                     raw_p = _safe_float(ev.get("price_raw"))
@@ -657,7 +790,23 @@ def compute_grounded_cost_scenarios(
                                 # Moroccan online distributor prices without explicit HT/TTC tag are conventionally TTC
                                 u_ht = round(conv / (1.0 + max(0.0, tva_rate) / 100.0), 2)
                                 used_assumed_ttc = True
+                    # Reconcile HT when tva_rate != 20% and raw TTC price is available
+                    elif u_ht is not None and tb == "TTC" and abs(tva_rate - 20.0) > 0.01 and raw_p and raw_p > 0:
+                        rate = fx_rates.get(cur)
+                        if rate:
+                            u_ht = round((raw_p * rate) / (1.0 + max(0.0, tva_rate) / 100.0), 2)
                     if u_ht is not None and u_ht > 0:
+                        u_ht, pk_note, pk_mismatch = _reconcile_pack_unit_price(
+                            u_ht,
+                            bpde_unit=li.get("unit"),
+                            bpde_desig=f"{desig} {li.get('technical_specs') or ''}",
+                            ev_notes=ev.get("notes"),
+                            ev_product_title=ev.get("product_title"),
+                        )
+                        if pk_note and pk_note not in pack_notes:
+                            pack_notes.append(pk_note)
+                        if pk_mismatch:
+                            has_pack_mismatch = True
                         p_mult, p_txt = _detect_billing_period_multiplier(
                             notes=ev.get("notes"),
                             product_title=ev.get("product_title"),
@@ -670,17 +819,18 @@ def compute_grounded_cost_scenarios(
                         scaled = round(u_ht * p_mult, 2)
                         units_out.append(scaled)
                         refs_out.append(_to_web_source_ref(ev, scaled))
-                return units_out, refs_out, p_suffix, used_assumed_ttc
+                return units_out, refs_out, p_suffix, used_assumed_ttc, pack_notes, has_pack_mismatch
 
-            ma_units, ma_refs, ma_suffix, ma_tax_assumed = _extract_priced_refs(
+            ma_units, ma_refs, ma_suffix, ma_tax_assumed, ma_pack_notes, ma_pack_mismatch = _extract_priced_refs(
                 _select_best(ma_candidates),
                 allow_unknown_mad_ttc=True,
             )
             if ma_units:
-                norm_units, refs, period_suffix, tax_assumed_used = ma_units, ma_refs, ma_suffix, ma_tax_assumed
-                # Also attach remaining international rows as informational context? No — keep calculation pure Moroccan!
+                norm_units, refs, period_suffix, tax_assumed_used, pack_notes_used, pack_mismatch_used = (
+                    ma_units, ma_refs, ma_suffix, ma_tax_assumed, ma_pack_notes, ma_pack_mismatch
+                )
             else:
-                norm_units, refs, period_suffix, tax_assumed_used = _extract_priced_refs(
+                norm_units, refs, period_suffix, tax_assumed_used, pack_notes_used, pack_mismatch_used = _extract_priced_refs(
                     _select_best(intl_candidates),
                     allow_unknown_mad_ttc=False,
                 )
@@ -708,8 +858,10 @@ def compute_grounded_cost_scenarios(
                         "(hors transport international, douane et frais d'importation)."
                     )
                 f_note = f"Prix web médian {med_unit:,.2f} DH HT{period_suffix} × {eff_qty:g} ({disc_txt})"
-                if tax_assumed_used:
-                    f_note = f"{f_note} · TVA non précisée sur certains sites (hypothèse TTC ÷ 1,{int(round(tva_rate))})"
+                if pack_notes_used:
+                    f_note = f"{f_note} · {' ; '.join(pack_notes_used[:2])}"
+                if tax_assumed_used and tva_rate > 0:
+                    f_note = f"{f_note} · TVA non précisée sur certains sites (hypothèse TTC ÷ {1.0 + tva_rate / 100.0:.2f})"
                 if intl_note:
                     f_note = f"{f_note} — {intl_note}"
                 gline = GroundedLineCost(
@@ -727,6 +879,8 @@ def compute_grounded_cost_scenarios(
                     is_international_fallback=is_intl_line,
                     source_country_note=intl_note,
                 )
+                if pack_mismatch_used:
+                    gline.price_confidence_reason = "PACK_MISMATCH"
 
         if gline is None and archetype == "EFFORT_WBS" and isinstance(pl.get("wbs_tasks"), list) and pl.get("wbs_tasks"):
             has_effort_wbs = True
@@ -835,11 +989,17 @@ def compute_grounded_cost_scenarios(
                 )
 
         # Compute deterministic 0..100 Price Confidence Score per line
+        has_pack_mismatch_flag = gline.price_confidence_reason == "PACK_MISMATCH"
         c_score, c_lvl, c_lbl, c_rsn = compute_price_confidence(
             evidence_tier=gline.evidence_tier,
             sources=gline.web_sources,
             is_international_fallback=gline.is_international_fallback,
         )
+        if has_pack_mismatch_flag:
+            c_score = max(0, c_score - 10)
+            c_lvl = "HIGH" if c_score >= 75 else ("MEDIUM" if c_score >= 45 else "LOW")
+            c_lbl = "Confiance élevée" if c_lvl == "HIGH" else ("Confiance moyenne" if c_lvl == "MEDIUM" else "Confiance faible — devis requis")
+            c_rsn = (c_rsn.rstrip(".") + " · Conditionnement différent (à vérifier).").lstrip(" ·")
         gline.price_confidence_score = c_score
         gline.price_confidence_level = c_lvl
         gline.price_confidence_label_fr = c_lbl
@@ -981,6 +1141,8 @@ def compute_grounded_cost_scenarios(
         web_queries_executed=web_queries_executed,
         web_queries_cached=web_queries_cached,
         fx_rates_used=fx_rates,
+        tva_rate_used=eff_tva_rate,
+        tva_rate_reason=tva_rate_reason,
         tjm_grid_used=tjm_grid,
         dominant_archetype=dominant_arch,
         presets=[p for p in MOROCCAN_OPERATING_PRESETS if dominant_arch in (p.get("archetypes") or [])],
@@ -1328,20 +1490,43 @@ async def ground_top_lines_via_web(
     created_by_email: Optional[str] = None,
     search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Tuple[List[Dict[str, Any]], int, int]:
-    """Reuse cached SupplierPriceEvidence first, then run capped google_search on unpriced SKU/SaaS lines."""
+    """Reuse fresh verified/grounded SupplierPriceEvidence first, then run capped spend-ranked google_search."""
+    from datetime import datetime, timedelta, timezone
+
     cfg = config or {}
     fx_rates = _resolve_fx_rates(cfg)
     max_queries = max(0, min(int(cfg.get("cost_grounding_max_web_queries") or 3), 5))
+    ttl_days = max(1, min(int(cfg.get("price_evidence_ttl_days") or 30), 365))
     allow_web = bool(cfg.get("price_research_enabled", False)) or (search_caller is not None)
     search_model = str(cfg.get("price_research_model") or "gemini-3.6-flash")
     fallback_model = str(cfg.get("fallback_model") or "gemini-3.5-flash-lite")
 
     existing_resp = await list_price_evidence(session, tenant_id=tenant_id, portal_id=portal_id)
     all_rows: List[Dict[str, Any]] = list(existing_resp.get("items") or [])
+    cutoff = datetime.now(timezone.utc) - timedelta(days=ttl_days)
+
+    def _is_fresh_cache_row(row: Dict[str, Any]) -> bool:
+        st = str(row.get("verification_status") or "").upper()
+        if st in ("VERIFIED_QUOTE", "USER_QUOTE"):
+            return True
+        if st != "GROUNDED_WEB":
+            # SNIPPET_ONLY stays as fallback data in all_rows, but does NOT block a fresh grounded retry!
+            return False
+        raw_ts = row.get("checked_at")
+        if not raw_ts:
+            return False
+        try:
+            dt = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt >= cutoff
+        except Exception:
+            return False
+
     cached_lines = {
         int(r["line_order"])
         for r in all_rows
-        if r.get("line_order") is not None and r.get("verification_status") != "REJECTED"
+        if r.get("line_order") is not None and _is_fresh_cache_row(r)
     }
     web_cached = len(cached_lines)
     web_executed = 0
@@ -1349,9 +1534,36 @@ async def ground_top_lines_via_web(
     if not allow_web or max_queries <= 0:
         return all_rows, web_executed, web_cached
 
+    # Spend-rank candidate lines so big-ticket lines get the capped web-query slots before small accessories!
+    li_by_order: Dict[int, Dict[str, Any]] = {}
+    for idx_i, li in enumerate(line_items or [], start=1):
+        try:
+            li_by_order[int(li.get("item_order") or idx_i)] = li
+        except (TypeError, ValueError):
+            continue
+
+    def _spend_score(pl: Dict[str, Any]) -> float:
+        if not isinstance(pl, dict):
+            return -1.0
+        try:
+            lo_s = int(pl.get("item_order") or 1)
+        except (TypeError, ValueError):
+            lo_s = 1
+        li_s = li_by_order.get(lo_s) or {}
+        qty_s = max(1.0, float(_safe_float(li_s.get("quantity"), 1.0) or 1.0))
+        unit_prior = _safe_float(li_s.get("unit_cost_ht"), None)
+        if unit_prior is None or unit_prior <= 0:
+            # Unpriced specialized items outrank cheap known accessories (e.g. 50 DH pens)
+            unit_prior = 1000.0
+        return qty_s * float(unit_prior)
+
     # Deduplicate identical queries within a run so multi-line tenders never burn slots on repeats
     executed_by_query: Dict[str, List[Dict[str, Any]]] = {}
-    plan_lines = list(plan.get("lines") or [])
+    plan_lines = sorted(
+        (pl for pl in (plan.get("lines") or []) if isinstance(pl, dict)),
+        key=_spend_score,
+        reverse=True,
+    )
     for pl in plan_lines:
         if not isinstance(pl, dict):
             continue

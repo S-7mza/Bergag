@@ -63,6 +63,8 @@ Règles strictes :
       "market_scope": "morocco|international_fallback",
       "source_country": "Maroc|États-Unis|France|...",
       "availability": "in_stock|on_order|out_of_stock|unknown",
+      "pack_qty": number_or_null,
+      "pack_unit": "ramette|film|piece|boite|cartouche|litre|null",
       "delivery_included": true_or_false_or_null,
       "source_url": "https://...",
       "source_kind": "authorized_distributor|moroccan_retailer|manufacturer_datasheet|marketplace|google_search_snippet",
@@ -90,6 +92,8 @@ Règles strictes :
       "currency": "MAD|EUR|USD",
       "tax_basis": "HT|TTC|UNKNOWN",
       "availability": "in_stock|on_order|out_of_stock|unknown",
+      "pack_qty": number_or_null,
+      "pack_unit": "ramette|film|piece|boite|cartouche|litre|null",
       "delivery_included": true_or_false_or_null,
       "source_url": "https://...",
       "source_kind": "authorized_distributor|moroccan_retailer|manufacturer_datasheet|marketplace|google_search_snippet",
@@ -283,6 +287,15 @@ def sanitize_grounded_offers(
         if fx_to_mad and currency != "MAD" and norm_ht is not None:
             rate = fx_to_mad.get(currency)
             prefixes.append(f"[FX {currency}->MAD @ {float(rate):.2f}]")
+        pack_qty_raw = item.get("pack_qty")
+        pack_unit_raw = str(item.get("pack_unit") or "").strip().lower()[:32]
+        try:
+            pack_qty_val = float(pack_qty_raw) if pack_qty_raw is not None else None
+        except (TypeError, ValueError):
+            pack_qty_val = None
+        if pack_qty_val and pack_qty_val > 1 and pack_unit_raw:
+            pq_str = f"{int(pack_qty_val)}" if pack_qty_val.is_integer() else f"{pack_qty_val:g}"
+            prefixes.append(f"[PACK: {pq_str} {pack_unit_raw}]")
         if prefixes:
             notes_raw = (" ".join(prefixes) + " " + notes_raw).strip()
         cleaned.append({
@@ -429,6 +442,7 @@ Règles strictes :
 - Ne fabrique JAMAIS un prix, fournisseur, devise ou URL absent du texte.
 - Pour `source_url`, utilise l'URL présente dans le texte ou `https://<domaine_verifie>/` si le domaine vérifié correspond au fournisseur. Sinon `null`.
 - Indique `currency` (`MAD|EUR|USD`) et `tax_basis` (`HT|TTC|UNKNOWN`) exactement tel que mentionné (`UNKNOWN` si non précisé).
+- Renseigne `pack_qty` et `pack_unit` si le prix correspond à un lot/conditionnement (ex: carton de 5 ramettes -> `pack_qty: 5, pack_unit: "ramette"`, boîte de 150 films -> `pack_qty: 150, pack_unit: "film"`). Sinon `null`.
 - Pour `market_scope`: `"morocco"` si distributeur au Maroc / prix MAD, sinon `"international_fallback"` avec `source_country` exact.
 - Retourne UNIQUEMENT un JSON valide :
 {
@@ -444,6 +458,8 @@ Règles strictes :
       "market_scope": "morocco|international_fallback",
       "source_country": "Maroc|États-Unis|France|...",
       "availability": "in_stock|on_order|out_of_stock|unknown",
+      "pack_qty": number_or_null,
+      "pack_unit": "ramette|film|piece|boite|cartouche|litre|null",
       "delivery_included": true_or_false_or_null,
       "source_url": "https://...|null",
       "source_kind": "authorized_distributor|moroccan_retailer|manufacturer_datasheet|marketplace|google_search_snippet",
