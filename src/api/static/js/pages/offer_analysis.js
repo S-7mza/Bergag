@@ -69,6 +69,7 @@ function offerAnalysisPage(portalId) {
         timelineT0Override: '',
         timelineOpen: true,
         timelineLedgerTab: 'calendar', // 'calendar' | 'cashflow'
+        activeLens: (typeof localStorage !== 'undefined' && localStorage.getItem('ms_analysis_lens')) || 'all',
 
         // Parametric Cost & Moroccan Scenario Simulator state (v3.1)
         simParams: {
@@ -1980,6 +1981,19 @@ function offerAnalysisPage(portalId) {
                 today_pct: todayPct,
                 dead_zone_days: Math.max(0, diffDays(startIso, dlIso)),
             };
+        },
+
+        setLens(lens) {
+            this.activeLens = lens || 'all';
+            try { localStorage.setItem('ms_analysis_lens', this.activeLens); } catch {}
+            if (this.activeLens === 'gm') {
+                this.activeTab = 'synthesis';
+            } else if (this.activeLens === 'cfo') {
+                this.activeTab = 'timeline';
+                this.timelineOpen = true;
+            } else if (this.activeLens === 'presales') {
+                this.activeTab = 'pricing';
+            }
         },
 
         get filteredTimelineMilestones() {

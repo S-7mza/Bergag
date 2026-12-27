@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227r"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227s"></script>
 {% endblock %}
 
 {% block content %}
@@ -757,672 +757,31 @@
                             <span x-show="report?.analysis_integrity?.invariants_ok" class="text-emerald-700 dark:text-emerald-300 font-bold">Cohérence vérifiée (0 écart)</span>
                         </div>
 
-                        <!-- Always-visible 4-layer Pricing Limits & Corridor Card (Report View) -->
-                        <template x-if="pricingLimits">
-                            <div x-data="{ bpdeOpen: false }" class="rounded-xl bg-analysis-inset border border-emerald-500/35 p-3.5 sm:p-4 space-y-3">
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="text-xs font-bold text-slate-900 dark:text-white">Limites de Prix &amp; Corridor</span>
-                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
-                                              x-text="pricingLimits.thresholds_source === 'DOCUMENT_EXPLICIT' ? 'Seuils explicites RC/CPS' : (pricingLimits.regulation_regime === 'internal_sdl' ? 'Règlement interne SDL (indicatif)' : 'Décret 2-22-431 · Art. 44')"></span>
-                                        <span x-show="pricingLimits.estimation_scope && pricingLimits.estimation_scope !== 'unknown'"
-                                              class="px-2 py-0.5 rounded-full text-[10px] font-mono border border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-300"
-                                              x-text="(pricingLimits.estimation_scope === 'annual' ? 'Base annuelle' : pricingLimits.estimation_scope) + (pricingLimits.reconductible_max_years ? ' · reconductible ' + pricingLimits.reconductible_max_years + ' ans' : '')"></span>
-                                    </div>
-                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border"
-                                          :class="pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-200' : (pricingLimits.profitability_status === 'VIABLE' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200')"
-                                          x-text="pricingLimits.profitability_status === 'NEEDS_QUOTES' ? 'Devis fournisseur requis' : (pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'ALERTE : coût > plafond' : (pricingLimits.profitability_status === 'TIGHT' ? 'Marge serrée' : 'Zone viable'))"></span>
+                        <!-- Act 1: 4-KPI Executive Decision Strip (10-second GM/CFO scan, zero duplication) -->
+                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            <button type="button" @click="activeTab = 'pricing'" class="text-left p-3 rounded-xl bg-analysis-inset border hover:border-emerald-500/50 transition-colors space-y-0.5">
+                                <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Prix cible TTC</div>
+                                <div class="text-base sm:text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="formatMad(recommendedPrice.selling_price_ttc)"></div>
+                                <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums" x-text="formatMad(recommendedPrice.selling_price_ht) + ' HT · ' + (pricingLimits?.estimation_mad_ttc ? ('MO ' + Math.round(pricingLimits.estimation_mad_ttc/1000) + 'k') : 'Sans est.')"></div>
+                            </button>
+                            <button type="button" @click="activeTab = 'pricing'" class="text-left p-3 rounded-xl bg-analysis-inset border hover:border-emerald-500/50 transition-colors space-y-0.5">
+                                <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Marge &amp; Coût complet</div>
+                                <div class="text-base sm:text-lg font-bold text-slate-900 dark:text-white tabular-nums" x-text="(recommendedPrice.margin_pct != null ? Number(recommendedPrice.margin_pct).toFixed(1) + '% · ' : '') + formatMad(recommendedPrice.margin_amount)"></div>
+                                <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums" x-text="'Coût ' + formatMad(recommendedPrice.full_cost_ht) + ' HT · EV ' + formatMad(commercial.expected_value)"></div>
+                            </button>
+                            <button type="button" @click="activeTab = 'timeline'; timelineOpen = true" class="text-left p-3 rounded-xl bg-emerald-500/10 border-2 border-emerald-500/50 hover:border-emerald-400 transition-colors space-y-0.5">
+                                <div class="flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-emerald-800 dark:text-emerald-200">
+                                    <span>1er encaissement</span>
+                                    <span class="px-1 rounded bg-emerald-500/20 text-[9px]">CASH</span>
                                 </div>
-
-                                <!-- 4 key bounds -->
-                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
-                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
-                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Plancher (<span x-text="pricingLimits.abnormally_low_pct + '%'"></span>)</span>
-                                        <span class="font-bold text-amber-700 dark:text-amber-300 tabular-nums" x-text="pricingLimits.legal_low_ttc != null ? Math.round(pricingLimits.legal_low_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
-                                        <span x-show="pricingLimits.hard_floor_driver" class="block text-[9px] text-slate-500 dark:text-slate-400 truncate" x-text="pricingLimits.hard_floor_driver === 'ECONOMIC_BREAK_EVEN' ? 'Driver : coût réel' : 'Driver : seuil bas'"></span>
-                                    </div>
-                                    <div class="rounded-lg bg-analysis-card border border-emerald-500/35 px-2.5 py-2">
-                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Estimation MO</span>
-                                        <span class="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="pricingLimits.estimation_mad_ttc != null ? Math.round(pricingLimits.estimation_mad_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
-                                        <span x-show="pricingLimits.estimation_mad_ht != null" class="block text-[9px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="Math.round(pricingLimits.estimation_mad_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
-                                    </div>
-                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
-                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400" x-text="pricingLimits.bdc_cap_applied ? 'Plafond BDC Art. 91' : ('Plafond (+' + pricingLimits.excessive_high_pct + '%)')"></span>
-                                        <span class="font-bold text-rose-700 dark:text-rose-300 tabular-nums" x-text="pricingLimits.hard_ceiling_ttc != null ? Math.round(pricingLimits.hard_ceiling_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
-                                        <span x-show="pricingLimits.target_zone_low_ttc != null && pricingLimits.target_zone_high_ttc != null" class="block text-[9px] text-cyan-700 dark:text-cyan-300 tabular-nums" x-text="'Cible : ' + Math.round(pricingLimits.target_zone_low_ttc/1000) + 'k–' + Math.round(pricingLimits.target_zone_high_ttc/1000) + 'k'"></span>
-                                    </div>
-                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
-                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Point mort coût</span>
-                                        <span class="font-bold tabular-nums"
-                                              :class="pricingLimits.economic_floor_reliable ? 'text-slate-900 dark:text-white' : 'text-amber-700 dark:text-amber-300'"
-                                              x-text="pricingLimits.economic_floor_reliable && pricingLimits.economic_break_even_ttc != null ? Math.round(pricingLimits.economic_break_even_ttc).toLocaleString('fr-FR') + ' DH TTC' : (pricingLimits.bpde_cost_rollup?.break_even_ttc != null ? ('~' + Math.round(pricingLimits.bpde_cost_rollup.break_even_ttc).toLocaleString('fr-FR') + ' DH (est.)') : 'Devis requis')"></span>
-                                        <span class="block text-[9px] text-slate-500 dark:text-slate-400"
-                                              x-text="pricingLimits.source_tags?.economic_floor === 'VERIFIED_BPDE_QUOTES' ? 'Devis BPDE vérifiés' : (pricingLimits.source_tags?.economic_floor === 'AI_BPDE_ESTIMATE' ? ('Est. IA ' + pricingLimits.bpde_cost_rollup.priced_lines + '/' + pricingLimits.bpde_cost_rollup.total_lines + ' — à confirmer') : (pricingLimits.source_tags?.economic_floor === 'PARTIAL_BPDE_QUOTES' ? ('Partiel ' + pricingLimits.bpde_cost_rollup.priced_lines + '/' + pricingLimits.bpde_cost_rollup.total_lines + ' lignes') : (pricingLimits.economic_floor_reliable ? 'Fiable' : ('Coût ' + (pricingLimits.cost_reliability || 'non fiable')))))"></span>
-                                    </div>
-                                </div>
-
-                                <!-- Visual horizontal corridor bar -->
-                                <template x-if="pricingLimits?.bar?.legal_low_pct != null && pricingLimits?.bar?.legal_ceiling_pct != null">
-                                    <div class="space-y-1.5">
-                                        <div class="relative h-3.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                                            <div class="absolute inset-y-0 bg-emerald-500/25 border-x border-emerald-500/60"
-                                                 :style="`left:${pricingLimits.bar.legal_low_pct}%;width:${Math.max(4, pricingLimits.bar.legal_ceiling_pct - pricingLimits.bar.legal_low_pct)}%`"
-                                                 title="Corridor légal / indicatif"></div>
-                                            <div x-show="pricingLimits.bar.target_low_pct != null && pricingLimits.bar.target_high_pct != null"
-                                                 class="absolute inset-y-0 bg-cyan-500/45"
-                                                 :style="`left:${pricingLimits.bar.target_low_pct}%;width:${Math.max(3, (pricingLimits.bar.target_high_pct || 0) - (pricingLimits.bar.target_low_pct || 0))}%`"
-                                                 title="Zone cible recommandée"></div>
-                                            <div x-show="pricingLimits.bar.estimation_pct != null"
-                                                 class="absolute inset-y-0 w-1 bg-slate-900 dark:bg-white shadow"
-                                                 :style="`left:${pricingLimits.bar.estimation_pct}%`"
-                                                 title="Estimation MO TTC"></div>
-                                            <div x-show="pricingLimits.bar.break_even_pct != null"
-                                                 class="absolute inset-y-0 w-1 bg-amber-500"
-                                                 :style="`left:${pricingLimits.bar.break_even_pct}%`"
-                                                 title="Point mort économique TTC"></div>
-                                        </div>
-                                        <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400">
-                                            <span x-text="pricingLimits.target_zone_label"></span>
-                                            <span class="font-mono flex flex-wrap items-center gap-2">
-                                                <span><i class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 mr-1"></i>Corridor</span>
-                                                <span><i class="inline-block w-2 h-2 rounded-sm bg-cyan-500/60 mr-1"></i>Cible</span>
-                                                <span><i class="inline-block w-1.5 h-2.5 bg-slate-900 dark:bg-white mr-1"></i>Est. MO</span>
-                                                <span x-show="pricingLimits.bar.break_even_pct != null"><i class="inline-block w-1.5 h-2.5 bg-amber-500 mr-1"></i>Point mort</span>
-                                            </span>
-                                        </div>
-                                    </div>
-                                </template>
-
-                                <p x-show="pricingLimits.regulation_note" class="text-[11px] text-cyan-800 dark:text-cyan-200 bg-cyan-500/10 border border-cyan-500/30 rounded-lg px-2.5 py-1.5" x-text="pricingLimits.regulation_note"></p>
-
-                                <!-- Contractual terms strip -->
-                                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                                    <span x-show="pricingLimits.payment_days != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Paiement : ' + pricingLimits.payment_days + ' j'"></span>
-                                    <span x-show="pricingLimits.warranty_months != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Garantie : ' + pricingLimits.warranty_months + ' mois'"></span>
-                                    <span x-show="pricingLimits.caution_provisoire_mad != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Caution prov. : ' + Math.round(pricingLimits.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' + (pricingLimits.caution_pct_of_estimation != null ? ' (' + pricingLimits.caution_pct_of_estimation + '%)' : '')"></span>
-                                    <span x-show="pricingLimits.caution_definitive_pct != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Caution déf. : ' + pricingLimits.caution_definitive_pct + '%'"></span>
-                                    <span x-show="pricingLimits.retenue_garantie_pct != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Retenue garantie : ' + pricingLimits.retenue_garantie_pct + '%'"></span>
-                                    <span x-show="pricingLimits.penalty_per_day_mad != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Pénalité : ' + Math.round(pricingLimits.penalty_per_day_mad).toLocaleString('fr-FR') + ' DH/j' + (pricingLimits.penalty_cap_pct != null ? ' (max ' + pricingLimits.penalty_cap_pct + '%)' : '')"></span>
-                                    <span x-show="pricingLimits.price_nature && pricingLimits.price_nature !== 'unknown'" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Prix : ' + pricingLimits.price_nature"></span>
-                                </div>
-
-                                <!-- Universal Master Project & Payment Timeline (AO & BDC) -->
-                                <template x-if="pricingLimits.payment_calendar && computedTimeline">
-                                    <div x-data="{ pcalSc: 'base' }" class="pt-3 border-t border-slate-500/20 space-y-3">
-                                        <!-- Header bar + interactive T0 simulator -->
-                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <button type="button" @click="timelineOpen = !timelineOpen"
-                                                    class="text-xs font-bold text-slate-900 dark:text-white hover:text-cyan-400 flex flex-wrap items-center gap-2">
-                                                <span x-text="timelineOpen ? 'Calendrier Projet &amp; Paiements ▴' : 'Calendrier Projet &amp; Paiements ▾'"></span>
-                                                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-200"
-                                                      x-text="pricingLimits.payment_calendar.cadence_label + ' · 1er cash ' + computedTimeline.first_payment_fr"></span>
-                                                <span x-show="pricingLimits.payment_calendar.conservation_ok"
-                                                      class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">Conservation OK</span>
-                                            </button>
-                                            <div class="flex flex-wrap items-center gap-2 text-[10px] font-mono">
-                                                <label class="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                                                    <span>Simuler OS (T0) :</span>
-                                                    <input type="date" x-model="timelineT0Override"
-                                                           :placeholder="computedTimeline.start_date_iso"
-                                                           class="px-2 py-0.5 rounded-md bg-analysis-card border text-[10px] font-mono text-slate-900 dark:text-slate-100">
-                                                </label>
-                                                <button type="button" x-show="timelineT0Override" @click="timelineT0Override = ''"
-                                                        class="text-[10px] text-cyan-700 dark:text-cyan-300 underline">Réinit.</button>
-                                            </div>
-                                        </div>
-
-                                        <div x-show="timelineOpen" x-cloak class="space-y-3">
-                                            <!-- 4-Card Executive Date Strip (PAYMENT visually dominant!) -->
-                                            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
-                                                <div class="rounded-xl bg-analysis-card border p-2.5 space-y-0.5">
-                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400">
-                                                        <span>Début estimé (T0)</span>
-                                                        <span class="px-1 rounded border" x-text="computedTimeline.start_date_certainty"></span>
-                                                    </div>
-                                                    <div class="text-sm font-bold text-slate-900 dark:text-white font-mono" x-text="computedTimeline.start_date_fr"></div>
-                                                    <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="'Zone morte : ~' + computedTimeline.dead_zone_days + ' j post-dépôt'"></div>
-                                                </div>
-
-                                                <div class="rounded-xl bg-analysis-card border p-2.5 space-y-0.5">
-                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400">
-                                                        <span>Fin exécution</span>
-                                                        <span class="px-1 rounded border" x-text="pricingLimits.payment_calendar.evidence_tags?.execution_days === 'PDF_VERBATIM' ? 'PDF' : 'HYP.'"></span>
-                                                    </div>
-                                                    <div class="text-sm font-bold text-slate-900 dark:text-white font-mono" x-text="computedTimeline.execution_end_fr"></div>
-                                                    <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="pricingLimits.payment_calendar.execution_days + ' j · Réc. déf. ' + computedTimeline.reception_definitive_fr"></div>
-                                                </div>
-
-                                                <div class="rounded-xl bg-emerald-500/10 border-2 border-emerald-500/60 p-2.5 space-y-0.5 shadow-sm">
-                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono font-bold text-emerald-800 dark:text-emerald-200">
-                                                        <span>1er encaissement</span>
-                                                        <span class="px-1 rounded bg-emerald-500/20">CRITIQUE</span>
-                                                    </div>
-                                                    <div class="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 font-mono" x-text="computedTimeline.first_payment_fr"></div>
-                                                    <div class="text-[10px] font-mono text-emerald-800/80 dark:text-emerald-200/80"
-                                                         x-text="(computedTimeline.first_payment_amount_mad ? Math.round(computedTimeline.first_payment_amount_mad).toLocaleString('fr-FR') + ' DH · ' : '') + 'Stress : ' + computedTimeline.first_payment_stress_fr"></div>
-                                                </div>
-
-                                                <div class="rounded-xl bg-analysis-card border border-cyan-500/35 p-2.5 space-y-0.5">
-                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400">
-                                                        <span>Dernier cash / BFR max</span>
-                                                        <span class="text-cyan-700 dark:text-cyan-300 font-bold" x-text="pricingLimits.payment_calendar.retenue_garantie_pct > 0 ? ('Ret. ' + pricingLimits.payment_calendar.retenue_garantie_pct + '%') : 'Sans ret.'"></span>
-                                                    </div>
-                                                    <div class="text-sm font-bold text-cyan-700 dark:text-cyan-300 font-mono" x-text="computedTimeline.last_payment_fr"></div>
-                                                    <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400"
-                                                         x-text="'Pic BFR ' + Math.round(pricingLimits.payment_calendar.base?.peak_bfr_mad || 0).toLocaleString('fr-FR') + ' DH · Fin. ' + Math.round(pricingLimits.payment_calendar.base?.financing_cost_ht || 0).toLocaleString('fr-FR') + ' DH'"></div>
-                                                </div>
-                                            </div>
-
-                                            <!-- Sophisticated Multi-Track Visual Gantt Timeline -->
-                                            <div class="rounded-xl bg-slate-950 text-slate-100 border border-slate-800 p-3 space-y-2.5">
-                                                <!-- Legend -->
-                                                <div class="flex flex-wrap items-center justify-between gap-2 text-[9px] font-mono text-slate-400">
-                                                    <span class="uppercase tracking-wider font-bold text-slate-200">Frise Maîtresse · Paiements en priorité</span>
-                                                    <div class="flex flex-wrap items-center gap-3">
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-400 mr-1 align-middle"></i>Paiement (Base)</span>
-                                                        <span><i class="inline-block w-3 h-1 bg-amber-400/70 mr-1 align-middle"></i>Slip +60j</span>
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-400 mr-1 align-middle"></i>Éliminatoire</span>
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-500/70 mr-1 align-middle"></i>Exécution</span>
-                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-500/70 mr-1 align-middle"></i>Garantie / Retenue</span>
-                                                    </div>
-                                                </div>
-
-                                                <!-- Axis ticks -->
-                                                <div class="relative h-4 border-b border-slate-800">
-                                                    <template x-for="(tk, tki) in computedTimeline.axis_ticks" :key="'ax-' + tki">
-                                                        <span class="absolute top-0 text-[9px] font-mono text-slate-400 -translate-x-1/2 whitespace-nowrap"
-                                                              :class="tki === 0 ? 'translate-x-0' : (tki === computedTimeline.axis_ticks.length - 1 ? '-translate-x-full' : '')"
-                                                              :style="`left:${tk.pct}%`"
-                                                              x-text="tk.label"></span>
-                                                    </template>
-                                                </div>
-
-                                                <!-- Track 1: Phases -->
-                                                <div class="relative h-6 rounded bg-slate-900 overflow-hidden">
-                                                    <template x-for="ph in computedTimeline.phases" :key="'ph-' + ph.id">
-                                                        <div class="absolute inset-y-0.5 rounded flex items-center justify-center text-[9px] font-mono font-semibold truncate px-1"
-                                                             :class="ph.color === 'amber' ? 'bg-amber-500/30 border border-amber-400/50 text-amber-200' : (ph.color === 'blue' ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100' : 'bg-violet-500/30 border border-violet-400/50 text-violet-100')"
-                                                             :style="`left:${ph.start_pct}%;width:${ph.width_pct}%`"
-                                                             :title="ph.label"
-                                                             x-text="ph.width_pct > 14 ? ph.label : ''"></div>
-                                                    </template>
-                                                    <div x-show="computedTimeline.today_pct != null"
-                                                         class="absolute inset-y-0 w-0.5 bg-white/80"
-                                                         :style="`left:${computedTimeline.today_pct}%`"
-                                                         title="Aujourd'hui"></div>
-                                                </div>
-
-                                                <!-- Track 2: DOMINANT PAYMENT TRACK -->
-                                                <div class="space-y-1">
-                                                    <div class="text-[9px] font-mono uppercase tracking-wider text-emerald-300 font-bold">Flux de paiement (priorité critique)</div>
-                                                    <div class="relative h-10 rounded bg-emerald-950/35 border border-emerald-500/25">
-                                                        <div x-show="computedTimeline.today_pct != null"
-                                                             class="absolute inset-y-0 w-px border-l border-dashed border-white/50"
-                                                             :style="`left:${computedTimeline.today_pct}%`"></div>
-                                                        <template x-for="pm in computedTimeline.payment_milestones" :key="'gpm-' + pm.id">
-                                                            <div>
-                                                                <!-- Stress +60j connector -->
-                                                                <div x-show="pm.stress_pos_pct != null && pm.stress_pos_pct > pm.pos_pct"
-                                                                     class="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-r bg-amber-400/45 border-r border-amber-300"
-                                                                     :style="`left:${pm.pos_pct}%;width:${Math.max(1, pm.stress_pos_pct - pm.pos_pct)}%`"
-                                                                     :title="'Stress +60j : ' + pm.stress_date_fr"></div>
-                                                                <!-- Dominant Payment pill -->
-                                                                <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[9px] font-mono font-extrabold shadow-lg whitespace-nowrap border border-white/60 cursor-help"
-                                                                     :style="`left:${Math.max(5, Math.min(95, pm.pos_pct))}%`"
-                                                                     :title="pm.label + ' — ' + pm.date_fr + ' (stress ' + pm.stress_date_fr + ') : ' + Math.round(pm.amount_mad || 0).toLocaleString('fr-FR') + ' DH'"
-                                                                     x-text="pm.short_label + ' · ' + Math.round((pm.amount_mad || 0)/1000) + 'k'"></div>
-                                                            </div>
-                                                        </template>
-                                                    </div>
-                                                </div>
-
-                                                <!-- Track 3: Non-payment key milestones -->
-                                                <div class="relative h-6 rounded bg-slate-900/70">
-                                                    <div x-show="computedTimeline.today_pct != null"
-                                                         class="absolute inset-y-0 w-px border-l border-dashed border-white/40"
-                                                         :style="`left:${computedTimeline.today_pct}%`"></div>
-                                                    <template x-for="om in computedTimeline.other_milestones" :key="'gom-' + om.id">
-                                                        <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-sm rotate-45 border cursor-help"
-                                                             :class="om.category === 'ELIMINATION' ? 'bg-rose-400 border-rose-100' : (om.category === 'CONTRACT_RENEWAL' ? 'bg-amber-400 border-amber-100' : (om.category === 'GUARANTEE' ? 'bg-violet-400 border-violet-100' : 'bg-sky-400 border-sky-100'))"
-                                                             :style="`left:${Math.max(1.5, Math.min(98.5, om.pos_pct))}%`"
-                                                             :title="om.label + ' — ' + om.date_fr + ' (' + om.certainty + ')'"></div>
-                                                    </template>
-                                                </div>
-                                            </div>
-
-                                            <!-- Automatic Challenge Flags -->
-                                            <div x-show="(computedTimeline.challenges || []).length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                <template x-for="(ch, chi) in (computedTimeline.challenges || [])" :key="'ch-' + chi">
-                                                    <div class="rounded-lg border px-2.5 py-2 text-[10px] space-y-0.5"
-                                                         :class="ch.severity === 'CRITICAL' ? 'bg-rose-500/10 border-rose-500/40 text-rose-800 dark:text-rose-200' : (ch.severity === 'HIGH' ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200' : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-800 dark:text-cyan-200')">
-                                                        <div class="font-bold" x-text="ch.title"></div>
-                                                        <div class="opacity-90" x-text="ch.detail"></div>
-                                                    </div>
-                                                </template>
-                                            </div>
-
-                                            <!-- Filter Pills + Switcher (Jalons vs Cashflow Base/Stress) -->
-                                            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
-                                                <div class="flex flex-wrap items-center gap-1">
-                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'all'"
-                                                            class="px-2 py-0.5 rounded-full border"
-                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'all' ? 'bg-slate-800 text-white border-slate-700 font-bold' : 'bg-analysis-card text-slate-600 dark:text-slate-300'">Tout (<span x-text="computedTimeline.milestones.length"></span>)</button>
-                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'PAYMENT'"
-                                                            class="px-2 py-0.5 rounded-full border"
-                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'PAYMENT' ? 'bg-emerald-600 text-white border-emerald-500 font-bold' : 'bg-analysis-card text-emerald-700 dark:text-emerald-300'">Paiements</button>
-                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'ELIMINATION'"
-                                                            class="px-2 py-0.5 rounded-full border"
-                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'ELIMINATION' ? 'bg-rose-600 text-white border-rose-500 font-bold' : 'bg-analysis-card text-rose-700 dark:text-rose-300'">Éliminatoires</button>
-                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'EXECUTION'"
-                                                            class="px-2 py-0.5 rounded-full border"
-                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'EXECUTION' ? 'bg-sky-600 text-white border-sky-500 font-bold' : 'bg-analysis-card text-sky-700 dark:text-sky-300'">Exécution</button>
-                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'guarantee_renewal'"
-                                                            class="px-2 py-0.5 rounded-full border"
-                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'guarantee_renewal' ? 'bg-violet-600 text-white border-violet-500 font-bold' : 'bg-analysis-card text-violet-700 dark:text-violet-300'">Garanties &amp; Recond.</button>
-                                                </div>
-                                                <div class="inline-flex rounded-md border overflow-hidden bg-analysis-card">
-                                                    <button type="button" @click="timelineLedgerTab = 'cashflow'; pcalSc = 'base'"
-                                                            class="px-2 py-0.5"
-                                                            :class="timelineLedgerTab === 'cashflow' && pcalSc === 'base' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-600 dark:text-slate-300'">Flux Base</button>
-                                                    <button type="button" @click="timelineLedgerTab = 'cashflow'; pcalSc = 'stress'"
-                                                            class="px-2 py-0.5"
-                                                            :class="timelineLedgerTab === 'cashflow' && pcalSc === 'stress' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-600 dark:text-slate-300'">Stress +60j</button>
-                                                </div>
-                                            </div>
-
-                                            <!-- Chronological Master Register -->
-                                            <div x-show="timelineLedgerTab === 'calendar'" class="overflow-x-auto rounded-lg border bg-analysis-card">
-                                                <table class="w-full text-[11px] text-left">
-                                                    <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                                                        <tr>
-                                                            <th class="px-2.5 py-1.5 whitespace-nowrap">Date</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">vs T0</th>
-                                                            <th class="px-2.5 py-1.5 whitespace-nowrap">Type</th>
-                                                            <th class="px-2.5 py-1.5">Jalon &amp; impact</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Montant</th>
-                                                            <th class="px-2.5 py-1.5 whitespace-nowrap">Fiabilité</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody class="divide-y divide-slate-500/15">
-                                                        <template x-for="ms in filteredTimelineMilestones" :key="'row-' + ms.id">
-                                                            <tr :class="ms.category === 'PAYMENT' ? 'bg-emerald-500/8' : (ms.category === 'ELIMINATION' ? 'bg-rose-500/5' : '')">
-                                                                <td class="px-2.5 py-1.5 font-mono font-bold whitespace-nowrap" :class="ms.category === 'PAYMENT' ? 'text-emerald-700 dark:text-emerald-300' : ''" x-text="ms.date_fr"></td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono text-[10px] text-slate-500 whitespace-nowrap" x-text="(ms.day_from_t0 >= 0 ? 'J+' : 'J') + ms.day_from_t0"></td>
-                                                                <td class="px-2.5 py-1.5 whitespace-nowrap">
-                                                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border"
-                                                                          :class="ms.category === 'PAYMENT' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (ms.category === 'ELIMINATION' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-200' : (ms.category === 'CONTRACT_RENEWAL' ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200' : (ms.category === 'GUARANTEE' ? 'bg-violet-500/15 border-violet-500/40 text-violet-700 dark:text-violet-200' : 'bg-sky-500/15 border-sky-500/40 text-sky-700 dark:text-sky-200')))"
-                                                                          x-text="ms.category === 'PAYMENT' ? 'PAIEMENT' : (ms.category === 'ELIMINATION' ? 'ÉLIMINATOIRE' : (ms.category === 'CONTRACT_RENEWAL' ? 'RECOND.' : (ms.category === 'GUARANTEE' ? 'GARANTIE' : 'EXÉCUTION')))"></span>
-                                                                </td>
-                                                                <td class="px-2.5 py-1.5">
-                                                                    <div class="font-semibold text-slate-900 dark:text-slate-100" x-text="ms.label"></div>
-                                                                    <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="ms.impact + ' · ' + ms.source"></div>
-                                                                </td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono font-bold tabular-nums whitespace-nowrap"
-                                                                    :class="ms.category === 'PAYMENT' ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'"
-                                                                    x-text="ms.amount_mad != null ? (Math.round(ms.amount_mad).toLocaleString('fr-FR') + ' DH') : '—'"></td>
-                                                                <td class="px-2.5 py-1.5 whitespace-nowrap">
-                                                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
-                                                                          :class="ms.certainty === 'EXACT' ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (ms.certainty === 'ESTIMATED' ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-700 dark:text-cyan-300' : 'bg-amber-500/10 border-amber-500/35 text-amber-700 dark:text-amber-300')"
-                                                                          x-text="ms.certainty"></span>
-                                                                </td>
-                                                            </tr>
-                                                        </template>
-                                                    </tbody>
-                                                </table>
-                                            </div>
-
-                                            <!-- Base / Stress Cashflow Conservation Ledger -->
-                                            <div x-show="timelineLedgerTab === 'cashflow'" class="overflow-x-auto rounded-lg border bg-analysis-card">
-                                                <table class="w-full text-[11px] text-left">
-                                                    <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                                                        <tr>
-                                                            <th class="px-2.5 py-1.5">Échéance</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Facture</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Cash estimé</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Brut TTC</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Retenue</th>
-                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Net encaissé</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody class="divide-y divide-slate-500/15">
-                                                        <template x-for="(ev, evi) in ((pricingLimits.payment_calendar[pcalSc] || {}).events || [])" :key="'pcev-' + pcalSc + '-' + evi">
-                                                            <tr>
-                                                                <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="ev.label"></td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap" x-text="'J+' + ev.invoice_day"></td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono font-bold text-cyan-700 dark:text-cyan-300 whitespace-nowrap" x-text="'J+' + ev.cash_day"></td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums" x-text="ev.gross_ttc > 0 ? Math.round(ev.gross_ttc).toLocaleString('fr-FR') : '—'"></td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums text-amber-700 dark:text-amber-300" x-text="ev.retenue_withheld > 0 ? ('−' + Math.round(ev.retenue_withheld).toLocaleString('fr-FR')) : (ev.retenue_released > 0 ? ('+' + Math.round(ev.retenue_released).toLocaleString('fr-FR')) : '—')"></td>
-                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-300" x-text="Math.round(ev.net_cash_in).toLocaleString('fr-FR') + ' DH'"></td>
-                                                            </tr>
-                                                        </template>
-                                                    </tbody>
-                                                    <tfoot class="border-t bg-analysis-inset text-[10px] font-mono">
-                                                        <tr>
-                                                            <td colspan="3" class="px-2.5 py-1.5 text-slate-600 dark:text-slate-300"
-                                                                x-text="'Pic BFR : ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).peak_bfr_mad || 0).toLocaleString('fr-FR') + ' DH · Coût fin. : ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).financing_cost_ht || 0).toLocaleString('fr-FR') + ' DH HT (' + pricingLimits.payment_calendar.annual_rate_pct + '%/an)'"></td>
-                                                            <td class="px-2.5 py-1.5 text-right font-bold tabular-nums" x-text="Math.round(pricingLimits.payment_calendar.contract_total_ttc || 0).toLocaleString('fr-FR')"></td>
-                                                            <td class="px-2.5 py-1.5 text-right tabular-nums" x-text="'Ret. ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).total_withheld_retenue || 0).toLocaleString('fr-FR')"></td>
-                                                            <td class="px-2.5 py-1.5 text-right font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="Math.round((pricingLimits.payment_calendar[pcalSc] || {}).total_inflows_ttc || 0).toLocaleString('fr-FR') + ' DH'"></td>
-                                                        </tr>
-                                                    </tfoot>
-                                                </table>
-                                            </div>
-
-                                            <div x-show="(pricingLimits.payment_calendar.buyer_questions || []).length > 0" class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 space-y-0.5">
-                                                <div class="text-[9px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-200">Questions à poser à l'acheteur (trésorerie)</div>
-                                                <template x-for="(bq, bqi) in (pricingLimits.payment_calendar.buyer_questions || [])" :key="'pcbq-' + bqi">
-                                                    <div class="text-[10px] text-amber-900 dark:text-amber-100" x-text="'• ' + bq"></div>
-                                                </template>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </template>
-
-                                <!-- BPDE OCR missing/ambiguous alerts & collapsible BPDE lines table -->
-                                <div x-show="(pricingLimits.bpde_missing_qty_alerts || []).length > 0" class="space-y-1 pt-2 border-t border-slate-500/20">
-                                    <div class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                                        Quantités BPDE à vérifier sur PDF (<span x-text="(pricingLimits.bpde_missing_qty_alerts || []).length"></span>)
-                                    </div>
-                                    <template x-for="(ma, midx) in (pricingLimits.bpde_missing_qty_alerts || [])" :key="'rpt-bpma-' + midx">
-                                        <div class="text-[10px] text-amber-800 dark:text-amber-200 font-mono" x-text="'• ' + ma"></div>
-                                    </template>
-                                </div>
-
-                                <div x-show="(pricingLimits.bpde_lines || []).length > 0 || true" class="pt-1 space-y-2">
-                                    <div class="flex flex-wrap items-center justify-between gap-2">
-                                        <button type="button" @click="bpdeOpen = !bpdeOpen"
-                                                x-show="(pricingLimits.bpde_lines || []).length > 0"
-                                                class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline">
-                                            <span x-text="bpdeOpen ? 'Masquer les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▴' : 'Voir les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▾'"></span>
-                                        </button>
-                                        <div class="flex flex-wrap items-center gap-1.5">
-                                            <input type="text" x-model="bpdePagesSpec" placeholder="Pages (auto)"
-                                                   title="Optionnel : numéros de pages PDF du BPDE, ex. 10,11"
-                                                   class="w-24 px-2 py-1 rounded-md bg-analysis-card border text-[10px] font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400">
-                                            <button type="button" @click="runAvisVisionVerify()" :disabled="avisVisionLoading"
-                                                    class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
-                                                <span x-text="avisVisionLoading ? 'Lecture Avis…' : 'Vérifier Avis (Vision)'"></span>
-                                            </button>
-                                            <button type="button" @click="runBpdeVisionVerify()" :disabled="bpdeVisionLoading"
-                                                    class="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
-                                                <span x-text="bpdeVisionLoading ? 'Analyse PDF…' : 'Vérifier BPDE via Vision IA'"></span>
-                                            </button>
-                                            <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
-                                                    @click="bpdeOpen = true; repriceBpdeLines()" :disabled="bpdeRepricing"
-                                                    class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
-                                                <span x-text="bpdeRepricing ? 'Chiffrage…' : 'Re-chiffrer BPDE'"></span>
-                                            </button>
-                                            <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
-                                                    @click="bpdeOpen = true; startBpdeEdit()"
-                                                    class="px-2.5 py-1 rounded-md bg-analysis-card border hover:border-emerald-500/50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-                                                    x-text="bpdeEditMode ? 'Annuler' : 'Modifier qtés / PU'"></button>
-                                        </div>
-                                    </div>
-
-                                    <p x-show="bpdeFeedback" x-cloak
-                                       class="text-[11px] rounded-lg px-2.5 py-1.5 border"
-                                       :class="bpdeFeedbackIsError ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-200'"
-                                       x-text="bpdeFeedback"></p>
-
-                                    <!-- Avis / RC Cover Vision Verify Preview (read-only diff vs DB) -->
-                                    <div x-show="avisVisionResult" x-cloak class="rounded-lg border border-indigo-500/40 bg-indigo-500/5 p-2.5 space-y-2">
-                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <div class="text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
-                                                Vérification Avis Vision IA — <span x-text="avisVisionResult?.pdf_file"></span>
-                                                (p.<span x-text="(avisVisionResult?.pages_scanned || []).join(', ')"></span>)
-                                            </div>
-                                            <button type="button" @click="avisVisionResult = null"
-                                                    class="px-2 py-0.5 rounded-md border bg-analysis-card text-[10px] text-slate-600 dark:text-slate-300">Fermer</button>
-                                        </div>
-                                        <div class="overflow-x-auto rounded border bg-analysis-card">
-                                            <table class="w-full text-[11px] text-left">
-                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                                                    <tr>
-                                                        <th class="px-2 py-1">Champ</th>
-                                                        <th class="px-2 py-1">Base (DB)</th>
-                                                        <th class="px-2 py-1">Avis PDF (Vision)</th>
-                                                        <th class="px-2 py-1">Statut</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody class="divide-y divide-slate-500/15">
-                                                    <template x-for="(ad, adIdx) in (avisVisionResult?.diff || [])" :key="'avd-' + adIdx">
-                                                        <tr>
-                                                            <td class="px-2 py-1 font-medium whitespace-nowrap" x-text="ad.label"></td>
-                                                            <td class="px-2 py-1 font-mono text-slate-500" x-text="ad.db_value"></td>
-                                                            <td class="px-2 py-1 font-mono text-slate-900 dark:text-slate-100" x-text="ad.vision_value"></td>
-                                                            <td class="px-2 py-1 whitespace-nowrap">
-                                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
-                                                                      :class="ad.status === 'mismatch' ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200' : (ad.status === 'match' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300')"
-                                                                      x-text="ad.status === 'match' ? 'OK' : (ad.status === 'mismatch' ? 'Écart DB' : (ad.status === 'vision_only' ? 'PDF seul' : (ad.status === 'info' ? 'Info' : 'Absent')))"></span>
-                                                            </td>
-                                                        </tr>
-                                                    </template>
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-
-                                    <!-- Vision IA Side-by-Side Diff Preview (Confirm before save) -->
-                                    <div x-show="bpdeVisionResult" x-cloak class="rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2.5 space-y-2">
-                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <div class="text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
-                                                Diff Vision IA — <span x-text="bpdeVisionResult?.pdf_file"></span>
-                                                (p.<span x-text="(bpdeVisionResult?.pages_scanned || []).join(', ')"></span>)
-                                            </div>
-                                            <div class="flex items-center gap-1.5">
-                                                <button type="button" @click="saveBpdeVisionDiff()" :disabled="bpdeSaving"
-                                                        class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold">
-                                                    <span x-text="bpdeSaving ? 'Enregistrement…' : 'Confirmer &amp; Enregistrer'"></span>
-                                                </button>
-                                                <button type="button" @click="bpdeVisionResult = null"
-                                                        class="px-2 py-1 rounded-md border bg-analysis-card text-[10px] text-slate-600 dark:text-slate-300">Fermer</button>
-                                            </div>
-                                        </div>
-                                        <div class="overflow-x-auto rounded border bg-analysis-card">
-                                            <table class="w-full text-[11px] text-left">
-                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                                                    <tr>
-                                                        <th class="px-2 py-1">OK</th>
-                                                        <th class="px-2 py-1">Réf</th>
-                                                        <th class="px-2 py-1">Page</th>
-                                                        <th class="px-2 py-1">Désignation</th>
-                                                        <th class="px-2 py-1 text-right">OCR</th>
-                                                        <th class="px-2 py-1 text-right">Vision (édit.)</th>
-                                                        <th class="px-2 py-1">Unité</th>
-                                                        <th class="px-2 py-1">Diff</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody class="divide-y divide-slate-500/15">
-                                                    <template x-for="(d, didx) in (bpdeVisionResult?.diff || [])" :key="'vd-' + didx">
-                                                        <tr>
-                                                            <td class="px-2 py-1"><input type="checkbox" x-model="d.apply" class="accent-emerald-600"></td>
-                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="d.ref"></td>
-                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="d.page ? 'p.' + d.page : '—'"></td>
-                                                            <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="d.designation"></td>
-                                                            <td class="px-2 py-1 text-right font-mono text-slate-500" x-text="d.old_qty != null ? d.old_qty : '—'"></td>
-                                                            <td class="px-2 py-1 text-right">
-                                                                <input type="number" step="any" x-model="d.edit_qty"
-                                                                       class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]">
-                                                            </td>
-                                                            <td class="px-2 py-1">
-                                                                <input type="text" x-model="d.edit_unit"
-                                                                       class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]">
-                                                            </td>
-                                                            <td class="px-2 py-1 whitespace-nowrap">
-                                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
-                                                                      :class="d.change_type === 'fill_missing' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (d.change_type === 'update_qty' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300' : 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300')"
-                                                                      x-text="d.change_type === 'fill_missing' ? 'Manquant complété' : (d.change_type === 'update_qty' ? 'Qté modifiée' : (d.change_type === 'still_missing' ? 'Illisible / vide' : (d.change_type === 'new_row' ? 'Nouvelle ligne' : 'Identique')))"></span>
-                                                            </td>
-                                                        </tr>
-                                                    </template>
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-
-                                    <!-- Existing / Editable BPDE lines table -->
-                                    <div x-show="bpdeOpen && !bpdeEditMode" x-cloak class="mt-2 overflow-x-auto rounded-lg border bg-analysis-card">
-                                        <table class="w-full text-[11px] text-left">
-                                            <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                                                <tr>
-                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Réf</th>
-                                                    <th class="px-2.5 py-1.5">Désignation</th>
-                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Unité</th>
-                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Qté</th>
-                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">PU achat HT</th>
-                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Total HT</th>
-                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Source</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody class="divide-y divide-slate-500/15">
-                                                <template x-for="(bl, bidx) in (pricingLimits.bpde_lines || [])" :key="'rpt-bl-' + bidx">
-                                                    <tr>
-                                                        <td class="px-2.5 py-1.5 font-mono whitespace-nowrap" x-text="bl.ref || '—'"></td>
-                                                        <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="bl.designation || '—'"></td>
-                                                        <td class="px-2.5 py-1.5 font-mono whitespace-nowrap text-slate-500" x-text="bl.unit || '—'"></td>
-                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold" x-text="bl.qty != null ? bl.qty : '—'"></td>
-                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums"
-                                                            :class="bl.pu_source === 'manual_quote' ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-amber-700 dark:text-amber-300'"
-                                                            x-text="bl.pu_ht != null ? (Math.round(bl.pu_ht).toLocaleString('fr-FR') + (bl.pu_source === 'ai_estimate' ? '*' : '')) : '—'"></td>
-                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold"
-                                                            x-text="bl.line_total_ht != null ? Math.round(bl.line_total_ht).toLocaleString('fr-FR') : '—'"></td>
-                                                        <td class="px-2.5 py-1.5 whitespace-nowrap">
-                                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
-                                                                  :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
-                                                                  x-text="bl.qty_ocr_status === 'verified_vision' ? ('Vision IA' + (bl.page ? ' p.' + bl.page : '')) : (bl.qty_ocr_status === 'verified_manual' ? 'Corrigé manuel' : (bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')))"></span>
-                                                        </td>
-                                                    </tr>
-                                                </template>
-                                            </tbody>
-                                            <tfoot x-show="pricingLimits.bpde_cost_rollup?.purchase_total_ht != null" class="border-t bg-analysis-inset text-[10px] font-mono">
-                                                <tr>
-                                                    <td colspan="5" class="px-2.5 py-1.5 text-right text-slate-600 dark:text-slate-300">
-                                                        Achat HT (<span x-text="pricingLimits.bpde_cost_rollup?.priced_lines + '/' + pricingLimits.bpde_cost_rollup?.total_lines"></span> lignes)
-                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht != null"
-                                                              x-text="' · + BFR/caution/garantie ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
-                                                    </td>
-                                                    <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white tabular-nums"
-                                                        x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ht || 0).toLocaleString('fr-FR') + ' HT'"></td>
-                                                    <td class="px-2.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
-                                                        x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ttc || 0).toLocaleString('fr-FR') + ' TTC'"></td>
-                                                </tr>
-                                            </tfoot>
-                                        </table>
-                                        <p x-show="(pricingLimits.bpde_lines || []).some(b => b.pu_source === 'ai_estimate')" class="px-2.5 py-1 text-[9px] text-amber-700 dark:text-amber-300 font-mono border-t border-slate-500/15">
-                                            * Estimation IA indicative — cliquez « Modifier qtés / PU » pour saisir vos devis fournisseurs réels.
-                                        </p>
-                                    </div>
-
-                                    <!-- Inline Manual Edit Table -->
-                                    <div x-show="bpdeOpen && bpdeEditMode" x-cloak class="mt-2 space-y-2 rounded-lg border border-emerald-500/35 bg-analysis-card p-2">
-                                        <div class="overflow-x-auto">
-                                            <table class="w-full text-[11px] text-left">
-                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                                                    <tr>
-                                                        <th class="px-2 py-1">Réf</th>
-                                                        <th class="px-2 py-1">Désignation</th>
-                                                        <th class="px-2 py-1">Unité</th>
-                                                        <th class="px-2 py-1 text-right">Qté</th>
-                                                        <th class="px-2 py-1 text-right">PU achat HT</th>
-                                                        <th class="px-2 py-1">Page</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody class="divide-y divide-slate-500/15">
-                                                    <template x-for="(dr, drIdx) in bpdeDraftRows" :key="'dr-' + drIdx">
-                                                        <tr>
-                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="dr.ref"></td>
-                                                            <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="dr.designation"></td>
-                                                            <td class="px-2 py-1"><input type="text" x-model="dr.unit" class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
-                                                            <td class="px-2 py-1 text-right"><input type="number" step="any" x-model="dr.qty" class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
-                                                            <td class="px-2 py-1 text-right"><input type="number" step="any" placeholder="Devis HT" @input="dr.pu_source = 'manual_quote'" x-model="dr.pu_ht" class="w-24 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
-                                                            <td class="px-2 py-1"><input type="number" min="1" x-model="dr.page" class="w-12 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
-                                                        </tr>
-                                                    </template>
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                        <div class="flex justify-end gap-2">
-                                            <button type="button" @click="bpdeEditMode = false"
-                                                    class="px-2.5 py-1 rounded-md border text-[10px] text-slate-600 dark:text-slate-300">Annuler</button>
-                                            <button type="button" @click="saveBpdeManualEdits()" :disabled="bpdeSaving"
-                                                    class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold">
-                                                <span x-text="bpdeSaving ? 'Enregistrement…' : 'Enregistrer corrections'"></span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </template>
-
-                        <!-- Grouped Executive Financial Dashboard (3 coherent groups + formula tooltips) -->
-                        <div class="ms-kpi-grid">
-                            <!-- Group 1: Prix & Coût -->
-                            <div class="p-3.5 rounded-xl bg-analysis-inset border space-y-2">
-                                <div class="flex items-center justify-between">
-                                    <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Prix &amp; Coût</span>
-                                    <span class="ms-tooltip text-[11px] text-slate-400 cursor-help" tabindex="0">ⓘ
-                                        <span class="ms-tooltip-body">Coût complet HT = achat estimé + transport + coût de financement + marge de risque (calcul déterministe indicatif).</span>
-                                    </span>
-                                </div>
-                                <div class="flex items-baseline justify-between gap-2">
-                                    <div>
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400">Prix recommandé HT</div>
-                                        <div class="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="formatMad(recommendedPrice.selling_price_ht)"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="formatMad(recommendedPrice.selling_price_ttc) + ' TTC'"></div>
-                                    </div>
-                                    <div class="text-right">
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400">Coût complet HT</div>
-                                        <div class="text-base font-bold text-slate-900 dark:text-white tabular-nums" x-text="formatMad(recommendedPrice.full_cost_ht)"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="'Achat ' + formatMad(recommendedPrice.purchase_cost_ht)"></div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Group 2: Rentabilité & Espérance -->
-                            <div class="p-3.5 rounded-xl bg-analysis-inset border space-y-2">
-                                <div class="flex items-center justify-between">
-                                    <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Rentabilité &amp; EV</span>
-                                    <span class="ms-tooltip text-[11px] text-slate-400 cursor-help" tabindex="0">ⓘ
-                                        <span class="ms-tooltip-body">Espérance (EV) = P(gain) × marge attendue − coût de préparation (estimation indicative ; P(gain) = 1 / nb devis observés).</span>
-                                    </span>
-                                </div>
-                                <div class="flex items-baseline justify-between gap-2">
-                                    <div>
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400">Marge cible</div>
-                                        <div class="text-lg font-bold text-cyan-700 dark:text-cyan-300 tabular-nums" x-text="formatPct(recommendedPrice.margin_pct)"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="formatMad(recommendedPrice.margin_amount)"></div>
-                                    </div>
-                                    <div class="text-right">
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400">Espérance (EV)</div>
-                                        <div class="text-base font-bold tabular-nums"
-                                             :class="Number(commercial.expected_value || 0) >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'"
-                                             x-text="formatMad(commercial.expected_value)"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="'P(gain) ' + formatPct((commercial.win_probability || 0) * 100)"></div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Group 3: Concurrence & Délais -->
-                            <div class="p-3.5 rounded-xl bg-analysis-inset border space-y-2">
-                                <div class="flex items-center justify-between">
-                                    <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Concurrence &amp; Effort</span>
-                                    <span class="ms-tooltip text-[11px] text-slate-400 cursor-help" tabindex="0">ⓘ
-                                        <span class="ms-tooltip-body">Moyenne historique observée pour cet acheteur / segment et temps restant estimé en jours ouvrés avant clôture.</span>
-                                    </span>
-                                </div>
-                                <div class="flex items-baseline justify-between gap-2">
-                                    <div>
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400">Concurrence</div>
-                                        <div class="text-lg font-bold text-indigo-700 dark:text-indigo-300 tabular-nums" x-text="(competition.historical_bidder_count ?? '—') + ' devis'"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="'Niveau : ' + levelLabel(competition.competition_level)"></div>
-                                    </div>
-                                    <div class="text-right">
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400">Délai &amp; Effort</div>
-                                        <div class="text-base font-bold text-amber-700 dark:text-amber-300 tabular-nums" x-text="delivery.working_days_remaining != null ? (Number(delivery.working_days_remaining).toFixed(1) + ' j') : 'N/C'"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="'Prép. ' + (commercial.preparation_effort_jh ?? '—') + ' j/h'"></div>
-                                    </div>
-                                </div>
-                            </div>
+                                <div class="text-base sm:text-lg font-extrabold text-emerald-700 dark:text-emerald-300 font-mono" x-text="computedTimeline?.first_payment_fr || (opportunity.payment_terms_days ? 'J+' + opportunity.payment_terms_days : '—')"></div>
+                                <div class="text-[10px] font-mono text-emerald-800/80 dark:text-emerald-200/80" x-text="computedTimeline?.first_payment_stress_fr ? ('Stress : ' + computedTimeline.first_payment_stress_fr) : (pricingLimits?.payment_calendar?.cadence_label || 'Voir calendrier')"></div>
+                            </button>
+                            <button type="button" @click="activeTab = 'timeline'; timelineOpen = true" class="text-left p-3 rounded-xl bg-analysis-inset border hover:border-cyan-500/50 transition-colors space-y-0.5">
+                                <div class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Trésorerie (Pic BFR)</div>
+                                <div class="text-base sm:text-lg font-bold text-cyan-700 dark:text-cyan-300 font-mono tabular-nums" x-text="pricingLimits?.payment_calendar?.base?.peak_bfr_mad != null ? formatMad(pricingLimits.payment_calendar.base.peak_bfr_mad) : formatMad(commercial.working_capital?.cash_before_delivery_ht)"></div>
+                                <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums" x-text="'Fin. ' + (pricingLimits?.payment_calendar?.base?.financing_cost_ht != null ? formatMad(pricingLimits.payment_calendar.base.financing_cost_ht) : '—') + ' · ' + (pricingLimits?.payment_calendar?.retenue_garantie_pct > 0 ? ('Ret. ' + pricingLimits.payment_calendar.retenue_garantie_pct + '%') : 'Sans ret.')"></div>
+                            </button>
                         </div>
 
                         <!-- 4-Category Issue Architecture (separates hard blockers from unresolved verifications & risks) -->
@@ -1466,33 +825,46 @@
                         </div>
                     </section>
 
-                    <!-- Sticky Tab Bar -->
-                    <nav class="no-print flex items-center gap-1.5 overflow-x-auto pb-1">
-                        <button type="button" @click="activeTab = 'synthesis'"
-                                :class="activeTab === 'synthesis' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
-                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
-                            📊 Synthèse &amp; Q/R (<span x-text="qaList.length"></span>)
-                        </button>
-                        <button type="button" @click="activeTab = 'documents'"
-                                :class="activeTab === 'documents' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
-                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
-                            📑 Documents (<span x-text="allDocCount"></span>)
-                        </button>
-                        <button type="button" @click="activeTab = 'pricing'"
-                                :class="activeTab === 'pricing' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
-                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
-                            💰 Prix &amp; Sourcing
-                        </button>
-                        <button type="button" @click="activeTab = 'risks'"
-                                :class="activeTab === 'risks' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
-                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
-                            ⚠️ Risques &amp; Action (<span x-text="(report.risk_register || []).length"></span>)
-                        </button>
-                        <button type="button" @click="activeTab = 'audit'"
-                                :class="activeTab === 'audit' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
-                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
-                            ⚔️ Concurrence &amp; Audit
-                        </button>
+                    <!-- Sticky 5-Act Decision Navigation Bar & Role Lens Toggle -->
+                    <nav class="no-print sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 bg-slate-950/90 backdrop-blur border border-slate-800 rounded-2xl p-1.5">
+                        <div class="flex items-center gap-1 overflow-x-auto">
+                            <button type="button" @click="activeTab = 'synthesis'"
+                                    :class="activeTab === 'synthesis' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                    class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
+                                1 · Décision &amp; Q/R (<span x-text="qaList.length"></span>)
+                            </button>
+                            <button type="button" @click="activeTab = 'documents'"
+                                    :class="activeTab === 'documents' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                    class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
+                                2 · Éligibilité &amp; Docs (<span x-text="allDocCount"></span>)
+                            </button>
+                            <button type="button" @click="activeTab = 'pricing'"
+                                    :class="activeTab === 'pricing' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                    class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
+                                3 · Prix, Marge &amp; BPDE
+                            </button>
+                            <button type="button" @click="activeTab = 'timeline'; timelineOpen = true"
+                                    :class="activeTab === 'timeline' ? 'bg-cyan-400 text-slate-950 font-bold border-cyan-300' : 'bg-slate-900 text-cyan-200 border-slate-800 hover:border-cyan-700'"
+                                    class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
+                                4 · Paiements &amp; Calendrier
+                            </button>
+                            <button type="button" @click="activeTab = 'risks'"
+                                    :class="activeTab === 'risks' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                    class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
+                                5 · Risques &amp; Plan (<span x-text="(report.risk_register || []).length"></span>)
+                            </button>
+                            <button type="button" @click="activeTab = 'audit'"
+                                    :class="activeTab === 'audit' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                    class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
+                                Annexes &amp; Audit
+                            </button>
+                        </div>
+                        <div class="hidden md:inline-flex items-center gap-0.5 rounded-xl bg-slate-900 border border-slate-800 p-0.5 text-[10px] font-mono shrink-0">
+                            <button type="button" @click="setLens('all')" :class="activeLens === 'all' ? 'bg-slate-700 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">Tous</button>
+                            <button type="button" @click="setLens('gm')" :class="activeLens === 'gm' ? 'bg-emerald-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">GM</button>
+                            <button type="button" @click="setLens('cfo')" :class="activeLens === 'cfo' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">CFO</button>
+                            <button type="button" @click="setLens('presales')" :class="activeLens === 'presales' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">Avant-Vente</button>
+                        </div>
                     </nav>
 
                     <!-- TAB 1: SYNTHÈSE & 12 Q/R -->
@@ -1790,6 +1162,333 @@
 
                     <!-- TAB 3: PRIX & SOURCING -->
                     <section x-show="activeTab === 'pricing'" x-cloak class="space-y-3">
+                        <div class="bg-analysis-card rounded-2xl border p-4 sm:p-5">
+                        <!-- Always-visible 4-layer Pricing Limits & Corridor Card (Report View) -->
+                        <template x-if="pricingLimits">
+                            <div x-data="{ bpdeOpen: false }" class="rounded-xl bg-analysis-inset border border-emerald-500/35 p-3.5 sm:p-4 space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-xs font-bold text-slate-900 dark:text-white">Limites de Prix &amp; Corridor</span>
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
+                                              x-text="pricingLimits.thresholds_source === 'DOCUMENT_EXPLICIT' ? 'Seuils explicites RC/CPS' : (pricingLimits.regulation_regime === 'internal_sdl' ? 'Règlement interne SDL (indicatif)' : 'Décret 2-22-431 · Art. 44')"></span>
+                                        <span x-show="pricingLimits.estimation_scope && pricingLimits.estimation_scope !== 'unknown'"
+                                              class="px-2 py-0.5 rounded-full text-[10px] font-mono border border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-300"
+                                              x-text="(pricingLimits.estimation_scope === 'annual' ? 'Base annuelle' : pricingLimits.estimation_scope) + (pricingLimits.reconductible_max_years ? ' · reconductible ' + pricingLimits.reconductible_max_years + ' ans' : '')"></span>
+                                    </div>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                                          :class="pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-200' : (pricingLimits.profitability_status === 'VIABLE' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200')"
+                                          x-text="pricingLimits.profitability_status === 'NEEDS_QUOTES' ? 'Devis fournisseur requis' : (pricingLimits.profitability_status === 'UNPROFITABLE_BELOW_COST' ? 'ALERTE : coût > plafond' : (pricingLimits.profitability_status === 'TIGHT' ? 'Marge serrée' : 'Zone viable'))"></span>
+                                </div>
+
+                                <!-- 4 key bounds -->
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Plancher (<span x-text="pricingLimits.abnormally_low_pct + '%'"></span>)</span>
+                                        <span class="font-bold text-amber-700 dark:text-amber-300 tabular-nums" x-text="pricingLimits.legal_low_ttc != null ? Math.round(pricingLimits.legal_low_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
+                                        <span x-show="pricingLimits.hard_floor_driver" class="block text-[9px] text-slate-500 dark:text-slate-400 truncate" x-text="pricingLimits.hard_floor_driver === 'ECONOMIC_BREAK_EVEN' ? 'Driver : coût réel' : 'Driver : seuil bas'"></span>
+                                    </div>
+                                    <div class="rounded-lg bg-analysis-card border border-emerald-500/35 px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Estimation MO</span>
+                                        <span class="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="pricingLimits.estimation_mad_ttc != null ? Math.round(pricingLimits.estimation_mad_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
+                                        <span x-show="pricingLimits.estimation_mad_ht != null" class="block text-[9px] text-slate-500 dark:text-slate-400 tabular-nums" x-text="Math.round(pricingLimits.estimation_mad_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+                                    </div>
+                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400" x-text="pricingLimits.bdc_cap_applied ? 'Plafond BDC Art. 91' : ('Plafond (+' + pricingLimits.excessive_high_pct + '%)')"></span>
+                                        <span class="font-bold text-rose-700 dark:text-rose-300 tabular-nums" x-text="pricingLimits.hard_ceiling_ttc != null ? Math.round(pricingLimits.hard_ceiling_ttc).toLocaleString('fr-FR') + ' DH TTC' : '—'"></span>
+                                        <span x-show="pricingLimits.target_zone_low_ttc != null && pricingLimits.target_zone_high_ttc != null" class="block text-[9px] text-cyan-700 dark:text-cyan-300 tabular-nums" x-text="'Cible : ' + Math.round(pricingLimits.target_zone_low_ttc/1000) + 'k–' + Math.round(pricingLimits.target_zone_high_ttc/1000) + 'k'"></span>
+                                    </div>
+                                    <div class="rounded-lg bg-analysis-card border px-2.5 py-2">
+                                        <span class="block text-[9px] uppercase text-slate-500 dark:text-slate-400">Point mort coût</span>
+                                        <span class="font-bold tabular-nums"
+                                              :class="pricingLimits.economic_floor_reliable ? 'text-slate-900 dark:text-white' : 'text-amber-700 dark:text-amber-300'"
+                                              x-text="pricingLimits.economic_floor_reliable && pricingLimits.economic_break_even_ttc != null ? Math.round(pricingLimits.economic_break_even_ttc).toLocaleString('fr-FR') + ' DH TTC' : (pricingLimits.bpde_cost_rollup?.break_even_ttc != null ? ('~' + Math.round(pricingLimits.bpde_cost_rollup.break_even_ttc).toLocaleString('fr-FR') + ' DH (est.)') : 'Devis requis')"></span>
+                                        <span class="block text-[9px] text-slate-500 dark:text-slate-400"
+                                              x-text="pricingLimits.source_tags?.economic_floor === 'VERIFIED_BPDE_QUOTES' ? 'Devis BPDE vérifiés' : (pricingLimits.source_tags?.economic_floor === 'AI_BPDE_ESTIMATE' ? ('Est. IA ' + pricingLimits.bpde_cost_rollup.priced_lines + '/' + pricingLimits.bpde_cost_rollup.total_lines + ' — à confirmer') : (pricingLimits.source_tags?.economic_floor === 'PARTIAL_BPDE_QUOTES' ? ('Partiel ' + pricingLimits.bpde_cost_rollup.priced_lines + '/' + pricingLimits.bpde_cost_rollup.total_lines + ' lignes') : (pricingLimits.economic_floor_reliable ? 'Fiable' : ('Coût ' + (pricingLimits.cost_reliability || 'non fiable')))))"></span>
+                                    </div>
+                                </div>
+
+                                <!-- Visual horizontal corridor bar -->
+                                <template x-if="pricingLimits?.bar?.legal_low_pct != null && pricingLimits?.bar?.legal_ceiling_pct != null">
+                                    <div class="space-y-1.5">
+                                        <div class="relative h-3.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                            <div class="absolute inset-y-0 bg-emerald-500/25 border-x border-emerald-500/60"
+                                                 :style="`left:${pricingLimits.bar.legal_low_pct}%;width:${Math.max(4, pricingLimits.bar.legal_ceiling_pct - pricingLimits.bar.legal_low_pct)}%`"
+                                                 title="Corridor légal / indicatif"></div>
+                                            <div x-show="pricingLimits.bar.target_low_pct != null && pricingLimits.bar.target_high_pct != null"
+                                                 class="absolute inset-y-0 bg-cyan-500/45"
+                                                 :style="`left:${pricingLimits.bar.target_low_pct}%;width:${Math.max(3, (pricingLimits.bar.target_high_pct || 0) - (pricingLimits.bar.target_low_pct || 0))}%`"
+                                                 title="Zone cible recommandée"></div>
+                                            <div x-show="pricingLimits.bar.estimation_pct != null"
+                                                 class="absolute inset-y-0 w-1 bg-slate-900 dark:bg-white shadow"
+                                                 :style="`left:${pricingLimits.bar.estimation_pct}%`"
+                                                 title="Estimation MO TTC"></div>
+                                            <div x-show="pricingLimits.bar.break_even_pct != null"
+                                                 class="absolute inset-y-0 w-1 bg-amber-500"
+                                                 :style="`left:${pricingLimits.bar.break_even_pct}%`"
+                                                 title="Point mort économique TTC"></div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400">
+                                            <span x-text="pricingLimits.target_zone_label"></span>
+                                            <span class="font-mono flex flex-wrap items-center gap-2">
+                                                <span><i class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 mr-1"></i>Corridor</span>
+                                                <span><i class="inline-block w-2 h-2 rounded-sm bg-cyan-500/60 mr-1"></i>Cible</span>
+                                                <span><i class="inline-block w-1.5 h-2.5 bg-slate-900 dark:bg-white mr-1"></i>Est. MO</span>
+                                                <span x-show="pricingLimits.bar.break_even_pct != null"><i class="inline-block w-1.5 h-2.5 bg-amber-500 mr-1"></i>Point mort</span>
+                                            </span>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <p x-show="pricingLimits.regulation_note" class="text-[11px] text-cyan-800 dark:text-cyan-200 bg-cyan-500/10 border border-cyan-500/30 rounded-lg px-2.5 py-1.5" x-text="pricingLimits.regulation_note"></p>
+
+                                <!-- Contractual terms strip -->
+                                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                                    <span x-show="pricingLimits.payment_days != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Paiement : ' + pricingLimits.payment_days + ' j'"></span>
+                                    <span x-show="pricingLimits.warranty_months != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Garantie : ' + pricingLimits.warranty_months + ' mois'"></span>
+                                    <span x-show="pricingLimits.caution_provisoire_mad != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Caution prov. : ' + Math.round(pricingLimits.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' + (pricingLimits.caution_pct_of_estimation != null ? ' (' + pricingLimits.caution_pct_of_estimation + '%)' : '')"></span>
+                                    <span x-show="pricingLimits.caution_definitive_pct != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Caution déf. : ' + pricingLimits.caution_definitive_pct + '%'"></span>
+                                    <span x-show="pricingLimits.retenue_garantie_pct != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Retenue garantie : ' + pricingLimits.retenue_garantie_pct + '%'"></span>
+                                    <span x-show="pricingLimits.penalty_per_day_mad != null" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Pénalité : ' + Math.round(pricingLimits.penalty_per_day_mad).toLocaleString('fr-FR') + ' DH/j' + (pricingLimits.penalty_cap_pct != null ? ' (max ' + pricingLimits.penalty_cap_pct + '%)' : '')"></span>
+                                    <span x-show="pricingLimits.price_nature && pricingLimits.price_nature !== 'unknown'" class="px-2 py-0.5 rounded-md bg-analysis-card border text-slate-700 dark:text-slate-200" x-text="'Prix : ' + pricingLimits.price_nature"></span>
+                                </div>
+
+                                <!-- BPDE OCR missing/ambiguous alerts & collapsible BPDE lines table -->
+                                <div x-show="(pricingLimits.bpde_missing_qty_alerts || []).length > 0" class="space-y-1 pt-2 border-t border-slate-500/20">
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                        Quantités BPDE à vérifier sur PDF (<span x-text="(pricingLimits.bpde_missing_qty_alerts || []).length"></span>)
+                                    </div>
+                                    <template x-for="(ma, midx) in (pricingLimits.bpde_missing_qty_alerts || [])" :key="'rpt-bpma-' + midx">
+                                        <div class="text-[10px] text-amber-800 dark:text-amber-200 font-mono" x-text="'• ' + ma"></div>
+                                    </template>
+                                </div>
+
+                                <div x-show="(pricingLimits.bpde_lines || []).length > 0 || true" class="pt-1 space-y-2">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <button type="button" @click="bpdeOpen = !bpdeOpen"
+                                                x-show="(pricingLimits.bpde_lines || []).length > 0"
+                                                class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline">
+                                            <span x-text="bpdeOpen ? 'Masquer les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▴' : 'Voir les lignes BPDE extraites (' + pricingLimits.bpde_lines.length + ') ▾'"></span>
+                                        </button>
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <input type="text" x-model="bpdePagesSpec" placeholder="Pages (auto)"
+                                                   title="Optionnel : numéros de pages PDF du BPDE, ex. 10,11"
+                                                   class="w-24 px-2 py-1 rounded-md bg-analysis-card border text-[10px] font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400">
+                                            <button type="button" @click="runAvisVisionVerify()" :disabled="avisVisionLoading"
+                                                    class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
+                                                <span x-text="avisVisionLoading ? 'Lecture Avis…' : 'Vérifier Avis (Vision)'"></span>
+                                            </button>
+                                            <button type="button" @click="runBpdeVisionVerify()" :disabled="bpdeVisionLoading"
+                                                    class="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
+                                                <span x-text="bpdeVisionLoading ? 'Analyse PDF…' : 'Vérifier BPDE via Vision IA'"></span>
+                                            </button>
+                                            <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
+                                                    @click="bpdeOpen = true; repriceBpdeLines()" :disabled="bpdeRepricing"
+                                                    class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold whitespace-nowrap">
+                                                <span x-text="bpdeRepricing ? 'Chiffrage…' : 'Re-chiffrer BPDE'"></span>
+                                            </button>
+                                            <button type="button" x-show="(pricingLimits.bpde_lines || []).length > 0"
+                                                    @click="bpdeOpen = true; startBpdeEdit()"
+                                                    class="px-2.5 py-1 rounded-md bg-analysis-card border hover:border-emerald-500/50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                                    x-text="bpdeEditMode ? 'Annuler' : 'Modifier qtés / PU'"></button>
+                                        </div>
+                                    </div>
+
+                                    <p x-show="bpdeFeedback" x-cloak
+                                       class="text-[11px] rounded-lg px-2.5 py-1.5 border"
+                                       :class="bpdeFeedbackIsError ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-200'"
+                                       x-text="bpdeFeedback"></p>
+
+                                    <!-- Avis / RC Cover Vision Verify Preview (read-only diff vs DB) -->
+                                    <div x-show="avisVisionResult" x-cloak class="rounded-lg border border-indigo-500/40 bg-indigo-500/5 p-2.5 space-y-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
+                                                Vérification Avis Vision IA — <span x-text="avisVisionResult?.pdf_file"></span>
+                                                (p.<span x-text="(avisVisionResult?.pages_scanned || []).join(', ')"></span>)
+                                            </div>
+                                            <button type="button" @click="avisVisionResult = null"
+                                                    class="px-2 py-0.5 rounded-md border bg-analysis-card text-[10px] text-slate-600 dark:text-slate-300">Fermer</button>
+                                        </div>
+                                        <div class="overflow-x-auto rounded border bg-analysis-card">
+                                            <table class="w-full text-[11px] text-left">
+                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                    <tr>
+                                                        <th class="px-2 py-1">Champ</th>
+                                                        <th class="px-2 py-1">Base (DB)</th>
+                                                        <th class="px-2 py-1">Avis PDF (Vision)</th>
+                                                        <th class="px-2 py-1">Statut</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-500/15">
+                                                    <template x-for="(ad, adIdx) in (avisVisionResult?.diff || [])" :key="'avd-' + adIdx">
+                                                        <tr>
+                                                            <td class="px-2 py-1 font-medium whitespace-nowrap" x-text="ad.label"></td>
+                                                            <td class="px-2 py-1 font-mono text-slate-500" x-text="ad.db_value"></td>
+                                                            <td class="px-2 py-1 font-mono text-slate-900 dark:text-slate-100" x-text="ad.vision_value"></td>
+                                                            <td class="px-2 py-1 whitespace-nowrap">
+                                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
+                                                                      :class="ad.status === 'mismatch' ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200' : (ad.status === 'match' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300')"
+                                                                      x-text="ad.status === 'match' ? 'OK' : (ad.status === 'mismatch' ? 'Écart DB' : (ad.status === 'vision_only' ? 'PDF seul' : (ad.status === 'info' ? 'Info' : 'Absent')))"></span>
+                                                            </td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    <!-- Vision IA Side-by-Side Diff Preview (Confirm before save) -->
+                                    <div x-show="bpdeVisionResult" x-cloak class="rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2.5 space-y-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
+                                                Diff Vision IA — <span x-text="bpdeVisionResult?.pdf_file"></span>
+                                                (p.<span x-text="(bpdeVisionResult?.pages_scanned || []).join(', ')"></span>)
+                                            </div>
+                                            <div class="flex items-center gap-1.5">
+                                                <button type="button" @click="saveBpdeVisionDiff()" :disabled="bpdeSaving"
+                                                        class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold">
+                                                    <span x-text="bpdeSaving ? 'Enregistrement…' : 'Confirmer &amp; Enregistrer'"></span>
+                                                </button>
+                                                <button type="button" @click="bpdeVisionResult = null"
+                                                        class="px-2 py-1 rounded-md border bg-analysis-card text-[10px] text-slate-600 dark:text-slate-300">Fermer</button>
+                                            </div>
+                                        </div>
+                                        <div class="overflow-x-auto rounded border bg-analysis-card">
+                                            <table class="w-full text-[11px] text-left">
+                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                    <tr>
+                                                        <th class="px-2 py-1">OK</th>
+                                                        <th class="px-2 py-1">Réf</th>
+                                                        <th class="px-2 py-1">Page</th>
+                                                        <th class="px-2 py-1">Désignation</th>
+                                                        <th class="px-2 py-1 text-right">OCR</th>
+                                                        <th class="px-2 py-1 text-right">Vision (édit.)</th>
+                                                        <th class="px-2 py-1">Unité</th>
+                                                        <th class="px-2 py-1">Diff</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-500/15">
+                                                    <template x-for="(d, didx) in (bpdeVisionResult?.diff || [])" :key="'vd-' + didx">
+                                                        <tr>
+                                                            <td class="px-2 py-1"><input type="checkbox" x-model="d.apply" class="accent-emerald-600"></td>
+                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="d.ref"></td>
+                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="d.page ? 'p.' + d.page : '—'"></td>
+                                                            <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="d.designation"></td>
+                                                            <td class="px-2 py-1 text-right font-mono text-slate-500" x-text="d.old_qty != null ? d.old_qty : '—'"></td>
+                                                            <td class="px-2 py-1 text-right">
+                                                                <input type="number" step="any" x-model="d.edit_qty"
+                                                                       class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]">
+                                                            </td>
+                                                            <td class="px-2 py-1">
+                                                                <input type="text" x-model="d.edit_unit"
+                                                                       class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]">
+                                                            </td>
+                                                            <td class="px-2 py-1 whitespace-nowrap">
+                                                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
+                                                                      :class="d.change_type === 'fill_missing' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (d.change_type === 'update_qty' ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300' : 'bg-slate-500/10 border-slate-500/30 text-slate-600 dark:text-slate-300')"
+                                                                      x-text="d.change_type === 'fill_missing' ? 'Manquant complété' : (d.change_type === 'update_qty' ? 'Qté modifiée' : (d.change_type === 'still_missing' ? 'Illisible / vide' : (d.change_type === 'new_row' ? 'Nouvelle ligne' : 'Identique')))"></span>
+                                                            </td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    <!-- Existing / Editable BPDE lines table -->
+                                    <div x-show="bpdeOpen && !bpdeEditMode" x-cloak class="mt-2 overflow-x-auto rounded-lg border bg-analysis-card">
+                                        <table class="w-full text-[11px] text-left">
+                                            <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                <tr>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Réf</th>
+                                                    <th class="px-2.5 py-1.5">Désignation</th>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Unité</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Qté</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">PU achat HT</th>
+                                                    <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Total HT</th>
+                                                    <th class="px-2.5 py-1.5 whitespace-nowrap">Source</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody class="divide-y divide-slate-500/15">
+                                                <template x-for="(bl, bidx) in (pricingLimits.bpde_lines || [])" :key="'rpt-bl-' + bidx">
+                                                    <tr>
+                                                        <td class="px-2.5 py-1.5 font-mono whitespace-nowrap" x-text="bl.ref || '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="bl.designation || '—'"></td>
+                                                        <td class="px-2.5 py-1.5 font-mono whitespace-nowrap text-slate-500" x-text="bl.unit || '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold" x-text="bl.qty != null ? bl.qty : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums"
+                                                            :class="bl.pu_source === 'manual_quote' ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-amber-700 dark:text-amber-300'"
+                                                            x-text="bl.pu_ht != null ? (Math.round(bl.pu_ht).toLocaleString('fr-FR') + (bl.pu_source === 'ai_estimate' ? '*' : '')) : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-semibold"
+                                                            x-text="bl.line_total_ht != null ? Math.round(bl.line_total_ht).toLocaleString('fr-FR') : '—'"></td>
+                                                        <td class="px-2.5 py-1.5 whitespace-nowrap">
+                                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
+                                                                  :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
+                                                                  x-text="bl.qty_ocr_status === 'verified_vision' ? ('Vision IA' + (bl.page ? ' p.' + bl.page : '')) : (bl.qty_ocr_status === 'verified_manual' ? 'Corrigé manuel' : (bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')))"></span>
+                                                        </td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                            <tfoot x-show="pricingLimits.bpde_cost_rollup?.purchase_total_ht != null" class="border-t bg-analysis-inset text-[10px] font-mono">
+                                                <tr>
+                                                    <td colspan="5" class="px-2.5 py-1.5 text-right text-slate-600 dark:text-slate-300">
+                                                        Achat HT (<span x-text="pricingLimits.bpde_cost_rollup?.priced_lines + '/' + pricingLimits.bpde_cost_rollup?.total_lines"></span> lignes)
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht != null"
+                                                              x-text="' · + BFR/caution/garantie ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+                                                    </td>
+                                                    <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white tabular-nums"
+                                                        x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ht || 0).toLocaleString('fr-FR') + ' HT'"></td>
+                                                    <td class="px-2.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
+                                                        x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ttc || 0).toLocaleString('fr-FR') + ' TTC'"></td>
+                                                </tr>
+                                            </tfoot>
+                                        </table>
+                                        <p x-show="(pricingLimits.bpde_lines || []).some(b => b.pu_source === 'ai_estimate')" class="px-2.5 py-1 text-[9px] text-amber-700 dark:text-amber-300 font-mono border-t border-slate-500/15">
+                                            * Estimation IA indicative — cliquez « Modifier qtés / PU » pour saisir vos devis fournisseurs réels.
+                                        </p>
+                                    </div>
+
+                                    <!-- Inline Manual Edit Table -->
+                                    <div x-show="bpdeOpen && bpdeEditMode" x-cloak class="mt-2 space-y-2 rounded-lg border border-emerald-500/35 bg-analysis-card p-2">
+                                        <div class="overflow-x-auto">
+                                            <table class="w-full text-[11px] text-left">
+                                                <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                    <tr>
+                                                        <th class="px-2 py-1">Réf</th>
+                                                        <th class="px-2 py-1">Désignation</th>
+                                                        <th class="px-2 py-1">Unité</th>
+                                                        <th class="px-2 py-1 text-right">Qté</th>
+                                                        <th class="px-2 py-1 text-right">PU achat HT</th>
+                                                        <th class="px-2 py-1">Page</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-500/15">
+                                                    <template x-for="(dr, drIdx) in bpdeDraftRows" :key="'dr-' + drIdx">
+                                                        <tr>
+                                                            <td class="px-2 py-1 font-mono whitespace-nowrap" x-text="dr.ref"></td>
+                                                            <td class="px-2 py-1 text-slate-700 dark:text-slate-200 max-w-xs" x-text="dr.designation"></td>
+                                                            <td class="px-2 py-1"><input type="text" x-model="dr.unit" class="w-20 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
+                                                            <td class="px-2 py-1 text-right"><input type="number" step="any" x-model="dr.qty" class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
+                                                            <td class="px-2 py-1 text-right"><input type="number" step="any" placeholder="Devis HT" @input="dr.pu_source = 'manual_quote'" x-model="dr.pu_ht" class="w-24 px-1.5 py-0.5 rounded border bg-analysis-inset text-right font-mono text-[11px]"></td>
+                                                            <td class="px-2 py-1"><input type="number" min="1" x-model="dr.page" class="w-12 px-1.5 py-0.5 rounded border bg-analysis-inset font-mono text-[10px]"></td>
+                                                        </tr>
+                                                    </template>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div class="flex justify-end gap-2">
+                                            <button type="button" @click="bpdeEditMode = false"
+                                                    class="px-2.5 py-1 rounded-md border text-[10px] text-slate-600 dark:text-slate-300">Annuler</button>
+                                            <button type="button" @click="saveBpdeManualEdits()" :disabled="bpdeSaving"
+                                                    class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-bold">
+                                                <span x-text="bpdeSaving ? 'Enregistrement…' : 'Enregistrer corrections'"></span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+
+                        </div>
                         <!-- Unified Grounded Cost, Wholesaler Stock & Confidence Module (same as Post-Mortem!) -->
                         <div x-show="simGroundedCost?.lines?.length" class="bg-analysis-card rounded-2xl border p-4 sm:p-5">
                             {% include "partials/cost_price_module.html" %}
@@ -2023,6 +1722,285 @@
                             <p x-show="!priceEvidenceLoading && priceEvidence.length === 0" class="text-[11px] text-slate-500">
                                 Aucune preuve de prix enregistrée pour cette offre. Ajoutez un devis fournisseur écrit ou lancez une recherche ci-dessus.
                             </p>
+                        </div>
+                    </section>
+
+
+                    <!-- ACT 4: PAIEMENTS & CALENDRIER PROJET (CFO / PROJET) -->
+                    <section x-show="activeTab === 'timeline'" x-cloak class="space-y-3">
+                        <div class="bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-3">
+                                <!-- Universal Master Project & Payment Timeline (AO & BDC) -->
+                                <template x-if="pricingLimits.payment_calendar && computedTimeline">
+                                    <div x-data="{ pcalSc: 'base' }" class="pt-3 border-t border-slate-500/20 space-y-3">
+                                        <!-- Header bar + interactive T0 simulator -->
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <button type="button" @click="timelineOpen = !timelineOpen"
+                                                    class="text-xs font-bold text-slate-900 dark:text-white hover:text-cyan-400 flex flex-wrap items-center gap-2">
+                                                <span x-text="timelineOpen ? 'Calendrier Projet &amp; Paiements ▴' : 'Calendrier Projet &amp; Paiements ▾'"></span>
+                                                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-200"
+                                                      x-text="pricingLimits.payment_calendar.cadence_label + ' · 1er cash ' + computedTimeline.first_payment_fr"></span>
+                                                <span x-show="pricingLimits.payment_calendar.conservation_ok"
+                                                      class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">Conservation OK</span>
+                                            </button>
+                                            <div class="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                                                <label class="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                                    <span>Simuler OS (T0) :</span>
+                                                    <input type="date" x-model="timelineT0Override"
+                                                           :placeholder="computedTimeline.start_date_iso"
+                                                           class="px-2 py-0.5 rounded-md bg-analysis-card border text-[10px] font-mono text-slate-900 dark:text-slate-100">
+                                                </label>
+                                                <button type="button" x-show="timelineT0Override" @click="timelineT0Override = ''"
+                                                        class="text-[10px] text-cyan-700 dark:text-cyan-300 underline">Réinit.</button>
+                                            </div>
+                                        </div>
+
+                                        <div x-show="timelineOpen" x-cloak class="space-y-3">
+                                            <!-- 4-Card Executive Date Strip (PAYMENT visually dominant!) -->
+                                            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+                                                <div class="rounded-xl bg-analysis-card border p-2.5 space-y-0.5">
+                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                                                        <span>Début estimé (T0)</span>
+                                                        <span class="px-1 rounded border" x-text="computedTimeline.start_date_certainty"></span>
+                                                    </div>
+                                                    <div class="text-sm font-bold text-slate-900 dark:text-white font-mono" x-text="computedTimeline.start_date_fr"></div>
+                                                    <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="'Zone morte : ~' + computedTimeline.dead_zone_days + ' j post-dépôt'"></div>
+                                                </div>
+
+                                                <div class="rounded-xl bg-analysis-card border p-2.5 space-y-0.5">
+                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                                                        <span>Fin exécution</span>
+                                                        <span class="px-1 rounded border" x-text="pricingLimits.payment_calendar.evidence_tags?.execution_days === 'PDF_VERBATIM' ? 'PDF' : 'HYP.'"></span>
+                                                    </div>
+                                                    <div class="text-sm font-bold text-slate-900 dark:text-white font-mono" x-text="computedTimeline.execution_end_fr"></div>
+                                                    <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="pricingLimits.payment_calendar.execution_days + ' j · Réc. déf. ' + computedTimeline.reception_definitive_fr"></div>
+                                                </div>
+
+                                                <div class="rounded-xl bg-emerald-500/10 border-2 border-emerald-500/60 p-2.5 space-y-0.5 shadow-sm">
+                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono font-bold text-emerald-800 dark:text-emerald-200">
+                                                        <span>1er encaissement</span>
+                                                        <span class="px-1 rounded bg-emerald-500/20">CRITIQUE</span>
+                                                    </div>
+                                                    <div class="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 font-mono" x-text="computedTimeline.first_payment_fr"></div>
+                                                    <div class="text-[10px] font-mono text-emerald-800/80 dark:text-emerald-200/80"
+                                                         x-text="(computedTimeline.first_payment_amount_mad ? Math.round(computedTimeline.first_payment_amount_mad).toLocaleString('fr-FR') + ' DH · ' : '') + 'Stress : ' + computedTimeline.first_payment_stress_fr"></div>
+                                                </div>
+
+                                                <div class="rounded-xl bg-analysis-card border border-cyan-500/35 p-2.5 space-y-0.5">
+                                                    <div class="flex items-center justify-between text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                                                        <span>Dernier cash / BFR max</span>
+                                                        <span class="text-cyan-700 dark:text-cyan-300 font-bold" x-text="pricingLimits.payment_calendar.retenue_garantie_pct > 0 ? ('Ret. ' + pricingLimits.payment_calendar.retenue_garantie_pct + '%') : 'Sans ret.'"></span>
+                                                    </div>
+                                                    <div class="text-sm font-bold text-cyan-700 dark:text-cyan-300 font-mono" x-text="computedTimeline.last_payment_fr"></div>
+                                                    <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400"
+                                                         x-text="'Pic BFR ' + Math.round(pricingLimits.payment_calendar.base?.peak_bfr_mad || 0).toLocaleString('fr-FR') + ' DH · Fin. ' + Math.round(pricingLimits.payment_calendar.base?.financing_cost_ht || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Sophisticated Multi-Track Visual Gantt Timeline -->
+                                            <div class="rounded-xl bg-slate-950 text-slate-100 border border-slate-800 p-3 space-y-2.5">
+                                                <!-- Legend -->
+                                                <div class="flex flex-wrap items-center justify-between gap-2 text-[9px] font-mono text-slate-400">
+                                                    <span class="uppercase tracking-wider font-bold text-slate-200">Frise Maîtresse · Paiements en priorité</span>
+                                                    <div class="flex flex-wrap items-center gap-3">
+                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-400 mr-1 align-middle"></i>Paiement (Base)</span>
+                                                        <span><i class="inline-block w-3 h-1 bg-amber-400/70 mr-1 align-middle"></i>Slip +60j</span>
+                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-400 mr-1 align-middle"></i>Éliminatoire</span>
+                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-500/70 mr-1 align-middle"></i>Exécution</span>
+                                                        <span><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-500/70 mr-1 align-middle"></i>Garantie / Retenue</span>
+                                                    </div>
+                                                </div>
+
+                                                <!-- Axis ticks -->
+                                                <div class="relative h-4 border-b border-slate-800">
+                                                    <template x-for="(tk, tki) in computedTimeline.axis_ticks" :key="'ax-' + tki">
+                                                        <span class="absolute top-0 text-[9px] font-mono text-slate-400 -translate-x-1/2 whitespace-nowrap"
+                                                              :class="tki === 0 ? 'translate-x-0' : (tki === computedTimeline.axis_ticks.length - 1 ? '-translate-x-full' : '')"
+                                                              :style="`left:${tk.pct}%`"
+                                                              x-text="tk.label"></span>
+                                                    </template>
+                                                </div>
+
+                                                <!-- Track 1: Phases -->
+                                                <div class="relative h-6 rounded bg-slate-900 overflow-hidden">
+                                                    <template x-for="ph in computedTimeline.phases" :key="'ph-' + ph.id">
+                                                        <div class="absolute inset-y-0.5 rounded flex items-center justify-center text-[9px] font-mono font-semibold truncate px-1"
+                                                             :class="ph.color === 'amber' ? 'bg-amber-500/30 border border-amber-400/50 text-amber-200' : (ph.color === 'blue' ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100' : 'bg-violet-500/30 border border-violet-400/50 text-violet-100')"
+                                                             :style="`left:${ph.start_pct}%;width:${ph.width_pct}%`"
+                                                             :title="ph.label"
+                                                             x-text="ph.width_pct > 14 ? ph.label : ''"></div>
+                                                    </template>
+                                                    <div x-show="computedTimeline.today_pct != null"
+                                                         class="absolute inset-y-0 w-0.5 bg-white/80"
+                                                         :style="`left:${computedTimeline.today_pct}%`"
+                                                         title="Aujourd'hui"></div>
+                                                </div>
+
+                                                <!-- Track 2: DOMINANT PAYMENT TRACK -->
+                                                <div class="space-y-1">
+                                                    <div class="text-[9px] font-mono uppercase tracking-wider text-emerald-300 font-bold">Flux de paiement (priorité critique)</div>
+                                                    <div class="relative h-10 rounded bg-emerald-950/35 border border-emerald-500/25">
+                                                        <div x-show="computedTimeline.today_pct != null"
+                                                             class="absolute inset-y-0 w-px border-l border-dashed border-white/50"
+                                                             :style="`left:${computedTimeline.today_pct}%`"></div>
+                                                        <template x-for="pm in computedTimeline.payment_milestones" :key="'gpm-' + pm.id">
+                                                            <div>
+                                                                <!-- Stress +60j connector -->
+                                                                <div x-show="pm.stress_pos_pct != null && pm.stress_pos_pct > pm.pos_pct"
+                                                                     class="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-r bg-amber-400/45 border-r border-amber-300"
+                                                                     :style="`left:${pm.pos_pct}%;width:${Math.max(1, pm.stress_pos_pct - pm.pos_pct)}%`"
+                                                                     :title="'Stress +60j : ' + pm.stress_date_fr"></div>
+                                                                <!-- Dominant Payment pill -->
+                                                                <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[9px] font-mono font-extrabold shadow-lg whitespace-nowrap border border-white/60 cursor-help"
+                                                                     :style="`left:${Math.max(5, Math.min(95, pm.pos_pct))}%`"
+                                                                     :title="pm.label + ' — ' + pm.date_fr + ' (stress ' + pm.stress_date_fr + ') : ' + Math.round(pm.amount_mad || 0).toLocaleString('fr-FR') + ' DH'"
+                                                                     x-text="pm.short_label + ' · ' + Math.round((pm.amount_mad || 0)/1000) + 'k'"></div>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                </div>
+
+                                                <!-- Track 3: Non-payment key milestones -->
+                                                <div class="relative h-6 rounded bg-slate-900/70">
+                                                    <div x-show="computedTimeline.today_pct != null"
+                                                         class="absolute inset-y-0 w-px border-l border-dashed border-white/40"
+                                                         :style="`left:${computedTimeline.today_pct}%`"></div>
+                                                    <template x-for="om in computedTimeline.other_milestones" :key="'gom-' + om.id">
+                                                        <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-sm rotate-45 border cursor-help"
+                                                             :class="om.category === 'ELIMINATION' ? 'bg-rose-400 border-rose-100' : (om.category === 'CONTRACT_RENEWAL' ? 'bg-amber-400 border-amber-100' : (om.category === 'GUARANTEE' ? 'bg-violet-400 border-violet-100' : 'bg-sky-400 border-sky-100'))"
+                                                             :style="`left:${Math.max(1.5, Math.min(98.5, om.pos_pct))}%`"
+                                                             :title="om.label + ' — ' + om.date_fr + ' (' + om.certainty + ')'"></div>
+                                                    </template>
+                                                </div>
+                                            </div>
+
+                                            <!-- Automatic Challenge Flags -->
+                                            <div x-show="(computedTimeline.challenges || []).length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                <template x-for="(ch, chi) in (computedTimeline.challenges || [])" :key="'ch-' + chi">
+                                                    <div class="rounded-lg border px-2.5 py-2 text-[10px] space-y-0.5"
+                                                         :class="ch.severity === 'CRITICAL' ? 'bg-rose-500/10 border-rose-500/40 text-rose-800 dark:text-rose-200' : (ch.severity === 'HIGH' ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200' : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-800 dark:text-cyan-200')">
+                                                        <div class="font-bold" x-text="ch.title"></div>
+                                                        <div class="opacity-90" x-text="ch.detail"></div>
+                                                    </div>
+                                                </template>
+                                            </div>
+
+                                            <!-- Filter Pills + Switcher (Jalons vs Cashflow Base/Stress) -->
+                                            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                                                <div class="flex flex-wrap items-center gap-1">
+                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'all'"
+                                                            class="px-2 py-0.5 rounded-full border"
+                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'all' ? 'bg-slate-800 text-white border-slate-700 font-bold' : 'bg-analysis-card text-slate-600 dark:text-slate-300'">Tout (<span x-text="computedTimeline.milestones.length"></span>)</button>
+                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'PAYMENT'"
+                                                            class="px-2 py-0.5 rounded-full border"
+                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'PAYMENT' ? 'bg-emerald-600 text-white border-emerald-500 font-bold' : 'bg-analysis-card text-emerald-700 dark:text-emerald-300'">Paiements</button>
+                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'ELIMINATION'"
+                                                            class="px-2 py-0.5 rounded-full border"
+                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'ELIMINATION' ? 'bg-rose-600 text-white border-rose-500 font-bold' : 'bg-analysis-card text-rose-700 dark:text-rose-300'">Éliminatoires</button>
+                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'EXECUTION'"
+                                                            class="px-2 py-0.5 rounded-full border"
+                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'EXECUTION' ? 'bg-sky-600 text-white border-sky-500 font-bold' : 'bg-analysis-card text-sky-700 dark:text-sky-300'">Exécution</button>
+                                                    <button type="button" @click="timelineLedgerTab = 'calendar'; timelineFilter = 'guarantee_renewal'"
+                                                            class="px-2 py-0.5 rounded-full border"
+                                                            :class="timelineLedgerTab === 'calendar' && timelineFilter === 'guarantee_renewal' ? 'bg-violet-600 text-white border-violet-500 font-bold' : 'bg-analysis-card text-violet-700 dark:text-violet-300'">Garanties &amp; Recond.</button>
+                                                </div>
+                                                <div class="inline-flex rounded-md border overflow-hidden bg-analysis-card">
+                                                    <button type="button" @click="timelineLedgerTab = 'cashflow'; pcalSc = 'base'"
+                                                            class="px-2 py-0.5"
+                                                            :class="timelineLedgerTab === 'cashflow' && pcalSc === 'base' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-600 dark:text-slate-300'">Flux Base</button>
+                                                    <button type="button" @click="timelineLedgerTab = 'cashflow'; pcalSc = 'stress'"
+                                                            class="px-2 py-0.5"
+                                                            :class="timelineLedgerTab === 'cashflow' && pcalSc === 'stress' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-600 dark:text-slate-300'">Stress +60j</button>
+                                                </div>
+                                            </div>
+
+                                            <!-- Chronological Master Register -->
+                                            <div x-show="timelineLedgerTab === 'calendar'" class="overflow-x-auto rounded-lg border bg-analysis-card">
+                                                <table class="w-full text-[11px] text-left">
+                                                    <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                        <tr>
+                                                            <th class="px-2.5 py-1.5 whitespace-nowrap">Date</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">vs T0</th>
+                                                            <th class="px-2.5 py-1.5 whitespace-nowrap">Type</th>
+                                                            <th class="px-2.5 py-1.5">Jalon &amp; impact</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Montant</th>
+                                                            <th class="px-2.5 py-1.5 whitespace-nowrap">Fiabilité</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody class="divide-y divide-slate-500/15">
+                                                        <template x-for="ms in filteredTimelineMilestones" :key="'row-' + ms.id">
+                                                            <tr :class="ms.category === 'PAYMENT' ? 'bg-emerald-500/8' : (ms.category === 'ELIMINATION' ? 'bg-rose-500/5' : '')">
+                                                                <td class="px-2.5 py-1.5 font-mono font-bold whitespace-nowrap" :class="ms.category === 'PAYMENT' ? 'text-emerald-700 dark:text-emerald-300' : ''" x-text="ms.date_fr"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono text-[10px] text-slate-500 whitespace-nowrap" x-text="(ms.day_from_t0 >= 0 ? 'J+' : 'J') + ms.day_from_t0"></td>
+                                                                <td class="px-2.5 py-1.5 whitespace-nowrap">
+                                                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border"
+                                                                          :class="ms.category === 'PAYMENT' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (ms.category === 'ELIMINATION' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-200' : (ms.category === 'CONTRACT_RENEWAL' ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200' : (ms.category === 'GUARANTEE' ? 'bg-violet-500/15 border-violet-500/40 text-violet-700 dark:text-violet-200' : 'bg-sky-500/15 border-sky-500/40 text-sky-700 dark:text-sky-200')))"
+                                                                          x-text="ms.category === 'PAYMENT' ? 'PAIEMENT' : (ms.category === 'ELIMINATION' ? 'ÉLIMINATOIRE' : (ms.category === 'CONTRACT_RENEWAL' ? 'RECOND.' : (ms.category === 'GUARANTEE' ? 'GARANTIE' : 'EXÉCUTION')))"></span>
+                                                                </td>
+                                                                <td class="px-2.5 py-1.5">
+                                                                    <div class="font-semibold text-slate-900 dark:text-slate-100" x-text="ms.label"></div>
+                                                                    <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="ms.impact + ' · ' + ms.source"></div>
+                                                                </td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono font-bold tabular-nums whitespace-nowrap"
+                                                                    :class="ms.category === 'PAYMENT' ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'"
+                                                                    x-text="ms.amount_mad != null ? (Math.round(ms.amount_mad).toLocaleString('fr-FR') + ' DH') : '—'"></td>
+                                                                <td class="px-2.5 py-1.5 whitespace-nowrap">
+                                                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-mono border"
+                                                                          :class="ms.certainty === 'EXACT' ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (ms.certainty === 'ESTIMATED' ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-700 dark:text-cyan-300' : 'bg-amber-500/10 border-amber-500/35 text-amber-700 dark:text-amber-300')"
+                                                                          x-text="ms.certainty"></span>
+                                                                </td>
+                                                            </tr>
+                                                        </template>
+                                                    </tbody>
+                                                </table>
+                                            </div>
+
+                                            <!-- Base / Stress Cashflow Conservation Ledger -->
+                                            <div x-show="timelineLedgerTab === 'cashflow'" class="overflow-x-auto rounded-lg border bg-analysis-card">
+                                                <table class="w-full text-[11px] text-left">
+                                                    <thead class="border-b text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                                                        <tr>
+                                                            <th class="px-2.5 py-1.5">Échéance</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Facture</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Cash estimé</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Brut TTC</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Retenue</th>
+                                                            <th class="px-2.5 py-1.5 text-right whitespace-nowrap">Net encaissé</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody class="divide-y divide-slate-500/15">
+                                                        <template x-for="(ev, evi) in ((pricingLimits.payment_calendar[pcalSc] || {}).events || [])" :key="'pcev-' + pcalSc + '-' + evi">
+                                                            <tr>
+                                                                <td class="px-2.5 py-1.5 text-slate-700 dark:text-slate-200" x-text="ev.label"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap" x-text="'J+' + ev.invoice_day"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono font-bold text-cyan-700 dark:text-cyan-300 whitespace-nowrap" x-text="'J+' + ev.cash_day"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums" x-text="ev.gross_ttc > 0 ? Math.round(ev.gross_ttc).toLocaleString('fr-FR') : '—'"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums text-amber-700 dark:text-amber-300" x-text="ev.retenue_withheld > 0 ? ('−' + Math.round(ev.retenue_withheld).toLocaleString('fr-FR')) : (ev.retenue_released > 0 ? ('+' + Math.round(ev.retenue_released).toLocaleString('fr-FR')) : '—')"></td>
+                                                                <td class="px-2.5 py-1.5 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-300" x-text="Math.round(ev.net_cash_in).toLocaleString('fr-FR') + ' DH'"></td>
+                                                            </tr>
+                                                        </template>
+                                                    </tbody>
+                                                    <tfoot class="border-t bg-analysis-inset text-[10px] font-mono">
+                                                        <tr>
+                                                            <td colspan="3" class="px-2.5 py-1.5 text-slate-600 dark:text-slate-300"
+                                                                x-text="'Pic BFR : ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).peak_bfr_mad || 0).toLocaleString('fr-FR') + ' DH · Coût fin. : ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).financing_cost_ht || 0).toLocaleString('fr-FR') + ' DH HT (' + pricingLimits.payment_calendar.annual_rate_pct + '%/an)'"></td>
+                                                            <td class="px-2.5 py-1.5 text-right font-bold tabular-nums" x-text="Math.round(pricingLimits.payment_calendar.contract_total_ttc || 0).toLocaleString('fr-FR')"></td>
+                                                            <td class="px-2.5 py-1.5 text-right tabular-nums" x-text="'Ret. ' + Math.round((pricingLimits.payment_calendar[pcalSc] || {}).total_withheld_retenue || 0).toLocaleString('fr-FR')"></td>
+                                                            <td class="px-2.5 py-1.5 text-right font-bold text-emerald-700 dark:text-emerald-300 tabular-nums" x-text="Math.round((pricingLimits.payment_calendar[pcalSc] || {}).total_inflows_ttc || 0).toLocaleString('fr-FR') + ' DH'"></td>
+                                                        </tr>
+                                                    </tfoot>
+                                                </table>
+                                            </div>
+
+                                            <div x-show="(pricingLimits.payment_calendar.buyer_questions || []).length > 0" class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 space-y-0.5">
+                                                <div class="text-[9px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-200">Questions à poser à l'acheteur (trésorerie)</div>
+                                                <template x-for="(bq, bqi) in (pricingLimits.payment_calendar.buyer_questions || [])" :key="'pcbq-' + bqi">
+                                                    <div class="text-[10px] text-amber-900 dark:text-amber-100" x-text="'• ' + bq"></div>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+
                         </div>
                     </section>
 
