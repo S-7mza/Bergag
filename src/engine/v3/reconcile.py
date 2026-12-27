@@ -369,3 +369,77 @@ def validate_report_invariants(report: Dict[str, Any]) -> List[str]:
             issues.append("ghost_mo_divergence_reason_in_decision")
 
     return issues
+
+
+def detect_db_sync_suggestions(
+    ao_detail: Optional[Any],
+    report: Optional[Dict[str, Any]] = None,
+    *,
+    dce_text: str = "",
+) -> List[Dict[str, Any]]:
+    """Return high-precision DB-vs-DCE field corrections for explicit user confirmation (never auto-mutates DB)."""
+    if ao_detail is None:
+        return []
+    rep = report if isinstance(report, dict) else {}
+    pl = rep.get("pricing_limits") if isinstance(rep.get("pricing_limits"), dict) else {}
+    dec = rep.get("decision") if isinstance(rep.get("decision"), dict) else {}
+    opp = rep.get("opportunity") if isinstance(rep.get("opportunity"), dict) else {}
+    suggestions: List[Dict[str, Any]] = []
+
+    # 1. visite_obligatoire=False in DB vs explicitly mandatory in RC/Avis/blockers
+    if not bool(getattr(ao_detail, "visite_obligatoire", False)):
+        blocker_texts = " ".join(str((b or {}).get("detail") or "") for b in (dec.get("critical_blockers") or []) if isinstance(b, dict))
+        clar_texts = " ".join(str(x or "") for x in (opp.get("clarifications_required") or []))
+        lim_texts = " ".join(str(x or "") for x in (rep.get("analysis_limitations") or []))
+        evidence_blob = f"{blocker_texts} {clar_texts} {lim_texts}"
+        mandatory_in_report = bool(
+            re.search(r"visite\s+des\s+lieux\s+obligatoire|visite_obligatoire\s*=\s*non", evidence_blob, re.IGNORECASE)
+        )
+        mandatory_in_dce = bool(
+            dce_text and re.search(r"visite\s+des\s+lieux\s+(?:est\s+)?obligatoire|attestation\s+de\s+visite\s+des\s+lieux", dce_text, re.IGNORECASE)
+        )
+        if mandatory_in_report or mandatory_in_dce:
+            v_date = getattr(ao_detail, "visite_date", None)
+            suggestions.append({
+                "field": "visite_obligatoire",
+                "label": "Visite des lieux obligatoire",
+                "current_value": False,
+                "suggested_value": True,
+                "current_display": "Non",
+                "suggested_display": "Oui" + (f" ({v_date})" if v_date else ""),
+                "reason": "Le RC/Avis exige une attestation de visite des lieux obligatoire, mais la fiche AO indique « Non ».",
+                "source": "RC / AVIS",
+            })
+
+    # 2. contract_form missing/non_determine in DB while DCE confirms reconductible
+    cur_cf = str(getattr(ao_detail, "contract_form", None) or "").strip().lower()
+    if cur_cf in ("", "non_determine", "unknown") and (
+        pl.get("reconductible_max_years") or str(pl.get("contract_form") or "").lower() == "reconductible"
+    ):
+        suggestions.append({
+            "field": "contract_form",
+            "label": "Forme du marché",
+            "current_value": cur_cf or "non_determine",
+            "suggested_value": "reconductible",
+            "current_display": cur_cf or "Non déterminé",
+            "suggested_display": "Reconductible",
+            "reason": "La reconduction tacite est détectée dans le CPS.",
+            "source": "CPS",
+        })
+
+    return suggestions
+
+
+def compute_stale_sections(
+    report: Optional[Dict[str, Any]],
+    *,
+    bpde_overrides: Optional[List[Dict[str, Any]]] = None,
+    run_created_at: Optional[str] = None,
+) -> List[str]:
+    """Identify report sections that came from an earlier LLM snapshot after verified BPDE changes."""
+    if not run_created_at or not bpde_overrides:
+        return []
+    latest_ov = max((str(o.get("verified_at") or "") for o in bpde_overrides if isinstance(o, dict)), default="")
+    if latest_ov and latest_ov > str(run_created_at):
+        return ["competition", "risk_register"]
+    return []

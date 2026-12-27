@@ -1337,6 +1337,8 @@ async def get_ai_v3_report(
     post_mortem_economics: Optional[Dict[str, Any]] = None
     prebid_corridor: Optional[Dict[str, Any]] = None
     pricing_limits: Optional[Dict[str, Any]] = None
+    db_sync_suggestions: List[Dict[str, Any]] = []
+    stale_sections: List[str] = []
     try:
         from src.engine.procurement_episode import load_procurement_episode
         from src.engine.v3.pricing_limits import compute_pricing_limits
@@ -1414,6 +1416,26 @@ async def get_ai_v3_report(
                     similarity_data=_sim_pl,
                     is_closed_pending_award=closed_pending_award,
                 )
+            try:
+                from src.engine.v3.reconcile import compute_stale_sections, detect_db_sync_suggestions
+
+                _dce_txt_chk = ""
+                if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao":
+                    _tp_chk = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+                    _dce_txt_chk = _tp_chk.read_text(encoding="utf-8", errors="ignore") if _tp_chk.exists() else ""
+                db_sync_suggestions = detect_db_sync_suggestions(
+                    ao_det,
+                    (run_row.result_json if run_row and isinstance(run_row.result_json, dict) else {"pricing_limits": pricing_limits}),
+                    dce_text=_dce_txt_chk,
+                )
+                stale_sections = compute_stale_sections(
+                    run_row.result_json if run_row and isinstance(run_row.result_json, dict) else None,
+                    bpde_overrides=_bpde_overrides_get,
+                    run_created_at=(run_row.created_at.isoformat() if (run_row and run_row.created_at) else None),
+                )
+            except Exception:
+                db_sync_suggestions = []
+                stale_sections = []
             if post_mortem_eligible:
                 buyer_nm = (
                     getattr(t_ep.buyer, "official_name", None)
@@ -1469,6 +1491,8 @@ async def get_ai_v3_report(
             "post_mortem_economics": post_mortem_economics,
             "prebid_corridor": prebid_corridor,
             "pricing_limits": pricing_limits,
+            "db_sync_suggestions": db_sync_suggestions,
+            "stale_sections": stale_sections,
         }
     return {
         "available": True,
@@ -1487,6 +1511,8 @@ async def get_ai_v3_report(
         "post_mortem_economics": post_mortem_economics,
         "prebid_corridor": prebid_corridor,
         "pricing_limits": pricing_limits,
+        "db_sync_suggestions": db_sync_suggestions,
+        "stale_sections": stale_sections,
     }
 
 
@@ -1582,6 +1608,26 @@ async def patch_ai_v3_document_evidence(
             evidence_overrides = await _load_evidence_overrides(session, tenant_id, portal_id)
             source_type = (getattr(t, "source_type", None) or "bdc").lower()
             buyer_name = (getattr(t.buyer, "official_name", None) if getattr(t, "buyer", None) else None) or "Administration publique"
+            prev_rj = latest_run.result_json if isinstance(latest_run.result_json, dict) else {}
+            prev_gc = prev_rj.get("grounded_cost")
+            prev_pl = prev_rj.get("pricing_limits")
+            prev_comp = prev_rj.get("competition")
+            ao_det_ra = (
+                await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
+            ).scalar_one_or_none()
+            bpde_ov_ra: List[Dict[str, Any]] = []
+            try:
+                from src.models.preparation import TenderPreparation as _TPRa
+                _pr_ra = (
+                    await session.execute(
+                        select(_TPRa).where(_TPRa.tenant_id == tenant_id, _TPRa.portal_id == portal_id)
+                    )
+                ).scalar_one_or_none()
+                if _pr_ra and isinstance(_pr_ra.analysis_meta, dict):
+                    bpde_ov_ra = [x for x in (_pr_ra.analysis_meta.get("bpde_overrides") or []) if isinstance(x, dict)]
+            except Exception:
+                bpde_ov_ra = []
+
             built = build_v3_from_stage_outputs(
                 tender=t,
                 source_type=source_type,
@@ -1600,6 +1646,38 @@ async def patch_ai_v3_document_evidence(
                 evidence_overrides=evidence_overrides,
             )
             new_report = built["report"]
+            if isinstance(prev_gc, dict) and prev_gc:
+                new_report["grounded_cost"] = prev_gc
+            if isinstance(prev_comp, dict) and prev_comp and not (new_report.get("competition") or {}).get("historical_win_price_comparables"):
+                new_report["competition"] = prev_comp
+            # Re-apply deterministic pricing_limits + bpde_overrides + full cross-section reconciliation
+            try:
+                from src.engine.v3.pricing_limits import compute_pricing_limits, sync_commercial_analysis_from_bpde
+                from src.engine.v3.reconcile import reconcile_v3_report
+
+                _tp_ra = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+                _dce_ra = _tp_ra.read_text(encoding="utf-8", errors="ignore") if _tp_ra.exists() else ""
+                _pl_ra = compute_pricing_limits(
+                    source_type=source_type,
+                    title=str(getattr(t, "title", None) or ""),
+                    main_category=str(getattr(t, "main_category", None) or ""),
+                    ao_detail=ao_det_ra,
+                    dce_text=_dce_ra,
+                    llm_evidence=(cached_out.get("stage1") or {}).get("pricing_limits_evidence"),
+                    bpde_overrides=bpde_ov_ra or None,
+                    grounded_cost=prev_gc,
+                    is_closed_pending_award=(str(getattr(t, "status", None) or "").lower() in ("closed", "cloture")),
+                )
+                if isinstance(prev_pl, dict) and not bpde_ov_ra and not _dce_ra:
+                    _pl_ra = prev_pl
+                new_report["pricing_limits"] = _pl_ra
+                if (_pl_ra.get("bpde_cost_rollup") or {}).get("complete"):
+                    new_report["commercial_analysis"] = sync_commercial_analysis_from_bpde(
+                        new_report.get("commercial_analysis"), _pl_ra
+                    )
+                new_report = reconcile_v3_report(new_report, _pl_ra)
+            except Exception as _ra_exc:
+                logger.warning("Reassess reconciliation skipped for #%s: %s", portal_id, _ra_exc)
             latest_run.result_json = new_report
             latest_run.result_summary = built["brief_markdown"]
             with use_tenant_context(user.tenant_id):
@@ -2414,4 +2492,97 @@ async def reprice_bpde_lines(
         "pricing_limits": new_pl,
         "commercial_analysis": updated_ca,
         "report": reconciled_report,
+    }
+
+
+class AoDetailsSyncRequest(BaseModel):
+    fields: List[str] = Field(default_factory=list, description="Allowed: visite_obligatoire, contract_form")
+
+
+@router.post("/api/tenders/{portal_id}/ao-details/sync-from-dce")
+async def sync_ao_details_from_dce(
+    portal_id: int,
+    payload: AoDetailsSyncRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Explicit user-confirmed update of verified DB-vs-DCE mismatches on ao_details (never silent)."""
+    import re as _re
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.engine.v3.reconcile import detect_db_sync_suggestions, reconcile_v3_report
+
+    tenant_id = user.tenant_id
+    ao_det = (
+        await session.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))
+    ).scalar_one_or_none()
+    if ao_det is None:
+        raise HTTPException(status_code=404, detail=f"Fiche AO #{portal_id} introuvable.")
+
+    latest_run = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.schema_version == "3.0",
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+    dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
+    rep_obj = latest_run.result_json if (latest_run and isinstance(latest_run.result_json, dict)) else {}
+    suggestions = detect_db_sync_suggestions(ao_det, rep_obj, dce_text=dce_t)
+    sugg_by_field = {s["field"]: s for s in suggestions}
+
+    requested = set(payload.fields) if payload.fields else set(sugg_by_field.keys())
+    applied: List[Dict[str, Any]] = []
+    for fld in ("visite_obligatoire", "contract_form"):
+        if fld in requested and fld in sugg_by_field:
+            s = sugg_by_field[fld]
+            setattr(ao_det, fld, s["suggested_value"])
+            applied.append({"field": fld, "from": s["current_value"], "to": s["suggested_value"]})
+
+    if not applied:
+        return {
+            "success": True,
+            "portal_id": int(portal_id),
+            "applied": [],
+            "db_sync_suggestions": suggestions,
+            "report": rep_obj or None,
+        }
+
+    # Clear resolved conflict text from the latest saved report and re-reconcile
+    updated_report = None
+    if latest_run is not None and isinstance(latest_run.result_json, dict):
+        rj = dict(latest_run.result_json)
+        applied_fields = {a["field"] for a in applied}
+        if "visite_obligatoire" in applied_fields:
+            opp = dict(rj.get("opportunity") or {})
+            opp["clarifications_required"] = [
+                x for x in (opp.get("clarifications_required") or [])
+                if not _re.search(r"visite_obligatoire\s*=\s*non", str(x or ""), _re.IGNORECASE)
+            ]
+            rj["opportunity"] = opp
+            rj["analysis_limitations"] = [
+                x for x in (rj.get("analysis_limitations") or [])
+                if not _re.search(r"visite_obligatoire\s*=\s*non", str(x or ""), _re.IGNORECASE)
+            ]
+        rj = reconcile_v3_report(rj)
+        updated_report = rj
+        latest_run.result_json = rj
+        flag_modified(latest_run, "result_json")
+
+    await session.commit()
+    remaining = detect_db_sync_suggestions(ao_det, updated_report or {}, dce_text=dce_t)
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "applied": applied,
+        "applied_by": user.email,
+        "db_sync_suggestions": remaining,
+        "report": updated_report,
     }

@@ -49,6 +49,9 @@ function offerAnalysisPage(portalId) {
         prebidCorridor: null,
         pricingLimits: null,
         procurementEpisode: null,
+        dbSyncSuggestions: [],
+        staleSections: [],
+        syncingAoDetails: false,
 
         // BPDE Vision AI verify & manual override state
         bpdePagesSpec: '',
@@ -155,6 +158,8 @@ function offerAnalysisPage(portalId) {
                     if (data?.pricing_limits) {
                         this.pricingLimits = data.pricing_limits;
                     }
+                    this.dbSyncSuggestions = Array.isArray(data?.db_sync_suggestions) ? data.db_sync_suggestions : [];
+                    this.staleSections = Array.isArray(data?.stale_sections) ? data.stale_sections : [];
                     if (!this.selectedMode) {
                         this.selectedMode = this.isPostMortemEligible ? 'post_mortem' : 'pre_bid';
                     }
@@ -1848,6 +1853,30 @@ function offerAnalysisPage(portalId) {
                 this.bpdeFeedbackIsError = true;
             } finally {
                 this.bpdeSaving = false;
+            }
+        },
+
+        async applyDbSyncSuggestions(fields = null) {
+            if (this.syncingAoDetails) return;
+            this.syncingAoDetails = true;
+            try {
+                const payload = fields ? { fields } : { fields: (this.dbSyncSuggestions || []).map(s => s.field) };
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/ao-details/sync-from-dce`, payload);
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    Alpine.store('app')?.showToast?.(data?.detail || 'Erreur lors de la correction fiche AO.', 'error');
+                    return;
+                }
+                this.dbSyncSuggestions = Array.isArray(data.db_sync_suggestions) ? data.db_sync_suggestions : [];
+                if (data.report) {
+                    this.report = data.report;
+                }
+                const n = (data.applied || []).length;
+                Alpine.store('app')?.showToast?.(`${n} champ(s) de la fiche AO mis à jour depuis le DCE.`, 'success');
+            } catch (err) {
+                Alpine.store('app')?.showToast?.('Erreur réseau pendant la mise à jour fiche AO.', 'error');
+            } finally {
+                this.syncingAoDetails = false;
             }
         },
     };

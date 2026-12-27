@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227o"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261227p"></script>
 {% endblock %}
 
 {% block content %}
@@ -728,6 +728,33 @@
                         <div class="p-3 rounded-xl bg-analysis-inset border text-xs sm:text-[13px] text-slate-800 dark:text-slate-100 leading-relaxed">
                             <span class="font-bold text-emerald-700 dark:text-emerald-300 mr-1.5">Synthèse :</span>
                             <span x-text="decision.one_sentence_recommendation"></span>
+                        </div>
+
+                        <!-- Phase 2: DB-vs-DCE Conflict Sync Banner (explicit user click, never silent DB mutation) -->
+                        <div x-show="(dbSyncSuggestions || []).length > 0" x-cloak
+                             class="rounded-xl bg-amber-500/10 border border-amber-500/40 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div class="space-y-1 text-[11px]">
+                                <div class="font-bold text-amber-800 dark:text-amber-200">
+                                    Conflit détecté entre la fiche AO en base et le DCE (<span x-text="dbSyncSuggestions.length"></span>)
+                                </div>
+                                <template x-for="(sg, sgi) in (dbSyncSuggestions || [])" :key="'dbsg-' + sgi">
+                                    <div class="text-amber-900 dark:text-amber-100 font-mono">
+                                        <span x-text="sg.label + ' : ' + sg.current_display + ' → ' + sg.suggested_display"></span>
+                                        <span class="opacity-75" x-text="' (' + sg.source + ')'"></span>
+                                    </div>
+                                </template>
+                            </div>
+                            <button type="button" @click="applyDbSyncSuggestions()" :disabled="syncingAoDetails"
+                                    class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-[11px] font-bold whitespace-nowrap">
+                                <span x-text="syncingAoDetails ? 'Mise à jour…' : 'Corriger la fiche AO'"></span>
+                            </button>
+                        </div>
+
+                        <!-- Subtle notice when non-financial sections predate verified BPDE edits -->
+                        <div x-show="(staleSections || []).length > 0" x-cloak
+                             class="rounded-lg bg-slate-500/10 border border-slate-500/25 px-3 py-1.5 text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                            <span>Sections réconciliées avec les dernières corrections BPDE. Comparables &amp; risques proviennent du run IA initial.</span>
+                            <span x-show="report?.analysis_integrity?.invariants_ok" class="text-emerald-700 dark:text-emerald-300 font-bold">Cohérence vérifiée (0 écart)</span>
                         </div>
 
                         <!-- Always-visible 4-layer Pricing Limits & Corridor Card (Report View) -->

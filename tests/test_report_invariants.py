@@ -149,3 +149,34 @@ def test_reconcile_clears_quote_requests_when_all_bpde_user_quoted():
     assert fixed["sourcing"]["sourcing_status"] == "QUOTED"
     assert fixed["sourcing"]["critical_quotes_required"] == []
     assert fixed["decision"]["conditions_to_go"] == []
+
+
+def test_detect_db_sync_suggestions_and_stale_sections():
+    from types import SimpleNamespace
+    from src.engine.v3.reconcile import compute_stale_sections, detect_db_sync_suggestions
+
+    ao = SimpleNamespace(visite_obligatoire=False, visite_date="20/11/2026 10:00", contract_form="non_determine")
+    rep = _stale_10001058064_snapshot()
+    suggs = detect_db_sync_suggestions(ao, rep)
+    fields = [s["field"] for s in suggs]
+    assert "visite_obligatoire" in fields
+    assert "contract_form" in fields
+    vis = next(s for s in suggs if s["field"] == "visite_obligatoire")
+    assert vis["suggested_value"] is True
+
+    # Already accurate DB row produces zero suggestions
+    ao_clean = SimpleNamespace(visite_obligatoire=True, visite_date="20/11/2026 10:00", contract_form="reconductible")
+    assert detect_db_sync_suggestions(ao_clean, rep) == []
+
+    # Stale section detection after BPDE override timestamp > run timestamp
+    stale = compute_stale_sections(
+        rep,
+        bpde_overrides=[{"ref": "BPDE01-P1", "verified_at": "2026-12-27T20:10:00+00:00"}],
+        run_created_at="2026-12-27T19:33:00+00:00",
+    )
+    assert stale == ["competition", "risk_register"]
+    assert compute_stale_sections(
+        rep,
+        bpde_overrides=[{"ref": "BPDE01-P1", "verified_at": "2026-12-27T19:00:00+00:00"}],
+        run_created_at="2026-12-27T19:33:00+00:00",
+    ) == []
