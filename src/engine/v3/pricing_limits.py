@@ -284,12 +284,22 @@ def sync_grounded_cost_from_bpde(
     gc["total_low_cost_ht"] = tot_low
     gc["total_base_cost_ht"] = tot_base
     gc["total_high_cost_ht"] = tot_high
+    pay_days_lbl = pricing_limits.get("payment_days") or 90
+    warr_m_lbl = pricing_limits.get("warranty_months") or 12
     gc["indirects"] = {
         **(gc.get("indirects") or {}),
         "bfr_ht": round(bfr_ht, 2),
+        "bfr_financing_ht": round(bfr_ht, 2),
         "caution_fee_ht": round(caution_ht, 2),
+        "caution_bank_fee_ht": round(caution_ht, 2),
         "warranty_ht": round(warr_ht, 2),
+        "sav_warranty_reserve_ht": round(warr_ht, 2),
         "total_indirects_ht": round(overhead_ht, 2),
+        "notes": [
+            f"BFR financement (calendrier paiement, {pay_days_lbl} j) : {int(round(bfr_ht)):,} DH HT".replace(",", " "),
+            f"Frais caution provisoire : {int(round(caution_ht)):,} DH HT".replace(",", " "),
+            f"Réserve garantie / SAV ({warr_m_lbl} mois) : {int(round(warr_ht)):,} DH HT".replace(",", " "),
+        ],
     }
     gc["triangulation_divergence_pct"] = div_pct
     gc["triangulation_status"] = tri_status
