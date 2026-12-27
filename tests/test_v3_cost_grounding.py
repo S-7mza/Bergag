@@ -274,8 +274,11 @@ def test_percentile_band_label_prevents_p25_p50_confusion():
     )
     econ = compute_post_mortem_economics(ctx)
     assert econ.comparable_percentile_band == "P50_P75"
-    assert "P50" in econ.comparable_percentile_band_label
-    assert "P75" in econ.comparable_percentile_band_label
+    assert "moitié haute" in econ.comparable_percentile_band_label
+    assert "51,990" in econ.comparable_percentile_band_label
+    assert "236,172" in econ.comparable_percentile_band_label
+    assert "P50" not in econ.comparable_percentile_band_label
+    assert "P25" not in econ.comparable_percentile_band_label
 
     ind = compute_moroccan_indirects_ht(
         direct_base_cost_ht=100000.0,

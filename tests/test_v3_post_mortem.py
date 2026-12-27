@@ -241,4 +241,80 @@ async def test_run_v3_post_mortem_pipeline_with_mocked_llm():
 
     # Verify prompt & payload helpers standalone
     assert "GARDE-FOU NON-ACCUSATOIRE" in build_post_mortem_system_prompt()
+    assert "ZÉRO JARGON" in build_post_mortem_system_prompt()
     assert "416584" in build_post_mortem_user_payload(ctx, compute_post_mortem_economics(ctx))
+
+
+def test_zero_jargon_sanitizer_strips_internal_codes_and_field_names():
+    from src.engine.v3.post_mortem import assemble_post_mortem_report
+
+    ctx = PostMortemContext(
+        portal_id=412597,
+        reference="24/2026/CAGBMK",
+        title="Portail web",
+        source_type="bdc",
+        outcome_status="attribue",
+        winner_name="HIGH SKILLS",
+        awarded_amount_ttc=79200.0,
+        devis_received_count=15,
+        our_total_cost_ht=60000.0,
+        estimation_source="auto_specs_heuristic",
+    )
+    econ = compute_post_mortem_economics(ctx)
+    dirty_llm = {
+        "headline_verdict": {
+            "code": "OUR_COST_INFLATED",
+            "label": "Le signal POSSIBLE_OUR_COST_INFLATED détecté",
+            "summary": "Compatible avec le preset freelance_local et devis_received_count = 15.",
+            "confidence": "HIGH",
+        },
+        "ranked_hypotheses": [
+            {
+                "rank": 1,
+                "code": "REFERENCE_BUILDING_PLAY",
+                "title": "Stratégie prise de référence",
+                "likelihood": "MEDIUM",
+                "status": "HYPOTHESE_INDICATIVE",
+                "explanation": "Winner profile: is_new_entrant = true, total_wins = 1 sur le portail.",
+                "supporting_signals": [
+                    "Winner profile: is_new_entrant = true, total_wins = 1",
+                    "devis_received_count = 15",
+                ],
+                "counter_signals": ["Marge positive avec cms_reuse"],
+                "verification_needed": "Vérifier CPS_WBS_ESTIMATE.",
+            }
+        ],
+        "winner_scenario_inference": {
+            "likely_preset_code": "freelance_local",
+            "how_they_managed_it": "Modèle freelance_local compatible avec 66 000 DH HT.",
+        },
+        "next_bid_actions": [
+            {"priority": 1, "target_area": "COSTING", "action": "Utiliser pme_internal ou cms_reuse.", "expected_impact": "Gain immédiat."}
+        ],
+    }
+    rep = assemble_post_mortem_report(ctx=ctx, econ=econ, llm_parsed=dirty_llm, model="gemini-3.5-flash-lite")
+
+    user_texts = [
+        rep["headline_verdict"]["label"],
+        rep["headline_verdict"]["summary"],
+        rep["ranked_hypotheses"][0]["explanation"],
+        " ".join(rep["ranked_hypotheses"][0]["supporting_signals"]),
+        " ".join(rep["ranked_hypotheses"][0]["counter_signals"]),
+        rep["ranked_hypotheses"][0]["verification_needed"],
+        rep["winner_scenario_inference"]["how_they_managed_it"],
+        rep["next_bid_actions"][0]["action"],
+    ]
+    joined = " | ".join(user_texts)
+    for forbidden in (
+        "POSSIBLE_OUR_COST_INFLATED",
+        "is_new_entrant",
+        "total_wins",
+        "devis_received_count",
+        "freelance_local",
+        "cms_reuse",
+        "pme_internal",
+        "CPS_WBS_ESTIMATE",
+    ):
+        assert forbidden not in joined, f"Leaked raw code {forbidden!r} in: {joined}"
+    assert "15 entreprises ont répondu" in joined
+    assert "nouvel acteur" in joined.lower()

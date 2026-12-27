@@ -62,6 +62,10 @@ function offerAnalysisPage(portalId) {
         newScenarioName: '',
         savingScenarios: false,
         savingDefaultTjm: false,
+        // Progressive disclosure toggles (simple view first!)
+        pmDetailsOpen: false,
+        simAdvancedOpen: false,
+        pmHypExpanded: {},
         episodeExpanded: false,
         runMeta: null,
         evidenceOverrides: {},
@@ -258,6 +262,176 @@ function offerAnalysisPage(portalId) {
 
         get pmEcon() {
             return this.report?.economics || this.postMortemEconomics || null;
+        },
+
+        // ---- Plain-French formatters (zero raw codes / English enums) ----
+        pmOutcomeLabel(status) {
+            const m = {
+                attribue: 'Marché attribué',
+                awarded: 'Marché attribué',
+                infructueux: 'Sans suite (infructueux)',
+                annule: 'Annulé',
+                cancelled: 'Annulé',
+                withdrawn: 'Retiré',
+                closed: 'Clôturé',
+                cloture: 'Clôturé',
+            };
+            return m[String(status || '').toLowerCase()] || 'Marché clôturé';
+        },
+
+        pmTierLabel(tier) {
+            const m = {
+                USER_QUOTE: 'Basé sur vos devis',
+                WEB_GROUNDED: 'Prix vérifiés sur le web',
+                CPS_WBS_ESTIMATE: 'Estimation détaillée par tâches',
+                COMPARABLE_IMPLIED: 'Basé sur des marchés similaires',
+                REGEX_HEURISTIC: 'Estimation rapide (à confirmer)',
+                NONE: 'À chiffrer',
+            };
+            return m[String(tier || '').toUpperCase()] || 'Estimation indicative';
+        },
+
+        pmArchetypeLabel(arch) {
+            const m = {
+                EFFORT_WBS: 'Prestation sur mesure',
+                SAAS_LICENSE: 'Licences / Abonnements',
+                SKU_HARDWARE: 'Matériel & fournitures',
+                WORKS_SDP: 'Travaux & installation',
+            };
+            return m[String(arch || '').toUpperCase()] || 'Prestation';
+        },
+
+        pmProfileLabel(prof) {
+            const m = {
+                junior: 'Débutant',
+                confirmed: 'Confirmé',
+                senior: 'Senior',
+                lead: 'Chef de projet',
+            };
+            return m[String(prof || '').toLowerCase()] || prof;
+        },
+
+        pmTargetAreaLabel(area) {
+            const m = {
+                COSTING: '💰 Calcul des prix',
+                SOURCING: '🤝 Sous-traitance & achats',
+                SPECS: '📋 Cahier des charges',
+                STRATEGY: '🎯 Stratégie commerciale',
+                BUYER_INTEL: '🏛 Connaissance acheteur',
+            };
+            return m[String(area || '').toUpperCase()] || '🎯 Action';
+        },
+
+        pmLikelihoodLabel(lv) {
+            const m = { HIGH: 'Très probable', MEDIUM: 'Probable', LOW: 'Piste secondaire' };
+            return m[String(lv || '').toUpperCase()] || 'Probable';
+        },
+
+        pmConfidenceLabel(lv) {
+            const m = { HIGH: 'Élevée', MEDIUM: 'Moyenne', LOW: 'Limitée' };
+            return m[String(lv || '').toUpperCase()] || 'Moyenne';
+        },
+
+        pmBandShortLabel(band) {
+            const m = {
+                BELOW_P25: 'Prix bas',
+                P25_P50: 'Moitié basse du marché',
+                P50_P75: 'Moitié haute du marché',
+                ABOVE_P75: 'Prix élevé',
+                NO_CORRIDOR: 'Peu de comparables',
+            };
+            return m[String(band || '').toUpperCase()] || 'Marché variable';
+        },
+
+        pmPresetIcon(code) {
+            const m = {
+                pme_internal: '👥',
+                cms_reuse: '⚡',
+                freelance_local: '🧑‍💻',
+                reference_play: '🎯',
+                esn_custom: '🏢',
+                tier1_csp: '🏭',
+                local_stock_wholesale: '📦',
+                public_retail: '🏷️',
+            };
+            return m[String(code || '').toLowerCase()] || '⚙️';
+        },
+
+        pmPresetShortDesc(pr) {
+            const m = {
+                pme_internal: 'Vos salariés internes',
+                cms_reuse: 'Kit / modèle déjà prêt',
+                freelance_local: 'Coût réduit à la tâche',
+                reference_play: 'Marge basse pour référence',
+                esn_custom: 'Sur-mesure complet',
+                tier1_csp: 'Remise partenaire (-15%)',
+                local_stock_wholesale: 'Grossiste Maroc (-5%)',
+                public_retail: 'Prix catalogue',
+            };
+            return m[String(pr?.code || '').toLowerCase()] || pr?.description || '';
+        },
+
+        get pmMarketGauge() {
+            const bm = this.report?.market_benchmarks || {};
+            const p25 = Number(bm.p25_ttc || 0);
+            const p50 = Number(bm.p50_ttc || 0);
+            const p75 = Number(bm.p75_ttc || 0);
+            const won = Number(this.report?.awarded_amount_ttc || 0);
+            const ours = Number(this.report?.cost_audit?.our_floor_ttc || 0);
+            if (!(p25 > 0 && p75 > p25 && won > 0)) return null;
+            const lo = Math.min(p25, won, ours > 0 ? ours : won) * 0.85;
+            const hi = Math.max(p75, won, ours > 0 ? ours : won) * 1.08;
+            const span = Math.max(1, hi - lo);
+            const pct = (v) => Math.max(2, Math.min(98, Math.round(((v - lo) / span) * 1000) / 10));
+            return {
+                p25, p50, p75, won, ours: ours > 0 ? ours : null,
+                p25Pct: pct(p25),
+                p50Pct: p50 > 0 ? pct(p50) : null,
+                p75Pct: pct(p75),
+                wonPct: pct(won),
+                oursPct: ours > 0 ? pct(ours) : null,
+                bandWidthPct: Math.max(2, pct(p75) - pct(p25)),
+            };
+        },
+
+        get pmWinnerSplit() {
+            const won = Number(this.report?.awarded_amount_ht || 0);
+            const inf = this.report?.winner_scenario_inference;
+            if (!inf || !(won > 0) || inf.estimated_cost_ht == null) return null;
+            const cost = Math.max(0, Number(inf.estimated_cost_ht));
+            const margin = won - cost;
+            const costPct = Math.max(0, Math.min(100, Math.round((cost / won) * 100)));
+            const marginPct = margin > 0 ? Math.max(0, 100 - costPct) : 0;
+            return {
+                won, cost, margin,
+                costPct,
+                marginPct,
+                grossMarginPct: inf.estimated_gross_margin_pct,
+                isLoss: margin < 0,
+            };
+        },
+
+        get simQuickDailyRate() {
+            return Math.round(Number(this.simCurrentEval?.avg_effective_tjm || this.simParams?.tjm_grid_ht?.confirmed || 1000));
+        },
+
+        setSimQuickDailyRate(newAvg) {
+            const cur = Number(this.simCurrentEval?.avg_effective_tjm || 1000);
+            const target = Math.max(300, Math.min(6000, Number(newAvg || 1000)));
+            if (!(cur > 0)) return;
+            const ratio = target / cur;
+            const g = this.simParams.tjm_grid_ht || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
+            this.simParams.tjm_grid_ht = {
+                junior: Math.max(200, Math.round((Number(g.junior) * ratio) / 10) * 10),
+                confirmed: Math.max(300, Math.round((Number(g.confirmed) * ratio) / 10) * 10),
+                senior: Math.max(400, Math.round((Number(g.senior) * ratio) / 10) * 10),
+                lead: Math.max(500, Math.round((Number(g.lead) * ratio) / 10) * 10),
+            };
+            this.activePresetCode = 'custom';
+        },
+
+        togglePmHyp(key) {
+            this.pmHypExpanded = { ...this.pmHypExpanded, [key]: !this.pmHypExpanded[key] };
         },
 
         get simGroundedCost() {

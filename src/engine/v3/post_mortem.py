@@ -63,6 +63,66 @@ _STRICT_BRAND_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Plain-French sanitizer: never leak internal debug codes, snake_case field names, or raw `key = value` to users
+_PM_CODE_REPLACEMENTS: List[Tuple[str, str]] = [
+    ("POSSIBLE_OUR_COST_INFLATED", "notre coût estimé dépasse le prix du marché"),
+    ("COST_BASELINE_UNRELIABLE", "notre estimation initiale n'est pas encore fiable"),
+    ("AGGRESSIVE_BELOW_P25", "un prix nettement sous les prix bas du marché"),
+    ("NEW_ENTRANT_REFERENCE_PLAY", "une possible stratégie de prise de référence"),
+    ("BUYER_INCUMBENT_ADVANTAGE", "un avantage lié à l'expérience avec cet acheteur"),
+    ("HIGH_COMPETITION_CROWDING", "une forte concurrence"),
+    ("SPEC_EQUIVALENT_LEVERAGE", "la possibilité de proposer un équivalent"),
+    ("EXECUTION_RISK_HYPOTHESIS", "un risque de tension sur la marge"),
+    ("TRIANGULATION_MISMATCH", "un écart important avec les prix habituels du marché"),
+    ("CPS_WBS_ESTIMATE", "estimation par tâches du cahier des charges"),
+    ("WEB_GROUNDED", "prix vérifiés sur le web"),
+    ("USER_QUOTE", "vos devis"),
+    ("REGEX_HEURISTIC", "estimation rapide"),
+    ("EFFORT_WBS", "prestation sur mesure"),
+    ("SAAS_LICENSE", "licences logicielles"),
+    ("SKU_HARDWARE", "fourniture de matériel"),
+    ("WORKS_SDP", "travaux"),
+    ("freelance_local", "freelance / sous-traitance locale"),
+    ("cms_reuse", "modèle ou kit réutilisé"),
+    ("pme_internal", "équipe interne PME"),
+    ("reference_play", "offre d'attaque (prise de référence)"),
+    ("esn_custom", "sur-mesure complet"),
+    ("tier1_csp", "distributeur officiel / partenaire"),
+    ("local_stock_wholesale", "grossiste local"),
+    ("public_retail", "prix public"),
+]
+
+_KEY_EQ_VAL_RE = re.compile(
+    r"\b(?:Winner profile:\s*)?(?:is_new_entrant|is_incumbent|total_wins|buyer_wins|devis_received_count|awarded_amount_ht|awarded_amount_ttc|cost_reliability|evidence_tier)\s*=\s*[^\s,;)]+",
+    re.IGNORECASE,
+)
+_DEVIS_COUNT_EQ_RE = re.compile(r"\bdevis_received_count\s*=\s*(\d+)", re.IGNORECASE)
+_TOTAL_WINS_EQ_RE = re.compile(r"\btotal_wins\s*=\s*(\d+)", re.IGNORECASE)
+_BUYER_WINS_EQ_RE = re.compile(r"\bbuyer_wins\s*=\s*(\d+)", re.IGNORECASE)
+_IS_NEW_ENTRANT_RE = re.compile(r"\b(?:Winner profile:\s*)?is_new_entrant\s*=\s*true\b", re.IGNORECASE)
+_STRAY_UPPER_CODE_RE = re.compile(r"\b[A-Z]{2,}(?:_[A-Z0-9]{2,})+\b")
+
+
+def _humanize_pm_text(text: Any) -> str:
+    """Strip internal enum/field codes so Post-Mortem narrative always reads in plain French."""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = _DEVIS_COUNT_EQ_RE.sub(r"\1 entreprises ont répondu", s)
+    s = _TOTAL_WINS_EQ_RE.sub(r"\1 marché(s) remporté(s)", s)
+    s = _BUYER_WINS_EQ_RE.sub(r"\1 marché(s) chez cet acheteur", s)
+    s = _IS_NEW_ENTRANT_RE.sub("nouvel acteur sur le portail", s)
+    for raw_tok, human_fr in _PM_CODE_REPLACEMENTS:
+        s = re.sub(re.escape(raw_tok), human_fr, s, flags=re.IGNORECASE)
+    s = _KEY_EQ_VAL_RE.sub("", s)
+    s = re.sub(r"\b(?:le\s+signal|le\s+preset|preset)\s+(?=[a-zà-ü])", "", s, flags=re.IGNORECASE)
+    # Remove any leftover SCREAMING_SNAKE codes except safe acronyms
+    s = _STRAY_UPPER_CODE_RE.sub(lambda m: "" if m.group(0) not in ("HT_TTC",) else m.group(0), s)
+    s = re.sub(r"\(\s*[,;·\-]?\s*\)", "", s)
+    s = re.sub(r"\s*,\s*,\s*", ", ", s)
+    s = re.sub(r"\s{2,}", " ", s).strip(" ,;·")
+    return s
+
 
 def _norm_status(val: Optional[str]) -> str:
     if not val:
@@ -369,23 +429,23 @@ def compute_post_mortem_economics(ctx: PostMortemContext) -> PostMortemEconomics
             "Sensibilité -20% / +20% purement indicative."
         )
 
-    # 2. Comparable corridor position (Annexe B)
+    # 2. Comparable corridor position (Annexe B) — plain business French
     comp_band = "NO_CORRIDOR"
-    comp_band_label = "Corridor comparable insuffisant"
+    comp_band_label = "Pas assez de marchés comparables pour se situer"
     if awarded_ttc is not None and ctx.comparable_count >= 3 and ctx.comparable_p25_ttc and ctx.comparable_p75_ttc:
         if awarded_ttc < ctx.comparable_p25_ttc:
             comp_band = "BELOW_P25"
-            comp_band_label = f"sous le P25 ({ctx.comparable_p25_ttc:,.0f} DH TTC)"
+            comp_band_label = f"un prix bas (sous {ctx.comparable_p25_ttc:,.0f} DH TTC)"
         elif ctx.comparable_p50_ttc and awarded_ttc < ctx.comparable_p50_ttc:
             comp_band = "P25_P50"
-            comp_band_label = f"entre le P25 ({ctx.comparable_p25_ttc:,.0f} DH TTC) et le P50 ({ctx.comparable_p50_ttc:,.0f} DH TTC)"
+            comp_band_label = f"dans la moitié basse du marché (entre {ctx.comparable_p25_ttc:,.0f} et {ctx.comparable_p50_ttc:,.0f} DH TTC)"
         elif awarded_ttc <= ctx.comparable_p75_ttc:
             comp_band = "P50_P75"
             p50_txt = f"{ctx.comparable_p50_ttc:,.0f}" if ctx.comparable_p50_ttc else "—"
-            comp_band_label = f"entre le P50 ({p50_txt} DH TTC) et le P75 ({ctx.comparable_p75_ttc:,.0f} DH TTC)"
+            comp_band_label = f"dans la moitié haute des prix habituels (entre {p50_txt} et {ctx.comparable_p75_ttc:,.0f} DH TTC)"
         else:
             comp_band = "ABOVE_P75"
-            comp_band_label = f"au-dessus du P75 ({ctx.comparable_p75_ttc:,.0f} DH TTC)"
+            comp_band_label = f"au-dessus des prix habituels (plus de {ctx.comparable_p75_ttc:,.0f} DH TTC)"
 
     # 3. AO Art. 44 check (Decree 2-22-431)
     ao_art44_status: Optional[str] = None
@@ -979,13 +1039,13 @@ def assemble_post_mortem_report(
         ranked_hypotheses.append({
             "rank": int(h.get("rank") or idx),
             "code": str(h.get("code") or f"HYP_{idx}").upper(),
-            "title": str(h.get("title") or "Hypothèse de positionnement"),
+            "title": _humanize_pm_text(h.get("title") or "Explication possible du prix"),
             "likelihood": str(h.get("likelihood") or "MEDIUM").upper(),
             "status": str(h.get("status") or "HYPOTHESE_INDICATIVE").upper(),
-            "explanation": str(h.get("explanation") or ""),
-            "supporting_signals": [str(s) for s in (h.get("supporting_signals") or [])][:5],
-            "counter_signals": [str(s) for s in (h.get("counter_signals") or [])][:4],
-            "verification_needed": str(h.get("verification_needed") or "Vérifier sur devis fournisseurs / historique acheteur."),
+            "explanation": _humanize_pm_text(h.get("explanation") or ""),
+            "supporting_signals": [t for t in (_humanize_pm_text(s) for s in (h.get("supporting_signals") or [])[:5]) if t],
+            "counter_signals": [t for t in (_humanize_pm_text(s) for s in (h.get("counter_signals") or [])[:4]) if t],
+            "verification_needed": _humanize_pm_text(h.get("verification_needed") or "Vérifier sur devis fournisseurs / historique acheteur."),
         })
 
     # Enforce max 3 concrete next-bid calibration actions
@@ -996,30 +1056,30 @@ def assemble_post_mortem_report(
         next_bid_actions.append({
             "priority": int(a.get("priority") or idx),
             "target_area": str(a.get("target_area") or "COSTING").upper(),
-            "action": str(a.get("action") or ""),
-            "expected_impact": str(a.get("expected_impact") or ""),
+            "action": _humanize_pm_text(a.get("action") or ""),
+            "expected_impact": _humanize_pm_text(a.get("expected_impact") or ""),
         })
 
     # Deterministic cost audit block (Python values always win)
     cost_audit = {
         "reliability": econ.cost_reliability,
         "evidence_tier": econ.evidence_tier,
-        "reason": econ.cost_reliability_reason,
+        "reason": _humanize_pm_text(econ.cost_reliability_reason),
         "estimation_source": ctx.estimation_source,
         "our_total_cost_ht": econ.our_total_cost_ht,
         "our_floor_ttc": econ.our_floor_ttc,
         "our_recommended_bid_ttc": econ.our_recommended_bid_ttc,
-        "audit_notes": [str(n) for n in (cost_audit_llm.get("audit_notes") or [])][:5],
-        "suspected_overestimated_lines": [str(n) for n in (cost_audit_llm.get("suspected_overestimated_lines") or [])][:5],
+        "audit_notes": [t for t in (_humanize_pm_text(n) for n in (cost_audit_llm.get("audit_notes") or [])[:5]) if t],
+        "suspected_overestimated_lines": [t for t in (_humanize_pm_text(n) for n in (cost_audit_llm.get("suspected_overestimated_lines") or [])[:5]) if t],
         "grounded_cost": econ.grounded_cost,
     }
 
     headline_verdict = {
         "code": str(headline.get("code") or ("NON_ATTRIBUE" if ctx.outcome_status in NON_AWARD_STATUSES else "POST_MORTEM")).upper(),
-        "label": str(headline.get("label") or (
-            f"Consultation {ctx.outcome_status}" if ctx.outcome_status in NON_AWARD_STATUSES else "Diagnostic Post-Mortem"
+        "label": _humanize_pm_text(headline.get("label") or (
+            f"Marché {ctx.outcome_status}" if ctx.outcome_status in NON_AWARD_STATUSES else "Bilan après clôture"
         )),
-        "summary": str(headline.get("summary") or econ.cost_reliability_reason),
+        "summary": _humanize_pm_text(headline.get("summary") or econ.cost_reliability_reason),
         "confidence": str(headline.get("confidence") or ("LOW" if econ.cost_reliability == "UNRELIABLE" else "MEDIUM")).upper(),
     }
 
@@ -1056,12 +1116,12 @@ def assemble_post_mortem_report(
             "estimated_cost_ht": (matched_fit or {}).get("total_ht"),
             "estimated_margin_dh": (matched_fit or {}).get("margin_dh"),
             "estimated_gross_margin_pct": (matched_fit or {}).get("gross_margin_pct"),
-            "how_they_managed_it": str((raw_winner_inf or {}).get("how_they_managed_it") or (matched_fit or {}).get("description") or ""),
-            "key_levers": [str(x) for x in ((raw_winner_inf or {}).get("key_levers") or [])][:4],
+            "how_they_managed_it": _humanize_pm_text((raw_winner_inf or {}).get("how_they_managed_it") or (matched_fit or {}).get("description") or ""),
+            "key_levers": [t for t in (_humanize_pm_text(x) for x in ((raw_winner_inf or {}).get("key_levers") or [])[:4]) if t],
             "alternative_presets": [
-                str(x) for x in ((raw_winner_inf or {}).get("alternative_presets") or [])
-            ][:3],
-            "verification_needed": str((raw_winner_inf or {}).get("verification_needed") or "Vérifier via devis fournisseurs et périmètre réel du livrable."),
+                t for t in (_humanize_pm_text(x) for x in ((raw_winner_inf or {}).get("alternative_presets") or [])[:3]) if t
+            ],
+            "verification_needed": _humanize_pm_text((raw_winner_inf or {}).get("verification_needed") or "Vérifier via devis fournisseurs et périmètre réel du livrable."),
         }
 
     market_benchmarks = {
