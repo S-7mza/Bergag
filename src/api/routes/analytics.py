@@ -931,10 +931,12 @@ async def get_bdc_timing_analytics(
     date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD (Africa/Casablanca)"),
     date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD (Africa/Casablanca)"),
     deposit_filter: str = Query("all", description="all | deposit | no_deposit | trap_4h"),
+    bank_open: str = Query("08:30", description="Bank opening HH:MM (Africa/Casablanca)"),
+    bank_close: str = Query("16:30", description="Bank closing HH:MM (Africa/Casablanca)"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """BDC publication timing (Africa/Casablanca), urgency windows, week-of-month, closing clock & effort matrix."""
+    """BDC-only publication timing, Caution Legal Review & Banking Accessibility Intelligence."""
     from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.engine.bdc_timing_analytics import compute_bdc_timing_analytics
 
@@ -943,14 +945,15 @@ async def get_bdc_timing_analytics(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     tid = str(user.tenant_id)
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:bdc-timing:v3:{tid}:"
+        f"bergag:radar:e:{radar_epoch}:bdc-timing:v4:{tid}:"
         f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
         f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}:"
-        f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}:{_norm_key_token(deposit_filter)}"
+        f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}:{_norm_key_token(deposit_filter)}:"
+        f"{_norm_key_token(bank_open)}:{_norm_key_token(bank_close)}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
-        if isinstance(cached, dict) and "friday_trap_audit" in cached:
+        if isinstance(cached, dict) and (cached.get("friday_trap_audit") or {}).get("scope") == "BDC_ONLY":
             return cached
 
     res = await compute_bdc_timing_analytics(
@@ -964,6 +967,8 @@ async def get_bdc_timing_analytics(
         date_from=date_from,
         date_to=date_to,
         deposit_filter=deposit_filter,
+        bank_open=bank_open,
+        bank_close=bank_close,
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=900)

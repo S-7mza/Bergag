@@ -16,11 +16,13 @@ function radarTimingPage() {
             category: 'all',
             size_bucket: 'all',
             deposit_filter: 'all', // all | deposit | no_deposit | trap_4h
+            bank_schedule: '08:30-16:30', // 08:30-16:30 | 08:30-15:30 | 09:00-14:30
             period_preset: 'all', // all | 7d | 14d | 30d | dec2026 | custom
             date_from: '',
             date_to: '',
         },
         defaultSectorSlug: 'all',
+        hasGuaranteeFacility: false,
 
         // Interactive UI state
         heatmapMetric: 'per_day', // per_day | share_pct | pct_le_52h | pct_l_xl | priority_score
@@ -46,6 +48,7 @@ function radarTimingPage() {
                     this.defaultSectorSlug = saved;
                     this.filters.profile_slug = saved;
                 }
+                this.hasGuaranteeFacility = localStorage.getItem('bergag_has_guarantee_facility') === '1';
             } catch {}
             const sp = new URLSearchParams(window.location.search);
             if (sp.get('sector')) this.filters.profile_slug = sp.get('sector');
@@ -72,6 +75,13 @@ function radarTimingPage() {
             );
         },
 
+        toggleGuaranteeFacility() {
+            this.hasGuaranteeFacility = !this.hasGuaranteeFacility;
+            try {
+                localStorage.setItem('bergag_has_guarantee_facility', this.hasGuaranteeFacility ? '1' : '0');
+            } catch {}
+        },
+
         async fetchData() {
             this.loading = true;
             this.error = '';
@@ -92,6 +102,11 @@ function radarTimingPage() {
                 if (this.filters.date_to) qs.set('date_to', this.filters.date_to);
                 if (this.filters.deposit_filter && this.filters.deposit_filter !== 'all') {
                     qs.set('deposit_filter', this.filters.deposit_filter);
+                }
+                if (this.filters.bank_schedule && this.filters.bank_schedule.includes('-')) {
+                    const [bo, bc] = this.filters.bank_schedule.split('-');
+                    qs.set('bank_open', bo);
+                    qs.set('bank_close', bc);
                 }
                 const res = await fetch(`/api/analytics/bdc-timing?${qs.toString()}`, {
                     credentials: 'same-origin',

@@ -63,19 +63,92 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _HTML_SPLIT_RE = re.compile(r"</tr>|</div>\s*<div[^>]*class=[\"'][^\"']*form|Copyright", re.IGNORECASE)
 
 
-def bank_hours_between(pub_dt: Optional[datetime], dl_dt: Optional[datetime]) -> float:
-    """Exact Moroccan bank working hours (Mon-Fri 08:30-16:30 Africa/Casablanca) between pub and deadline."""
+# Fixed statutory Moroccan civil public holidays (MM-DD); variable lunar holidays noted separately in UI.
+_MOROCCO_FIXED_HOLIDAYS = {
+    (1, 1),    # Nouvel An
+    (1, 11),   # Manifeste de l'Indépendance
+    (1, 14),   # Yennayer (Nouvel An Amazigh)
+    (5, 1),    # Fête du Travail
+    (7, 30),   # Fête du Trône
+    (8, 14),   # Oued Ed-Dahab
+    (8, 20),   # Révolution du Roi et du Peuple
+    (8, 21),   # Fête de la Jeunesse
+    (11, 6),   # Marche Verte
+    (11, 18),  # Fête de l'Indépendance
+}
+
+_EMAIL_CHANNEL_RE = re.compile(r"@|\bpar\s+e-?mail\b|\bcourriel\b|\badresse\s+[ée]lectronique\b", re.IGNORECASE)
+_PHYSICAL_CHANNEL_RE = re.compile(
+    r"bureau\s+d['’]ordre|d[ée]p[ôo]t\s+physique|papier|service\s+des\s+march[ée]s|en\s+main\s+propre|si[èe]ge\s+de",
+    re.IGNORECASE,
+)
+
+
+def parse_bank_hhmm(raw: Optional[str], default: Tuple[int, int]) -> Tuple[int, int]:
+    """Parse 'HH:MM' safely within 06:00..20:00."""
+    if not raw:
+        return default
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(raw))
+    if not m:
+        return default
+    h, mi = int(m.group(1)), int(m.group(2))
+    if 6 <= h <= 20 and 0 <= mi <= 59:
+        return h, mi
+    return default
+
+
+def classify_banking_risk(bank_hours: float) -> str:
+    """Bergag operational accessibility tier (NOT a statutory SLA)."""
+    bh = float(bank_hours or 0.0)
+    if bh <= 0.0:
+        return "CRITICAL"
+    if bh <= 4.0:
+        return "HIGH"
+    if bh <= 8.0:
+        return "ELEVATED"
+    return "NORMAL"
+
+
+def detect_guarantee_channel_and_basis(text_val: Optional[str]) -> Tuple[str, str]:
+    """Detect separate delivery channel discrepancy & amount basis inside a BDC guarantee clause."""
+    t = (text_val or "").strip()
+    if _EMAIL_CHANNEL_RE.search(t):
+        channel = "EMAIL_SEPARATE"
+    elif _PHYSICAL_CHANNEL_RE.search(t):
+        channel = "PHYSICAL_OFFICE"
+    else:
+        channel = "PORTAL_OR_UNSPECIFIED"
+
+    if re.search(r"\b\d+(?:[.,]\d+)?\s*%", t):
+        basis = "PERCENT_OF_ESTIMATE"
+    elif _DEPOSIT_AMT_RE.search(t):
+        basis = "FIXED_AMOUNT"
+    else:
+        basis = "UNSPECIFIED"
+    return channel, basis
+
+
+def bank_hours_between(
+    pub_dt: Optional[datetime],
+    dl_dt: Optional[datetime],
+    *,
+    open_hhmm: Tuple[int, int] = (8, 30),
+    close_hhmm: Tuple[int, int] = (16, 30),
+) -> float:
+    """Exact Moroccan bank working hours (Mon-Fri, excl. fixed civil holidays, Africa/Casablanca)."""
     if not pub_dt or not dl_dt or dl_dt <= pub_dt:
         return 0.0
+    if close_hhmm <= open_hhmm:
+        open_hhmm, close_hhmm = (8, 30), (16, 30)
     p = pub_dt.astimezone(_CASABLANCA_TZ)
     d = dl_dt.astimezone(_CASABLANCA_TZ)
     total = 0.0
     cur = p.replace(hour=0, minute=0, second=0, microsecond=0)
     end_day = d.replace(hour=0, minute=0, second=0, microsecond=0)
     while cur <= end_day:
-        if cur.weekday() < 5:
-            a = max(p, cur.replace(hour=8, minute=30))
-            b = min(d, cur.replace(hour=16, minute=30))
+        if cur.weekday() < 5 and (cur.month, cur.day) not in _MOROCCO_FIXED_HOLIDAYS:
+            a = max(p, cur.replace(hour=open_hhmm[0], minute=open_hhmm[1]))
+            b = min(d, cur.replace(hour=close_hhmm[0], minute=close_hhmm[1]))
             if b > a:
                 total += (b - a).total_seconds() / 3600.0
         cur += timedelta(days=1)
@@ -149,8 +222,13 @@ def build_friday_trap_audit(
     records: Sequence[Dict[str, Any]],
     *,
     max_cases: int = 12,
+    bank_schedule_label: str = "08:30–16:30",
 ) -> Dict[str, Any]:
-    """Compute rigorous Friday-PM vs Mon-Thu bank-deposit & weekend lockout forensic audit."""
+    """Compute BDC-only Caution Legal Review & Banking Accessibility forensic audit.
+
+    Strictly scoped to BDC (Decree 2-22-431 Art. 91 + Arrêté 1692-23 Art. 43-45).
+    NEVER applies AO Article 24 2% compliance verdict to BDC notices.
+    """
     groups: Dict[str, List[Dict[str, Any]]] = {
         "fri_pm": [],
         "fri_am": [],
@@ -159,9 +237,16 @@ def build_friday_trap_audit(
         "weekend": [],
     }
     counts = {"bank_deposit": 0, "sample": 0, "visit": 0, "none_or_other": 0, "unknown": 0}
+    risk_counts = {"CRITICAL": 0, "HIGH": 0, "ELEVATED": 0, "NORMAL": 0}
+    channel_counts = {"EMAIL_SEPARATE": 0, "PHYSICAL_OFFICE": 0, "PORTAL_OR_UNSPECIFIED": 0}
     for r in records:
         st = str(r.get("deposit_status") or "unknown")
         counts[st] = counts.get(st, 0) + 1
+        if st == "bank_deposit":
+            rk = classify_banking_risk(float(r.get("bank_hours") or 0.0))
+            risk_counts[rk] = risk_counts.get(rk, 0) + 1
+            ch = str(r.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED")
+            channel_counts[ch] = channel_counts.get(ch, 0) + 1
         wd = int(r["weekday_py"])  # 0=Mon..4=Fri..6=Sun
         hr = int(r["hr"])
         if wd == 4 and hr >= 15:
@@ -178,7 +263,11 @@ def build_friday_trap_audit(
     def _stats(items: List[Dict[str, Any]], label: str) -> Dict[str, Any]:
         n = len(items)
         if n == 0:
-            return {"label": label, "n": 0, "n_deposit": 0, "pct_deposit": 0.0, "n_trap_4h": 0, "pct_trap_4h": 0.0, "n_zero_bank": 0, "med_bank_h": None}
+            return {
+                "label": label, "n": 0, "n_deposit": 0, "pct_deposit": 0.0,
+                "n_trap_4h": 0, "pct_trap_4h": 0.0, "trap_rate_among_cautions_pct": 0.0,
+                "n_zero_bank": 0, "med_bank_h": None,
+            }
         n_dep = sum(1 for x in items if x.get("deposit_status") == "bank_deposit")
         n_t4 = sum(1 for x in items if x.get("deposit_status") == "bank_deposit" and float(x.get("bank_hours") or 0.0) <= 4.0)
         n_zb = sum(1 for x in items if float(x.get("bank_hours") or 0.0) <= 0.0)
@@ -190,6 +279,7 @@ def build_friday_trap_audit(
             "pct_deposit": round(100.0 * n_dep / n, 2),
             "n_trap_4h": n_t4,
             "pct_trap_4h": round(100.0 * n_t4 / n, 2),
+            "trap_rate_among_cautions_pct": round(100.0 * n_t4 / n_dep, 1) if n_dep > 0 else 0.0,
             "n_zero_bank": n_zb,
             "med_bank_h": round(bhs[n // 2], 1),
         }
@@ -210,15 +300,15 @@ def build_friday_trap_audit(
     elif rr is not None and rr > 1.25 and pv < 0.05:
         verdict_code = "HIGHER_RATE_SIG"
         verdict_title = "Sur-risque statistiquement significatif de caution le vendredi soir"
-        verdict_detail = f"Taux de caution {rr}× plus élevé le vendredi 15h–23h (p={pv}). Vérifiez impérativement les avis avant 16h30."
+        verdict_detail = f"Taux de caution {rr}× plus élevé (p={pv}). Parmi les cautions du vendredi soir, {s_fp['trap_rate_among_cautions_pct']}% n'offrent que ≤ 4 h bancaires."
     elif rr is not None and rr < 0.85 and pv < 0.05:
         verdict_code = "LOWER_RATE_SIG"
-        verdict_title = "Pas de ciblage volontaire : taux de caution PLUS BAS le vendredi soir"
-        verdict_detail = f"Seulement {s_fp['pct_deposit']}% le vendredi soir vs {s_wp['pct_deposit']}% en semaine (RR={rr}, p={pv}). En revanche, les rares cas avec caution laissent très peu d'heures bancaires ({s_fp['n_trap_4h']} cas ≤ 4 h)."
+        verdict_title = "Fréquence plus basse le vendredi soir — mais accès bancaire critique"
+        verdict_detail = f"{s_fp['pct_deposit']}% le vendredi soir vs {s_wp['pct_deposit']}% en semaine (RR={rr}, p={pv}). En revanche, {s_fp['trap_rate_among_cautions_pct']}% des cautions du vendredi soir ({s_fp['n_trap_4h']}/{s_fp['n_deposit']}) laissent ≤ 4 h bancaires."
     else:
         verdict_code = "NO_EXTRA_RATE"
-        verdict_title = "Taux de caution similaire (biais de disponibilité), MAIS piège bancaire réel"
-        verdict_detail = f"Les acheteurs n'ajoutent pas plus de cautions le vendredi soir ({s_fp['pct_deposit']}% vs {s_wp['pct_deposit']}%, RR={rr}, p={pv}). Cependant, {s_fp['n_trap_4h']} dossier(s) vendredi soir exigent une caution avec ≤ 4 h bancaires (vs {s_wp['n_trap_4h']} en semaine)."
+        verdict_title = "Pas de sur-taux le vendredi soir — MAIS piège d'accessibilité bancaire réel"
+        verdict_detail = f"Fréquence similaire ({s_fp['pct_deposit']}% vs {s_wp['pct_deposit']}%, RR={rr}, p={pv}). En revanche, {s_fp['trap_rate_among_cautions_pct']}% des BDC à caution du vendredi soir ({s_fp['n_trap_4h']}/{s_fp['n_deposit']}) laissent ≤ 4 h bancaires (vs 0% Lun–Jeu)."
 
     # Concrete weekend-lockout bank-deposit cases (sorted tightest bank_hours first)
     trap_cases = sorted(
@@ -230,16 +320,22 @@ def build_friday_trap_audit(
     )[:max_cases]
 
     return {
+        "scope": "BDC_ONLY",
+        "legal_framework": "Décret 2-22-431 Art. 91 · Arrêté 1692-23 Art. 43–45 (hors Art. 24 AO)",
+        "bank_schedule": bank_schedule_label,
         "rows": [s_fp, s_fa, s_wp, s_wa, s_we],
         "comparison": {
             "base": "Ven 15h–23h",
             "ref": "Lun–Jeu 15h–23h",
             **ztest,
         },
+        "fri_pm_trap_rate_among_cautions_pct": s_fp["trap_rate_among_cautions_pct"],
         "verdict_code": verdict_code,
         "verdict_title": verdict_title,
         "verdict_detail": verdict_detail,
         "deposit_counts": counts,
+        "risk_counts": risk_counts,
+        "channel_counts": channel_counts,
         "total_known_html": sum(counts[k] for k in ("bank_deposit", "sample", "visit", "none_or_other")),
         "trap_cases": [
             {
@@ -250,6 +346,20 @@ def build_friday_trap_audit(
                 "bank_hours": c.get("bank_hours"),
                 "amount_label": c.get("deposit_amount"),
                 "excerpt": str(c.get("garantie_excerpt") or "")[:140],
+                "operational_risk": classify_banking_risk(float(c.get("bank_hours") or 0.0)),
+                "delivery_channel": c.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED",
+                "provisional_guarantee": {
+                    "required": True,
+                    "amount_label": c.get("deposit_amount"),
+                    "basis_hint": c.get("basis_hint") or "UNSPECIFIED",
+                    "applicable_legal_regime": "BDC_ART_91",
+                    "legal_rule": "DECREE_2_22_431_ART_91_ARRETE_1692_23_ART_43_45",
+                    "legal_status": "CAUTION_LEGAL_REVIEW",
+                    "submission_channel": c.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED",
+                    "banking_hours_available": c.get("bank_hours"),
+                    "operational_risk": classify_banking_risk(float(c.get("bank_hours") or 0.0)),
+                    "financial_burden_note": "Montant facial distinct des frais bancaires, du blocage cash et de la ligne de caution.",
+                },
             }
             for c in trap_cases
         ],
@@ -470,6 +580,8 @@ async def compute_bdc_timing_analytics(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     deposit_filter: Optional[str] = None,
+    bank_open: Optional[str] = None,
+    bank_close: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Query PostgreSQL and build the complete BDC Timing & Preparation payload."""
     # 1. Load canonical active sectors for the tenant
@@ -818,18 +930,25 @@ async def compute_bdc_timing_analytics(
     if dep_filter_norm in ("deposit", "no_deposit", "trap_4h"):
         allowed_pids = set()
 
+    open_hm = parse_bank_hhmm(bank_open, (8, 30))
+    close_hm = parse_bank_hhmm(bank_close, (16, 30))
+    if close_hm <= open_hm:
+        open_hm, close_hm = (8, 30), (16, 30)
+    sched_lbl = f"{open_hm[0]:02d}:{open_hm[1]:02d}–{close_hm[0]:02d}:{close_hm[1]:02d}"
+
     for cr in cohort_rows:
         pid_i = int(cr["portal_id"])
         pub_dt = cr["published_at"]
         dl_dt = cr["deadline_at"]
         p_ma = pub_dt.astimezone(_CASABLANCA_TZ)
         d_ma = dl_dt.astimezone(_CASABLANCA_TZ)
-        bh = bank_hours_between(pub_dt, dl_dt)
+        bh = bank_hours_between(pub_dt, dl_dt, open_hhmm=open_hm, close_hhmm=close_hm)
         if pid_i in gar_by_pid:
             gtxt = extract_garanties_text(gar_by_pid[pid_i])
             d_stat, d_amt = classify_deposit_requirement(gtxt)
+            d_ch, d_basis = detect_guarantee_channel_and_basis(gtxt) if d_stat == "bank_deposit" else ("PORTAL_OR_UNSPECIFIED", "UNSPECIFIED")
         else:
-            gtxt, d_stat, d_amt = "", "unknown", None
+            gtxt, d_stat, d_amt, d_ch, d_basis = "", "unknown", None, "PORTAL_OR_UNSPECIFIED", "UNSPECIFIED"
 
         rec = {
             "portal_id": pid_i,
@@ -842,6 +961,8 @@ async def compute_bdc_timing_analytics(
             "bank_hours": bh,
             "deposit_status": d_stat,
             "deposit_amount": d_amt,
+            "delivery_channel": d_ch,
+            "basis_hint": d_basis,
             "garantie_excerpt": gtxt[:140],
         }
         deposit_records.append(rec)
@@ -855,7 +976,7 @@ async def compute_bdc_timing_analytics(
             elif dep_filter_norm == "trap_4h" and d_stat == "bank_deposit" and bh <= 4.0:
                 allowed_pids.add(pid_i)
 
-    friday_trap_audit = build_friday_trap_audit(deposit_records)
+    friday_trap_audit = build_friday_trap_audit(deposit_records, bank_schedule_label=sched_lbl)
 
     # Enrich heatmap cells with exact upfront bank-deposit count & % (plus trap filter count)
     for hc in heatmap:

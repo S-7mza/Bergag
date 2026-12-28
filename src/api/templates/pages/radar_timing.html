@@ -3,7 +3,7 @@
 {% block title %}Timing &amp; Préparation BDC &bull; Radar &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/radar_timing.js?v=20261228c"></script>
+<script src="/static/js/pages/radar_timing.js?v=20261229a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -483,50 +483,84 @@
                 </div>
             </section>
 
-            <!-- 3C. Forensic Statistical Audit: Friday-PM Bank Deposit & Weekend Lockout Test -->
+            <!-- 3C. BDC-Only Caution Legal Review & Banking Accessibility Intelligence -->
             <section x-show="data?.friday_trap_audit" x-cloak
                      class="rounded-2xl border border-rose-300/70 dark:border-rose-700/60 bg-white dark:bg-[#111827] p-4 space-y-3 shadow-sm">
                 <div class="flex flex-wrap items-start justify-between gap-2">
                     <div class="space-y-0.5">
                         <div class="flex flex-wrap items-center gap-2">
                             <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                                Audit Statistique : Caution Bancaire &amp; Piège du Vendredi Soir
+                                Intelligence Caution &amp; Accessibilité Bancaire (BDC)
                             </h2>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-indigo-400/50 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">BDC uniquement · Art. 91 (hors Art. 24 AO)</span>
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
                                   :class="data?.friday_trap_audit?.verdict_code === 'HIGHER_RATE_SIG' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300' : (data?.friday_trap_audit?.verdict_code === 'LOWER_RATE_SIG' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300')"
                                   x-text="'RR=' + (data?.friday_trap_audit?.comparison?.rr ?? '—') + ' · p=' + (data?.friday_trap_audit?.comparison?.p_value ?? '—')"></span>
                         </div>
                         <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                            Analyse de la rubrique réelle « Garanties exigées » (exclut la retenue de garantie) croisée avec les heures bancaires marocaines (Lun–Ven 08h30–16h30).
+                            Analyse réelle de la rubrique « Garanties exigées » (exclut la retenue de garantie) croisée avec les horaires bancaires et jours fériés civils marocains.
                         </p>
                     </div>
-                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                        <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-700 dark:text-rose-300 font-bold"
-                              x-text="'Caution: ' + (data?.friday_trap_audit?.deposit_counts?.bank_deposit || 0)"></span>
-                        <span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-800 dark:text-amber-300"
-                              x-text="'Échantillon: ' + (data?.friday_trap_audit?.deposit_counts?.sample || 0)"></span>
-                        <span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                              x-text="'Visite: ' + (data?.friday_trap_audit?.deposit_counts?.visit || 0)"></span>
+                    <!-- Configurable bank schedule + SME guarantee facility toggle -->
+                    <div class="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                        <select x-model="filters.bank_schedule" @change="fetchData()"
+                                aria-label="Horaires bancaires"
+                                class="h-7 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f172a] text-slate-800 dark:text-slate-200 font-semibold">
+                            <option value="08:30-16:30">Banque 08h30–16h30</option>
+                            <option value="08:30-15:30">Banque 08h30–15h30</option>
+                            <option value="09:00-14:30">Ramadan 09h00–14h30</option>
+                        </select>
+                        <button type="button" @click="toggleGuaranteeFacility()"
+                                :class="hasGuaranteeFacility ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'"
+                                class="h-7 px-2 rounded-lg border font-bold whitespace-nowrap transition-colors"
+                                title="Indiquer si votre société dispose déjà d'une ligne de caution bancaire active">
+                            <span x-text="hasGuaranteeFacility ? 'Ligne caution active ✓' : 'Sans ligne caution pré-établie'"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 3 Independent Outcomes Strip -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px]">
+                    <div class="rounded-xl border border-indigo-300/70 dark:border-indigo-700/50 bg-indigo-50/60 dark:bg-indigo-950/20 p-2.5 space-y-0.5">
+                        <div class="font-mono text-[9.5px] font-extrabold uppercase text-indigo-800 dark:text-indigo-300">1 · CAUTION_LEGAL_REVIEW</div>
+                        <div class="font-bold text-slate-900 dark:text-white"
+                             x-text="(data?.friday_trap_audit?.deposit_counts?.bank_deposit || 0) + ' BDC avec caution à vérifier'"></div>
+                        <div class="text-[10px] text-slate-600 dark:text-slate-300 leading-snug"
+                             x-text="'Email séparé : ' + (data?.friday_trap_audit?.channel_counts?.EMAIL_SEPARATE || 0) + ' · Bureau physique : ' + (data?.friday_trap_audit?.channel_counts?.PHYSICAL_OFFICE || 0) + ' (Art. 91 ≠ plafond 2% Art. 24 AO).'"></div>
+                    </div>
+                    <div class="rounded-xl border border-rose-300/70 dark:border-rose-700/50 bg-rose-50/60 dark:bg-rose-950/20 p-2.5 space-y-0.5">
+                        <div class="font-mono text-[9.5px] font-extrabold uppercase text-rose-800 dark:text-rose-300">2 · BANKING_ACCESSIBILITY_RISK</div>
+                        <div class="font-bold text-rose-700 dark:text-rose-300 font-mono"
+                             x-text="(data?.friday_trap_audit?.fri_pm_trap_rate_among_cautions_pct ?? 0) + '% des cautions du ven. soir ≤ 4 h'"></div>
+                        <div class="text-[10px] text-slate-600 dark:text-slate-300 leading-snug"
+                             x-text="'Critique 0h: ' + (data?.friday_trap_audit?.risk_counts?.CRITICAL || 0) + ' · Élevé ≤4h: ' + (data?.friday_trap_audit?.risk_counts?.HIGH || 0) + ' · Vigilance ≤8h: ' + (data?.friday_trap_audit?.risk_counts?.ELEVATED || 0) + ' (règle opér. Bergag).'"></div>
+                    </div>
+                    <div class="rounded-xl border border-amber-300/70 dark:border-amber-700/50 bg-amber-50/60 dark:bg-amber-950/20 p-2.5 space-y-0.5">
+                        <div class="font-mono text-[9.5px] font-extrabold uppercase text-amber-800 dark:text-amber-300">3 · GUARANTEE_FINANCIAL_BURDEN</div>
+                        <div class="font-bold text-slate-900 dark:text-white"
+                             x-text="hasGuaranteeFacility ? 'Ligne active : émission accélérable' : 'Sans ligne : blocage cash probable'"></div>
+                        <div class="text-[10px] text-slate-600 dark:text-slate-300 leading-snug"
+                             x-text="hasGuaranteeFacility ? 'Confirmez immédiatement la disponibilité de votre ligne et le canal (email/bureau) auprès de l\'acheteur.' : 'Distinguez montant facial, dépôt cash exigé, commission bancaire et délai de restitution/mainlevée.'"></div>
                     </div>
                 </div>
 
                 <!-- Honest Statistical Verdict Banner -->
-                <div class="rounded-xl border px-3.5 py-2.5 text-xs space-y-0.5"
-                     :class="data?.friday_trap_audit?.verdict_code === 'HIGHER_RATE_SIG' ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700/60 text-rose-900 dark:text-rose-100' : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-300/80 dark:border-amber-700/50 text-amber-950 dark:text-amber-100'">
+                <div class="rounded-xl border px-3.5 py-2 text-xs space-y-0.5"
+                     :class="data?.friday_trap_audit?.verdict_code === 'HIGHER_RATE_SIG' ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700/60 text-rose-900 dark:text-rose-100' : 'bg-slate-50 dark:bg-[#0f172a] border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'">
                     <div class="font-bold" x-text="data?.friday_trap_audit?.verdict_title"></div>
                     <div class="text-[11px] opacity-90" x-text="data?.friday_trap_audit?.verdict_detail"></div>
                 </div>
 
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                    <!-- Comparison Table (Fri PM vs Mon-Thu) -->
+                    <!-- Comparison Table (Fri PM vs Mon-Thu + Trap rate AMONG cautions!) -->
                     <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/70">
                         <table class="w-full text-[11px] text-left">
                             <thead class="bg-slate-50 dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-700/70 text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">
                                 <tr>
                                     <th class="px-2.5 py-2">Créneau</th>
                                     <th class="px-2 py-2 text-right">n</th>
-                                    <th class="px-2 py-2 text-right">Caution %</th>
-                                    <th class="px-2 py-2 text-right">Piège ≤4h</th>
+                                    <th class="px-2 py-2 text-right">Cautions</th>
+                                    <th class="px-2 py-2 text-right text-rose-700 dark:text-rose-300">Piège / cautions</th>
                                     <th class="px-2 py-2 text-right">H. banque méd.</th>
                                 </tr>
                             </thead>
@@ -535,10 +569,10 @@
                                     <tr :class="rw.label === 'Ven 15h–23h' ? 'bg-rose-50/70 dark:bg-rose-950/25 font-bold' : ''">
                                         <td class="px-2.5 py-1.5 font-sans text-slate-800 dark:text-slate-100 whitespace-nowrap" x-text="rw.label"></td>
                                         <td class="px-2 py-1.5 text-right tabular-nums text-slate-600 dark:text-slate-300" x-text="rw.n"></td>
-                                        <td class="px-2 py-1.5 text-right tabular-nums text-rose-700 dark:text-rose-300" x-text="rw.n_deposit + ' (' + rw.pct_deposit + '%)'"></td>
+                                        <td class="px-2 py-1.5 text-right tabular-nums text-slate-700 dark:text-slate-200" x-text="rw.n_deposit + ' (' + rw.pct_deposit + '%)'"></td>
                                         <td class="px-2 py-1.5 text-right tabular-nums"
-                                            :class="rw.n_trap_4h > 0 ? 'text-rose-700 dark:text-rose-300 font-bold' : 'text-slate-400'"
-                                            x-text="rw.n_trap_4h + ' (' + rw.pct_trap_4h + '%)'"></td>
+                                            :class="rw.n_trap_4h > 0 ? 'text-rose-700 dark:text-rose-300 font-extrabold' : 'text-slate-400'"
+                                            x-text="rw.n_trap_4h > 0 ? (rw.n_trap_4h + '/' + rw.n_deposit + ' (' + rw.trap_rate_among_cautions_pct + '%)') : '0%'"></td>
                                         <td class="px-2 py-1.5 text-right tabular-nums"
                                             :class="rw.med_bank_h != null && rw.med_bank_h <= 4 ? 'text-rose-700 dark:text-rose-300 font-bold' : 'text-slate-700 dark:text-slate-200'"
                                             x-text="rw.med_bank_h != null ? (rw.med_bank_h + ' h') : '—'"></td>
@@ -564,12 +598,20 @@
                             <template x-for="tc in (data?.friday_trap_audit?.trap_cases || [])" :key="'tc-' + tc.portal_id">
                                 <a :href="'/avis/' + tc.portal_id"
                                    class="block rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] px-2.5 py-1.5 hover:border-rose-500/60 transition-colors">
-                                    <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
+                                    <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
                                         <span class="font-bold text-rose-700 dark:text-rose-300" x-text="'#' + tc.portal_id + (tc.amount_label ? ' · ' + tc.amount_label : '')"></span>
-                                        <span class="px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 font-bold" x-text="tc.bank_hours + ' h banque'"></span>
+                                        <div class="flex items-center gap-1">
+                                            <span x-show="tc.delivery_channel === 'EMAIL_SEPARATE'"
+                                                  class="px-1 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-bold text-[9px]">EMAIL</span>
+                                            <span x-show="tc.delivery_channel === 'PHYSICAL_OFFICE'"
+                                                  class="px-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-bold text-[9px]">BUREAU</span>
+                                            <span class="px-1.5 rounded font-bold text-[9.5px]"
+                                                  :class="tc.operational_risk === 'CRITICAL' ? 'bg-rose-600 text-white' : (tc.operational_risk === 'HIGH' ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300')"
+                                                  x-text="tc.operational_risk + ' · ' + tc.bank_hours + ' h'"></span>
+                                        </div>
                                     </div>
                                     <div class="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 truncate" x-text="tc.buyer"></div>
-                                    <div class="text-[9.5px] font-mono text-slate-500" x-text="tc.pub_fr + ' → ' + tc.dl_fr"></div>
+                                    <div class="text-[9.5px] font-mono text-slate-500" x-text="tc.pub_fr + ' → ' + tc.dl_fr + ' · Revue Art. 91'"></div>
                                 </a>
                             </template>
                         </div>

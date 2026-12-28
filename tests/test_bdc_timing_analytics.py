@@ -118,8 +118,48 @@ def test_bank_hours_and_deposit_classifier_exclude_retenue():
         {"portal_id": 2, "buyer": "Buyer B", "weekday_py": 2, "hr": 16, "bank_hours": 16.0, "deposit_status": "none_or_other", "deposit_amount": None, "pub_fr": "Wed", "dl_fr": "Fri", "garantie_excerpt": ""},
     ])
     assert audit["verdict_code"] == "LOW_SAMPLE"
+    assert audit["scope"] == "BDC_ONLY"
     assert len(audit["trap_cases"]) == 1
     assert audit["trap_cases"][0]["portal_id"] == 1
+    assert audit["trap_cases"][0]["provisional_guarantee"]["legal_status"] == "CAUTION_LEGAL_REVIEW"
+    assert audit["trap_cases"][0]["provisional_guarantee"]["applicable_legal_regime"] == "BDC_ART_91"
+    assert audit["fri_pm_trap_rate_among_cautions_pct"] == 100.0
+
+
+def test_bdc_banking_risk_holidays_schedule_and_channel():
+    from datetime import datetime, timezone
+    from src.engine.bdc_timing_analytics import (
+        bank_hours_between,
+        classify_banking_risk,
+        detect_guarantee_channel_and_basis,
+    )
+
+    assert classify_banking_risk(0.0) == "CRITICAL"
+    assert classify_banking_risk(2.5) == "HIGH"
+    assert classify_banking_risk(6.0) == "ELEVATED"
+    assert classify_banking_risk(10.0) == "NORMAL"
+
+    # Fixed Moroccan civil holiday (18 Nov Independence Day) contributes 0 banking hours
+    assert bank_hours_between(
+        datetime(2026, 11, 18, 7, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 18, 17, 0, tzinfo=timezone.utc),
+    ) == 0.0
+
+    # Configurable Ramadan schedule (09:00-14:30 MA = 09:00-14:30 UTC when UTC+0; check 1 weekday)
+    # Using Dec 14 (Mon, UTC+1): 09:00 MA = 08:00 UTC -> 14:30 MA = 13:30 UTC => 5.5h max
+    assert bank_hours_between(
+        datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 14, 16, 0, tzinfo=timezone.utc),
+        open_hhmm=(9, 0),
+        close_hhmm=(14, 30),
+    ) == 5.5
+
+    ch, basis = detect_guarantee_channel_and_basis("Caution de 2% à envoyer par email à marche@prov.ma avant ouverture")
+    assert ch == "EMAIL_SEPARATE"
+    assert basis == "PERCENT_OF_ESTIMATE"
+    ch2, basis2 = detect_guarantee_channel_and_basis("Caution provisoire de 2 000 DH déposée au bureau d'ordre")
+    assert ch2 == "PHYSICAL_OFFICE"
+    assert basis2 == "FIXED_AMOUNT"
 
 
 def test_checkin_slots_and_best_windows_sum_to_100():
