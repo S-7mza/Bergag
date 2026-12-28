@@ -142,7 +142,13 @@ def compute_financials(
     """Computes Decimal HT/TVA/TTC, per-rate VAT bases, and pro-rata logistics unit prices."""
     items = list(sourcing_items or [])
     ov = (analysis_meta or {}).get("pricing_override") or {}
-    logistics_cost = max(Decimal("0.00"), to_decimal(ov.get("logistics_cost_mad")))
+    # Verified BPDE unit prices (bpde_overrides) are already final all-in bid PU HT — never inflate them
+    # with a stale single-row pricing_override.logistics_cost_mad.
+    all_bpde_verified = bool(items) and all(
+        isinstance(it, dict) and str(it.get("source_mode") or "") == "bpde_verified"
+        for it in items
+    )
+    logistics_cost = Decimal("0.00") if all_bpde_verified else max(Decimal("0.00"), to_decimal(ov.get("logistics_cost_mad")))
 
     # Pass 1: base selling prices per item
     line_records: List[Dict[str, Any]] = []

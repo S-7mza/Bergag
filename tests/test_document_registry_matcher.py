@@ -233,10 +233,14 @@ def test_resolve_authoritative_bpde_items_prefers_verified_multi_line_cps_over_g
     }
     assert resolve_authoritative_bpde_items(priced_prep)[0]["designation"] == "Real quoted item"
 
-    # Real prod #10001047944 case: 1 stale-priced portal summary row + 3 manual_user verified CPS rows -> MUST expand to 3!
+    # Real prod #10001047944 case: 1 stale-priced portal summary row + stale logistics_cost_mad + 3 manual_user verified CPS rows -> MUST stay EXACTLY 640k HT / 768k TTC!
     stale_single_row_prep = {
         "sourcing_items": [{"item_order": 1, "designation": "Generic (lot unique)", "unit": "F", "quantity": 1.0, "buy_price_ht": 312500.0, "sell_price_ht": 375000.0}],
         "analysis_meta": {
+            "pricing_override": {
+                "target_margin_pct": 20.0,
+                "logistics_cost_mad": 94289.38,
+            },
             "bpde_overrides": [
                 {"ref": "BPDE-P1", "designation": "Nouveau portail internet", "unit": "Ensemble", "qty": 1.0, "pu_ht": 165000.0, "source": "manual_user", "pu_source": "manual_quote"},
                 {"ref": "BPDE-P2", "designation": "Nouveau portail intranet", "unit": "Ensemble", "qty": 1.0, "pu_ht": 125000.0, "source": "manual_user", "pu_source": "manual_quote"},
@@ -246,4 +250,7 @@ def test_resolve_authoritative_bpde_items_prefers_verified_multi_line_cps_over_g
     }
     exp_rows = resolve_authoritative_bpde_items(stale_single_row_prep)
     assert len(exp_rows) == 3
-    assert normalize_financials(exp_rows)["total_sell_ht"] == 640000.0
+    exp_fin = normalize_financials(exp_rows, analysis_meta=stale_single_row_prep["analysis_meta"])
+    assert exp_fin["total_sell_ht"] == 640000.0
+    assert exp_fin["total_tva_mad"] == 128000.0
+    assert exp_fin["total_sell_ttc"] == 768000.0
