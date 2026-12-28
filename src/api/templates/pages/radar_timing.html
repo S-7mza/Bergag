@@ -3,7 +3,7 @@
 {% block title %}Timing &amp; Préparation BDC &bull; Radar &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/radar_timing.js?v=20261228a"></script>
+<script src="/static/js/pages/radar_timing.js?v=20261228b"></script>
 {% endblock %}
 
 {% block shell %}
@@ -107,6 +107,42 @@
                         <span x-text="filters.verified_only ? 'Vérifiés uniquement' : 'Incl. Oct–Nov (non vérif.)'"></span>
                     </button>
                 </div>
+            </div>
+
+            <!-- Period filter bar -->
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">Période</span>
+                <div class="inline-flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-[#0f172a] p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold">
+                    <button type="button" @click="applyPeriodPreset('all')"
+                            :class="filters.period_preset === 'all' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">Tout</button>
+                    <button type="button" @click="applyPeriodPreset('7d')"
+                            :class="filters.period_preset === '7d' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">7 j</button>
+                    <button type="button" @click="applyPeriodPreset('14d')"
+                            :class="filters.period_preset === '14d' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">14 j</button>
+                    <button type="button" @click="applyPeriodPreset('30d')"
+                            :class="filters.period_preset === '30d' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">30 j</button>
+                    <button type="button" @click="applyPeriodPreset('dec2026')"
+                            :class="filters.period_preset === 'dec2026' ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">Déc. 2026</button>
+                    <button type="button" @click="applyPeriodPreset('custom')"
+                            :class="filters.period_preset === 'custom' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">Perso.</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5" x-show="filters.period_preset === 'custom' || filters.date_from || filters.date_to" x-cloak>
+                    <label class="text-[10px] font-mono text-slate-500">Du</label>
+                    <input type="date" x-model="filters.date_from" @change="filters.period_preset = 'custom'; fetchData()"
+                           class="h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 text-[11px] font-mono">
+                    <label class="text-[10px] font-mono text-slate-500">au</label>
+                    <input type="date" x-model="filters.date_to" @change="filters.period_preset = 'custom'; fetchData()"
+                           class="h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 text-[11px] font-mono">
+                </div>
+                <span class="ml-auto text-[10px] font-mono text-slate-500 dark:text-slate-400"
+                      x-show="data?.meta?.min_date && data?.meta?.max_date"
+                      x-text="(data?.meta?.min_date || '') + ' → ' + (data?.meta?.max_date || '') + ' · n=' + (data?.meta?.n_records || 0).toLocaleString('fr-FR')"></span>
             </div>
 
             <!-- Quick canonical sector chips (horizontal scroll on mobile) -->
@@ -279,6 +315,9 @@
                         <button type="button" @click="heatmapMetric = 'per_day'"
                                 :class="heatmapMetric === 'per_day' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
                                 class="px-2.5 py-1 rounded-lg transition-colors">Volume (/j)</button>
+                        <button type="button" @click="heatmapMetric = 'share_pct'"
+                                :class="heatmapMetric === 'share_pct' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                                class="px-2.5 py-1 rounded-lg transition-colors">% du total</button>
                         <button type="button" @click="heatmapMetric = 'pct_le_52h'"
                                 :class="heatmapMetric === 'pct_le_52h' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
                                 class="px-2.5 py-1 rounded-lg transition-colors">Urgence ≤52h</button>
@@ -291,53 +330,138 @@
                     </div>
                 </div>
 
+                <!-- Multi-selection helper toolbar -->
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                    <div class="flex flex-wrap items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                        <span>Cliquez plusieurs créneaux (ou un jour / une heure) pour agréger :</span>
+                        <button type="button" @click="selectPresetCells('top5')" class="px-2 py-0.5 rounded-full border border-slate-300 dark:border-slate-700 hover:border-teal-500 text-slate-700 dark:text-slate-200 font-semibold">Top 5</button>
+                        <button type="button" @click="selectPresetCells('morning')" class="px-2 py-0.5 rounded-full border border-slate-300 dark:border-slate-700 hover:border-teal-500 text-slate-700 dark:text-slate-200 font-semibold">Matin 07–12h</button>
+                        <button type="button" @click="selectPresetCells('afternoon')" class="px-2 py-0.5 rounded-full border border-slate-300 dark:border-slate-700 hover:border-teal-500 text-slate-700 dark:text-slate-200 font-semibold">Après-midi 13–16h</button>
+                        <button type="button" @click="selectPresetCells('core')" class="px-2 py-0.5 rounded-full border border-slate-300 dark:border-slate-700 hover:border-teal-500 text-slate-700 dark:text-slate-200 font-semibold">Cœur 10–16h</button>
+                        <button type="button" x-show="selectedKeys.length > 0" @click="selectPresetCells('clear')" class="px-2 py-0.5 rounded-full border border-rose-400/60 bg-rose-500/10 text-rose-700 dark:text-rose-300 font-bold">Effacer (<span x-text="selectedKeys.length"></span>)</button>
+                    </div>
+                    <span class="text-slate-500 dark:text-slate-400"
+                          x-show="data?.meta?.heatmap_total_n != null"
+                          x-text="'Base 100% : ' + (data?.meta?.n_records || 0).toLocaleString('fr-FR') + ' BDC (07h–23h = ' + (data?.meta?.heatmap_total_share_pct ?? 100) + '%)'"></span>
+                </div>
+
                 <div class="overflow-x-auto">
-                    <table class="w-full min-w-[700px] border-separate border-spacing-1 text-[10px] font-mono">
+                    <table class="w-full min-w-[780px] border-separate border-spacing-1 text-[10px] font-mono">
                         <thead>
                             <tr>
                                 <th class="w-14 text-left text-slate-500 dark:text-slate-400 font-semibold px-1">Jour</th>
                                 <template x-for="hr in hours" :key="'hh-' + hr">
-                                    <th class="text-center text-slate-500 dark:text-slate-400 font-semibold py-0.5"
-                                        :class="[11,12,15,16].includes(hr) ? 'text-emerald-700 dark:text-emerald-400 font-extrabold' : ''"
-                                        x-text="String(hr).padStart(2,'0') + 'h'"></th>
+                                    <th class="text-center py-0.5">
+                                        <button type="button"
+                                                @click="toggleHourCol(hr)"
+                                                title="Sélectionner / désélectionner toute la colonne"
+                                                class="px-1 py-0.5 rounded hover:bg-teal-500/15 transition-colors font-semibold"
+                                                :class="[11,12,15,16].includes(hr) ? 'text-emerald-700 dark:text-emerald-400 font-extrabold' : 'text-slate-500 dark:text-slate-400'"
+                                                x-text="String(hr).padStart(2,'0') + 'h'"></button>
+                                    </th>
                                 </template>
+                                <th class="w-14 text-right text-teal-700 dark:text-teal-300 font-extrabold px-1 whitespace-nowrap">Total %</th>
                             </tr>
                         </thead>
                         <tbody>
                             <template x-for="d in days" :key="'hrw-' + d.id">
                                 <tr>
-                                    <td class="px-1 font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap" x-text="d.short"></td>
+                                    <td class="px-1 whitespace-nowrap">
+                                        <button type="button"
+                                                @click="toggleDayRow(d.id)"
+                                                title="Sélectionner / désélectionner toute la journée"
+                                                class="font-bold text-slate-700 dark:text-slate-200 hover:text-teal-700 dark:hover:text-teal-300 hover:underline transition-colors"
+                                                x-text="d.short"></button>
+                                    </td>
                                     <template x-for="hr in hours" :key="'cl-' + d.id + '-' + hr">
                                         <td>
                                             <button type="button"
-                                                    @click="selectedCell = getCell(d.id, hr)"
+                                                    @click="toggleCell(d.id, hr)"
                                                     class="w-full h-8 rounded-md text-center font-bold tabular-nums transition-transform hover:scale-105 focus:outline-none"
-                                                    :class="selectedCell && selectedCell.isodow === d.id && selectedCell.hr === hr ? 'ring-2 ring-slate-900 dark:ring-white' : ''"
+                                                    :class="isSelected(d.id, hr) ? 'ring-2 ring-slate-900 dark:ring-white shadow-md scale-[1.03]' : ''"
                                                     :style="cellStyle(getCell(d.id, hr))"
-                                                    :title="d.full + ' ' + String(hr).padStart(2,'0') + 'h'"
+                                                    :title="d.full + ' ' + String(hr).padStart(2,'0') + 'h — ' + ((getCell(d.id, hr)?.n || 0) + ' BDC · ' + (getCell(d.id, hr)?.share_pct || 0) + '%')"
                                                     x-text="cellLabel(getCell(d.id, hr))"></button>
                                         </td>
                                     </template>
+                                    <td class="px-1 text-right font-bold tabular-nums text-teal-700 dark:text-teal-300 whitespace-nowrap"
+                                        x-text="rowTotalShare(d.id).toFixed(1) + '%'"></td>
                                 </tr>
                             </template>
                         </tbody>
+                        <tfoot>
+                            <tr class="border-t border-slate-200 dark:border-slate-700">
+                                <td class="px-1 pt-1 font-extrabold text-teal-700 dark:text-teal-300 whitespace-nowrap">Tot. %</td>
+                                <template x-for="hr in hours" :key="'ft-' + hr">
+                                    <td class="pt-1 text-center text-[9px] font-bold tabular-nums text-teal-700 dark:text-teal-300"
+                                        x-text="colTotalN(hr) > 0 ? (colTotalShare(hr).toFixed(1) + '%') : '·'"></td>
+                                </template>
+                                <td class="px-1 pt-1 text-right text-[9.5px] font-extrabold tabular-nums text-slate-900 dark:text-white whitespace-nowrap"
+                                    x-text="(data?.meta?.heatmap_total_share_pct ?? 100) + '%'"></td>
+                            </tr>
+                        </tfoot>
                     </table>
                 </div>
 
-                <!-- Selected cell inspector -->
-                <div x-show="selectedCell" x-cloak
-                     class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f172a] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-                        <span class="font-extrabold text-slate-900 dark:text-white"
-                              x-text="selectedCell ? (selectedCell.day_full + ' · ' + String(selectedCell.hr).padStart(2,'0') + ':00–' + String(selectedCell.hr).padStart(2,'0') + ':59') : ''"></span>
-                        <span class="font-mono text-emerald-700 dark:text-emerald-300 font-bold"
-                              x-text="selectedCell ? (selectedCell.per_day + ' BDC/j (n=' + selectedCell.n + ' / ' + selectedCell.n_days + ' j)') : ''"></span>
-                        <span class="font-mono text-amber-700 dark:text-amber-300"
-                              x-text="selectedCell ? ('≤52h: ' + selectedCell.pct_le_52h + '% · méd. ' + (selectedCell.med_win_h ?? '—') + 'h') : ''"></span>
-                        <span class="font-mono text-violet-700 dark:text-violet-300"
-                              x-text="selectedCell ? ('Charge L/XL: ' + selectedCell.pct_l_xl + '% · PJ: ' + selectedCell.pct_att + '%') : ''"></span>
+                <!-- Aggregated Multi-Selection Detail Panel -->
+                <div x-show="selectionSummary" x-cloak
+                     class="rounded-xl border-2 border-teal-500/45 bg-teal-50/50 dark:bg-teal-950/20 p-3.5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                            <span class="font-extrabold text-slate-900 dark:text-white"
+                                  x-text="selectionSummary ? (selectionSummary.count + ' créneau' + (selectionSummary.count > 1 ? 'x' : '') + ' sélectionné' + (selectionSummary.count > 1 ? 's' : '')) : ''"></span>
+                            <span class="font-mono text-teal-700 dark:text-teal-300 font-extrabold text-sm"
+                                  x-text="selectionSummary ? (selectionSummary.share_pct.toFixed(1) + '% du total') : ''"></span>
+                            <span class="font-mono text-emerald-700 dark:text-emerald-300 font-bold"
+                                  x-text="selectionSummary ? (selectionSummary.total_n.toLocaleString('fr-FR') + ' BDC · ' + selectionSummary.per_day + ' BDC/j') : ''"></span>
+                            <span class="font-mono text-amber-700 dark:text-amber-300"
+                                  x-text="selectionSummary ? ('≤52h: ' + selectionSummary.pct_le_52h + '% · méd. ' + (selectionSummary.avg_med_win_h ?? '—') + 'h') : ''"></span>
+                            <span class="font-mono text-violet-700 dark:text-violet-300"
+                                  x-text="selectionSummary ? ('L/XL: ' + selectionSummary.pct_l_xl + '% · PJ: ' + selectionSummary.pct_att + '%') : ''"></span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" @click="selectPresetCells('clear')"
+                                    class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0f172a] text-[10px] font-bold text-slate-600 dark:text-slate-300">Tout désélectionner</button>
+                            <a :href="activeOffersUrl" class="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap">Ouvrir les BDC actifs →</a>
+                        </div>
                     </div>
-                    <a :href="activeOffersUrl" class="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline">Ouvrir les BDC actifs →</a>
+
+                    <!-- Breakdown table for selected slots -->
+                    <div class="overflow-x-auto max-h-56 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a]">
+                        <table class="w-full text-[11px] text-left">
+                            <thead class="sticky top-0 bg-slate-50 dark:bg-[#111827] border-b border-slate-200 dark:border-slate-700 text-[9.5px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                                <tr>
+                                    <th class="px-2.5 py-1.5">Créneau</th>
+                                    <th class="px-2 py-1.5 text-right">BDC</th>
+                                    <th class="px-2 py-1.5 text-right">% total</th>
+                                    <th class="px-2 py-1.5 text-right">/jour</th>
+                                    <th class="px-2 py-1.5 text-right">≤ 52 h</th>
+                                    <th class="px-2 py-1.5 text-right">Méd.</th>
+                                    <th class="px-2 py-1.5 text-right">L/XL</th>
+                                    <th class="px-2 py-1.5 text-right">PJ</th>
+                                    <th class="px-2 py-1.5 text-center w-8"></th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-200/70 dark:divide-slate-700/60 font-mono">
+                                <template x-for="sc in (selectionSummary?.cells || [])" :key="'sel-' + sc.isodow + '_' + sc.hr">
+                                    <tr>
+                                        <td class="px-2.5 py-1 font-sans font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                                            x-text="sc.day_full + ' ' + String(sc.hr).padStart(2,'0') + ':00–' + String(sc.hr).padStart(2,'0') + ':59'"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums text-slate-700 dark:text-slate-200" x-text="sc.n"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums font-bold text-teal-700 dark:text-teal-300" x-text="sc.share_pct.toFixed(2) + '%'"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums text-emerald-700 dark:text-emerald-300" x-text="sc.per_day"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums text-amber-700 dark:text-amber-300" x-text="sc.pct_le_52h + '%'"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums text-slate-600 dark:text-slate-300" x-text="(sc.med_win_h ?? '—') + 'h'"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums text-violet-700 dark:text-violet-300" x-text="sc.pct_l_xl + '%'"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums text-slate-500 dark:text-slate-400" x-text="sc.pct_att + '%'"></td>
+                                        <td class="px-2 py-1 text-center">
+                                            <button type="button" @click="toggleCell(sc.isodow, sc.hr)" class="text-slate-400 hover:text-rose-500 font-bold" title="Retirer">×</button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </section>
 

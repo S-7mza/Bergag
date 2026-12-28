@@ -8,6 +8,7 @@ normalized per distinct calendar day so unequal weekday counts never distort ran
 
 from __future__ import annotations
 
+from datetime import date
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import text
@@ -156,20 +157,24 @@ def build_heatmap_7x17(
     days_per_dow: Dict[int, int],
     *,
     hours: Sequence[int] = tuple(range(7, 24)),
+    total_n: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Build normalized 7x17 (Mon..Sun x 07h..23h) grid with volume, urgency, complexity & priority score."""
+    """Build normalized 7x17 (Mon..Sun x 07h..23h) grid with volume, % share, urgency, complexity & priority score."""
     lookup: Dict[Tuple[int, int], Dict[str, Any]] = {}
     max_per_day = 0.0
+    cells_sum_n = 0
     for r in cell_rows:
         d = int(r["isodow"])
         h = int(r["hr"])
         nd = max(1, int(days_per_dow.get(d) or 1))
         n = int(r.get("n") or 0)
+        cells_sum_n += n
         per_day = n / nd
         if per_day > max_per_day:
             max_per_day = per_day
         lookup[(d, h)] = r
 
+    denom_n = int(total_n) if (total_n is not None and int(total_n) > 0) else max(1, cells_sum_n)
     out: List[Dict[str, Any]] = []
     for d in range(1, 8):
         nd = max(1, int(days_per_dow.get(d) or 1))
@@ -177,6 +182,7 @@ def build_heatmap_7x17(
             r = lookup.get((d, h)) or {}
             n = int(r.get("n") or 0)
             per_day = round(n / nd, 1)
+            share_pct = round(100.0 * n / denom_n, 2) if n > 0 else 0.0
             n_urg = int(r.get("n_urgent") or 0)
             n_xl = int(r.get("n_l_xl") or 0)
             n_att = int(r.get("n_att") or 0)
@@ -196,6 +202,10 @@ def build_heatmap_7x17(
                 "n": n,
                 "n_days": nd,
                 "per_day": per_day,
+                "share_pct": share_pct,
+                "n_urgent": n_urg,
+                "n_l_xl": n_xl,
+                "n_att": n_att,
                 "med_win_h": med_win,
                 "pct_le_52h": pct_urg,
                 "pct_l_xl": pct_xl,
@@ -222,6 +232,15 @@ def compute_best_windows_summary(
     }
 
 
+def _parse_iso_date(raw: Optional[str]) -> Optional[date]:
+    if not raw or not str(raw).strip():
+        return None
+    try:
+        return date.fromisoformat(str(raw).strip()[:10])
+    except ValueError:
+        return None
+
+
 async def compute_bdc_timing_analytics(
     session: AsyncSession,
     *,
@@ -231,6 +250,8 @@ async def compute_bdc_timing_analytics(
     wom: Optional[int] = None,
     category: Optional[str] = None,
     size_bucket: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Query PostgreSQL and build the complete BDC Timing & Preparation payload."""
     # 1. Load canonical active sectors for the tenant
@@ -272,10 +293,22 @@ async def compute_bdc_timing_analytics(
         "t.deadline_at > t.published_at",
         "NOT (EXTRACT(HOUR FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) = 0 AND EXTRACT(MINUTE FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) = 0)",
     ]
+    d_from = _parse_iso_date(date_from)
+    d_to = _parse_iso_date(date_to)
+    if d_from and d_to and d_from > d_to:
+        d_from, d_to = d_to, d_from
+
     if verified_only:
         where_clauses.append("t.published_at_verified = true")
-        # Exclude sparse pre-December backfill outliers when computing normalized rates
-        where_clauses.append("DATE(t.published_at AT TIME ZONE 'Africa/Casablanca') >= '2026-12-07'")
+        # Exclude sparse pre-December backfill outliers only when no custom period is requested
+        if d_from is None and d_to is None:
+            where_clauses.append("DATE(t.published_at AT TIME ZONE 'Africa/Casablanca') >= '2026-12-07'")
+    if d_from is not None:
+        params["date_from"] = d_from
+        where_clauses.append("DATE(t.published_at AT TIME ZONE 'Africa/Casablanca') >= :date_from")
+    if d_to is not None:
+        params["date_to"] = d_to
+        where_clauses.append("DATE(t.published_at AT TIME ZONE 'Africa/Casablanca') <= :date_to")
     if wom is not None and 1 <= int(wom) <= 5:
         params["wom"] = int(wom)
         where_clauses.append("CEIL(EXTRACT(DAY FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) / 7.0)::int = :wom")
@@ -469,7 +502,9 @@ async def compute_bdc_timing_analytics(
             params,
         )
     ).mappings().all()
-    heatmap = build_heatmap_7x17(cell_sql, days_per_dow)
+    heatmap = build_heatmap_7x17(cell_sql, days_per_dow, total_n=n_total)
+    heatmap_total_n = sum(c["n"] for c in heatmap)
+    heatmap_total_share_pct = round(100.0 * heatmap_total_n / n_total, 1) if n_total > 0 else 0.0
 
     # 7. Effort × Deadline Feasibility Matrix (S / M / L / XL by category)
     eff_sql = (
@@ -543,7 +578,7 @@ async def compute_bdc_timing_analytics(
         cells_d = [c for c in heatmap if c["isodow"] == d and c["n"] > 0]
         cells_d.sort(key=lambda c: c["n"], reverse=True)
         dow_top_hrs[d] = [
-            {"hr": c["hr"], "label": f"{c['hr']:02d}h", "per_day": c["per_day"], "pct_le_52h": c["pct_le_52h"]}
+            {"hr": c["hr"], "label": f"{c['hr']:02d}h", "per_day": c["per_day"], "share_pct": c["share_pct"], "pct_le_52h": c["pct_le_52h"]}
             for c in cells_d[:3]
         ]
 
@@ -560,6 +595,10 @@ async def compute_bdc_timing_analytics(
             "wom": wom,
             "category": category or "all",
             "size_bucket": size_bucket or "all",
+            "date_from": d_from.isoformat() if d_from else None,
+            "date_to": d_to.isoformat() if d_to else None,
+            "heatmap_total_n": heatmap_total_n,
+            "heatmap_total_share_pct": heatmap_total_share_pct,
             "n_records": n_total,
             "n_days": n_days,
             "n_months": n_months,

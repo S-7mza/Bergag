@@ -928,6 +928,8 @@ async def get_bdc_timing_analytics(
     wom: Optional[int] = Query(None, ge=1, le=5, description="Week of month (1..5)"),
     category: Optional[str] = Query(None, description="Fournitures | Services | Travaux | all"),
     size_bucket: Optional[str] = Query(None, description="1-2 | 3-5 | 6-15 | 16+ | all"),
+    date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD (Africa/Casablanca)"),
+    date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD (Africa/Casablanca)"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -940,9 +942,10 @@ async def get_bdc_timing_analytics(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     tid = str(user.tenant_id)
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:bdc-timing:v1:{tid}:"
+        f"bergag:radar:e:{radar_epoch}:bdc-timing:v2:{tid}:"
         f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
-        f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}"
+        f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}:"
+        f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -957,6 +960,8 @@ async def get_bdc_timing_analytics(
         wom=wom,
         category=category,
         size_bucket=size_bucket,
+        date_from=date_from,
+        date_to=date_to,
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=900)
