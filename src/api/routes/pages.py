@@ -193,6 +193,19 @@ async def pipeline_page(
     return templates.TemplateResponse(request, "pages/pipeline.html", _page_ctx(ssr_user, active_nav="pipeline"))
 
 
+@router.get("/radar/timing", response_class=HTMLResponse)
+async def radar_timing_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """BDC Posting Timing, Urgency & Preparation Optimization Dashboard."""
+    return templates.TemplateResponse(
+        request,
+        "pages/radar_timing.html",
+        _page_ctx(ssr_user, active_nav="radar"),
+    )
+
+
 @router.get("/radar", response_class=HTMLResponse)
 @router.get("/radar/{subpath:path}", response_class=HTMLResponse)
 async def radar_page(

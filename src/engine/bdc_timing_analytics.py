@@ -1,0 +1,595 @@
+"""BDC Timing & Preparation Optimization Analytics Engine.
+
+Pure SQL + deterministic Python helpers (no LLM calls, zero fabricated metrics).
+All timestamps are normalized to `Africa/Casablanca` wall-clock time (handles UTC+1
+and Ramadan UTC+0 automatically). Day-of-week and week-of-month rates are ALWAYS
+normalized per distinct calendar day so unequal weekday counts never distort rankings.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+DAY_LABELS_FR = {
+    1: "Lun",
+    2: "Mar",
+    3: "Mer",
+    4: "Jeu",
+    5: "Ven",
+    6: "Sam",
+    7: "Dim",
+}
+
+DAY_FULL_FR = {
+    1: "Lundi",
+    2: "Mardi",
+    3: "Mercredi",
+    4: "Jeudi",
+    5: "Vendredi",
+    6: "Samedi",
+    7: "Dimanche",
+}
+
+# Canonical sector exclusion rules for cloned legacy profile slugs
+_EXCLUDED_CLONE_SUFFIXES = ("-morocco",)
+_EXCLUDED_SLUGS = {"hamza-solutions"}
+
+# Heuristic preparation effort tiers (transparently tagged HEURISTIQUE)
+EFFORT_TIER_META: Dict[str, Dict[str, Any]] = {
+    "S": {"label": "Rapide (S)", "est_time": "30–45 min", "desc": "1–2 lignes, sans PJ lourde"},
+    "M": {"label": "Standard (M)", "est_time": "1–2 h", "desc": "3–5 lignes ou PJ requise"},
+    "L": {"label": "Soutenue (L)", "est_time": "3–4 h", "desc": "6–15 lignes + PJ / devis"},
+    "XL": {"label": "Lourde (XL)", "est_time": "½ journée+", "desc": "16+ lignes + PJ / RFQ fournisseur"},
+}
+
+
+def is_canonical_profile_slug(slug: Optional[str]) -> bool:
+    s = str(slug or "").strip().lower()
+    if not s or s in _EXCLUDED_SLUGS:
+        return False
+    return not any(s.endswith(sfx) for sfx in _EXCLUDED_CLONE_SUFFIXES)
+
+
+def classify_effort_tier(line_item_count: int, attachment_available: bool) -> str:
+    """Deterministic effort proxy based on line count and attachment requirement."""
+    n = max(1, int(line_item_count or 1))
+    if n >= 16:
+        return "XL" if attachment_available else "L"
+    if n >= 6:
+        return "L" if attachment_available else "M"
+    if n >= 3:
+        return "M"
+    return "M" if attachment_available else "S"
+
+
+def compute_confidence_badge(n_records: int, n_days: int, n_months: int, *, verified_only: bool) -> Dict[str, str]:
+    """Explicit sample-depth & verification honesty label."""
+    if not verified_only:
+        return {
+            "level": "UNVERIFIED_MIX",
+            "label": f"INCL. NON VÉRIFIÉS · {n_months} mois ({n_days} j)",
+            "note": "Inclut des timestamps Oct–Nov non vérifiés (published_at_verified = false) : utile en tendance directionnelle uniquement.",
+        }
+    if n_months >= 3 and n_days >= 60 and n_records >= 500:
+        return {
+            "level": "FIABLE",
+            "label": f"FIABLE · {n_months} mois ({n_days} j)",
+            "note": "Échantillon multi-mois vérifié couvrant au moins 3 mois complets.",
+        }
+    if n_days >= 14 and n_records >= 200:
+        return {
+            "level": "PROVISOIRE",
+            "label": f"PROVISOIRE · {n_months} mois ({n_days} j)",
+            "note": "Basé sur les semaines vérifiées disponibles (hors cycle annuel complet / Ramadan UTC+0). S'affine automatiquement chaque mois.",
+        }
+    return {
+        "level": "FAIBLE",
+        "label": f"ÉCHANTILLON FAIBLE · n={n_records} ({n_days} j)",
+        "note": "Volume insuffisant pour une règle stable : élargissez le filtre secteur ou la période.",
+    }
+
+
+def compute_checkin_slots(hour_rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Compute share & urgency captured by the 3 optimal Moroccan daily check-in slots."""
+    by_hr = {int(r["hr"]): r for r in hour_rows}
+    total = sum(int(r.get("n") or 0) for r in hour_rows) or 1
+
+    def _agg(hours: List[int]) -> Tuple[int, float, float]:
+        n = sum(int((by_hr.get(h) or {}).get("n") or 0) for h in hours)
+        urg = sum(int((by_hr.get(h) or {}).get("n_urgent") or 0) for h in hours)
+        share = round(100.0 * n / total, 1)
+        urg_pct = round(100.0 * urg / n, 1) if n > 0 else 0.0
+        return n, share, urg_pct
+
+    n_am, pct_am, urg_am = _agg(list(range(7, 13)))
+    n_pm, pct_pm, urg_pm = _agg(list(range(13, 17)))
+    n_ev, pct_ev, urg_ev = _agg(list(range(17, 24)) + list(range(0, 7)))
+
+    return [
+        {
+            "id": "midday",
+            "time": "13:00",
+            "hour": 13,
+            "minute": 0,
+            "window_label": "07h–12h59",
+            "title": "Vague matinale urgente",
+            "action": "Prioriser les BDC ≤ 52 h (souvent clôture à 10h/12h dans 2 jours).",
+            "count": n_am,
+            "share_pct": pct_am,
+            "urgent_pct": urg_am,
+            "priority": "CRITICAL",
+        },
+        {
+            "id": "afternoon",
+            "time": "16:45",
+            "hour": 16,
+            "minute": 45,
+            "window_label": "13h–16h59",
+            "title": "Pic principal de l'après-midi",
+            "action": "Capturer le pic de publication quotidien avant la fin de journée.",
+            "count": n_pm,
+            "share_pct": pct_pm,
+            "urgent_pct": urg_pm,
+            "priority": "HIGH",
+        },
+        {
+            "id": "morning",
+            "time": "09:15",
+            "hour": 9,
+            "minute": 15,
+            "window_label": "17h–06h59 + clôtures 10h/12h",
+            "title": "Balayage soir & clôtures du jour",
+            "action": "Revoir les publications de la soirée et sécuriser les dépôts 10h/12h.",
+            "count": n_ev,
+            "share_pct": pct_ev,
+            "urgent_pct": urg_ev,
+            "priority": "MEDIUM",
+        },
+    ]
+
+
+def build_heatmap_7x17(
+    cell_rows: Sequence[Dict[str, Any]],
+    days_per_dow: Dict[int, int],
+    *,
+    hours: Sequence[int] = tuple(range(7, 24)),
+) -> List[Dict[str, Any]]:
+    """Build normalized 7x17 (Mon..Sun x 07h..23h) grid with volume, urgency, complexity & priority score."""
+    lookup: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    max_per_day = 0.0
+    for r in cell_rows:
+        d = int(r["isodow"])
+        h = int(r["hr"])
+        nd = max(1, int(days_per_dow.get(d) or 1))
+        n = int(r.get("n") or 0)
+        per_day = n / nd
+        if per_day > max_per_day:
+            max_per_day = per_day
+        lookup[(d, h)] = r
+
+    out: List[Dict[str, Any]] = []
+    for d in range(1, 8):
+        nd = max(1, int(days_per_dow.get(d) or 1))
+        for h in hours:
+            r = lookup.get((d, h)) or {}
+            n = int(r.get("n") or 0)
+            per_day = round(n / nd, 1)
+            n_urg = int(r.get("n_urgent") or 0)
+            n_xl = int(r.get("n_l_xl") or 0)
+            n_att = int(r.get("n_att") or 0)
+            pct_urg = round(100.0 * n_urg / n, 1) if n > 0 else 0.0
+            pct_xl = round(100.0 * n_xl / n, 1) if n > 0 else 0.0
+            pct_att = round(100.0 * n_att / n, 1) if n > 0 else 0.0
+            med_win = round(float(r["med_win_h"]), 1) if r.get("med_win_h") is not None else None
+            # Priority score (0..100): combines normalized posting volume (65%) + urgency ratio (35%)
+            vol_norm = (per_day / max_per_day) if max_per_day > 0 else 0.0
+            urg_norm = min(1.0, pct_urg / 70.0) if n > 0 else 0.0
+            priority = round((0.65 * vol_norm + 0.35 * urg_norm) * 100.0, 1) if n > 0 else 0.0
+            out.append({
+                "isodow": d,
+                "day_label": DAY_LABELS_FR[d],
+                "day_full": DAY_FULL_FR[d],
+                "hr": h,
+                "n": n,
+                "n_days": nd,
+                "per_day": per_day,
+                "med_win_h": med_win,
+                "pct_le_52h": pct_urg,
+                "pct_l_xl": pct_xl,
+                "pct_att": pct_att,
+                "priority_score": priority,
+            })
+    return out
+
+
+def compute_best_windows_summary(
+    dow_rows: Sequence[Dict[str, Any]],
+    hour_rows: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Identify peak weekday (normalized/day) and peak hour safely."""
+    best_dow = max(dow_rows, key=lambda r: float(r.get("per_day") or 0.0), default=None)
+    best_hr = max(hour_rows, key=lambda r: int(r.get("n") or 0), default=None)
+    return {
+        "best_day": best_dow["day_full"] if best_dow else "—",
+        "best_day_short": best_dow["day_label"] if best_dow else "—",
+        "best_day_per_day": float(best_dow["per_day"]) if best_dow else 0.0,
+        "best_hour": int(best_hr["hr"]) if best_hr else None,
+        "best_hour_label": f"{int(best_hr['hr']):02d}:00" if best_hr else "—",
+        "best_hour_share_pct": float(best_hr["share_pct"]) if best_hr else 0.0,
+    }
+
+
+async def compute_bdc_timing_analytics(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    profile_slug: Optional[str] = None,
+    verified_only: bool = True,
+    wom: Optional[int] = None,
+    category: Optional[str] = None,
+    size_bucket: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Query PostgreSQL and build the complete BDC Timing & Preparation payload."""
+    # 1. Load canonical active sectors for the tenant
+    prof_rows = (
+        await session.execute(
+            text("""
+                SELECT id, profile_slug, profile_name
+                FROM company_profiles
+                WHERE tenant_id = :tid AND is_active = true
+                ORDER BY profile_name ASC
+            """),
+            {"tid": tenant_id},
+        )
+    ).mappings().all()
+
+    sectors: List[Dict[str, Any]] = []
+    seen_slugs = set()
+    for pr in prof_rows:
+        slug = str(pr["profile_slug"] or "").strip()
+        if not is_canonical_profile_slug(slug) or slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+        sectors.append({"slug": slug, "name": str(pr["profile_name"] or slug)})
+
+    # If user explicitly passed a slug that exists (even clone), allow it; else keep None ("all")
+    eff_slug: Optional[str] = None
+    if profile_slug and profile_slug.strip().lower() not in ("all", "tous", ""):
+        raw_s = profile_slug.strip()
+        valid_all = {str(pr["profile_slug"] or "").strip() for pr in prof_rows}
+        if raw_s in valid_all:
+            eff_slug = raw_s
+
+    # Build filtered CTE parameters
+    params: Dict[str, Any] = {"tid": tenant_id}
+    where_clauses = [
+        "lower(COALESCE(t.source_type, 'bdc')) = 'bdc'",
+        "t.published_at IS NOT NULL",
+        "t.deadline_at IS NOT NULL",
+        "t.deadline_at > t.published_at",
+        "NOT (EXTRACT(HOUR FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) = 0 AND EXTRACT(MINUTE FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) = 0)",
+    ]
+    if verified_only:
+        where_clauses.append("t.published_at_verified = true")
+        # Exclude sparse pre-December backfill outliers when computing normalized rates
+        where_clauses.append("DATE(t.published_at AT TIME ZONE 'Africa/Casablanca') >= '2026-12-07'")
+    if wom is not None and 1 <= int(wom) <= 5:
+        params["wom"] = int(wom)
+        where_clauses.append("CEIL(EXTRACT(DAY FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) / 7.0)::int = :wom")
+    if category and category.strip().lower() not in ("all", "tous", ""):
+        params["cat"] = category.strip()
+        where_clauses.append("lower(COALESCE(t.main_category, '')) = lower(:cat)")
+    if size_bucket in ("1-2", "3-5", "6-15", "16+"):
+        if size_bucket == "1-2":
+            where_clauses.append("COALESCE(t.line_item_count, 1) <= 2")
+        elif size_bucket == "3-5":
+            where_clauses.append("COALESCE(t.line_item_count, 1) BETWEEN 3 AND 5")
+        elif size_bucket == "6-15":
+            where_clauses.append("COALESCE(t.line_item_count, 1) BETWEEN 6 AND 15")
+        else:
+            where_clauses.append("COALESCE(t.line_item_count, 1) >= 16")
+
+    if eff_slug:
+        params["pslug"] = eff_slug
+        base_cte = f"""
+            WITH filtered AS (
+                SELECT DISTINCT t.portal_id,
+                       (t.published_at AT TIME ZONE 'Africa/Casablanca') AS pub_ma,
+                       (t.deadline_at AT TIME ZONE 'Africa/Casablanca') AS dl_ma,
+                       EXTRACT(EPOCH FROM (t.deadline_at - t.published_at)) / 3600.0 AS win_h,
+                       COALESCE(t.main_category, 'Autre') AS cat,
+                       COALESCE(t.line_item_count, 1) AS line_cnt,
+                       COALESCE(t.attachment_available, false) AS has_att,
+                       t.created_at,
+                       t.published_at
+                FROM profile_matches pm
+                JOIN company_profiles cp ON cp.id = pm.profile_id
+                JOIN tenders t ON t.portal_id = pm.tender_id
+                WHERE cp.tenant_id = :tid
+                  AND cp.profile_slug = :pslug
+                  AND pm.overall_score >= 45
+                  AND {" AND ".join(where_clauses)}
+            )
+        """
+    else:
+        base_cte = f"""
+            WITH filtered AS (
+                SELECT t.portal_id,
+                       (t.published_at AT TIME ZONE 'Africa/Casablanca') AS pub_ma,
+                       (t.deadline_at AT TIME ZONE 'Africa/Casablanca') AS dl_ma,
+                       EXTRACT(EPOCH FROM (t.deadline_at - t.published_at)) / 3600.0 AS win_h,
+                       COALESCE(t.main_category, 'Autre') AS cat,
+                       COALESCE(t.line_item_count, 1) AS line_cnt,
+                       COALESCE(t.attachment_available, false) AS has_att,
+                       t.created_at,
+                       t.published_at
+                FROM tenders t
+                WHERE {" AND ".join(where_clauses)}
+            )
+        """
+
+    # 2. Overall meta & KPIs
+    meta_row = (
+        await session.execute(
+            text(base_cte + """
+                SELECT COUNT(*) AS n,
+                       COUNT(DISTINCT DATE(pub_ma)) AS n_days,
+                       COUNT(DISTINCT TO_CHAR(pub_ma, 'YYYY-MM')) AS n_months,
+                       MIN(DATE(pub_ma)) AS min_date,
+                       MAX(DATE(pub_ma)) AS max_date,
+                       ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY win_h)::numeric, 1) AS med_win_h,
+                       ROUND(PERCENTILE_CONT(0.1) WITHIN GROUP (ORDER BY win_h)::numeric, 1) AS p10_win_h,
+                       ROUND(100.0 * SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_le_52h,
+                       ROUND(100.0 * SUM(CASE WHEN has_att THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_att,
+                       ROUND(100.0 * SUM(CASE WHEN line_cnt >= 6 THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_l_xl,
+                       ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (
+                           ORDER BY CASE WHEN created_at >= published_at THEN EXTRACT(EPOCH FROM (created_at - published_at))/60.0 END
+                       )::numeric, 1) AS lag_p50_min
+                FROM filtered
+            """),
+            params,
+        )
+    ).mappings().first() or {}
+
+    n_total = int(meta_row.get("n") or 0)
+    n_days = int(meta_row.get("n_days") or 0)
+    n_months = int(meta_row.get("n_months") or 0)
+    confidence = compute_confidence_badge(n_total, n_days, n_months, verified_only=verified_only)
+
+    # 3. Day-of-week (normalized per distinct calendar day!)
+    dow_sql = (
+        await session.execute(
+            text(base_cte + """
+                SELECT EXTRACT(ISODOW FROM pub_ma)::int AS isodow,
+                       COUNT(*) AS n,
+                       COUNT(DISTINCT DATE(pub_ma)) AS n_days,
+                       ROUND(COUNT(*)::numeric / NULLIF(COUNT(DISTINCT DATE(pub_ma)), 0), 1) AS per_day,
+                       ROUND(100.0 * SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_le_52h,
+                       ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY win_h)::numeric, 1) AS med_win_h
+                FROM filtered
+                GROUP BY 1 ORDER BY 1
+            """),
+            params,
+        )
+    ).mappings().all()
+
+    dow_by_id = {int(r["isodow"]): r for r in dow_sql}
+    days_per_dow: Dict[int, int] = {}
+    dow_rows: List[Dict[str, Any]] = []
+    for d in range(1, 8):
+        r = dow_by_id.get(d) or {}
+        nd = int(r.get("n_days") or 0)
+        days_per_dow[d] = max(1, nd)
+        n = int(r.get("n") or 0)
+        dow_rows.append({
+            "isodow": d,
+            "day_label": DAY_LABELS_FR[d],
+            "day_full": DAY_FULL_FR[d],
+            "n": n,
+            "n_days": nd,
+            "per_day": float(r["per_day"]) if r.get("per_day") is not None else 0.0,
+            "share_pct": round(100.0 * n / n_total, 1) if n_total > 0 else 0.0,
+            "pct_le_52h": float(r["pct_le_52h"]) if r.get("pct_le_52h") is not None else 0.0,
+            "med_win_h": float(r["med_win_h"]) if r.get("med_win_h") is not None else None,
+        })
+
+    # 4. Week-of-month (S1..S5, normalized/day)
+    wom_sql = (
+        await session.execute(
+            text(base_cte + """
+                SELECT CEIL(EXTRACT(DAY FROM pub_ma) / 7.0)::int AS wom,
+                       COUNT(*) AS n,
+                       COUNT(DISTINCT DATE(pub_ma)) AS n_days,
+                       ROUND(COUNT(*)::numeric / NULLIF(COUNT(DISTINCT DATE(pub_ma)), 0), 1) AS per_day,
+                       ROUND(100.0 * SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_le_52h
+                FROM filtered
+                GROUP BY 1 ORDER BY 1
+            """),
+            params,
+        )
+    ).mappings().all()
+    wom_rows = [
+        {
+            "wom": int(r["wom"]),
+            "label": f"S{int(r['wom'])}",
+            "n": int(r["n"] or 0),
+            "n_days": int(r["n_days"] or 0),
+            "per_day": float(r["per_day"] or 0.0),
+            "pct_le_52h": float(r["pct_le_52h"] or 0.0),
+        }
+        for r in wom_sql
+        if 1 <= int(r["wom"]) <= 5
+    ]
+
+    # 5. Hour-of-day (0..23)
+    hr_sql = (
+        await session.execute(
+            text(base_cte + """
+                SELECT EXTRACT(HOUR FROM pub_ma)::int AS hr,
+                       COUNT(*) AS n,
+                       SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) AS n_urgent,
+                       ROUND(100.0 * SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_le_52h,
+                       ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY win_h)::numeric, 1) AS med_win_h
+                FROM filtered
+                GROUP BY 1 ORDER BY 1
+            """),
+            params,
+        )
+    ).mappings().all()
+    hour_rows = [
+        {
+            "hr": int(r["hr"]),
+            "n": int(r["n"] or 0),
+            "n_urgent": int(r["n_urgent"] or 0),
+            "share_pct": round(100.0 * int(r["n"] or 0) / n_total, 1) if n_total > 0 else 0.0,
+            "pct_le_52h": float(r["pct_le_52h"] or 0.0),
+            "med_win_h": float(r["med_win_h"]) if r.get("med_win_h") is not None else None,
+        }
+        for r in hr_sql
+    ]
+
+    # 6. 7x17 Heatmap cells (Mon..Sun x 07h..23h)
+    cell_sql = (
+        await session.execute(
+            text(base_cte + """
+                SELECT EXTRACT(ISODOW FROM pub_ma)::int AS isodow,
+                       EXTRACT(HOUR FROM pub_ma)::int AS hr,
+                       COUNT(*) AS n,
+                       SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) AS n_urgent,
+                       SUM(CASE WHEN line_cnt >= 6 THEN 1 ELSE 0 END) AS n_l_xl,
+                       SUM(CASE WHEN has_att THEN 1 ELSE 0 END) AS n_att,
+                       ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY win_h)::numeric, 1) AS med_win_h
+                FROM filtered
+                WHERE EXTRACT(HOUR FROM pub_ma)::int BETWEEN 7 AND 23
+                GROUP BY 1, 2
+            """),
+            params,
+        )
+    ).mappings().all()
+    heatmap = build_heatmap_7x17(cell_sql, days_per_dow)
+
+    # 7. Effort × Deadline Feasibility Matrix (S / M / L / XL by category)
+    eff_sql = (
+        await session.execute(
+            text(base_cte + """
+                SELECT cat,
+                       CASE
+                         WHEN line_cnt >= 16 AND has_att THEN 'XL'
+                         WHEN line_cnt >= 16 OR (line_cnt >= 6 AND has_att) THEN 'L'
+                         WHEN line_cnt >= 3 OR has_att THEN 'M'
+                         ELSE 'S'
+                       END AS tier,
+                       COUNT(*) AS n,
+                       ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY win_h)::numeric, 1) AS med_win_h,
+                       ROUND(100.0 * SUM(CASE WHEN win_h <= 52 THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_le_52h,
+                       ROUND(100.0 * SUM(CASE WHEN has_att THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct_att
+                FROM filtered
+                GROUP BY 1, 2
+            """),
+            params,
+        )
+    ).mappings().all()
+
+    effort_matrix: List[Dict[str, Any]] = []
+    tier_order = {"S": 0, "M": 1, "L": 2, "XL": 3}
+    for r in sorted(eff_sql, key=lambda x: (str(x["cat"]), tier_order.get(str(x["tier"]), 9))):
+        tier = str(r["tier"])
+        med_w = float(r["med_win_h"]) if r.get("med_win_h") is not None else 0.0
+        pct_u = float(r["pct_le_52h"] or 0.0)
+        # Crunch flag: L/XL effort squeezed into short deadline
+        crunch = (tier == "XL" and med_w <= 54.0) or (tier == "L" and med_w <= 51.0)
+        effort_matrix.append({
+            "category": str(r["cat"]),
+            "tier": tier,
+            "tier_label": EFFORT_TIER_META[tier]["label"],
+            "est_time": EFFORT_TIER_META[tier]["est_time"],
+            "n": int(r["n"] or 0),
+            "share_pct": round(100.0 * int(r["n"] or 0) / n_total, 1) if n_total > 0 else 0.0,
+            "med_win_h": med_w,
+            "pct_le_52h": pct_u,
+            "pct_att": float(r["pct_att"] or 0.0),
+            "is_crunch": crunch,
+        })
+
+    tier_totals: Dict[str, int] = {"S": 0, "M": 0, "L": 0, "XL": 0}
+    for em in effort_matrix:
+        tier_totals[em["tier"]] = tier_totals.get(em["tier"], 0) + em["n"]
+
+    # 8. Closing hours (deadline_at clock, 08h..18h)
+    dl_sql = (
+        await session.execute(
+            text(base_cte + """
+                SELECT EXTRACT(HOUR FROM dl_ma)::int AS hr,
+                       COUNT(*) AS n
+                FROM filtered
+                WHERE EXTRACT(HOUR FROM dl_ma)::int BETWEEN 8 AND 19
+                GROUP BY 1 ORDER BY 1
+            """),
+            params,
+        )
+    ).mappings().all()
+    dl_tot = sum(int(r["n"] or 0) for r in dl_sql) or 1
+    closing_hours = [
+        {"hr": int(r["hr"]), "label": f"{int(r['hr']):02d}h", "n": int(r["n"] or 0), "share_pct": round(100.0 * int(r["n"] or 0) / dl_tot, 1)}
+        for r in dl_sql
+    ]
+
+    # 9. Top 3 hours per weekday (for mobile day-tap view)
+    dow_top_hrs: Dict[int, List[Dict[str, Any]]] = {}
+    for d in range(1, 8):
+        cells_d = [c for c in heatmap if c["isodow"] == d and c["n"] > 0]
+        cells_d.sort(key=lambda c: c["n"], reverse=True)
+        dow_top_hrs[d] = [
+            {"hr": c["hr"], "label": f"{c['hr']:02d}h", "per_day": c["per_day"], "pct_le_52h": c["pct_le_52h"]}
+            for c in cells_d[:3]
+        ]
+
+    best = compute_best_windows_summary(dow_rows, hour_rows)
+    checkin_slots = compute_checkin_slots(hour_rows)
+    sm_pct = round(100.0 * (tier_totals["S"] + tier_totals["M"]) / n_total, 1) if n_total > 0 else 0.0
+    lxl_pct = round(100.0 * (tier_totals["L"] + tier_totals["XL"]) / n_total, 1) if n_total > 0 else 0.0
+
+    return {
+        "meta": {
+            "timezone": "Africa/Casablanca",
+            "profile_slug": eff_slug or "all",
+            "verified_only": bool(verified_only),
+            "wom": wom,
+            "category": category or "all",
+            "size_bucket": size_bucket or "all",
+            "n_records": n_total,
+            "n_days": n_days,
+            "n_months": n_months,
+            "min_date": str(meta_row.get("min_date") or "") or None,
+            "max_date": str(meta_row.get("max_date") or "") or None,
+            "ingestion_lag_p50_min": float(meta_row["lag_p50_min"]) if meta_row.get("lag_p50_min") is not None else None,
+            "confidence": confidence,
+            "effort_provenance": "HEURISTIQUE",
+        },
+        "sectors": sectors,
+        "kpis": {
+            **best,
+            "avg_per_day": round(n_total / n_days, 1) if n_days > 0 else 0.0,
+            "med_win_h": float(meta_row["med_win_h"]) if meta_row.get("med_win_h") is not None else None,
+            "p10_win_h": float(meta_row["p10_win_h"]) if meta_row.get("p10_win_h") is not None else None,
+            "pct_le_52h": float(meta_row["pct_le_52h"]) if meta_row.get("pct_le_52h") is not None else 0.0,
+            "pct_att": float(meta_row["pct_att"]) if meta_row.get("pct_att") is not None else 0.0,
+            "sm_fast_pct": sm_pct,
+            "lxl_heavy_pct": lxl_pct,
+        },
+        "checkin_slots": checkin_slots,
+        "dow_rows": dow_rows,
+        "dow_top_hours": dow_top_hrs,
+        "wom_rows": wom_rows,
+        "hour_rows": hour_rows,
+        "heatmap_7x17": heatmap,
+        "effort_matrix": effort_matrix,
+        "effort_tiers": [
+            {"tier": k, **EFFORT_TIER_META[k], "n": tier_totals.get(k, 0), "share_pct": round(100.0 * tier_totals.get(k, 0) / n_total, 1) if n_total > 0 else 0.0}
+            for k in ("S", "M", "L", "XL")
+        ],
+        "closing_hours": closing_hours,
+    }

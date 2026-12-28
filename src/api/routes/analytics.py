@@ -920,6 +920,49 @@ async def get_seasonality_radar(
     return res
 
 
+@router.get("/bdc-timing")
+async def get_bdc_timing_analytics(
+    response: Response,
+    profile_slug: Optional[str] = Query(None, description="Canonical sector profile_slug or 'all'"),
+    verified_only: bool = Query(True, description="Filter to published_at_verified=true (recommended)"),
+    wom: Optional[int] = Query(None, ge=1, le=5, description="Week of month (1..5)"),
+    category: Optional[str] = Query(None, description="Fournitures | Services | Travaux | all"),
+    size_bucket: Optional[str] = Query(None, description="1-2 | 3-5 | 6-15 | 16+ | all"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """BDC publication timing (Africa/Casablanca), urgency windows, week-of-month, closing clock & effort matrix."""
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
+    from src.engine.bdc_timing_analytics import compute_bdc_timing_analytics
+
+    use_cache = _analytics_cache_enabled()
+    radar_epoch = await get_radar_cache_epoch() if use_cache else "test"
+    response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
+    tid = str(user.tenant_id)
+    cache_key = (
+        f"bergag:radar:e:{radar_epoch}:bdc-timing:v1:{tid}:"
+        f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
+        f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}"
+    )
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "heatmap_7x17" in cached:
+            return cached
+
+    res = await compute_bdc_timing_analytics(
+        session,
+        tenant_id=tid,
+        profile_slug=profile_slug,
+        verified_only=verified_only,
+        wom=wom,
+        category=category,
+        size_bucket=size_bucket,
+    )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=900)
+    return res
+
+
 @router.get("/seasonality-by-sector")
 async def get_seasonality_by_sector(
     response: Response,

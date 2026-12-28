@@ -69,8 +69,14 @@
                 </div>
             </div>
 
-            <!-- Right Group: Filtres always last on the right -->
+            <!-- Right Group: Timing link + Filtres always last on the right -->
             <div class="flex items-center gap-1.5 shrink-0">
+                <a href="/radar/timing"
+                   title="Timing &amp; Préparation BDC : meilleurs jours, heures et charge estimée"
+                   class="min-w-[44px] h-10 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                    <span>Timing</span>
+                </a>
                 <button type="button"
                         @click="oppFilterSheetOpen = true"
                         aria-label="Ouvrir les filtres et la recherche"
@@ -138,6 +144,12 @@
                     <span class="truncate">Concurrents</span>
                 </button>
             </div>
+            <a href="/radar/timing"
+               aria-label="Timing et préparation BDC"
+               title="Timing BDC : meilleurs jours &amp; heures"
+               class="min-w-[44px] min-h-[44px] px-2.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 text-xs font-bold inline-flex items-center justify-center shrink-0 tap-scale transition-colors">
+                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </a>
             <button type="button" @click="oppFilterSheetOpen = true"
                     aria-label="Ouvrir les filtres et la recherche"
                     title="Filtres & recherche"
