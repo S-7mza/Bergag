@@ -15,6 +15,7 @@ function radarTimingPage() {
             wom: '',
             category: 'all',
             size_bucket: 'all',
+            deposit_filter: 'all', // all | deposit | no_deposit | trap_4h
             period_preset: 'all', // all | 7d | 14d | 30d | dec2026 | custom
             date_from: '',
             date_to: '',
@@ -89,6 +90,9 @@ function radarTimingPage() {
                 }
                 if (this.filters.date_from) qs.set('date_from', this.filters.date_from);
                 if (this.filters.date_to) qs.set('date_to', this.filters.date_to);
+                if (this.filters.deposit_filter && this.filters.deposit_filter !== 'all') {
+                    qs.set('deposit_filter', this.filters.deposit_filter);
+                }
                 const res = await fetch(`/api/analytics/bdc-timing?${qs.toString()}`, {
                     credentials: 'same-origin',
                 });
@@ -141,6 +145,7 @@ function radarTimingPage() {
             this.filters.wom = '';
             this.filters.category = 'all';
             this.filters.size_bucket = 'all';
+            this.filters.deposit_filter = 'all';
             this.filters.period_preset = 'all';
             this.filters.date_from = '';
             this.filters.date_to = '';
@@ -213,6 +218,7 @@ function radarTimingPage() {
             const ratio = Math.max(0.08, Math.min(1, val / this.heatmapMax));
             let rgb = '16, 185, 129'; // emerald for volume
             if (this.heatmapMetric === 'share_pct') rgb = '13, 148, 136'; // teal for % share
+            else if (this.heatmapMetric === 'pct_deposit') rgb = '225, 29, 72'; // rose for mandatory bank deposit
             else if (this.heatmapMetric === 'pct_le_52h') rgb = '245, 158, 11'; // amber for urgency
             else if (this.heatmapMetric === 'pct_l_xl') rgb = '139, 92, 246'; // violet for complexity
             else if (this.heatmapMetric === 'priority_score') rgb = '14, 165, 233'; // sky for priority
@@ -226,6 +232,9 @@ function radarTimingPage() {
             if (this.heatmapMetric === 'per_day') return cell.per_day >= 10 ? Math.round(cell.per_day) : cell.per_day.toFixed(1);
             if (this.heatmapMetric === 'share_pct') {
                 return cell.share_pct >= 1 ? `${cell.share_pct.toFixed(1)}%` : `${cell.share_pct.toFixed(2)}%`;
+            }
+            if (this.heatmapMetric === 'pct_deposit') {
+                return cell.n_deposit > 0 ? `${Math.round(cell.pct_deposit)}%` : '0%';
             }
             if (this.heatmapMetric === 'pct_le_52h') return `${Math.round(cell.pct_le_52h)}%`;
             if (this.heatmapMetric === 'pct_l_xl') return `${Math.round(cell.pct_l_xl)}%`;
@@ -333,6 +342,7 @@ function radarTimingPage() {
             const totalUrg = cells.reduce((s, c) => s + Number(c.n_urgent ?? Math.round((c.pct_le_52h / 100) * c.n)), 0);
             const totalXL = cells.reduce((s, c) => s + Number(c.n_l_xl ?? Math.round((c.pct_l_xl / 100) * c.n)), 0);
             const totalAtt = cells.reduce((s, c) => s + Number(c.n_att ?? Math.round((c.pct_att / 100) * c.n)), 0);
+            const totalDep = cells.reduce((s, c) => s + Number(c.n_deposit || 0), 0);
             const wins = cells.filter(c => c.med_win_h != null).map(c => Number(c.med_win_h));
             const winWeighted = cells.filter(c => c.med_win_h != null).reduce((s, c) => s + Number(c.med_win_h) * c.n, 0);
             const winDenom = cells.filter(c => c.med_win_h != null).reduce((s, c) => s + c.n, 0);
@@ -346,6 +356,8 @@ function radarTimingPage() {
                 pct_le_52h: Math.round((100 * totalUrg / denom) * 10) / 10,
                 pct_l_xl: Math.round((100 * totalXL / denom) * 10) / 10,
                 pct_att: Math.round((100 * totalAtt / denom) * 10) / 10,
+                total_deposit: totalDep,
+                pct_deposit: Math.round((100 * totalDep / denom) * 10) / 10,
                 avg_med_win_h: winDenom > 0 ? Math.round((winWeighted / winDenom) * 10) / 10 : null,
                 min_win_h: wins.length ? Math.min(...wins) : null,
                 max_win_h: wins.length ? Math.max(...wins) : null,
@@ -384,6 +396,7 @@ function radarTimingPage() {
         metricDescription() {
             if (this.heatmapMetric === 'per_day') return 'Nombre moyen de BDC publiés par jour (normalisé par nombre de jours distincts).';
             if (this.heatmapMetric === 'share_pct') return 'Contribution en % de chaque créneau sur 100% du total des BDC filtrés (immunisé aux jours rares).';
+            if (this.heatmapMetric === 'pct_deposit') return 'Part des BDC exigeant une caution provisoire / bancaire / chèque certifié (exclut la retenue de garantie).';
             if (this.heatmapMetric === 'pct_le_52h') return 'Part des BDC clôturant en ≤ 52 h — plus élevé = urgence critique de consultation.';
             if (this.heatmapMetric === 'pct_l_xl') return 'Part des BDC à forte charge (6+ lignes) nécessitant plus de temps ou devis fournisseur.';
             return 'Score composite (0–100) combinant Volume normalisé (65%) et Urgence ≤ 52 h (35%).';

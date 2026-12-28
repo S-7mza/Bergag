@@ -8,11 +8,16 @@ normalized per distinct calendar day so unequal weekday counts never distort ran
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
+from html import unescape
 import math
+import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+_CASABLANCA_TZ = ZoneInfo("Africa/Casablanca")
 
 DAY_LABELS_FR = {
     1: "Lun",
@@ -37,6 +42,218 @@ DAY_FULL_FR = {
 # Canonical sector exclusion rules for cloned legacy profile slugs
 _EXCLUDED_CLONE_SUFFIXES = ("-morocco",)
 _EXCLUDED_SLUGS = {"hamza-solutions"}
+
+_DEPOSIT_POS_RE = re.compile(
+    r"(?:cautionnement|caution)\s+provisoire|caution\s+bancaire|ch[èe]que\s+certifi[ée]|"
+    r"garantie\s+bancaire|caution\s*(?:de|:|d['’]un\s+montant)\s*[1-9]",
+    re.IGNORECASE,
+)
+_DEPOSIT_NEG_RE = re.compile(
+    r"(?:pas\s+de|aucune?|sans|non\s+exig[ée]?e?|dispens|exemp).{0,25}(?:caution|garantie)",
+    re.IGNORECASE,
+)
+_DEPOSIT_AMT_RE = re.compile(
+    r"([1-9][\d\s.,]{1,14})\s*(?:dh|dhs|mad|dirhams?)\b|(\d+(?:[.,]\d+)?\s*%)",
+    re.IGNORECASE,
+)
+_RETENUE_RE = re.compile(r"retenue\s+de\s+garantie[^.;]{0,95}", re.IGNORECASE)
+_SAMPLE_RE = re.compile(r"[ée]chantillon|prototype|maquette", re.IGNORECASE)
+_VISIT_RE = re.compile(r"visite\s+des?\s+lieux|attestation\s+de\s+visite", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_HTML_SPLIT_RE = re.compile(r"</tr>|</div>\s*<div[^>]*class=[\"'][^\"']*form|Copyright", re.IGNORECASE)
+
+
+def bank_hours_between(pub_dt: Optional[datetime], dl_dt: Optional[datetime]) -> float:
+    """Exact Moroccan bank working hours (Mon-Fri 08:30-16:30 Africa/Casablanca) between pub and deadline."""
+    if not pub_dt or not dl_dt or dl_dt <= pub_dt:
+        return 0.0
+    p = pub_dt.astimezone(_CASABLANCA_TZ)
+    d = dl_dt.astimezone(_CASABLANCA_TZ)
+    total = 0.0
+    cur = p.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_day = d.replace(hour=0, minute=0, second=0, microsecond=0)
+    while cur <= end_day:
+        if cur.weekday() < 5:
+            a = max(p, cur.replace(hour=8, minute=30))
+            b = min(d, cur.replace(hour=16, minute=30))
+            if b > a:
+                total += (b - a).total_seconds() / 3600.0
+        cur += timedelta(days=1)
+    return round(total, 1)
+
+
+def extract_garanties_text(raw_slice: Optional[str]) -> str:
+    """Strip HTML tags from the raw TGR portal 'Garanties exigées' snippet."""
+    if not raw_slice:
+        return ""
+    chunk = _HTML_SPLIT_RE.split(raw_slice, maxsplit=1)[0]
+    cleaned = unescape(_HTML_TAG_RE.sub(" ", chunk))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def classify_deposit_requirement(text_val: Optional[str]) -> Tuple[str, Optional[str]]:
+    """Classify upfront bank deposit requirement (strictly excludes post-award retenue de garantie).
+
+    Returns (status, amount_label) where status ∈ {'bank_deposit', 'sample', 'visit', 'none_or_other', 'unknown'}.
+    """
+    raw = (text_val or "").strip()
+    if not raw:
+        return "none_or_other", None
+    t_clean = _RETENUE_RE.sub(" ", raw)
+    if _DEPOSIT_POS_RE.search(t_clean) and not _DEPOSIT_NEG_RE.search(t_clean):
+        amt_lbl: Optional[str] = None
+        m_pos = _DEPOSIT_POS_RE.search(t_clean)
+        window = t_clean[max(0, m_pos.start() - 15) : m_pos.end() + 90] if m_pos else t_clean
+        m_amt = _DEPOSIT_AMT_RE.search(window)
+        if m_amt:
+            if m_amt.group(1):
+                amt_lbl = f"{re.sub(r'\s+', ' ', m_amt.group(1)).strip()} DH"
+            elif m_amt.group(2):
+                amt_lbl = m_amt.group(2).strip()
+        return "bank_deposit", amt_lbl
+    if _SAMPLE_RE.search(t_clean):
+        return "sample", None
+    if _VISIT_RE.search(t_clean):
+        return "visit", None
+    return "none_or_other", None
+
+
+def two_proportion_z_test(k1: int, n1: int, k2: int, n2: int) -> Dict[str, Any]:
+    """Two-sided two-proportion z-test with Risk Ratio and 95% Wald log CI."""
+    if n1 <= 0 or n2 <= 0:
+        return {"rr": None, "ci95_low": None, "ci95_high": None, "z": 0.0, "p_value": 1.0}
+    p1, p2 = k1 / n1, k2 / n2
+    p = (k1 + k2) / (n1 + n2)
+    se = math.sqrt(max(1e-12, p * (1.0 - p) * (1.0 / n1 + 1.0 / n2)))
+    z = (p1 - p2) / se
+    pval = math.erfc(abs(z) / math.sqrt(2.0))
+    if p2 <= 0:
+        return {"rr": None, "ci95_low": None, "ci95_high": None, "z": round(z, 2), "p_value": round(pval, 6)}
+    rr = p1 / p2
+    if k1 > 0 and k2 > 0:
+        se_ln = math.sqrt((1.0 / k1 - 1.0 / n1) + (1.0 / k2 - 1.0 / n2))
+        ci_lo = round(math.exp(math.log(rr) - 1.96 * se_ln), 2)
+        ci_hi = round(math.exp(math.log(rr) + 1.96 * se_ln), 2)
+    else:
+        ci_lo, ci_hi = None, None
+    return {
+        "rr": round(rr, 2),
+        "ci95_low": ci_lo,
+        "ci95_high": ci_hi,
+        "z": round(z, 2),
+        "p_value": round(pval, 6),
+    }
+
+
+def build_friday_trap_audit(
+    records: Sequence[Dict[str, Any]],
+    *,
+    max_cases: int = 12,
+) -> Dict[str, Any]:
+    """Compute rigorous Friday-PM vs Mon-Thu bank-deposit & weekend lockout forensic audit."""
+    groups: Dict[str, List[Dict[str, Any]]] = {
+        "fri_pm": [],
+        "fri_am": [],
+        "wkday_pm": [],
+        "wkday_am": [],
+        "weekend": [],
+    }
+    counts = {"bank_deposit": 0, "sample": 0, "visit": 0, "none_or_other": 0, "unknown": 0}
+    for r in records:
+        st = str(r.get("deposit_status") or "unknown")
+        counts[st] = counts.get(st, 0) + 1
+        wd = int(r["weekday_py"])  # 0=Mon..4=Fri..6=Sun
+        hr = int(r["hr"])
+        if wd == 4 and hr >= 15:
+            groups["fri_pm"].append(r)
+        elif wd == 4:
+            groups["fri_am"].append(r)
+        elif wd < 4 and hr >= 15:
+            groups["wkday_pm"].append(r)
+        elif wd < 4:
+            groups["wkday_am"].append(r)
+        else:
+            groups["weekend"].append(r)
+
+    def _stats(items: List[Dict[str, Any]], label: str) -> Dict[str, Any]:
+        n = len(items)
+        if n == 0:
+            return {"label": label, "n": 0, "n_deposit": 0, "pct_deposit": 0.0, "n_trap_4h": 0, "pct_trap_4h": 0.0, "n_zero_bank": 0, "med_bank_h": None}
+        n_dep = sum(1 for x in items if x.get("deposit_status") == "bank_deposit")
+        n_t4 = sum(1 for x in items if x.get("deposit_status") == "bank_deposit" and float(x.get("bank_hours") or 0.0) <= 4.0)
+        n_zb = sum(1 for x in items if float(x.get("bank_hours") or 0.0) <= 0.0)
+        bhs = sorted(float(x.get("bank_hours") or 0.0) for x in items)
+        return {
+            "label": label,
+            "n": n,
+            "n_deposit": n_dep,
+            "pct_deposit": round(100.0 * n_dep / n, 2),
+            "n_trap_4h": n_t4,
+            "pct_trap_4h": round(100.0 * n_t4 / n, 2),
+            "n_zero_bank": n_zb,
+            "med_bank_h": round(bhs[n // 2], 1),
+        }
+
+    s_fp = _stats(groups["fri_pm"], "Ven 15h–23h")
+    s_fa = _stats(groups["fri_am"], "Ven 00h–14h")
+    s_wp = _stats(groups["wkday_pm"], "Lun–Jeu 15h–23h")
+    s_wa = _stats(groups["wkday_am"], "Lun–Jeu 00h–14h")
+    s_we = _stats(groups["weekend"], "Sam–Dim")
+
+    ztest = two_proportion_z_test(s_fp["n_deposit"], s_fp["n"], s_wp["n_deposit"], s_wp["n"])
+    rr = ztest["rr"]
+    pv = ztest["p_value"]
+    if s_fp["n"] < 20 or s_wp["n"] < 20:
+        verdict_code = "LOW_SAMPLE"
+        verdict_title = "Échantillon trop réduit pour conclure"
+        verdict_detail = f"Ven 15h–23h : n={s_fp['n']} · Lun–Jeu 15h–23h : n={s_wp['n']}. Élargissez la période ou le secteur."
+    elif rr is not None and rr > 1.25 and pv < 0.05:
+        verdict_code = "HIGHER_RATE_SIG"
+        verdict_title = "Sur-risque statistiquement significatif de caution le vendredi soir"
+        verdict_detail = f"Taux de caution {rr}× plus élevé le vendredi 15h–23h (p={pv}). Vérifiez impérativement les avis avant 16h30."
+    elif rr is not None and rr < 0.85 and pv < 0.05:
+        verdict_code = "LOWER_RATE_SIG"
+        verdict_title = "Pas de ciblage volontaire : taux de caution PLUS BAS le vendredi soir"
+        verdict_detail = f"Seulement {s_fp['pct_deposit']}% le vendredi soir vs {s_wp['pct_deposit']}% en semaine (RR={rr}, p={pv}). En revanche, les rares cas avec caution laissent très peu d'heures bancaires ({s_fp['n_trap_4h']} cas ≤ 4 h)."
+    else:
+        verdict_code = "NO_EXTRA_RATE"
+        verdict_title = "Taux de caution similaire (biais de disponibilité), MAIS piège bancaire réel"
+        verdict_detail = f"Les acheteurs n'ajoutent pas plus de cautions le vendredi soir ({s_fp['pct_deposit']}% vs {s_wp['pct_deposit']}%, RR={rr}, p={pv}). Cependant, {s_fp['n_trap_4h']} dossier(s) vendredi soir exigent une caution avec ≤ 4 h bancaires (vs {s_wp['n_trap_4h']} en semaine)."
+
+    # Concrete weekend-lockout bank-deposit cases (sorted tightest bank_hours first)
+    trap_cases = sorted(
+        [
+            x for x in groups["fri_pm"] + groups["fri_am"] + groups["weekend"]
+            if x.get("deposit_status") == "bank_deposit" and float(x.get("bank_hours") or 0.0) <= 8.0
+        ],
+        key=lambda x: (float(x.get("bank_hours") or 0.0), str(x.get("pub_fr") or "")),
+    )[:max_cases]
+
+    return {
+        "rows": [s_fp, s_fa, s_wp, s_wa, s_we],
+        "comparison": {
+            "base": "Ven 15h–23h",
+            "ref": "Lun–Jeu 15h–23h",
+            **ztest,
+        },
+        "verdict_code": verdict_code,
+        "verdict_title": verdict_title,
+        "verdict_detail": verdict_detail,
+        "deposit_counts": counts,
+        "total_known_html": sum(counts[k] for k in ("bank_deposit", "sample", "visit", "none_or_other")),
+        "trap_cases": [
+            {
+                "portal_id": c["portal_id"],
+                "buyer": str(c.get("buyer") or "Acheteur public")[:60],
+                "pub_fr": c.get("pub_fr"),
+                "dl_fr": c.get("dl_fr"),
+                "bank_hours": c.get("bank_hours"),
+                "amount_label": c.get("deposit_amount"),
+                "excerpt": str(c.get("garantie_excerpt") or "")[:140],
+            }
+            for c in trap_cases
+        ],
+    }
 
 # Heuristic preparation effort tiers (transparently tagged HEURISTIQUE)
 EFFORT_TIER_META: Dict[str, Dict[str, Any]] = {
@@ -252,6 +469,7 @@ async def compute_bdc_timing_analytics(
     size_bucket: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    deposit_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Query PostgreSQL and build the complete BDC Timing & Preparation payload."""
     # 1. Load canonical active sectors for the tenant
@@ -553,6 +771,117 @@ async def compute_bdc_timing_analytics(
     for em in effort_matrix:
         tier_totals[em["tier"]] = tier_totals.get(em["tier"], 0) + em["n"]
 
+    # 7b. Real portal HTML 'Garanties exigées' audit (deposit requirement & weekend bank-hour trap)
+    conn = await session.connection()
+    # Restrict raw HTML lookup to the exact filtered cohort (fast on single sectors!)
+    if eff_slug:
+        cohort_sql = f"""
+            SELECT DISTINCT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer
+            FROM profile_matches pm
+            JOIN company_profiles cp ON cp.id = pm.profile_id
+            JOIN tenders t ON t.portal_id = pm.tender_id
+            LEFT JOIN buyers b ON b.id = t.buyer_id
+            WHERE cp.tenant_id = :tid AND cp.profile_slug = :pslug AND pm.overall_score >= 45
+              AND {" AND ".join(where_clauses)}
+        """
+    else:
+        cohort_sql = f"""
+            SELECT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer
+            FROM tenders t
+            LEFT JOIN buyers b ON b.id = t.buyer_id
+            WHERE {" AND ".join(where_clauses)}
+        """
+    cohort_rows = (await session.execute(text(cohort_sql), params)).mappings().all()
+    cohort_pids = [int(r["portal_id"]) for r in cohort_rows]
+
+    gar_by_pid: Dict[int, str] = {}
+    if cohort_pids:
+        html_res = await conn.exec_driver_sql(
+            """
+            SELECT DISTINCT ON (portal_id) portal_id,
+                   CASE WHEN POSITION('Garanties exig' IN html_content) > 0
+                        THEN SUBSTR(html_content, POSITION('Garanties exig' IN html_content), 1100)
+                        ELSE '' END AS g_raw
+            FROM raw_ingestion_log
+            WHERE page_type = 'detail' AND portal_id = ANY($1)
+            ORDER BY portal_id, fetched_at DESC
+            """,
+            (cohort_pids,),
+        )
+        for pid_h, g_raw in html_res.fetchall():
+            gar_by_pid[int(pid_h)] = g_raw or ""
+
+    deposit_records: List[Dict[str, Any]] = []
+    dep_by_cell: Dict[Tuple[int, int], int] = {}
+    dep_filter_norm = str(deposit_filter or "all").strip().lower()
+    allowed_pids: Optional[set] = None
+    if dep_filter_norm in ("deposit", "no_deposit", "trap_4h"):
+        allowed_pids = set()
+
+    for cr in cohort_rows:
+        pid_i = int(cr["portal_id"])
+        pub_dt = cr["published_at"]
+        dl_dt = cr["deadline_at"]
+        p_ma = pub_dt.astimezone(_CASABLANCA_TZ)
+        d_ma = dl_dt.astimezone(_CASABLANCA_TZ)
+        bh = bank_hours_between(pub_dt, dl_dt)
+        if pid_i in gar_by_pid:
+            gtxt = extract_garanties_text(gar_by_pid[pid_i])
+            d_stat, d_amt = classify_deposit_requirement(gtxt)
+        else:
+            gtxt, d_stat, d_amt = "", "unknown", None
+
+        rec = {
+            "portal_id": pid_i,
+            "buyer": cr.get("buyer") or "",
+            "weekday_py": p_ma.weekday(),
+            "isodow": p_ma.isoweekday(),
+            "hr": p_ma.hour,
+            "pub_fr": p_ma.strftime("%a %d/%m %H:%M"),
+            "dl_fr": d_ma.strftime("%a %d/%m %H:%M"),
+            "bank_hours": bh,
+            "deposit_status": d_stat,
+            "deposit_amount": d_amt,
+            "garantie_excerpt": gtxt[:140],
+        }
+        deposit_records.append(rec)
+        if d_stat == "bank_deposit":
+            dep_by_cell[(p_ma.isoweekday(), p_ma.hour)] = dep_by_cell.get((p_ma.isoweekday(), p_ma.hour), 0) + 1
+        if allowed_pids is not None:
+            if dep_filter_norm == "deposit" and d_stat == "bank_deposit":
+                allowed_pids.add(pid_i)
+            elif dep_filter_norm == "no_deposit" and d_stat in ("none_or_other", "sample", "visit"):
+                allowed_pids.add(pid_i)
+            elif dep_filter_norm == "trap_4h" and d_stat == "bank_deposit" and bh <= 4.0:
+                allowed_pids.add(pid_i)
+
+    friday_trap_audit = build_friday_trap_audit(deposit_records)
+
+    # Enrich heatmap cells with exact upfront bank-deposit count & % (plus trap filter count)
+    for hc in heatmap:
+        n_dep = dep_by_cell.get((hc["isodow"], hc["hr"]), 0)
+        hc["n_deposit"] = n_dep
+        hc["pct_deposit"] = round(100.0 * n_dep / hc["n"], 1) if hc["n"] > 0 else 0.0
+
+    # If user picked a deposit_filter, adjust heatmap cell display counts accurately
+    if allowed_pids is not None:
+        filt_by_cell: Dict[Tuple[int, int], int] = {}
+        for r in deposit_records:
+            if r["portal_id"] in allowed_pids:
+                k = (r["isodow"], r["hr"])
+                filt_by_cell[k] = filt_by_cell.get(k, 0) + 1
+        filt_total = max(1, sum(filt_by_cell.values()))
+        for hc in heatmap:
+            fn = filt_by_cell.get((hc["isodow"], hc["hr"]), 0)
+            nd = max(1, int(hc["n_days"] or 1))
+            hc["n"] = fn
+            hc["per_day"] = round(fn / nd, 1)
+            hc["share_pct"] = round(100.0 * fn / filt_total, 2) if fn > 0 else 0.0
+            hc["n_deposit"] = fn if dep_filter_norm in ("deposit", "trap_4h") else 0
+            hc["pct_deposit"] = 100.0 if (dep_filter_norm in ("deposit", "trap_4h") and fn > 0) else 0.0
+        heatmap_total_n = sum(hc["n"] for hc in heatmap)
+        heatmap_total_share_pct = round(100.0 * heatmap_total_n / max(1, len(allowed_pids)), 1)
+
     # 8. Closing hours (deadline_at clock, 08h..18h)
     dl_sql = (
         await session.execute(
@@ -595,11 +924,13 @@ async def compute_bdc_timing_analytics(
             "wom": wom,
             "category": category or "all",
             "size_bucket": size_bucket or "all",
+            "deposit_filter": dep_filter_norm,
             "date_from": d_from.isoformat() if d_from else None,
             "date_to": d_to.isoformat() if d_to else None,
             "heatmap_total_n": heatmap_total_n,
             "heatmap_total_share_pct": heatmap_total_share_pct,
-            "n_records": n_total,
+            "n_records": len(allowed_pids) if allowed_pids is not None else n_total,
+            "n_cohort_total": n_total,
             "n_days": n_days,
             "n_months": n_months,
             "min_date": str(meta_row.get("min_date") or "") or None,
@@ -631,4 +962,5 @@ async def compute_bdc_timing_analytics(
             for k in ("S", "M", "L", "XL")
         ],
         "closing_hours": closing_hours,
+        "friday_trap_audit": friday_trap_audit,
     }

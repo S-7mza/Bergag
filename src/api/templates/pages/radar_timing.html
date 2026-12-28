@@ -3,7 +3,7 @@
 {% block title %}Timing &amp; Préparation BDC &bull; Radar &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/radar_timing.js?v=20261228b"></script>
+<script src="/static/js/pages/radar_timing.js?v=20261228c"></script>
 {% endblock %}
 
 {% block shell %}
@@ -98,6 +98,15 @@
                         <option value="3-5">3–5 lignes</option>
                         <option value="6-15">6–15 lignes</option>
                         <option value="16+">16+ lignes</option>
+                    </select>
+
+                    <select x-model="filters.deposit_filter" @change="fetchData()"
+                            aria-label="Caution bancaire"
+                            class="h-9 px-2.5 rounded-xl border border-rose-300 dark:border-rose-700/70 bg-rose-50/60 dark:bg-rose-950/25 text-rose-900 dark:text-rose-200 text-xs font-bold">
+                        <option value="all">Caution : Toutes</option>
+                        <option value="deposit">Caution obligatoire</option>
+                        <option value="no_deposit">Sans caution</option>
+                        <option value="trap_4h">Piège ≤4h banque</option>
                     </select>
 
                     <button type="button"
@@ -318,6 +327,9 @@
                         <button type="button" @click="heatmapMetric = 'share_pct'"
                                 :class="heatmapMetric === 'share_pct' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
                                 class="px-2.5 py-1 rounded-lg transition-colors">% du total</button>
+                        <button type="button" @click="heatmapMetric = 'pct_deposit'"
+                                :class="heatmapMetric === 'pct_deposit' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
+                                class="px-2.5 py-1 rounded-lg transition-colors">Caution %</button>
                         <button type="button" @click="heatmapMetric = 'pct_le_52h'"
                                 :class="heatmapMetric === 'pct_le_52h' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'"
                                 class="px-2.5 py-1 rounded-lg transition-colors">Urgence ≤52h</button>
@@ -418,6 +430,8 @@
                                   x-text="selectionSummary ? ('≤52h: ' + selectionSummary.pct_le_52h + '% · méd. ' + (selectionSummary.avg_med_win_h ?? '—') + 'h') : ''"></span>
                             <span class="font-mono text-violet-700 dark:text-violet-300"
                                   x-text="selectionSummary ? ('L/XL: ' + selectionSummary.pct_l_xl + '% · PJ: ' + selectionSummary.pct_att + '%') : ''"></span>
+                            <span class="font-mono text-rose-700 dark:text-rose-300 font-bold"
+                                  x-text="selectionSummary ? ('Caution: ' + selectionSummary.total_deposit + ' (' + selectionSummary.pct_deposit + '%)') : ''"></span>
                         </div>
                         <div class="flex items-center gap-2">
                             <button type="button" @click="selectPresetCells('clear')"
@@ -439,6 +453,7 @@
                                     <th class="px-2 py-1.5 text-right">Méd.</th>
                                     <th class="px-2 py-1.5 text-right">L/XL</th>
                                     <th class="px-2 py-1.5 text-right">PJ</th>
+                                    <th class="px-2 py-1.5 text-right text-rose-700 dark:text-rose-300">Caution</th>
                                     <th class="px-2 py-1.5 text-center w-8"></th>
                                 </tr>
                             </thead>
@@ -454,6 +469,9 @@
                                         <td class="px-2 py-1 text-right tabular-nums text-slate-600 dark:text-slate-300" x-text="(sc.med_win_h ?? '—') + 'h'"></td>
                                         <td class="px-2 py-1 text-right tabular-nums text-violet-700 dark:text-violet-300" x-text="sc.pct_l_xl + '%'"></td>
                                         <td class="px-2 py-1 text-right tabular-nums text-slate-500 dark:text-slate-400" x-text="sc.pct_att + '%'"></td>
+                                        <td class="px-2 py-1 text-right tabular-nums font-bold"
+                                            :class="sc.n_deposit > 0 ? 'text-rose-700 dark:text-rose-300' : 'text-slate-400'"
+                                            x-text="sc.n_deposit > 0 ? (sc.n_deposit + ' (' + sc.pct_deposit + '%)') : '0'"></td>
                                         <td class="px-2 py-1 text-center">
                                             <button type="button" @click="toggleCell(sc.isodow, sc.hr)" class="text-slate-400 hover:text-rose-500 font-bold" title="Retirer">×</button>
                                         </td>
@@ -461,6 +479,100 @@
                                 </template>
                             </tbody>
                         </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3C. Forensic Statistical Audit: Friday-PM Bank Deposit & Weekend Lockout Test -->
+            <section x-show="data?.friday_trap_audit" x-cloak
+                     class="rounded-2xl border border-rose-300/70 dark:border-rose-700/60 bg-white dark:bg-[#111827] p-4 space-y-3 shadow-sm">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div class="space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                                Audit Statistique : Caution Bancaire &amp; Piège du Vendredi Soir
+                            </h2>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                                  :class="data?.friday_trap_audit?.verdict_code === 'HIGHER_RATE_SIG' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300' : (data?.friday_trap_audit?.verdict_code === 'LOWER_RATE_SIG' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300')"
+                                  x-text="'RR=' + (data?.friday_trap_audit?.comparison?.rr ?? '—') + ' · p=' + (data?.friday_trap_audit?.comparison?.p_value ?? '—')"></span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                            Analyse de la rubrique réelle « Garanties exigées » (exclut la retenue de garantie) croisée avec les heures bancaires marocaines (Lun–Ven 08h30–16h30).
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                        <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-700 dark:text-rose-300 font-bold"
+                              x-text="'Caution: ' + (data?.friday_trap_audit?.deposit_counts?.bank_deposit || 0)"></span>
+                        <span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                              x-text="'Échantillon: ' + (data?.friday_trap_audit?.deposit_counts?.sample || 0)"></span>
+                        <span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              x-text="'Visite: ' + (data?.friday_trap_audit?.deposit_counts?.visit || 0)"></span>
+                    </div>
+                </div>
+
+                <!-- Honest Statistical Verdict Banner -->
+                <div class="rounded-xl border px-3.5 py-2.5 text-xs space-y-0.5"
+                     :class="data?.friday_trap_audit?.verdict_code === 'HIGHER_RATE_SIG' ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700/60 text-rose-900 dark:text-rose-100' : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-300/80 dark:border-amber-700/50 text-amber-950 dark:text-amber-100'">
+                    <div class="font-bold" x-text="data?.friday_trap_audit?.verdict_title"></div>
+                    <div class="text-[11px] opacity-90" x-text="data?.friday_trap_audit?.verdict_detail"></div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    <!-- Comparison Table (Fri PM vs Mon-Thu) -->
+                    <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/70">
+                        <table class="w-full text-[11px] text-left">
+                            <thead class="bg-slate-50 dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-700/70 text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                                <tr>
+                                    <th class="px-2.5 py-2">Créneau</th>
+                                    <th class="px-2 py-2 text-right">n</th>
+                                    <th class="px-2 py-2 text-right">Caution %</th>
+                                    <th class="px-2 py-2 text-right">Piège ≤4h</th>
+                                    <th class="px-2 py-2 text-right">H. banque méd.</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-200/70 dark:divide-slate-700/60 font-mono">
+                                <template x-for="rw in (data?.friday_trap_audit?.rows || [])" :key="'ft-' + rw.label">
+                                    <tr :class="rw.label === 'Ven 15h–23h' ? 'bg-rose-50/70 dark:bg-rose-950/25 font-bold' : ''">
+                                        <td class="px-2.5 py-1.5 font-sans text-slate-800 dark:text-slate-100 whitespace-nowrap" x-text="rw.label"></td>
+                                        <td class="px-2 py-1.5 text-right tabular-nums text-slate-600 dark:text-slate-300" x-text="rw.n"></td>
+                                        <td class="px-2 py-1.5 text-right tabular-nums text-rose-700 dark:text-rose-300" x-text="rw.n_deposit + ' (' + rw.pct_deposit + '%)'"></td>
+                                        <td class="px-2 py-1.5 text-right tabular-nums"
+                                            :class="rw.n_trap_4h > 0 ? 'text-rose-700 dark:text-rose-300 font-bold' : 'text-slate-400'"
+                                            x-text="rw.n_trap_4h + ' (' + rw.pct_trap_4h + '%)'"></td>
+                                        <td class="px-2 py-1.5 text-right tabular-nums"
+                                            :class="rw.med_bank_h != null && rw.med_bank_h <= 4 ? 'text-rose-700 dark:text-rose-300 font-bold' : 'text-slate-700 dark:text-slate-200'"
+                                            x-text="rw.med_bank_h != null ? (rw.med_bank_h + ' h') : '—'"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Concrete Friday/Weekend Mandatory Deposit Cases -->
+                    <div class="rounded-xl border border-slate-200 dark:border-slate-700/70 bg-slate-50/60 dark:bg-[#0f172a] p-2.5 space-y-2">
+                        <div class="flex items-center justify-between text-[10px] font-mono font-bold uppercase text-slate-600 dark:text-slate-300">
+                            <span>Cas réels : Caution + ≤ 8h bancaires</span>
+                            <button type="button" @click="setFilter('deposit_filter', filters.deposit_filter === 'trap_4h' ? 'all' : 'trap_4h')"
+                                    class="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold normal-case">
+                                <span x-text="filters.deposit_filter === 'trap_4h' ? 'Afficher tout' : 'Filtrer la matrice'"></span>
+                            </button>
+                        </div>
+                        <div x-show="!(data?.friday_trap_audit?.trap_cases || []).length" class="text-[11px] text-slate-500 py-3 text-center">
+                            Aucun cas critique détecté dans ce filtre.
+                        </div>
+                        <div class="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                            <template x-for="tc in (data?.friday_trap_audit?.trap_cases || [])" :key="'tc-' + tc.portal_id">
+                                <a :href="'/avis/' + tc.portal_id"
+                                   class="block rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] px-2.5 py-1.5 hover:border-rose-500/60 transition-colors">
+                                    <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
+                                        <span class="font-bold text-rose-700 dark:text-rose-300" x-text="'#' + tc.portal_id + (tc.amount_label ? ' · ' + tc.amount_label : '')"></span>
+                                        <span class="px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 font-bold" x-text="tc.bank_hours + ' h banque'"></span>
+                                    </div>
+                                    <div class="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 truncate" x-text="tc.buyer"></div>
+                                    <div class="text-[9.5px] font-mono text-slate-500" x-text="tc.pub_fr + ' → ' + tc.dl_fr"></div>
+                                </a>
+                            </template>
+                        </div>
                     </div>
                 </div>
             </section>

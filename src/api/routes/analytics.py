@@ -930,6 +930,7 @@ async def get_bdc_timing_analytics(
     size_bucket: Optional[str] = Query(None, description="1-2 | 3-5 | 6-15 | 16+ | all"),
     date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD (Africa/Casablanca)"),
     date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD (Africa/Casablanca)"),
+    deposit_filter: str = Query("all", description="all | deposit | no_deposit | trap_4h"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -942,14 +943,14 @@ async def get_bdc_timing_analytics(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     tid = str(user.tenant_id)
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:bdc-timing:v2:{tid}:"
+        f"bergag:radar:e:{radar_epoch}:bdc-timing:v3:{tid}:"
         f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
         f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}:"
-        f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}"
+        f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}:{_norm_key_token(deposit_filter)}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
-        if isinstance(cached, dict) and "heatmap_7x17" in cached:
+        if isinstance(cached, dict) and "friday_trap_audit" in cached:
             return cached
 
     res = await compute_bdc_timing_analytics(
@@ -962,6 +963,7 @@ async def get_bdc_timing_analytics(
         size_bucket=size_bucket,
         date_from=date_from,
         date_to=date_to,
+        deposit_filter=deposit_filter,
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=900)

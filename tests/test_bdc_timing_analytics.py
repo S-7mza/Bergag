@@ -80,6 +80,48 @@ def test_parse_iso_date_validation():
     assert _parse_iso_date(None) is None
 
 
+def test_bank_hours_and_deposit_classifier_exclude_retenue():
+    from datetime import datetime, timezone
+    from src.engine.bdc_timing_analytics import (
+        bank_hours_between,
+        build_friday_trap_audit,
+        classify_deposit_requirement,
+        two_proportion_z_test,
+    )
+
+    # Fri 18/12 18:52 UTC+1 (=17:52 UTC) -> Sun 20/12 19:00 UTC+1 (=18:00 UTC) => 0 bank hours!
+    assert bank_hours_between(
+        datetime(2026, 12, 18, 17, 52, tzinfo=timezone.utc),
+        datetime(2026, 12, 20, 18, 0, tzinfo=timezone.utc),
+    ) == 0.0
+    # Fri 18/12 16:00 MA (=15:00 UTC) -> Mon 21/12 09:00 MA (=08:00 UTC) => 0.5h Fri + 0.5h Mon = 1.0h
+    assert bank_hours_between(
+        datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc),
+    ) == 1.0
+
+    # Retenue de garantie is post-award, NEVER upfront bank deposit
+    assert classify_deposit_requirement("Retenue de garantie : Sept pour cent (7 %) du montant")[0] == "none_or_other"
+    assert classify_deposit_requirement("Aucune caution provisoire n'est exigée")[0] == "none_or_other"
+    assert classify_deposit_requirement("Échantillon obligatoire avant ouverture")[0] == "sample"
+    assert classify_deposit_requirement("Visite des lieux obligatoire")[0] == "visit"
+    st, amt = classify_deposit_requirement("1/Caution Bancaire de 3 000,00 Dhs au profit de la Direction")
+    assert st == "bank_deposit"
+    assert amt and "3 000" in amt
+
+    zt = two_proportion_z_test(75, 1388, 250, 4108)
+    assert zt["rr"] == 0.89
+    assert zt["p_value"] > 0.05
+
+    audit = build_friday_trap_audit([
+        {"portal_id": 1, "buyer": "Buyer A", "weekday_py": 4, "hr": 17, "bank_hours": 1.0, "deposit_status": "bank_deposit", "deposit_amount": "3 000 DH", "pub_fr": "Fri", "dl_fr": "Mon", "garantie_excerpt": "Caution"},
+        {"portal_id": 2, "buyer": "Buyer B", "weekday_py": 2, "hr": 16, "bank_hours": 16.0, "deposit_status": "none_or_other", "deposit_amount": None, "pub_fr": "Wed", "dl_fr": "Fri", "garantie_excerpt": ""},
+    ])
+    assert audit["verdict_code"] == "LOW_SAMPLE"
+    assert len(audit["trap_cases"]) == 1
+    assert audit["trap_cases"][0]["portal_id"] == 1
+
+
 def test_checkin_slots_and_best_windows_sum_to_100():
     hr_rows = [
         {"hr": 9, "n": 10, "n_urgent": 6, "share_pct": 10.0},
