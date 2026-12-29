@@ -2184,6 +2184,30 @@
                     return String(dt.getDate()).padStart(2, '0');
                 },
 
+                getCityLabel(item) {
+                    if (item?.normalized_city && String(item.normalized_city).trim()) {
+                        return String(item.normalized_city).trim();
+                    }
+                    const raw = String(item?.execution_location || '').trim();
+                    if (!raw) return 'Non précisé';
+                    const parts = raw.split(/[,/|;–—-]+/).map(p => p.trim()).filter(Boolean);
+                    const first = parts.find(p => !/^(maroc|morocco|national|maroc \(national\))$/i.test(p));
+                    return first || raw;
+                },
+
+                getLocationDetail(item) {
+                    const city = this.getCityLabel(item).trim().toLowerCase();
+                    const raw = String(item?.execution_location || '').trim();
+                    if (raw && raw.toLowerCase() !== city && !/^maroc(\s*\(national\))?$/i.test(raw)) {
+                        return raw;
+                    }
+                    const region = String(item?.normalized_region || '').trim();
+                    if (region && region.toLowerCase() !== city) {
+                        return region;
+                    }
+                    return '';
+                },
+
                 getCountdownUrgencyLevel(deadlineStr) {
                     const dt = this._parseDeadlineDate(deadlineStr);
                     if (!dt) return 'none';

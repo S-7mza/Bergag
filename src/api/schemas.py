@@ -19,6 +19,7 @@ class TenderFeedItem(BaseModel):
     title: str
     buyer_name: str
     execution_location: Optional[str] = None
+    normalized_city: Optional[str] = None
     normalized_region: Optional[str] = None
     annexe4_segment: Optional[str] = None
     main_category: str
@@ -50,6 +51,7 @@ class TenderDetailResponse(BaseModel):
     title: str
     buyer_name: str
     execution_location: Optional[str] = None
+    normalized_city: Optional[str] = None
     normalized_region: Optional[str] = None
     annexe4_segment: Optional[str] = None
     main_category: str
