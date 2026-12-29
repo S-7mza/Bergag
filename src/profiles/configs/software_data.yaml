@@ -249,7 +249,8 @@ negative_constraints:
     - "pièce de rechange"
     # Office consumables & printing
     - "matériel bureautique"
-    - "bureautique"
+    - "mobilier bureautique"
+    - "fournitures de bureau"
     - "cartouches d'encre"
     - "cartouche"
     - "toner"
@@ -263,6 +264,12 @@ negative_constraints:
     - "reprographie"
     - "consommables d'impression"
     - "fournitures scolaires"
+    - "revue périodique"
+    - "bon à tirer"
+    - "impression numérique"
+    - "impression offset"
+    - "travaux d'impression"
+    - "dossier de presse"
     # Civil works & building
     - "génie civil"
     - "travaux de construction"

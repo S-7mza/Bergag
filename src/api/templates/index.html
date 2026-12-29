@@ -11,7 +11,7 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261226h">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261229a">
     <title>Mostachar &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2563,15 +2563,15 @@
                                         @click="openModal(item.portal_id)">
 
                                         <!-- Score & Décision -->
-                                        <td class="py-2.5 pl-4 pr-2 align-middle">
-                                            <div class="flex flex-col items-start gap-1">
+                                        <td class="py-2.5 pl-3.5 pr-3 align-middle overflow-hidden">
+                                            <div class="flex flex-col items-start gap-1 min-w-0 w-full">
                                                 <template x-if="!window.BergagLabels?.isClosedTender(item)">
-                                                    <div class="flex items-center gap-1 whitespace-nowrap">
+                                                    <div class="flex items-center gap-1 whitespace-nowrap max-w-full min-w-0">
                                                         <span :class="{
                                                             'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
                                                             'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
                                                             'bg-rose-500/[0.12] text-rose-300 border-rose-500/35': item.decision_verdict === 'NO-GO'
-                                                        }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums"
+                                                        }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums shrink-0"
                                                               :title="item.xyz_evaluation ? ('Alignement ' + Math.round(item.xyz_evaluation.technical_fit_x ?? item.match_score) + '% · Valeur ' + Math.round(item.xyz_evaluation.commercial_value_y ?? 50) + '% · Accessibilité ' + Math.round(item.xyz_evaluation.win_probability_z ?? 50) + '%') : ('Score unifié : ' + Math.round(item.match_score) + '%')">
                                                             <span :class="{
                                                                 'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
@@ -2585,19 +2585,19 @@
                                                                 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35': item.priority_tier === 'P1',
                                                                 'bg-sky-500/10 text-sky-300 border-sky-500/30': item.priority_tier === 'P2',
                                                                 'bg-slate-800/80 text-slate-400 border-slate-700/80': item.priority_tier !== 'P1' && item.priority_tier !== 'P2'
-                                                            }" class="px-1.5 py-0.5 rounded font-mono font-semibold border inline-flex items-center text-[10px]"
+                                                            }" class="px-1.5 py-0.5 rounded font-mono font-semibold border inline-flex items-center text-[10px] shrink-0"
                                                                   :title="item.priority_score != null ? ('Priorité globale (Fit + Valeur + Gain) : ' + Math.round(item.priority_score)) : 'Priorité globale'"
                                                                   x-text="item.priority_tier"></span>
                                                         </template>
                                                         <template x-if="item.antigravity_study">
-                                                            <span class="px-1.5 py-0.5 rounded font-mono font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-[10px]"
+                                                            <span class="px-1.5 py-0.5 rounded font-mono font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-[10px] shrink-0"
                                                                   :title="'Étude Experte (' + item.antigravity_study.priority_tier + ')'"
                                                                   x-text="'🧠 ' + item.antigravity_study.priority_tier"></span>
                                                         </template>
                                                     </div>
                                                 </template>
                                                 <template x-if="window.BergagLabels?.isClosedTender(item)">
-                                                    <div class="flex items-center gap-1 flex-wrap">
+                                                    <div class="flex items-center gap-1 flex-wrap max-w-full min-w-0">
                                                         <span :class="{
                                                             'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': BergagLabels.closedOutcome(item).tone === 'emerald',
                                                             'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': BergagLabels.closedOutcome(item).tone === 'amber',
@@ -2614,53 +2614,53 @@
                                                     </div>
                                                 </template>
 
-                                                <div class="flex flex-wrap items-center gap-1">
-                                                    <template x-if="item.ai_matching?.primary_domain">
-                                                        <span class="px-1.5 py-0.5 rounded font-medium border border-indigo-500/25 bg-indigo-500/10 text-indigo-300/90 text-[10px] truncate max-w-[168px]"
-                                                              :title="item.ai_matching.primary_domain"
-                                                              x-text="item.ai_matching.primary_domain"></span>
-                                                    </template>
+                                                <!-- Line 2: Domain pill (never overflows cell) -->
+                                                <template x-if="item.ai_matching?.primary_domain">
+                                                    <span class="block max-w-full truncate px-1.5 py-0.5 rounded font-medium border border-indigo-500/25 bg-indigo-500/10 text-indigo-300/90 text-[10px]"
+                                                          :title="item.ai_matching.primary_domain"
+                                                          x-text="item.ai_matching.primary_domain"></span>
+                                                </template>
 
-                                                    <template x-if="item.dedicated_risk">
-                                                        <span class="px-1.5 py-0.5 rounded font-medium border text-[10px] inline-flex items-center gap-1"
-                                                              :class="item.dedicated_risk.level === 'high' ? 'border-amber-500/45 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-slate-800/80 text-slate-300'"
-                                                              :title="'Indice marché orienté : ' + (item.dedicated_risk.reasons || []).join(' • ')"
-                                                              x-text="(item.dedicated_risk.level === 'high' ? '⚠️ ' : '⏱️ ') + item.dedicated_risk.label"></span>
-                                                    </template>
+                                                <!-- Line 3: Risk signal on its own line (when present) -->
+                                                <template x-if="item.dedicated_risk">
+                                                    <span class="block max-w-full truncate px-1.5 py-0.5 rounded font-medium border text-[10px]"
+                                                          :class="item.dedicated_risk.level === 'high' ? 'border-amber-500/45 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-slate-800/80 text-slate-300'"
+                                                          :title="'Indice marché orienté : ' + (item.dedicated_risk.reasons || []).join(' • ')"
+                                                          x-text="(item.dedicated_risk.level === 'high' ? '⚠️ ' : '⏱️ ') + item.dedicated_risk.label"></span>
+                                                </template>
 
-                                                    <!-- Compact Alignment Feedback -->
-                                                    <div @click.stop class="inline-flex items-center">
-                                                        <template x-if="item.alignment_feedback === 'aligned'">
-                                                            <button @click="toggleAlignment(item)"
-                                                                    title="Confirmé aligné avec le secteur. Cliquer pour réinitialiser."
-                                                                    class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors inline-flex items-center gap-1">
-                                                                <span>Aligné</span>
-                                                                <span class="text-[9px] opacity-60">✕</span>
+                                                <!-- Line 4: Compact Alignment Feedback (always unclipped) -->
+                                                <div @click.stop class="flex items-center gap-1.5 shrink-0">
+                                                    <template x-if="item.alignment_feedback === 'aligned'">
+                                                        <button @click="toggleAlignment(item)"
+                                                                title="Confirmé aligné avec le secteur. Cliquer pour réinitialiser."
+                                                                class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors inline-flex items-center gap-1">
+                                                            <span>Aligné</span>
+                                                            <span class="text-[9px] opacity-60">✕</span>
+                                                        </button>
+                                                    </template>
+                                                    <template x-if="item.alignment_feedback === 'misaligned'">
+                                                        <button @click="toggleAlignment(item)"
+                                                                title="Signalé hors secteur. Cliquer pour réinitialiser."
+                                                                class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-colors inline-flex items-center gap-1">
+                                                            <span>Hors profil</span>
+                                                            <span class="text-[9px] opacity-60">✕</span>
+                                                        </button>
+                                                    </template>
+                                                    <template x-if="!item.alignment_feedback">
+                                                        <div class="inline-flex items-center gap-1.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                                                            <button @click="submitAlignment(item, true)"
+                                                                    title="Confirmer pertinent pour ce profil (+15% boost)"
+                                                                    class="feed-thumb-desktop p-1 rounded bg-slate-900/90 hover:bg-emerald-500/15 text-slate-400 hover:text-emerald-300 border border-slate-800 hover:border-emerald-500/30 transition-colors shrink-0">
+                                                                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
                                                             </button>
-                                                        </template>
-                                                        <template x-if="item.alignment_feedback === 'misaligned'">
-                                                            <button @click="toggleAlignment(item)"
-                                                                    title="Signalé hors secteur. Cliquer pour réinitialiser."
-                                                                    class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-colors inline-flex items-center gap-1">
-                                                                <span>Hors profil</span>
-                                                                <span class="text-[9px] opacity-60">✕</span>
+                                                            <button @click="submitAlignment(item, false)"
+                                                                    title="Signaler hors secteur / faux positif"
+                                                                    class="feed-thumb-desktop p-1 rounded bg-slate-900/90 hover:bg-rose-500/15 text-slate-500 hover:text-rose-300 border border-slate-800 hover:border-rose-500/30 transition-colors shrink-0">
+                                                                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
                                                             </button>
-                                                        </template>
-                                                        <template x-if="!item.alignment_feedback">
-                                                            <div class="inline-flex items-center gap-1.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                                                                <button @click="submitAlignment(item, true)"
-                                                                        title="Confirmer pertinent pour ce profil (+15% boost)"
-                                                                        class="feed-thumb-desktop p-1 rounded bg-slate-900/90 hover:bg-emerald-500/15 text-slate-400 hover:text-emerald-300 border border-slate-800 hover:border-emerald-500/30 transition-colors">
-                                                                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
-                                                                </button>
-                                                                <button @click="submitAlignment(item, false)"
-                                                                        title="Signaler hors secteur / faux positif"
-                                                                        class="feed-thumb-desktop p-1 rounded bg-slate-900/90 hover:bg-rose-500/15 text-slate-500 hover:text-rose-300 border border-slate-800 hover:border-rose-500/30 transition-colors">
-                                                                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
-                                                                </button>
-                                                            </div>
-                                                        </template>
-                                                    </div>
+                                                        </div>
+                                                    </template>
                                                 </div>
                                             </div>
                                         </td>

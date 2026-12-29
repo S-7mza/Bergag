@@ -374,3 +374,38 @@ def test_single_score_merge_ui_and_schema_invariant() -> None:
     sc_src = (REPO_ROOT / "src/engine/scoring_cascade.py").read_text(encoding="utf-8")
     assert "ai_matching_rate=overall_score if ai_diag else None" in sc_src
     assert "(coverage_score * 0.55) + (lexical_score * 0.45)" in sc_src
+
+
+def test_pertinence_4line_layout_and_screenshot_scoring_fixes() -> None:
+    """Guard 4-line Pertinence column anti-clipping, ai_matching_agent parity, and YAML veto fixes."""
+    idx_html = (REPO_ROOT / "src/api/templates/index.html").read_text(encoding="utf-8")
+    app_css = (REPO_ROOT / "src/api/static/css/app.css").read_text(encoding="utf-8")
+    assert "max-w-[168px]" not in idx_html
+    assert "block max-w-full truncate px-1.5 py-0.5 rounded font-medium border border-indigo-500/25" in idx_html
+    assert "col.col-score { width: 196px; }" in app_css
+    assert "col.col-score { width: 212px; }" in app_css
+    assert "app.css?v=20261229a" in idx_html
+
+    agent_src = (REPO_ROOT / "src/engine/ai_matching_agent.py").read_text(encoding="utf-8")
+    assert "verdict_val = cascade_res.decision_recommendation" in agent_src
+    assert "ai_rate_val = overall_val" in agent_src
+    assert "coverage_score=cov_val" in agent_src
+
+    profiles = {p.profile_id: p for p in load_all_profiles()}
+    sw_neg = {k.lower() for k in profiles["software_data"].negative_constraints.keywords}
+    assert "bureautique" not in sw_neg
+    assert "matériel bureautique" in sw_neg
+    assert "revue périodique" in sw_neg
+    assert "bon à tirer" in sw_neg
+
+    hyb_neg = {k.lower() for k in profiles["special_ai_hybrid"].negative_constraints.keywords}
+    for kw in (
+        "écrans interactifs",
+        "fournitures accessoires",
+        "pièces de rechange",
+        "ordinateur portable",
+        "achat de matériel informatique",
+        "revue périodique",
+        "bon à tirer",
+    ):
+        assert kw in hyb_neg, f"Missing veto '{kw}' in special_ai_hybrid.yaml"

@@ -1301,17 +1301,17 @@ html.light tr.feed-table-row.row-selected:hover {
 }
 table.feed-data-table {
     width: 100%;
-    min-width: 952px;
+    min-width: 972px;
     table-layout: fixed;
     border-collapse: collapse;
 }
-table.feed-data-table col.col-score { width: 176px; }
+table.feed-data-table col.col-score { width: 196px; }
 table.feed-data-table col.col-id { width: 108px; }
 table.feed-data-table col.col-buyer { width: 172px; }
 table.feed-data-table col.col-deadline { width: 144px; }
 table.feed-data-table col.col-actions { width: 136px; }
 @media (min-width: 1280px) {
-    table.feed-data-table col.col-score { width: 192px; }
+    table.feed-data-table col.col-score { width: 212px; }
     table.feed-data-table col.col-id { width: 126px; }
     table.feed-data-table col.col-buyer { width: 232px; }
     table.feed-data-table col.col-deadline { width: 156px; }

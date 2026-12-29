@@ -402,13 +402,12 @@ class AIAvisMatchingAgent:
             tender_dict = self._serialize_tender(t)
             diag = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile_obj)
 
-            cascade_score: Optional[float] = None
+            cascade_res = None
             if profile_obj is not None:
                 try:
                     cascade_res = await cascade_engine.evaluate_tender(tender_dict, profile_obj)
-                    cascade_score = float(cascade_res.overall_score or 0.0)
                 except Exception:
-                    cascade_score = None
+                    cascade_res = None
 
             # Dual-persistence cache scoped per profile_name
             diag_dump = diag.model_dump()
@@ -416,10 +415,20 @@ class AIAvisMatchingAgent:
 
             rating_distribution[diag.rating_label] = rating_distribution.get(diag.rating_label, 0) + 1
 
-            # Store authoritative ScoringCascade overall_score (same as Feed & /avis/{id} match_score)
-            avis_score = round(cascade_score if cascade_score is not None else float(diag.matching_rate), 2)
+            # Store authoritative ScoringCascade results (same as Feed & /avis/{id} match_score)
+            if cascade_res is not None:
+                avis_score = round(float(cascade_res.overall_score or 0.0), 2)
+                cov_score = round(float(cascade_res.coverage_score or 0.0), 2)
+                verdict_val = cascade_res.decision_recommendation
+                red_flags_val = cascade_res.red_flags or diag.red_flags_and_gaps
+            else:
+                avis_score = round(float(diag.matching_rate), 2)
+                cov_score = avis_score
+                verdict_val = diag.verdict
+                red_flags_val = diag.red_flags_and_gaps
             overall_val = Decimal(str(avis_score))
-            ai_rate_val = Decimal(str(diag.matching_rate))
+            cov_val = Decimal(str(cov_score))
+            ai_rate_val = overall_val
             sem_val = Decimal(str(diag.sub_scores.get("software_programming", 0.0)))
             feas_val = Decimal("100.00" if diag.deliverability_feasibility == "HIGH" else ("60.00" if diag.deliverability_feasibility == "MEDIUM" else "30.00"))
             comm_val = Decimal("100.00" if diag.hardware_dependency == "NONE" else ("60.00" if diag.hardware_dependency == "LOW" else "25.00"))
@@ -444,14 +453,14 @@ class AIAvisMatchingAgent:
                     profile_id=company_profile.id,
                     tender_id=portal_id,
                     overall_score=overall_val,
-                    coverage_score=overall_val,
+                    coverage_score=cov_val,
                     semantic_score=sem_val,
                     feasibility_score=feas_val,
                     commercial_score=comm_val,
-                    decision_recommendation=diag.verdict,
+                    decision_recommendation=verdict_val,
                     ai_matching_rate=ai_rate_val,
                     line_item_matches=line_item_data,
-                    red_flags=diag.red_flags_and_gaps,
+                    red_flags=red_flags_val,
                     ai_diagnosis=diag_dump,
                     llm_reasoning=llm_text,
                     evaluated_at=now_utc
@@ -472,27 +481,27 @@ class AIAvisMatchingAgent:
                 changed = (
                     force_refresh
                     or not _dec_eq(match_row.overall_score, overall_val)
-                    or not _dec_eq(match_row.coverage_score, overall_val)
+                    or not _dec_eq(match_row.coverage_score, cov_val)
                     or not _dec_eq(match_row.semantic_score, sem_val)
                     or not _dec_eq(match_row.feasibility_score, feas_val)
                     or not _dec_eq(match_row.commercial_score, comm_val)
-                    or match_row.decision_recommendation != diag.verdict
+                    or match_row.decision_recommendation != verdict_val
                     or not _dec_eq(match_row.ai_matching_rate, ai_rate_val)
                     or match_row.line_item_matches != line_item_data
-                    or match_row.red_flags != diag.red_flags_and_gaps
+                    or match_row.red_flags != red_flags_val
                     or _norm_diag(match_row.ai_diagnosis) != _norm_diag(diag_dump)
                     or match_row.llm_reasoning != llm_text
                 )
                 if changed:
                     match_row.overall_score = overall_val
-                    match_row.coverage_score = overall_val
+                    match_row.coverage_score = cov_val
                     match_row.semantic_score = sem_val
                     match_row.feasibility_score = feas_val
                     match_row.commercial_score = comm_val
-                    match_row.decision_recommendation = diag.verdict
+                    match_row.decision_recommendation = verdict_val
                     match_row.ai_matching_rate = ai_rate_val
                     match_row.line_item_matches = line_item_data
-                    match_row.red_flags = diag.red_flags_and_gaps
+                    match_row.red_flags = red_flags_val
                     match_row.ai_diagnosis = diag_dump
                     match_row.llm_reasoning = llm_text
                     match_row.evaluated_at = now_utc
