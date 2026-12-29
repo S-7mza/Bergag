@@ -14,7 +14,7 @@ Strictly separates roles:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 _BDC_ART91_CAP_TTC = 500_000.0
@@ -871,7 +871,22 @@ def compute_pricing_limits(
         def _norm_bpde_ref(v: Any) -> str:
             return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
 
-        by_ref: Dict[str, int] = {_norm_bpde_ref(b.get("ref")): i for i, b in enumerate(bpde_lines) if b.get("ref")}
+        def _norm_bpde_des(v: Any) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(v or "").lower())[:28]
+
+        by_ref: Dict[str, int] = {}
+        ref_counts: Dict[str, int] = {}
+        by_ref_des: Dict[Tuple[str, str], int] = {}
+        for i, b in enumerate(bpde_lines):
+            rk = _norm_bpde_ref(b.get("ref"))
+            if not rk:
+                continue
+            ref_counts[rk] = ref_counts.get(rk, 0) + 1
+            by_ref.setdefault(rk, i)
+            dk = _norm_bpde_des(b.get("designation"))
+            if dk:
+                by_ref_des.setdefault((rk, dk), i)
+
         for ov in ov_list:
             ov_ref = str(ov.get("ref") or "").strip()
             if not ov_ref:
@@ -889,8 +904,16 @@ def compute_pricing_limits(
             ov_page = ov.get("page")
             ov_des = str(ov.get("designation") or "").strip()
             key = _norm_bpde_ref(ov_ref)
-            if key in by_ref:
-                row = dict(bpde_lines[by_ref[key]])
+            dkey = _norm_bpde_des(ov_des)
+            match_idx: Optional[int] = None
+            if dkey and (key, dkey) in by_ref_des:
+                match_idx = by_ref_des[(key, dkey)]
+            elif key in by_ref and ref_counts.get(key, 1) == 1:
+                match_idx = by_ref[key]
+            elif key in by_ref and not dkey:
+                match_idx = by_ref[key]
+            if match_idx is not None:
+                row = dict(bpde_lines[match_idx])
                 if ov_des:
                     row["designation"] = ov_des[:160]
                 if ov_unit is not None:
@@ -912,7 +935,7 @@ def compute_pricing_limits(
                     row["page"] = ov_page
                 if ov.get("verified_at"):
                     row["verified_at"] = ov.get("verified_at")
-                bpde_lines[by_ref[key]] = row
+                bpde_lines[match_idx] = row
             else:
                 new_row: Dict[str, Any] = {
                     "ref": ov_ref,
@@ -932,7 +955,11 @@ def compute_pricing_limits(
                 if ov_pu_max is not None:
                     new_row["pu_ht_max"] = round(ov_pu_max, 2)
                 bpde_lines.append(new_row)
-                by_ref[key] = len(bpde_lines) - 1
+                new_i = len(bpde_lines) - 1
+                by_ref.setdefault(key, new_i)
+                ref_counts[key] = ref_counts.get(key, 0) + 1
+                if dkey:
+                    by_ref_des[(key, dkey)] = new_i
             overrides_applied += 1
         if overrides_applied > 0:
             bpde_source = "VERIFIED_OVERRIDE"

@@ -78,6 +78,7 @@ function offerAnalysisPage(portalId) {
         bpdeVisionLoading: false,
         bpdeVisionResult: null,
         bpdeSaving: false,
+        bpdeRestoring: false,
         bpdeRepricing: false,
         bpdeEditMode: false,
         bpdeDraftRows: [],
@@ -2778,6 +2779,40 @@ function offerAnalysisPage(portalId) {
                 this.bpdeFeedbackIsError = true;
             } finally {
                 this.bpdeRepricing = false;
+            }
+        },
+
+        async restoreInitialBpde() {
+            if (this.bpdeRestoring) return;
+            this.bpdeRestoring = true;
+            this.bpdeFeedback = '';
+            this.bpdeFeedbackIsError = false;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/restore`, {});
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) {
+                    this.bpdeFeedback = data?.detail || 'Impossible de restaurer le BPDE initial.';
+                    this.bpdeFeedbackIsError = true;
+                    return;
+                }
+                if (data.pricing_limits) {
+                    this.pricingLimits = data.pricing_limits;
+                }
+                if (data.report) {
+                    this.report = data.report;
+                } else if (data.commercial_analysis && this.report) {
+                    this.report = { ...this.report, commercial_analysis: data.commercial_analysis };
+                }
+                this.bpdeOpen = true;
+                this.bpdeEditMode = false;
+                this.bpdeSimIdx = 0;
+                this.bpdeFeedback = `${data.restored_count} ligne(s) BPDE initiale(s) restaurée(s) (source : ${data.restore_source}).`;
+                Alpine.store('app')?.showToast?.(this.bpdeFeedback, 'success');
+            } catch (_) {
+                this.bpdeFeedback = 'Erreur réseau lors de la restauration du BPDE initial.';
+                this.bpdeFeedbackIsError = true;
+            } finally {
+                this.bpdeRestoring = false;
             }
         },
 

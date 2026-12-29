@@ -2812,6 +2812,203 @@ async def verify_bpde_with_vision(
     }
 
 
+async def _resolve_base_bpde_lines_for_tender(
+    session: AsyncSession,
+    tenant_id: Any,
+    portal_id: int,
+    latest_run: Optional[AiAnalysisRun] = None,
+    *,
+    for_restore: bool = False,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Return the richest intact baseline BPDE lines across AI runs and DB line_items.
+
+    Prevents a 1-line manual override from wiping out the remaining articles when
+    regex extraction from `extracted/{portal_id}.txt` returns fewer rows.
+    """
+    import re as _re
+    from src.models.tender import LineItem
+
+    best_lines: List[Dict[str, Any]] = []
+    best_source = "NONE"
+
+    # 1) Check current + up to 6 recent ok v3 runs for the richest bpde_lines list
+    try:
+        run_rows = (
+            await session.execute(
+                select(AiAnalysisRun.result_json)
+                .where(
+                    AiAnalysisRun.tenant_id == tenant_id,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.schema_version == "3.0",
+                )
+                .order_by(desc(AiAnalysisRun.created_at))
+                .limit(6)
+            )
+        ).scalars().all()
+    except Exception:
+        run_rows = []
+    if latest_run is not None and isinstance(latest_run.result_json, dict):
+        run_rows = [latest_run.result_json] + list(run_rows)
+
+    for rj in run_rows:
+        if not isinstance(rj, dict):
+            continue
+        pl = rj.get("pricing_limits") if isinstance(rj.get("pricing_limits"), dict) else {}
+        cand = [dict(x) for x in (pl.get("bpde_lines") or []) if isinstance(x, dict)]
+        if len(cand) > len(best_lines):
+            best_lines = cand
+            best_source = "AI_RUN"
+
+    # 2) Check authoritative PostgreSQL line_items table (scraped directly from portal)
+    try:
+        li_rows = (
+            await session.execute(
+                select(LineItem)
+                .where(LineItem.tender_id == int(portal_id))
+                .order_by(LineItem.item_order)
+            )
+        ).scalars().all()
+    except Exception:
+        li_rows = []
+
+    if li_rows and len(li_rows) >= len(best_lines):
+        db_lines: List[Dict[str, Any]] = []
+        for li in li_rows:
+            des = str(getattr(li, "designation", "") or "").strip()
+            m_ref = _re.search(r"r[ée]f[ée]rence\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\s/\-]{1,24})", des, _re.IGNORECASE)
+            ref_val = _re.sub(r"\s+", " ", m_ref.group(1)).strip() if m_ref else f"L{getattr(li, 'item_order', len(db_lines) + 1)}"
+            qty_raw = getattr(li, "quantity", None)
+            unit_raw = str(getattr(li, "unit", "") or "").strip() or None
+            db_lines.append({
+                "ref": ref_val[:40],
+                "designation": des[:160],
+                "unit": unit_raw,
+                "qty": float(qty_raw) if qty_raw is not None else None,
+                "qty_ocr_status": "ok",
+            })
+        if len(db_lines) > len(best_lines) or best_source == "NONE":
+            best_lines = db_lines
+            best_source = "DB_LINE_ITEMS"
+
+    if for_restore and best_lines:
+        cleaned: List[Dict[str, Any]] = []
+        for row in best_lines:
+            c = {
+                "ref": row.get("ref"),
+                "designation": row.get("designation") or "",
+                "unit": row.get("unit"),
+                "qty": row.get("qty"),
+                "qty_ocr_status": "ok" if row.get("qty") is not None else (row.get("qty_ocr_status") or "missing_verify_pdf"),
+            }
+            if row.get("page") is not None:
+                c["page"] = row.get("page")
+            cleaned.append(c)
+        best_lines = cleaned
+
+    return best_lines, best_source
+
+
+@router.post("/api/tenders/{portal_id}/bpde/restore")
+async def restore_initial_bpde(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Restore ALL initial BPDE articles & numbers from DB line_items / intact AI runs (0 LLM calls).
+
+    Backs up previous `bpde_overrides` under `analysis_meta['bpde_overrides_backup']` before clearing them.
+    """
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.pricing_limits import compute_pricing_limits
+    from src.engine.v3.reconcile import reconcile_v3_report
+
+    tenant_id = user.tenant_id
+    t = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(status_code=404, detail="Appel d'offres introuvable.")
+    ao_det = (await session.execute(select(AoDetail).where(AoDetail.tender_id == int(portal_id)))).scalar_one_or_none()
+    latest_run = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.portal_id == int(portal_id),
+                AiAnalysisRun.status == "ok",
+                AiAnalysisRun.schema_version == "3.0",
+            )
+            .order_by(desc(AiAnalysisRun.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+
+    restored_lines, restore_source = await _resolve_base_bpde_lines_for_tender(
+        session, tenant_id, int(portal_id), latest_run, for_restore=True
+    )
+
+    if prep is not None:
+        meta = dict(prep.analysis_meta or {})
+        old_ov = meta.get("bpde_overrides")
+        if old_ov:
+            meta["bpde_overrides_backup"] = {
+                "backed_up_at": datetime.now(timezone.utc).isoformat(),
+                "backed_up_by": user.email,
+                "items": old_ov,
+            }
+        meta["bpde_overrides"] = []
+        prep.analysis_meta = meta
+        prep.updated_by = f"bpde_restore:{user.email}"
+        flag_modified(prep, "analysis_meta")
+
+    txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+    dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
+    base_gc = (latest_run.result_json or {}).get("grounded_cost") if (latest_run and isinstance(latest_run.result_json, dict)) else None
+    new_pl = compute_pricing_limits(
+        source_type=str(getattr(t, "source_type", "ao") or "ao"),
+        title=str(getattr(t, "title", None) or ""),
+        main_category=str(getattr(t, "main_category", None) or ""),
+        ao_detail=ao_det,
+        dce_text=dce_t,
+        llm_evidence={"bpde_lines": restored_lines} if restored_lines else None,
+        bpde_overrides=None,
+        grounded_cost=base_gc,
+        deadline_at=getattr(t, "deadline_at", None),
+        published_at=getattr(t, "published_at", None),
+        target_margin_pct=(((latest_run.result_json or {}).get("commercial_analysis") or {}).get("recommended_price") or {}).get("margin_pct") if (latest_run and isinstance(latest_run.result_json, dict)) else None,
+    )
+
+    reconciled_report = None
+    updated_ca = None
+    if latest_run is not None and isinstance(latest_run.result_json, dict):
+        rj = dict(latest_run.result_json)
+        rj["pricing_limits"] = new_pl
+        rj = reconcile_v3_report(rj, new_pl)
+        reconciled_report = rj
+        updated_ca = rj.get("commercial_analysis")
+        latest_run.result_json = rj
+        flag_modified(latest_run, "result_json")
+
+    await session.commit()
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
+        "restored_count": len(new_pl.get("bpde_lines") or []),
+        "restore_source": restore_source,
+        "pricing_limits": new_pl,
+        "report": reconciled_report,
+        "commercial_analysis": updated_ca,
+    }
+
+
 @router.post("/api/tenders/{portal_id}/bpde/overrides")
 async def save_bpde_overrides(
     portal_id: int,
@@ -2848,13 +3045,34 @@ async def save_bpde_overrides(
     def _nref(v: Any) -> str:
         return _re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
 
-    by_key: Dict[str, Dict[str, Any]] = {_nref(x.get("ref")): dict(x) for x in existing if x.get("ref")}
+    def _ndes(v: Any) -> str:
+        return _re.sub(r"[^a-z0-9]", "", str(v or "").lower())[:28]
+
+    def _okey(ref_v: Any, des_v: Any) -> Tuple[str, str]:
+        return (_nref(ref_v), _ndes(des_v))
+
+    by_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    ref_only_idx: Dict[str, List[Tuple[str, str]]] = {}
+    for x in existing:
+        if not x.get("ref"):
+            continue
+        k = _okey(x.get("ref"), x.get("designation"))
+        by_key[k] = dict(x)
+        ref_only_idx.setdefault(k[0], []).append(k)
     for it in payload.items:
         ref_clean = str(it.ref or "").strip()[:40]
         if not ref_clean:
             continue
+        des_clean = str(it.designation or "").strip()[:160]
         src = "vision_ai" if "vision" in (it.source or "").lower() else "manual_user"
-        prev = by_key.get(_nref(ref_clean), {})
+        k = _okey(ref_clean, des_clean)
+        if k in by_key:
+            prev_k = k
+        elif len(ref_only_idx.get(k[0], [])) == 1 and (not k[1] or not ref_only_idx[k[0]][0][1]):
+            prev_k = ref_only_idx[k[0]][0]
+        else:
+            prev_k = k
+        prev = by_key.get(prev_k, {})
         eff_pu = float(it.pu_ht) if it.pu_ht is not None else prev.get("pu_ht")
         eff_pu_src = (
             (it.pu_source or "manual_quote")
@@ -2863,7 +3081,7 @@ async def save_bpde_overrides(
         )
         entry: Dict[str, Any] = {
             "ref": ref_clean,
-            "designation": str(it.designation or "").strip()[:160] or prev.get("designation", ""),
+            "designation": des_clean or prev.get("designation", ""),
             "unit": str(it.unit or "").strip()[:32] or prev.get("unit"),
             "qty": float(it.qty) if it.qty is not None else prev.get("qty"),
             "pu_ht": round(float(eff_pu), 2) if eff_pu is not None else None,
@@ -2874,7 +3092,11 @@ async def save_bpde_overrides(
             "verified_by": user.email,
             "verified_at": now_iso,
         }
-        by_key[_nref(ref_clean)] = entry
+        if prev_k != k and prev_k in by_key:
+            by_key.pop(prev_k, None)
+        by_key[k] = entry
+        if k not in ref_only_idx.get(k[0], []):
+            ref_only_idx.setdefault(k[0], []).append(k)
     merged = list(by_key.values())
 
     if prep is None:
@@ -2917,12 +3139,14 @@ async def save_bpde_overrides(
     txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
     dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
     base_gc = (latest_run.result_json or {}).get("grounded_cost") if (latest_run and isinstance(latest_run.result_json, dict)) else None
+    base_bpde_lines, _ = await _resolve_base_bpde_lines_for_tender(session, tenant_id, int(portal_id), latest_run)
     new_pl = compute_pricing_limits(
         source_type=str(getattr(t, "source_type", "ao") or "ao") if t else "ao",
         title=str(getattr(t, "title", None) or "") if t else "",
         main_category=str(getattr(t, "main_category", None) or "") if t else "",
         ao_detail=ao_det,
         dce_text=dce_t,
+        llm_evidence={"bpde_lines": base_bpde_lines} if base_bpde_lines else None,
         bpde_overrides=merged,
         grounded_cost=base_gc,
         deadline_at=getattr(t, "deadline_at", None) if t else None,
@@ -3064,12 +3288,14 @@ async def reprice_bpde_lines(
     txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
     dce_t = txt_p.read_text(encoding="utf-8", errors="ignore") if txt_p.exists() else ""
     base_gc = (latest_run.result_json or {}).get("grounded_cost") if (latest_run and isinstance(latest_run.result_json, dict)) else None
+    base_bpde_lines, _ = await _resolve_base_bpde_lines_for_tender(session, tenant_id, int(portal_id), latest_run)
     pre_pl = compute_pricing_limits(
         source_type=str(getattr(t, "source_type", "ao") or "ao"),
         title=str(getattr(t, "title", None) or ""),
         main_category=str(getattr(t, "main_category", None) or ""),
         ao_detail=ao_det,
         dce_text=dce_t,
+        llm_evidence={"bpde_lines": base_bpde_lines} if base_bpde_lines else None,
         bpde_overrides=existing_ov or None,
         grounded_cost=base_gc,
         deadline_at=getattr(t, "deadline_at", None),
@@ -3155,6 +3381,7 @@ async def reprice_bpde_lines(
         main_category=str(getattr(t, "main_category", None) or ""),
         ao_detail=ao_det,
         dce_text=dce_t,
+        llm_evidence={"bpde_lines": base_bpde_lines} if base_bpde_lines else None,
         bpde_overrides=merged,
         grounded_cost=base_gc,
         deadline_at=getattr(t, "deadline_at", None) if t else None,
@@ -3324,12 +3551,14 @@ async def auto_verify_reprice_bpde_endpoint(
         prep.updated_by = f"auto_bpde_vision:{user.email}"
         flag_modified(prep, "analysis_meta")
 
+    auto_base_lines, _ = await _resolve_base_bpde_lines_for_tender(session, tenant_id, int(portal_id), latest_run)
     new_pl = compute_pricing_limits(
         source_type=src_type,
         title=str(getattr(t, "title", None) or ""),
         main_category=str(getattr(t, "main_category", None) or ""),
         ao_detail=ao_det,
         dce_text=dce_t,
+        llm_evidence={"bpde_lines": auto_base_lines} if auto_base_lines else None,
         bpde_overrides=merged or None,
         grounded_cost=rj_base.get("grounded_cost"),
         deadline_at=getattr(t, "deadline_at", None),

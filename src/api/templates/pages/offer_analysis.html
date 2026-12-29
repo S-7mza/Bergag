@@ -1518,6 +1518,13 @@
                                                     @click="bpdeOpen = true; startBpdeEdit()"
                                                     class="px-2.5 py-1 rounded-md bg-analysis-card border hover:border-emerald-500/50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
                                                     x-text="bpdeEditMode ? 'Annuler' : 'Modifier qtés / PU'"></button>
+                                            <button type="button"
+                                                    @click="restoreInitialBpde()"
+                                                    :disabled="bpdeRestoring"
+                                                    title="Récupérer toutes les lignes et quantités initiales du BPDE depuis la base / les documents (0 IA)"
+                                                    class="px-2.5 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 disabled:opacity-50 text-[10px] font-bold text-amber-800 dark:text-amber-200 whitespace-nowrap">
+                                                <span x-text="bpdeRestoring ? 'Restauration…' : '↺ Restaurer BPDE initial'"></span>
+                                            </button>
                                         </div>
                                     </div>
 

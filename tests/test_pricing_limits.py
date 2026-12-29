@@ -230,3 +230,35 @@ def test_deterministic_retenue_garantie_zero_when_absent():
     )
     assert pl["retenue_garantie_pct"] == 0.0
     assert pl["source_tags"]["retenue_garantie_pct"] == "DOCUMENT_REGEX"
+
+
+def test_bpde_override_preserves_baseline_and_duplicate_refs():
+    """Regression test for BDC #437914 (56/2026/BC/ORTAF):
+    - Saving a 1-row override must keep all other baseline BPDE lines intact.
+    - Duplicate references with distinct designations (e.g. WK 12 008 Docker vs Duster)
+      must both survive and receive targeted overrides without colliding.
+    """
+    baseline = [
+        {"ref": "W 7032", "designation": "Filtre à huile Dacia Docker / Renault Express", "qty": 30.0, "unit": "U", "qty_ocr_status": "ok"},
+        {"ref": "WK 12 008", "designation": "Filtre à gasoil Dacia Docker / Renault Express", "qty": 15.0, "unit": "U", "qty_ocr_status": "ok"},
+        {"ref": "WK 12 008", "designation": "Filtre à gasoil Dacia Duster", "qty": 8.0, "unit": "U", "qty_ocr_status": "ok"},
+    ]
+    overrides = [
+        {"ref": "W 7032", "designation": "Filtre à huile Dacia Docker / Renault Express", "qty": 30.0, "pu_ht": 60.0, "pu_source": "manual_quote", "source": "manual_user"},
+        {"ref": "WK 12 008", "designation": "Filtre à gasoil Dacia Duster", "qty": 8.0, "pu_ht": 120.0, "pu_source": "manual_quote", "source": "manual_user"},
+    ]
+    pl = compute_pricing_limits(
+        source_type="bdc",
+        title="ACHAT DE PIECES DE RECHANGE",
+        main_category="Fournitures",
+        dce_text="",
+        llm_evidence={"bpde_lines": baseline},
+        bpde_overrides=overrides,
+    )
+    lines = pl["bpde_lines"]
+    assert len(lines) == 3
+    assert lines[0]["ref"] == "W 7032" and lines[0]["pu_ht"] == 60.0
+    # Docker WK 12 008 remains unpriced (qty=15), Duster WK 12 008 gets pu_ht=120 (qty=8)
+    assert lines[1]["ref"] == "WK 12 008" and lines[1]["qty"] == 15.0 and lines[1].get("pu_ht") is None
+    assert lines[2]["ref"] == "WK 12 008" and lines[2]["qty"] == 8.0 and lines[2]["pu_ht"] == 120.0
+
