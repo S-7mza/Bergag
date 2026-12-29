@@ -1063,7 +1063,9 @@ async def _try_precomputed_profile_feed(
             base_filters.append(ProfileMatch.overall_score >= effective_min_score)
 
         order_map = {
-            "ai_score_desc": (desc(func.coalesce(ProfileMatch.ai_matching_rate, 0)), desc(ProfileMatch.overall_score), desc(Tender.portal_id)),
+            "ai_score_desc": (desc(ProfileMatch.overall_score), desc(Tender.portal_id)),
+            "ai_score_asc": (ProfileMatch.overall_score.asc(), desc(Tender.portal_id)),
+            "priority_desc": (desc(func.coalesce(ProfileMatch.overall_score, 0)), desc(Tender.portal_id)),
             "ai_score_asc": (func.coalesce(ProfileMatch.ai_matching_rate, 0).asc(), ProfileMatch.overall_score.asc(), Tender.portal_id.asc()),
             "score_asc": (ProfileMatch.overall_score.asc(), func.coalesce(ProfileMatch.ai_matching_rate, 0).asc(), Tender.portal_id.asc()),
             "deadline_asc": (Tender.deadline_at.asc(), desc(ProfileMatch.overall_score)),
@@ -1151,8 +1153,15 @@ async def _try_precomputed_profile_feed(
             prio_tier = (
                 xyz_raw.get("priority_tier")
                 if isinstance(xyz_raw, dict) and xyz_raw.get("priority_tier")
-                else ("P1" if float(r[11] or 0.0) >= 80.0 else ("P2" if float(r[11] or 0.0) >= 60.0 else "P3"))
+                else ("P1" if float(r[11] or 0.0) >= 70.0 else ("P2" if float(r[11] or 0.0) >= 45.0 else "P3"))
             )
+            prio_score = (
+                float(xyz_raw["opportunity_score"])
+                if isinstance(xyz_raw, dict) and xyz_raw.get("opportunity_score") is not None
+                else float(r[11] or 0.0)
+            )
+            if isinstance(ai_diag_raw, dict):
+                ai_diag_raw = {**ai_diag_raw, "matching_rate": float(r[11] or 0.0)}
             est_amt = (
                 float(ao_info["estimation_mad"])
                 if (ao_info and ao_info.get("estimation_mad") is not None)
@@ -1174,6 +1183,7 @@ async def _try_precomputed_profile_feed(
                     match_score=float(r[11] or 0.0),
                     decision_verdict=r[12] or "CONSIDER",
                     priority_tier=prio_tier,
+                    priority_score=round(prio_score, 1),
                     attachment_available=bool(r[17]),
                     estimated_amount=est_amt,
                     line_item_count=int(r[10] or 0),
@@ -1862,9 +1872,16 @@ async def get_tender_feed(
                         else (
                             xyz_eval.get("priority_tier")
                             if isinstance(xyz_eval, dict) and xyz_eval.get("priority_tier")
-                            else ("P1" if float(overall_score or 0.0) >= 80.0 else ("P2" if float(overall_score or 0.0) >= 60.0 else "P3"))
+                            else ("P1" if float(overall_score or 0.0) >= 70.0 else ("P2" if float(overall_score or 0.0) >= 45.0 else "P3"))
                         )
                     )
+                    prio_score_s = (
+                        float(xyz_eval["opportunity_score"])
+                        if isinstance(xyz_eval, dict) and xyz_eval.get("opportunity_score") is not None
+                        else float(overall_score or 0.0)
+                    )
+                    if isinstance(ai_diag, dict):
+                        ai_diag = {**ai_diag, "matching_rate": float(overall_score or 0.0)}
                     est_amt_s = (
                         float(ao_info["estimation_mad"])
                         if (ao_info and ao_info.get("estimation_mad") is not None)
@@ -1886,6 +1903,7 @@ async def get_tender_feed(
                             match_score=overall_score,
                             decision_verdict=decision_verdict,
                             priority_tier=prio_tier_s,
+                            priority_score=round(prio_score_s, 1),
                             attachment_available=bool(getattr(t, "attachment_available", False)),
                             estimated_amount=est_amt_s,
                             line_item_count=len(t.line_items),
@@ -2083,14 +2101,13 @@ async def get_tender_feed(
         except Exception:
             return datetime.max
 
-    # Sorting
-    if sort_by == "ai_score_desc":
-        # Top AI score first, with tie-break on rule match_score and portal_id
-        feed_items.sort(key=lambda x: (get_ai_score(x), x.match_score, x.portal_id), reverse=True)
-    elif sort_by == "ai_score_asc":
-        feed_items.sort(key=lambda x: (get_ai_score(x), x.match_score, x.portal_id))
-    elif sort_by == "score_asc":
-        feed_items.sort(key=lambda x: (x.match_score, get_ai_score(x), x.portal_id))
+    # Sorting (unified single score semantics: ai_score_* aliases canonical match_score)
+    if sort_by == "priority_desc":
+        feed_items.sort(key=lambda x: (float(x.priority_score if x.priority_score is not None else x.match_score), x.match_score, x.portal_id), reverse=True)
+    elif sort_by in ("ai_score_desc", "score_desc"):
+        feed_items.sort(key=lambda x: (x.match_score, float(x.priority_score or 0.0), x.portal_id), reverse=True)
+    elif sort_by in ("ai_score_asc", "score_asc"):
+        feed_items.sort(key=lambda x: (x.match_score, float(x.priority_score or 0.0), x.portal_id))
     elif sort_by == "deadline_asc":
         feed_items.sort(key=parse_deadline_dt)
     elif sort_by == "deadline_desc":

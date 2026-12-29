@@ -2062,7 +2062,7 @@
                         <div class="flex items-center gap-1.5 shrink-0">
                             <select aria-label="Trier les consultations" x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60">
                                 <option value="score_desc">Tri : Plus pertinentes</option>
-                                <option value="ai_score_desc">Tri : Adéquation Métier</option>
+                                <option value="priority_desc">Tri : Priorité (Fit + Valeur + Gain)</option>
                                 <option value="deadline_asc">Tri : Date limite proche</option>
                                 <option value="id_desc">Tri : Plus récentes</option>
                                 <option value="items_desc">Tri : Plus d'articles</option>
@@ -2577,13 +2577,14 @@
                                             <div class="flex flex-col items-start gap-1.5">
                                                 <template x-if="!window.BergagLabels?.isClosedTender(item)">
                                                     <span :class="{
-                                                        'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
-                                                        'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                                        'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
+                                                        'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
                                                         'bg-rose-500/[0.12] text-rose-300 border-rose-500/35': item.decision_verdict === 'NO-GO'
-                                                    }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums">
+                                                    }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums"
+                                                          :title="item.xyz_evaluation ? ('Alignement ' + Math.round(item.xyz_evaluation.technical_fit_x ?? item.match_score) + '% · Valeur ' + Math.round(item.xyz_evaluation.commercial_value_y ?? 50) + '% · Accessibilité ' + Math.round(item.xyz_evaluation.win_probability_z ?? 50) + '%') : ('Score unifié : ' + Math.round(item.match_score) + '%')">
                                                         <span :class="{
-                                                            'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
-                                                            'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                                            'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
+                                                            'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
                                                             'bg-rose-400': item.decision_verdict === 'NO-GO'
                                                         }" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
                                                         <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
@@ -2608,16 +2609,20 @@
                                                 </template>
 
                                                 <div class="flex flex-wrap items-center gap-1">
-                                                    <!-- AI Matching Rate -->
-                                                    <template x-if="item.ai_matching">
+                                                    <!-- Priority Tier & Domain Context (no competing second %) -->
+                                                    <template x-if="item.priority_tier && !item.antigravity_study">
                                                         <span :class="{
-                                                            'bg-indigo-500/15 text-indigo-300 border-indigo-500/35': item.ai_matching.matching_rate >= 70,
-                                                            'bg-sky-500/10 text-sky-300 border-sky-500/30': item.ai_matching.matching_rate >= 45 && item.ai_matching.matching_rate < 70,
-                                                            'bg-slate-800/80 text-slate-400 border-slate-700/80': item.ai_matching.matching_rate < 45,
-                                                            'ring-1 ring-indigo-400/70 font-bold': isSortActive('ai_score') && item.ai_matching.matching_rate >= 50
-                                                        }" class="px-1.5 py-0.5 rounded font-mono tabular-nums font-medium border inline-flex items-center gap-1 text-[10px]" :title="'Adéquation Métier (' + (item.ai_matching.primary_domain || 'Profil') + ') : ' + (window.BergagLabels ? BergagLabels.ratingLabel(item.ai_matching.rating_label) : item.ai_matching.rating_label)">
-                                                            <span x-text="'Métier ' + item.ai_matching.matching_rate.toFixed(0) + '%'"></span>
-                                                        </span>
+                                                            'bg-emerald-500/15 text-emerald-300 border-emerald-500/35': item.priority_tier === 'P1',
+                                                            'bg-sky-500/10 text-sky-300 border-sky-500/30': item.priority_tier === 'P2',
+                                                            'bg-slate-800/80 text-slate-400 border-slate-700/80': item.priority_tier !== 'P1' && item.priority_tier !== 'P2'
+                                                        }" class="px-1.5 py-0.5 rounded font-mono font-semibold border inline-flex items-center text-[10px]"
+                                                              :title="item.priority_score != null ? ('Priorité globale (Fit + Valeur + Gain) : ' + Math.round(item.priority_score)) : 'Priorité globale'"
+                                                              x-text="item.priority_tier"></span>
+                                                    </template>
+                                                    <template x-if="item.ai_matching?.primary_domain">
+                                                        <span class="px-1.5 py-0.5 rounded font-medium border border-indigo-500/25 bg-indigo-500/10 text-indigo-300/90 text-[10px] truncate max-w-[140px]"
+                                                              :title="item.ai_matching.primary_domain"
+                                                              x-text="item.ai_matching.primary_domain"></span>
                                                     </template>
 
                                                     <template x-if="item.antigravity_study">
@@ -2849,13 +2854,13 @@
                                 <div class="flex items-center justify-end gap-1.5 flex-wrap min-w-0">
                                     <template x-if="!window.BergagLabels?.isClosedTender(item)">
                                         <span :class="{
-                                            'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 80 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
-                                            'bg-amber-500/15 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 50 && item.match_score < 80 && item.decision_verdict !== 'CLÔTURÉ'),
+                                            'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 70 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
+                                            'bg-amber-500/15 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 45 && item.match_score < 70 && item.decision_verdict !== 'CLÔTURÉ'),
                                             'bg-rose-500/15 text-rose-400 border-rose-500/30': item.decision_verdict === 'NO-GO'
                                         }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1 tabular-nums">
                                             <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="{
-                                                'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
-                                                'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                                'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
+                                                'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
                                                 'bg-rose-400': item.decision_verdict === 'NO-GO'
                                             }"></span>
                                             <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>

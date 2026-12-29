@@ -355,3 +355,22 @@ def test_golden_cases_collision_and_precision() -> None:
         f"True-positive hit rate {tp_hit_rate:.1%} ({tp_hits}/{tp_checks}) < 75.0%:\n"
         + "\n".join(tp_misses[:25])
     )
+
+
+def test_single_score_merge_ui_and_schema_invariant() -> None:
+    """Verify UI renders ONE headline score (no competing 'Métier XX%' badge) and schema exposes priority_score."""
+    from src.api.schemas import TenderFeedItem
+
+    assert "priority_score" in TenderFeedItem.model_fields
+    idx_html = (REPO_ROOT / "src/api/templates/index.html").read_text(encoding="utf-8")
+    assert "'Métier ' + item.ai_matching.matching_rate" not in idx_html
+    assert "item.match_score >= 70" in idx_html
+    assert "item.match_score >= 45 && item.match_score < 70" in idx_html
+    assert "priority_desc" in idx_html
+
+    rd_js = (REPO_ROOT / "src/api/static/js/components/radar_dossiers.js").read_text(encoding="utf-8")
+    assert "label: 'Métier IA'" not in rd_js
+
+    sc_src = (REPO_ROOT / "src/engine/scoring_cascade.py").read_text(encoding="utf-8")
+    assert "ai_matching_rate=overall_score if ai_diag else None" in sc_src
+    assert "(coverage_score * 0.55) + (lexical_score * 0.45)" in sc_src

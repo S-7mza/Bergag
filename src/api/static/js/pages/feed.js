@@ -2062,8 +2062,9 @@
 
                     if (this.sortBy && this.sortBy !== 'score_desc') {
                         const sortLabels = {
-                            'ai_score_desc': 'Tri: 🎯 Adéquation Métier (Décroissant)',
-                            'ai_score_asc': 'Tri: 🎯 Adéquation Métier (Croissant)',
+                            'priority_desc': 'Tri: ⚡ Priorité (Fit + Valeur + Gain)',
+                            'ai_score_desc': 'Tri: 🎯 Pertinence (Fit)',
+                            'ai_score_asc': 'Tri: 🎯 Pertinence (Croissant)',
                             'score_asc': 'Tri: 🎯 Pertinence Profil (Croissant)',
                             'deadline_asc': 'Tri: ⏳ Plus Urgent',
                             'deadline_desc': 'Tri: ⏳ Plus Lointain',
@@ -3772,7 +3773,12 @@
                         this.buyerArt91Hint = null;
 
                         if (this.activeTender?.buyer_name) {
-                            fetch('/api/analytics/buyers/' + encodeURIComponent(this.activeTender.buyer_name))
+                            const bParams = new URLSearchParams();
+                            if (this.activeTender.title) bParams.set('title_hint', this.activeTender.title);
+                            if (this.activeTender.prestation_type) bParams.set('prestation_type', this.activeTender.prestation_type);
+                            if (this.activeTender.main_category) bParams.set('main_category', this.activeTender.main_category);
+                            const bQs = bParams.toString() ? ('?' + bParams.toString()) : '';
+                            fetch('/api/analytics/buyers/' + encodeURIComponent(this.activeTender.buyer_name) + bQs)
                                 .then(r => r.ok ? r.json() : null)
                                 .then(d => { if (d && d.found) this.buyerArt91Hint = d; })
                                 .catch(() => {});

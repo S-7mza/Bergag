@@ -28,6 +28,7 @@ class TenderFeedItem(BaseModel):
     match_score: float = 0.0
     decision_verdict: str = "PENDING"
     priority_tier: Optional[str] = None
+    priority_score: Optional[float] = None
     attachment_available: Optional[bool] = None
     estimated_amount: Optional[float] = None
     line_item_count: int = 0

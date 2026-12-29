@@ -173,18 +173,13 @@ class ScoringCascadeEngine:
         has_geo_issue = any("région" in r.lower() or "territoire" in r.lower() for r in hard_reasons)
         feasibility_score = 40.0 if has_geo_issue else 100.0
 
-        # Technical Alignment Score (X): pure coverage + lexical fit ONLY
+        # Technical Alignment Score (X): single canonical formula across all profiles
         # (no flat feasibility=100 inflation and no dead commercial_attractiveness weight).
-        # Use BOM coverage for BDCs with line items and for AOs with >= 2 real line items.
-        use_bom_coverage = bool(line_items) and not (is_ao and len(line_items) <= 1)
+        # Multi-line tenders (>= 2 lines, BDC or AO) blend 0.55 BOM + 0.45 IDF text fit.
+        # Single-line / empty tenders use pure text fit (with multi-lot max applied above).
+        use_bom_coverage = bool(line_items) and len(line_items) >= 2
         if use_bom_coverage:
-            cov_lex_w = weights.line_item_coverage + weights.semantic_similarity
-            if cov_lex_w > 0:
-                w_cov = weights.line_item_coverage / cov_lex_w
-                w_lex = weights.semantic_similarity / cov_lex_w
-                tech_alignment_score = (coverage_score * w_cov) + (lexical_score * w_lex)
-            else:
-                tech_alignment_score = (coverage_score + lexical_score) / 2.0
+            tech_alignment_score = (coverage_score * 0.55) + (lexical_score * 0.45)
         else:
             tech_alignment_score = lexical_score
 
@@ -403,7 +398,9 @@ class ScoringCascadeEngine:
             llm_reasoning=reasoning,
             alignment_feedback=feedback_status,
             learned_exemplar_bonus=learned_bonus,
-            ai_matching_rate=ai_diag.matching_rate if ai_diag else None,
+            # Unified single-score invariant: ai_matching_rate aliases canonical overall_score
+            # so UI/API never show two conflicting percentages for the same tender.
+            ai_matching_rate=overall_score if ai_diag else None,
             primary_domain=ai_diag.primary_domain if ai_diag else None,
             detected_technologies=ai_diag.detected_technologies if ai_diag else None,
             hardware_dependency=ai_diag.hardware_dependency if ai_diag else None,

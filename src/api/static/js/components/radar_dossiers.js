@@ -1266,11 +1266,7 @@ window.BergagDossierMixin = function () {
             const isHybrid = raw.includes('Moteur Hybride Unifié');
             const chips = [];
 
-            const iaRate = tender.ai_matching?.matching_rate ?? (raw.match(/IA:\s*(\d+)%/i)?.[1]);
             const covRate = tender.coverage_score ?? (raw.match(/Bordereau:\s*(\d+)%/i)?.[1]);
-            if (iaRate !== undefined && iaRate !== null && iaRate !== '') {
-                chips.push({ label: 'Métier IA', value: `${Math.round(Number(iaRate))}%`, tone: 'indigo' });
-            }
             if (covRate !== undefined && covRate !== null && covRate !== '') {
                 chips.push({ label: tender.source_type === 'ao' ? 'Lots/Tech' : 'Bordereau', value: `${Math.round(Number(covRate))}%`, tone: 'emerald' });
             }
@@ -1395,11 +1391,15 @@ window.BergagDossierMixin = function () {
             const isAo = (tender?.source_type || 'bdc') === 'ao';
             const dom = tender?.dedicated_risk?.dominant_winner;
             const drScore = Number(tender?.dedicated_risk?.score || 0);
+            const art91Line = hint?.matching_art91_line || null;
+            const art91LabelHint = hint?.matching_art91_label || '';
             const seg = hint?.matching_ligne;
             const segLabelHint = hint?.matching_ligne_label || '';
-            const capPct = seg ? Number(seg.exhaustion_pct || 0) : 0;
-            const capLabel = seg?.ligne_label || (segLabelHint ? `${segLabelHint} (0 BDC)` : 'Segment non isolé');
-            const capExact = Boolean(seg || segLabelHint);
+            const activeSeg = isAo ? seg : (art91Line || (art91LabelHint ? null : seg));
+            const capPct = activeSeg ? Number(activeSeg.exhaustion_pct || 0) : 0;
+            const capLabel = activeSeg?.ligne_label
+                || (art91LabelHint ? `${art91LabelHint} (0 BDC)` : (segLabelHint ? `${segLabelHint} (0 BDC)` : 'Segment non isolé'));
+            const capExact = Boolean(activeSeg || art91LabelHint || segLabelHint);
 
             // Post-mortem Gate 3: Compare actual awarded winner against buyer's historical dominant incumbent.
             const outStatus = String(tender?.outcome?.status || '').toLowerCase();
@@ -1416,10 +1416,10 @@ window.BergagDossierMixin = function () {
                 const aoConc = isAo ? hint?.ao_concentration : null;
                 const incName = (dom && dom.name)
                     || (aoConc && Number(aoConc.top_winner_share_pct || 0) >= 35 ? aoConc.top_winner_name : '')
-                    || (seg && Number(seg.top_winner_share_pct || 0) >= 35 ? seg.top_winner_name : '');
+                    || (activeSeg && Number(activeSeg.top_winner_share_pct || 0) >= 35 ? activeSeg.top_winner_name : '');
                 const incShare = (dom && dom.name)
                     ? Number(dom.share_pct || 0)
-                    : Number((aoConc?.top_winner_share_pct ?? seg?.top_winner_share_pct) || 0);
+                    : Number((aoConc?.top_winner_share_pct ?? activeSeg?.top_winner_share_pct) || 0);
                 if (incName) {
                     const nw = _normCo(rawWinner);
                     const ni = _normCo(incName);
@@ -1495,25 +1495,26 @@ window.BergagDossierMixin = function () {
             }
 
             const globalWin = Number(hint?.overall_concentration?.distinct_winners_count || 0);
-            if (seg) {
-                const segWin = Number(seg.distinct_winners_count || 0);
-                const topShare = Number(seg.top_winner_share_pct || 0);
-                const isConc = seg.competition_verdict === 'monopoly' || seg.competition_verdict === 'concentrated' || drScore >= 35;
+            if (activeSeg) {
+                const segWin = Number(activeSeg.distinct_winners_count || 0);
+                const topShare = Number(activeSeg.top_winner_share_pct || 0);
+                const isConc = activeSeg.competition_verdict === 'monopoly' || activeSeg.competition_verdict === 'concentrated' || drScore >= 35;
                 return {
                     isAlert: isConc,
                     concTitle: isConc
-                        ? `Segment : ${seg.top_winner_name || 'Concentré'} (${topShare}%)`
-                        : `Segment : ${segWin} titulaire(s) (${seg.bdc_count || 0} BDC)`,
-                    concSub: `${seg.ligne_label} · ${globalWin} tous secteurs →`,
+                        ? `Segment : ${activeSeg.top_winner_name || 'Concentré'} (${topShare}%)`
+                        : `Segment : ${segWin} titulaire(s) (${activeSeg.bdc_count || 0} BDC)`,
+                    concSub: `${activeSeg.ligne_label} · ${globalWin} tous secteurs →`,
                     capPct,
                     capLabel,
                     capExact: true,
                 };
             }
             if (hint?.found) {
+                const zeroHint = art91LabelHint || segLabelHint;
                 return {
                     isAlert: drScore >= 35,
-                    concTitle: segLabelHint ? `0 BDC antérieur (${segLabelHint})` : `Acheteur : ${globalWin} titulaire(s) global`,
+                    concTitle: zeroHint ? `0 BDC antérieur (${zeroHint})` : `Acheteur : ${globalWin} titulaire(s) global`,
                     concSub: `${hint.total_bdc_count || 0} BDC tous secteurs →`,
                     capPct: 0,
                     capLabel,
@@ -1847,8 +1848,12 @@ window.BergagDossierMixin = function () {
         async fetchBuyerArt91Hint(buyerName) {
             if (!buyerName) return;
             try {
-                const titleHint = this.tender?.title ? `?title_hint=${encodeURIComponent(this.tender.title)}` : '';
-                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${titleHint}`);
+                const params = new URLSearchParams();
+                if (this.tender?.title) params.set('title_hint', this.tender.title);
+                if (this.tender?.prestation_type) params.set('prestation_type', this.tender.prestation_type);
+                if (this.tender?.main_category) params.set('main_category', this.tender.main_category);
+                const qs = params.toString() ? `?${params.toString()}` : '';
+                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${qs}`);
                 if (res.ok) {
                     const data = await res.json();
                     if (data && data.found) this.buyerArt91Hint = data;
@@ -2141,18 +2146,20 @@ window.BergagDossierMixin = function () {
             const costHt = matHt + logHt;
             const totalHt = costHt * (1 + marginPct / 100);
             const totalTtc = totalHt * (1 + tvaPct / 100);
-            const segRem = Number(this.buyerArt91Hint?.matching_ligne?.remaining_mad ?? 500000);
-            const segLabel = this.buyerArt91Hint?.matching_ligne?.ligne_label || '';
+            const capLine = this.buyerArt91Hint?.matching_art91_line
+                || (this.buyerArt91Hint?.matching_art91_label ? null : this.buyerArt91Hint?.matching_ligne);
+            const segRem = Number(capLine?.remaining_mad ?? 500000);
+            const segLabel = capLine?.ligne_label || this.buyerArt91Hint?.matching_art91_label || '';
             const isBdc = (this.tender?.source_type || 'bdc') !== 'ao';
             const within500k = totalTtc <= 500000;
-            const withinSeg = !this.buyerArt91Hint?.matching_ligne || totalTtc <= segRem;
+            const withinSeg = !capLine || totalTtc <= segRem;
             let art91Msg = '≤ 500k';
             if (isBdc) {
                 if (!within500k) {
                     art91Msg = '> Plafond 500 000 DH';
                 } else if (!withinSeg) {
-                    art91Msg = `> Reste ${segLabel || 'secteur'} (${Math.round(segRem).toLocaleString('fr-FR')} DH)`;
-                } else if (this.buyerArt91Hint?.matching_ligne) {
+                    art91Msg = `> Reste ${segLabel || 'ligne'} (${Math.round(segRem).toLocaleString('fr-FR')} DH)`;
+                } else if (capLine) {
                     art91Msg = `≤ Reste ${Math.round(segRem).toLocaleString('fr-FR')} DH`;
                 }
             }
