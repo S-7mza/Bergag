@@ -960,6 +960,80 @@ def compute_parametric_bpde_line_plan(
     )
 
 
+def anchor_line_plan_to_supplier_quotes(
+    plan: Optional[Dict[str, Any]],
+    supplier_quotes: Optional[List[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Deterministically anchor a non-WBS supply/hardware line plan to live verified Moroccan supplier quotes.
+
+    Priority:
+      1. User-selected (`is_selected=True`) quote's HT price
+      2. Median of `exact` match quotes
+      3. Median of all valid HT quotes
+    Never alters service/WBS plans (`wbs_tasks` non-empty).
+    """
+    if not isinstance(plan, dict) or not supplier_quotes:
+        return plan
+    if plan.get("wbs_tasks"):
+        return plan
+
+    valid = []
+    for q in supplier_quotes:
+        if not isinstance(q, dict):
+            continue
+        ht = _safe_float(q.get("price_ht_normalized") or q.get("unit_ht_mad"), 0.0)
+        if ht and ht > 0:
+            valid.append({**q, "_ht": float(ht)})
+    if not valid:
+        return plan
+
+    def _median(vals: List[float]) -> float:
+        s = sorted(vals)
+        n = len(s)
+        return s[n // 2] if n % 2 == 1 else (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+    selected = next((q for q in valid if q.get("is_selected")), None)
+    exacts = [q for q in valid if str(q.get("match_type") or "").lower() == "exact"]
+
+    if selected is not None:
+        base_ht = round(selected["_ht"])
+        pool = [q["_ht"] for q in (exacts if exacts else valid)]
+        lo_ht = round(min(pool + [base_ht]))
+        hi_ht = round(max(pool + [base_ht]))
+        sup = str(selected.get("supplier_name") or "Fournisseur")
+        mref = str(selected.get("model_ref") or selected.get("query_ref") or "")
+        rationale = f"Ancré sur la référence retenue ({sup}{(' · ' + mref) if mref else ''}) : {base_ht:,} DH HT (fourchette marché Maroc : {lo_ht:,} – {hi_ht:,} DH HT).".replace(",", " ")
+    elif exacts:
+        pool = [q["_ht"] for q in exacts]
+        base_ht = round(_median(pool))
+        lo_ht = round(min(pool))
+        hi_ht = round(max(pool))
+        rationale = f"Ancré sur la médiane de {len(exacts)} offre(s) exacte(s) Maroc vérifiée(s) : {base_ht:,} DH HT ({lo_ht:,} – {hi_ht:,} DH HT).".replace(",", " ")
+    else:
+        pool = [q["_ht"] for q in valid]
+        base_ht = round(_median(pool))
+        lo_ht = round(min(pool))
+        hi_ht = round(max(pool))
+        rationale = f"Ancré sur la médiane de {len(valid)} référence(s) Maroc vérifiée(s) : {base_ht:,} DH HT ({lo_ht:,} – {hi_ht:,} DH HT).".replace(",", " ")
+
+    out = dict(plan)
+    qty = _safe_float(out.get("qty"), 1.0) or 1.0
+    out["unit_estimate_ht"] = {
+        "min": lo_ht,
+        "base": base_ht,
+        "max": hi_ht,
+        "rationale": rationale,
+        "anchored_to_supplier_quotes": True,
+    }
+    out["pu_ht_min"] = lo_ht
+    out["pu_ht_base"] = base_ht
+    out["pu_ht_max"] = hi_ht
+    out["line_total_min_ht"] = round(lo_ht * qty, 2)
+    out["line_total_base_ht"] = round(base_ht * qty, 2)
+    out["line_total_max_ht"] = round(hi_ht * qty, 2)
+    return out
+
+
 async def analyze_bpde_line_from_pdfs(
     *,
     ref: str,
@@ -971,6 +1045,7 @@ async def analyze_bpde_line_from_pdfs(
     source_type: str = "ao",
     sector: str = "",
     estimation_mad: Optional[float] = None,
+    supplier_quotes: Optional[List[Dict[str, Any]]] = None,
     config: Optional[Dict[str, Any]] = None,
     stage_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
@@ -994,6 +1069,24 @@ async def analyze_bpde_line_from_pdfs(
         estimation_mad=estimation_mad,
         dce_text=excerpts_block,
     )
+    quotes_block = ""
+    if supplier_quotes:
+        q_lines = []
+        for sq in supplier_quotes[:8]:
+            ht_v = _safe_float(sq.get("price_ht_normalized") or sq.get("unit_ht_mad"), 0.0)
+            if not ht_v or ht_v <= 0:
+                continue
+            tag = " [RETENU]" if sq.get("is_selected") else ""
+            q_lines.append(
+                f"- {sq.get('supplier_name') or 'Fournisseur'} | {sq.get('model_ref') or sq.get('query_ref') or '—'} "
+                f"| match={sq.get('match_type') or 'exact'} | {round(ht_v)} DH HT{tag}"
+            )
+        if q_lines:
+            quotes_block = (
+                "\n\nPREUVES & DEVIS FOURNISSEURS MAROC (VÉRIFIÉS — À PRIORISER POUR `unit_estimate_ht` ; "
+                "écarter toute équivalence non conforme aux exigences PDF) :\n" + "\n".join(q_lines)
+            )
+
     user_payload = (
         f"PROCÉDURE : {source_type.upper()} | ÉCHELLE : {scale_info['scale_tier']} ({scale_info['label']})\n"
         f"SECTEUR : {sector or 'non précisé'}\n"
@@ -1004,7 +1097,7 @@ async def analyze_bpde_line_from_pdfs(
         f"DÉSIGNATION : {designation}\n"
         f"UNITÉ : {unit or '—'}\n"
         f"QUANTITÉ : {qty:g}\n\n"
-        f"EXTRAITS RÉELS DES PIÈCES PDF :\n{excerpts_block}"
+        f"EXTRAITS RÉELS DES PIÈCES PDF :\n{excerpts_block}{quotes_block}"
     )
 
     t0 = time.perf_counter()
@@ -1086,13 +1179,14 @@ async def analyze_bpde_line_from_pdfs(
     )
     eff_util = _safe_float(cfg.get("tjm_utilization_rate"), 0.78 if has_3d_roles else None)
     eff_ov = _safe_float(cfg.get("tjm_overhead_pct"), 0.12 if has_3d_roles else None)
-    return compute_line_plan_totals(
+    computed = compute_line_plan_totals(
         clean_plan,
         qty=qty,
         tjm_grid=tjm_grid,
         utilization_rate=eff_util,
         overhead_pct=eff_ov,
     )
+    return anchor_line_plan_to_supplier_quotes(computed, supplier_quotes) or computed
 
 
 async def analyze_all_bpde_lines_from_pdfs(

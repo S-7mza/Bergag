@@ -3894,6 +3894,33 @@ async def get_bpde_line_evidence(
     meta = dict(prep.analysis_meta or {}) if prep is not None else {}
     saved_plans = meta.get("bpde_line_plans") if isinstance(meta.get("bpde_line_plans"), dict) else {}
     saved_plan = saved_plans.get(_norm_ref(ref))
+    if isinstance(saved_plan, dict):
+        try:
+            from src.engine.v3.bpde_line_grounder import anchor_line_plan_to_supplier_quotes
+            from src.models.price_evidence import SupplierPriceEvidence
+            _ev_rows = (
+                await session.execute(
+                    select(SupplierPriceEvidence).where(
+                        SupplierPriceEvidence.tenant_id == user.tenant_id,
+                        SupplierPriceEvidence.portal_id == int(portal_id),
+                    )
+                )
+            ).scalars().all()
+            if _ev_rows:
+                _sq = [
+                    {
+                        "supplier_name": r.supplier_name,
+                        "model_ref": getattr(r, "model_ref", None),
+                        "query_ref": r.query_ref,
+                        "match_type": r.match_type,
+                        "price_ht_normalized": float(r.price_ht_normalized) if r.price_ht_normalized is not None else None,
+                        "is_selected": bool(r.is_selected),
+                    }
+                    for r in _ev_rows
+                ]
+                saved_plan = anchor_line_plan_to_supplier_quotes(saved_plan, _sq)
+        except Exception:
+            pass
 
     return {
         "success": True,
@@ -3955,13 +3982,44 @@ async def analyze_bpde_line_endpoint(
         qty=payload.qty,
     )
 
+    # Load live verified Moroccan supplier quotes for this tender to anchor supply/hardware estimates
+    _supplier_quotes: List[Dict[str, Any]] = []
+    try:
+        from src.engine.v3.bpde_line_grounder import anchor_line_plan_to_supplier_quotes
+        from src.models.price_evidence import SupplierPriceEvidence
+        _ev_rows_la = (
+            await session.execute(
+                select(SupplierPriceEvidence).where(
+                    SupplierPriceEvidence.tenant_id == tenant_id,
+                    SupplierPriceEvidence.portal_id == int(portal_id),
+                )
+            )
+        ).scalars().all()
+        _supplier_quotes = [
+            {
+                "supplier_name": r.supplier_name,
+                "model_ref": getattr(r, "model_ref", None),
+                "query_ref": r.query_ref,
+                "match_type": r.match_type,
+                "price_ht_normalized": float(r.price_ht_normalized) if r.price_ht_normalized is not None else None,
+                "is_selected": bool(r.is_selected),
+            }
+            for r in _ev_rows_la
+        ]
+    except Exception:
+        _supplier_quotes = []
+
     if not payload.force and ref_key in plans and isinstance(plans[ref_key], dict):
+        cached_pl = plans[ref_key]
+        if _supplier_quotes:
+            from src.engine.v3.bpde_line_grounder import anchor_line_plan_to_supplier_quotes
+            cached_pl = anchor_line_plan_to_supplier_quotes(cached_pl, _supplier_quotes) or cached_pl
         return {
             "success": True,
             "cache_hit": True,
             "portal_id": int(portal_id),
             "evidence": ev,
-            "plan": plans[ref_key],
+            "plan": cached_pl,
         }
 
     cfg = await load_ai_runtime_config(session)
@@ -3974,6 +4032,7 @@ async def analyze_bpde_line_endpoint(
             qty=eff_qty,
             excerpts=ev.get("excerpts") or [],
             title=title,
+            supplier_quotes=_supplier_quotes or None,
             config=cfg,
         )
     except Exception as exc:
