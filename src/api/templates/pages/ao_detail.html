@@ -297,10 +297,10 @@
                                     <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
                                         <span x-show="tender.ao_detail?.estimation_mad"
                                               class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-bold text-emerald-300"
-                                              x-text="'Est. ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC'"></span>
+                                              x-text="'Est. ' + Math.round(tender.ao_detail?.estimation_mad || 0).toLocaleString('fr-FR') + ' DH TTC'"></span>
                                         <span x-show="tender.ao_detail?.caution_provisoire_mad"
                                               class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-semibold text-amber-300"
-                                              x-text="'Caut. ' + Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></span>
+                                              x-text="'Caut. ' + Math.round(tender.ao_detail?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                     </div>
                                 </div>
                                 <div class="text-[12px] font-medium text-slate-100 leading-snug"

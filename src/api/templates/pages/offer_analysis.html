@@ -254,7 +254,7 @@
                        x-text="deadlineCountdownText ? deadlineCountdownText : (tender?.deadline_at ? ('Clôture : ' + formatDate(tender.deadline_at)) : 'Date limite en attente')"></p>
                     <p x-show="(tender?.ao_detail?.references_requises || []).length > 0" x-cloak
                        class="text-[11px] text-slate-400 leading-snug break-words"
-                       x-text="'Qualifications : ' + (tender.ao_detail.references_requises || []).slice(0,2).join(' · ')"></p>
+                       x-text="'Qualifications : ' + (tender?.ao_detail?.references_requises || []).slice(0,2).join(' · ')"></p>
                     <p x-show="serverRun && serverRun.status !== 'ok' && stageCardState('eligibilite') === 'prêt'" x-cloak
                        class="text-[10px] text-amber-300">Avis provisoire jusqu’à fin de vérification.</p>
                 </div>
@@ -272,7 +272,7 @@
                        x-text="prebidCorridor?.estimation_mad_ttc ? ('Estimation : ' + Math.round(prebidCorridor.estimation_mad_ttc).toLocaleString('fr-FR') + ' DH TTC') : 'Estimation non communiquée'"></p>
                     <p x-show="prebidCorridor?.caution_provisoire_mad" x-cloak
                        class="text-[11px] text-slate-400 leading-snug break-words"
-                       x-text="'Caution provisoire : ' + Math.round(prebidCorridor.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></p>
+                       x-text="'Caution provisoire : ' + Math.round(prebidCorridor?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH'"></p>
                 </div>
 
                 <!-- Card 3: Que préparer ? -->
@@ -364,9 +364,9 @@
                                     <span class="block text-[9px] uppercase text-slate-400">Plafond (+<span x-text="prebidCorridor.high_threshold_pct + '%'"></span>)</span>
                                     <span class="font-bold text-rose-300" x-text="Math.round(prebidCorridor.art44_ceiling_ttc).toLocaleString('fr-FR') + ' DH'"></span>
                                 </div>
-                                <div x-show="prebidCorridor.caution_provisoire_mad" class="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5">
+                                <div x-show="prebidCorridor?.caution_provisoire_mad" class="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1.5">
                                     <span class="block text-[9px] uppercase text-slate-400">Caution provisoire</span>
-                                    <span class="font-bold text-slate-100" x-text="Math.round(prebidCorridor.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' + (prebidCorridor.caution_pct_of_estimation != null ? (' (' + prebidCorridor.caution_pct_of_estimation + '%)') : '')"></span>
+                                    <span class="font-bold text-slate-100" x-text="Math.round(prebidCorridor?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH' + (prebidCorridor?.caution_pct_of_estimation != null ? (' (' + prebidCorridor.caution_pct_of_estimation + '%)') : '')"></span>
                                 </div>
                             </div>
                             <p x-show="prebidCorridor.regulation_note" class="text-[11px] text-cyan-200 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5" x-text="prebidCorridor.regulation_note"></p>
