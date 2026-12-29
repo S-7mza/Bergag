@@ -607,3 +607,58 @@ def test_f16_g17_h18_cps_matrix_rfq_and_traceability_snapshot():
             assert len(hist[-1]["output_sha256"]) == 64
     finally:
         app.dependency_overrides.clear()
+
+
+def test_smart_content_aware_column_sizing_across_xlsx_docx_and_pdf():
+    """Verify compact ID/unit columns stay tight, amount columns never wrap, and Designation gets remaining width."""
+    import io
+    from types import SimpleNamespace
+    from docx import Document
+    from openpyxl import load_workbook
+    from src.engine.doc_generator import (
+        _docx_bytes_to_pdf,
+        generate_devis_docx,
+        generate_devis_xlsx,
+    )
+
+    tender = SimpleNamespace(
+        portal_id=438604,
+        reference="75/FNC/ESTSB/26",
+        title="Tablette tactile 5G",
+        buyer_name="EST Sidi Bennour",
+        source_type="bdc",
+    )
+    prep = {
+        "sourcing_items": [
+            {
+                "item_order": 1,
+                "designation": "Tablette tactile 5G, 12 pouces minimum, 6 Go RAM, 128 Go stockage, batterie 10000 mAh, charge rapide 33W",
+                "specs": "",
+                "unit": "U",
+                "quantity": 1,
+                "sell_price_ht": 3863.0,
+                "tva_rate": 20.0,
+            }
+        ]
+    }
+    company = {"raison_social": "Bergag SARL", "ville": "Casablanca", "ice": "001234567000012"}
+
+    # 1. Excel (.XLSX)
+    xb = generate_devis_xlsx(tender, prep, company)
+    ws = load_workbook(io.BytesIO(xb)).active
+    xw = [ws.column_dimensions[chr(64 + i)].width for i in range(1, 10)]
+    assert xw[0] <= 6.5  # N° compact
+    assert xw[1] >= 45.0  # Désignation wide
+    assert xw[7] >= 14.0 and xw[8] >= 14.0  # Total HT / TTC wide enough to avoid ###
+
+    # 2. Word (.DOCX)
+    db = generate_devis_docx(tender, prep, company)
+    doc = Document(io.BytesIO(db))
+    dw = [round(c.width.cm, 2) for c in doc.tables[-1].rows[0].cells]
+    assert dw[0] <= 1.2  # N° compact (~0.86 cm)
+    assert dw[1] >= 6.5  # Désignation gets remaining width (~6.85 cm)
+    assert dw[4] >= 2.0 and dw[6] >= 2.0  # P.U HT & Total HT never wrap
+
+    # 3. PDF (.PDF)
+    pb = _docx_bytes_to_pdf(db, "Devis Officiel")
+    assert pb.startswith(b"%PDF") and len(pb) > 2000

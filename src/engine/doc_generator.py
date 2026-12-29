@@ -1,18 +1,23 @@
 """Moroccan Public Procurement Document Generators (DOCX, XLSX, and ZIP Bid Pack)."""
 
 import io
+import math
+import re
 import zipfile
 from datetime import datetime
 from html import escape
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import Pt, RGBColor
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
 from docx.table import Table as DocxTable
 from docx.text.paragraph import Paragraph as DocxParagraph
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -41,6 +46,262 @@ from src.engine.money import (
 
 # Configurable max file size per portal attachment (exact TGR cap UNVERIFIED against live specs; default 15 MB)
 PORTAL_MAX_FILE_MB = 15
+
+_NUM_RE = re.compile(r"^[\s\+\-]*[\d\s\u00a0\u202f\.,]+(%|\s*(DH|MAD|EUR|USD|€|\$))?\s*$", re.IGNORECASE)
+
+
+def _classify_column_role(header: str, values: List[str]) -> str:
+    """Semantically classify a table column into: 'id_compact' | 'unit_qty' | 'amount' | 'text_flex'."""
+    h = (header or "").strip().lower()
+    non_empty = [v.strip() for v in values if v and v.strip() and v.strip() != "—"]
+    max_val_len = max((max((len(p) for p in v.splitlines()), default=0) for v in non_empty), default=0)
+
+    if h in ("n°", "no", "n", "id", "#", "ligne", "n° prix", "code") or (
+        h in ("réf", "ref", "réf.") and max_val_len <= 8
+    ):
+        return "id_compact"
+    if any(k in h for k in ("unité", "unite", "qté", "qte", "quantité", "quantite", "tva", "devise", "retenu", "marge")) or h in ("u", "base"):
+        return "unit_qty"
+    if any(k in h for k in ("p.u", "pu ", "prix", "total", "montant", "coût", "cout", " ht", " ttc", "(dh)", "(mad)")):
+        return "amount"
+    if non_empty:
+        num_ratio = sum(1 for v in non_empty if _NUM_RE.match(v)) / len(non_empty)
+        if num_ratio >= 0.7:
+            return "amount" if max_val_len >= 6 else "unit_qty"
+    return "text_flex"
+
+
+def _compute_smart_column_widths(
+    rows: List[List[str]],
+    total_width: float,
+    *,
+    char_width: float = 4.6,
+    cell_padding: float = 8.0,
+) -> Tuple[List[float], List[str]]:
+    """Compute content-aware column widths (in pt/cm/chars) and semantic roles.
+
+    - Compact ID columns (e.g. 'N°' with '1', '2') take only the tight space needed.
+    - Unit/Qty/TVA columns fit their widest token without wasting space.
+    - Monetary/Amount columns fit the widest formatted number + buffer so amounts never wrap or show '###'.
+    - Designation / Text columns absorb all remaining horizontal width proportionally.
+    """
+    if not rows:
+        return [total_width], ["text_flex"]
+    ncols = max((len(r) for r in rows), default=1)
+    if ncols <= 1:
+        return [total_width], ["text_flex"]
+
+    headers = [str(rows[0][ci] if ci < len(rows[0]) else "") for ci in range(ncols)]
+    data_rows = rows[1:] if len(rows) > 1 else []
+
+    roles: List[str] = []
+    fixed_widths: List[Optional[float]] = [None] * ncols
+    flex_weights: Dict[int, float] = {}
+
+    for ci in range(ncols):
+        vals = [str(r[ci] if ci < len(r) else "") for r in data_rows]
+        role = _classify_column_role(headers[ci], vals)
+        roles.append(role)
+
+        hdr_len = max((len(p.strip()) for p in headers[ci].splitlines()), default=1)
+        val_max = max((max((len(p.strip()) for p in v.splitlines()), default=0) for v in vals), default=0)
+        val_non_empty = [v.strip() for v in vals if v.strip() and v.strip() != "—"]
+
+        if role == "id_compact":
+            # 1-char / short numeric IDs get ultra-tight width (e.g. N° + '1' -> ~4 chars)
+            eff_chars = max(3.2, min(10.0, max(hdr_len, val_max) + 1.5))
+            fixed_widths[ci] = eff_chars * char_width + cell_padding
+        elif role == "unit_qty":
+            # Header can wrap slightly on 2 lines if long (e.g. 'Quantité'), values stay crisp
+            eff_hdr = min(hdr_len, 10)
+            eff_chars = max(4.5, min(13.0, max(eff_hdr, val_max) + 1.8))
+            fixed_widths[ci] = eff_chars * char_width + cell_padding
+        elif role == "amount":
+            # Monetary values must never wrap: reserve exact width for widest formatted amount
+            eff_hdr = min(hdr_len, 13)
+            eff_chars = max(9.5, min(18.0, max(eff_hdr, val_max) + 2.2))
+            fixed_widths[ci] = eff_chars * char_width + cell_padding
+        else:
+            # Flexible prose column (Désignation, Spécifications, Fournisseur...)
+            # If column is effectively empty ('—'), keep it compact so Désignation gets the room!
+            if not val_non_empty:
+                fixed_widths[ci] = max(6.0, min(12.0, hdr_len + 1.5)) * char_width + cell_padding
+            else:
+                flex_weights[ci] = max(12.0, min(80.0, float(max(hdr_len, val_max)) ** 0.72))
+
+    used_fixed = sum(w for w in fixed_widths if w is not None)
+    remaining = total_width - used_fixed
+
+    # If fixed columns exceed 72% of total_width while flex columns exist, compress fixed gently
+    if flex_weights and remaining < total_width * 0.28:
+        target_fixed = total_width * 0.68
+        scale_f = target_fixed / max(used_fixed, 1.0)
+        for ci in range(ncols):
+            if fixed_widths[ci] is not None:
+                fixed_widths[ci] = fixed_widths[ci] * scale_f
+        used_fixed = sum(w for w in fixed_widths if w is not None)
+        remaining = max(total_width - used_fixed, total_width * 0.28)
+
+    widths = [0.0] * ncols
+    if flex_weights:
+        tot_fw = sum(flex_weights.values()) or 1.0
+        for ci in range(ncols):
+            if fixed_widths[ci] is not None:
+                widths[ci] = float(fixed_widths[ci])
+            else:
+                widths[ci] = remaining * (flex_weights[ci] / tot_fw)
+    else:
+        scale_all = total_width / max(used_fixed, 1.0)
+        widths = [float(w or 0.0) * scale_all for w in fixed_widths]
+
+    # Normalize exact sum to total_width
+    s_tot = sum(widths) or 1.0
+    widths = [w * (total_width / s_tot) for w in widths]
+    return widths, roles
+
+
+def _autosize_xlsx_sheet(
+    ws: Any,
+    *,
+    header_row: int,
+    last_row: int,
+    ncols: int,
+    last_data_row: Optional[int] = None,
+    formula_width_hints: Optional[Dict[int, int]] = None,
+) -> None:
+    """Applies content-aware Excel column widths, alignment, wrapping, and auto row heights."""
+    hints = formula_width_hints or {}
+    measure_end = last_data_row if last_data_row is not None else last_row
+    rows_txt: List[List[str]] = []
+    for r_idx in range(header_row, measure_end + 1):
+        row_vals: List[str] = []
+        for ci in range(1, ncols + 1):
+            v = ws.cell(row=r_idx, column=ci).value
+            if v is None:
+                row_vals.append("")
+            elif isinstance(v, str) and v.startswith("="):
+                row_vals.append("0" * hints.get(ci, 13))
+            elif isinstance(v, float):
+                row_vals.append(f"{v:,.2f}")
+            else:
+                row_vals.append(str(v))
+        rows_txt.append(row_vals)
+
+    # Excel has no fixed A4 width ceiling: size each column to its true semantic content
+    headers = rows_txt[0] if rows_txt else [""] * ncols
+    data_only = rows_txt[1:] if len(rows_txt) > 1 else []
+    roles: List[str] = []
+    final_widths: List[float] = []
+    for ci in range(ncols):
+        vals = [r[ci] if ci < len(r) else "" for r in data_only]
+        role = _classify_column_role(headers[ci], vals)
+        roles.append(role)
+        hdr_len = max((len(p.strip()) for p in headers[ci].splitlines()), default=1)
+        val_non_empty = [v.strip() for v in vals if v.strip() and v.strip() != "—"]
+        val_max = max((max((len(p.strip()) for p in v.splitlines()), default=0) for v in val_non_empty), default=0)
+
+        if role == "id_compact":
+            fw = max(5.0, min(9.0, max(hdr_len, val_max) + 2.5))
+        elif role == "unit_qty":
+            fw = max(7.0, min(13.0, max(min(hdr_len, 10), val_max) + 2.5))
+        elif role == "amount":
+            fw = max(14.0, min(22.0, max(min(hdr_len, 15), val_max) + 3.0))
+        else:
+            if not val_non_empty:
+                fw = max(12.0, min(18.0, hdr_len + 2.0))
+            else:
+                fw = max(24.0, min(56.0, max(hdr_len + 2.0, min(val_max + 3.0, 52.0))))
+        fw = round(float(fw), 1)
+        ws.column_dimensions[get_column_letter(ci + 1)].width = fw
+        final_widths.append(fw)
+
+    # Wrap text & align data cells + auto-fit row height so multi-line designations are never clipped
+    ws.row_dimensions[header_row].height = 26
+    for r_idx in range(header_row + 1, last_row + 1):
+        max_lines = 1
+        for ci in range(1, ncols + 1):
+            cell = ws.cell(row=r_idx, column=ci)
+            role = roles[ci - 1]
+            horiz = "center" if role in ("id_compact", "unit_qty") else ("right" if role == "amount" else "left")
+            cell.alignment = Alignment(horizontal=horiz, vertical="top" if role == "text_flex" else "center", wrap_text=(role == "text_flex"))
+            if role == "text_flex" and cell.value:
+                txt = str(cell.value)
+                col_chars = max(12.0, final_widths[ci - 1] - 2.0)
+                est_lines = sum(max(1, math.ceil(len(line) / col_chars)) for line in txt.splitlines())
+                if est_lines > max_lines:
+                    max_lines = est_lines
+        if max_lines > 1:
+            ws.row_dimensions[r_idx].height = min(140, max_lines * 15 + 6)
+
+
+def _apply_docx_smart_table_layout(tbl: Any, avail_width_cm: float = 16.5) -> None:
+    """Applies content-aware fixed column widths, header shading, and semantic alignment to a python-docx table."""
+    raw_rows = [[(c.text or "") for c in row.cells] for row in tbl.rows]
+    if not raw_rows:
+        return
+    ncols = max((len(r) for r in raw_rows), default=1)
+    # 1 char at 8.5pt ≈ 0.165 cm; cell horizontal padding ≈ 0.28 cm
+    widths_cm, roles = _compute_smart_column_widths(raw_rows, avail_width_cm, char_width=0.165, cell_padding=0.28)
+
+    tbl.autofit = False
+    tblPr = tbl._tbl.tblPr
+    tblLayout = OxmlElement("w:tblLayout")
+    tblLayout.set(qn("w:type"), "fixed")
+    tblPr.append(tblLayout)
+
+    tblW = OxmlElement("w:tblW")
+    tblW.set(qn("w:w"), str(int(round(avail_width_cm * 567))))  # 1 cm ≈ 567 twips
+    tblW.set(qn("w:type"), "dxa")
+    tblPr.append(tblW)
+
+    # Set explicit <w:tblGrid>
+    old_grid = tbl._tbl.find(qn("w:tblGrid"))
+    if old_grid is not None:
+        tbl._tbl.remove(old_grid)
+    new_grid = OxmlElement("w:tblGrid")
+    for w_cm in widths_cm:
+        gc = OxmlElement("w:gridCol")
+        gc.set(qn("w:w"), str(int(round(w_cm * 567))))
+        new_grid.append(gc)
+    tbl._tbl.insert(1, new_grid)
+
+    for r_idx, row in enumerate(tbl.rows):
+        for ci, cell in enumerate(row.cells):
+            if ci >= ncols:
+                continue
+            w_cm = widths_cm[ci]
+            cell.width = Cm(w_cm)
+            tcPr = cell._tc.get_or_add_tcPr()
+            for existing_w in tcPr.findall(qn("w:tcW")):
+                tcPr.remove(existing_w)
+            tcW = OxmlElement("w:tcW")
+            tcW.set(qn("w:w"), str(int(round(w_cm * 567))))
+            tcW.set(qn("w:type"), "dxa")
+            tcPr.append(tcW)
+
+            role = roles[ci]
+            if r_idx == 0:
+                shd = OxmlElement("w:shd")
+                shd.set(qn("w:val"), "clear")
+                shd.set(qn("w:color"), "auto")
+                shd.set(qn("w:fill"), "0F4C81")
+                tcPr.append(shd)
+                for p in cell.paragraphs:
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER if role != "text_flex" else WD_ALIGN_PARAGRAPH.LEFT
+                    for run in p.runs:
+                        run.bold = True
+                        run.font.size = Pt(8.5)
+                        run.font.color.rgb = RGBColor(255, 255, 255)
+            else:
+                align = (
+                    WD_ALIGN_PARAGRAPH.CENTER
+                    if role in ("id_compact", "unit_qty")
+                    else (WD_ALIGN_PARAGRAPH.RIGHT if role == "amount" else WD_ALIGN_PARAGRAPH.LEFT)
+                )
+                for p in cell.paragraphs:
+                    p.alignment = align
+                    for run in p.runs:
+                        run.font.size = Pt(8.5)
 
 
 def validate_portal_file_size(
@@ -293,9 +554,14 @@ def generate_devis_xlsx(
     ws.cell(row=ttc_row, column=9).fill = total_fill
     ws.cell(row=ttc_row, column=9).font = bold
 
-    widths = [6, 38, 34, 10, 10, 20, 10, 18, 18]
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[chr(64 + i)].width = w
+    _autosize_xlsx_sheet(
+        ws,
+        header_row=start_row,
+        last_data_row=last_data_row,
+        last_row=ttc_row,
+        ncols=9,
+        formula_width_hints={8: 14, 9: 14},
+    )
 
     _scrub_xlsx_metadata(wb)
     buf = io.BytesIO()
@@ -382,9 +648,13 @@ def generate_internal_pricing_xlsx(
     ws.cell(row=margin_row, column=11).fill = total_fill
     ws.cell(row=margin_row, column=11).font = bold
 
-    widths = [6, 36, 22, 10, 10, 16, 12, 16, 10, 16, 16, 16]
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[chr(64 + i)].width = w
+    _autosize_xlsx_sheet(
+        ws,
+        header_row=start_row,
+        last_row=row_idx - 1,
+        ncols=12,
+        formula_width_hints={10: 15, 11: 15, 12: 15},
+    )
 
     ev_rows = list(price_evidence or [])
     if ev_rows:
@@ -419,9 +689,12 @@ def generate_internal_pricing_xlsx(
             ws_ev.cell(row=r_off, column=11, value="OUI" if ev.get("is_selected") else "")
             ws_ev.cell(row=r_off, column=12, value=str(ev.get("source_url") or ""))
             ws_ev.cell(row=r_off, column=13, value=str(ev.get("checked_at") or "")[:19])
-        ev_widths = [8, 28, 24, 15, 14, 9, 10, 15, 14, 18, 9, 44, 20]
-        for i, w in enumerate(ev_widths, start=1):
-            ws_ev.column_dimensions[chr(64 + i)].width = w
+        _autosize_xlsx_sheet(
+            ws_ev,
+            header_row=3,
+            last_row=3 + len(ev_rows),
+            ncols=13,
+        )
 
     _scrub_xlsx_metadata(wb)
     buf = io.BytesIO()
@@ -485,6 +758,8 @@ def generate_devis_docx(
         row[4].text = format_mad(sell_ht, include_currency=False)
         row[5].text = f"{tva:.0f}%"
         row[6].text = format_mad(line_ht, include_currency=False)
+
+    _apply_docx_smart_table_layout(tbl, avail_width_cm=16.5)
 
     tva_mad = fin["total_tva_mad"]
     doc.add_paragraph("")
@@ -1054,27 +1329,11 @@ def _docx_bytes_to_pdf(docx_bytes: bytes, title: str = "Document") -> bytes:
     story: List[Any] = []
     avail_w = A4[0] - 32 * mm
 
-    def _smart_col_widths(rows: List[List[str]], ncols: int) -> List[float]:
+    def _smart_col_widths(rows: List[List[str]], ncols: int) -> Tuple[List[float], List[str]]:
         if ncols <= 1:
-            return [avail_w]
-        if ncols == 7:
-            # Official Devis layout: N°, Désignation, Unité, Qté, P.U HT, TVA, Total HT
-            hdr0 = (rows[0][0] or "").strip().lower() if rows else ""
-            if hdr0 in ("n°", "no", "n"):
-                weights = [0.06, 0.44, 0.07, 0.07, 0.13, 0.07, 0.16]
-                return [avail_w * w for w in weights]
-        max_lens = [1] * ncols
-        for r in rows:
-            for ci in range(min(ncols, len(r))):
-                ln = max((len(part) for part in (r[ci] or "").splitlines()), default=0)
-                if ln > max_lens[ci]:
-                    max_lens[ci] = ln
-        # Square-root damping prevents one huge column from starving compact columns
-        damp = [max(4.0, min(60.0, float(l) ** 0.65)) for l in max_lens]
-        total_d = sum(damp) or 1.0
-        raw_w = [max(avail_w * 0.06, avail_w * (d / total_d)) for d in damp]
-        scale = avail_w / (sum(raw_w) or 1.0)
-        return [w * scale for w in raw_w]
+            return [avail_w], ["text_flex"]
+        # 8pt font: ~4.4pt average char width + ~10pt horizontal cell padding
+        return _compute_smart_column_widths(rows, avail_w, char_width=4.4, cell_padding=10.0)
 
     for child in d.element.body:
         tag = child.tag.rsplit("}", 1)[-1]
@@ -1100,18 +1359,29 @@ def _docx_bytes_to_pdf(docx_bytes: bytes, title: str = "Document") -> bytes:
         elif tag == "tbl":
             tbl = DocxTable(child, d)
             raw_rows: List[List[str]] = []
-            rows_data: List[List[Any]] = []
             ncols = max((len(r.cells) for r in tbl.rows), default=1)
-            for r_idx, row in enumerate(tbl.rows):
-                cst = st_tbl_hdr if r_idx == 0 else st_tbl
-                cell_texts = [c.text or "" for c in row.cells]
-                raw_rows.append(cell_texts)
-                rows_data.append([
-                    RlParagraph(escape(_pdf_helpers._clean_text(ct)).replace("\n", "<br/>"), cst)
-                    for ct in cell_texts
-                ])
-            if rows_data:
-                col_w = _smart_col_widths(raw_rows, ncols)
+            for row in tbl.rows:
+                raw_rows.append([c.text or "" for c in row.cells])
+            if raw_rows:
+                col_w, col_roles = _smart_col_widths(raw_rows, ncols)
+                st_tbl_center = ParagraphStyle("TblC", parent=st_tbl, alignment=1)
+                st_tbl_right = ParagraphStyle("TblR", parent=st_tbl, alignment=2)
+                st_hdr_center = ParagraphStyle("TblHC", parent=st_tbl_hdr, alignment=1)
+                rows_data: List[List[Any]] = []
+                for r_idx, cell_texts in enumerate(raw_rows):
+                    row_paras: List[Any] = []
+                    for ci, ct in enumerate(cell_texts):
+                        role = col_roles[ci] if ci < len(col_roles) else "text_flex"
+                        if r_idx == 0:
+                            cst = st_hdr_center if role != "text_flex" else st_tbl_hdr
+                        elif role in ("id_compact", "unit_qty"):
+                            cst = st_tbl_center
+                        elif role == "amount":
+                            cst = st_tbl_right
+                        else:
+                            cst = st_tbl
+                        row_paras.append(RlParagraph(escape(_pdf_helpers._clean_text(ct)).replace("\n", "<br/>"), cst))
+                    rows_data.append(row_paras)
                 rl_t = RlTable(
                     rows_data,
                     colWidths=col_w,
