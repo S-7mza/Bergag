@@ -277,6 +277,19 @@ negative_constraints:
     - "restauration"
     - "traiteur"
     - "denrées alimentaires"
+    # Pure IT hardware & audiovisual (no custom software scope)
+    - "ordinateur portable"
+    - "ordinateurs portables"
+    - "pc portable"
+    - "pc portables"
+    - "écran mural"
+    - "écrans muraux"
+    - "écran interactif"
+    - "écrans interactifs"
+    - "matériel audiovisuel"
+    - "équipements audiovisuels"
+    - "achat de matériel informatique"
+    - "fourniture de matériel informatique"
   disallowed_buyer_types: []
 
 scoring_weights:
