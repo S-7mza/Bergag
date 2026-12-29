@@ -120,6 +120,25 @@ function offerAnalysisPage(portalId) {
         bpdeSimDraftPuHt: '',
         bpdeSimDraftNote: '',
         bpdeSimValidating: false,
+        bpdeSimDriversOpen: false,
+        bpdeSimRecalculating: false,
+        bpdeSimDriverDraft: {
+            service_archetype: 'tma_corrective_evolutive',
+            duration_months: 12,
+            complexity: 'M',
+            sla_tier: 'standard',
+            tickets_per_month: 8,
+            evolutive_jh: 50,
+            module_count: 4,
+            integration_count: 2,
+            include_transition: true,
+            include_reversibility: false,
+            include_warranty: true,
+            include_training: false,
+            utilization_pct: 78,
+            overhead_pct: 12,
+            risk_buffer_pct: 15,
+        },
         // PDF & Vector Document Register verification state
         verifyingDocs: false,
         verifyDocsError: '',
@@ -1239,7 +1258,7 @@ function offerAnalysisPage(portalId) {
             const plan = this.bpdeSimCurrentPlan;
             const tasks = Array.isArray(plan?.wbs_tasks) ? plan.wbs_tasks : [];
             if (!tasks.length) return null;
-            const g = this.simParams?.tjm_grid_ht || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
+            const g = plan?.tjm_grid_used || this.simParams?.tjm_grid_ht || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
             const jhMult = Math.max(0.1, Number(this.simParams?.jh_multiplier ?? 1.0));
             const ovMult = Math.max(0.5, Number(this.simParams?.overhead_multiplier ?? 1.0));
             let sum = 0;
@@ -1250,6 +1269,132 @@ function offerAnalysisPage(portalId) {
                 sum += jh * tjm * ovMult;
             }
             return Math.round(sum);
+        },
+
+        get bpdeSimPertStats() {
+            const plan = this.bpdeSimCurrentPlan;
+            const tasks = Array.isArray(plan?.wbs_tasks) ? plan.wbs_tasks : [];
+            if (!tasks.length) {
+                return { lowHt: 0, pertHt: 0, p80Ht: 0, highHt: 0, blendedTjm: 0, seniorSharePct: 0 };
+            }
+            const g = plan?.tjm_grid_used || this.simParams?.tjm_grid_ht || { junior: 600, confirmed: 1000, senior: 1500, lead: 2000 };
+            const jhMult = Math.max(0.1, Number(this.simParams?.jh_multiplier ?? 1.0));
+            const ovMult = Math.max(0.5, Number(this.simParams?.overhead_multiplier ?? 1.0));
+            let low = 0, base = 0, high = 0, pert = 0, varSum = 0, jhTot = 0, srJh = 0;
+            for (const wt of tasks) {
+                const prof = String(wt?.profile || 'confirmed').toLowerCase();
+                const tjm = Number(g[prof] ?? g.confirmed ?? 1000) * ovMult;
+                const m = Math.max(0, Number(wt?.likely_jh || 0)) * jhMult;
+                const o = Math.max(0, Number(wt?.min_jh ?? m * 0.75)) * jhMult;
+                const p = Math.max(m, Number(wt?.max_jh ?? m * 1.45)) * jhMult;
+                const e = (o + 4 * m + p) / 6;
+                const s = ((p - o) / 6) * tjm;
+                low += o * tjm;
+                base += m * tjm;
+                high += p * tjm;
+                pert += e * tjm;
+                varSum += s * s;
+                jhTot += m;
+                if (prof === 'senior' || prof === 'lead') srJh += m;
+            }
+            const sigma = Math.sqrt(varSum);
+            return {
+                lowHt: Math.round(low),
+                pertHt: Math.round(pert),
+                p80Ht: Math.round(pert + 0.84 * sigma),
+                highHt: Math.round(high),
+                blendedTjm: jhTot > 0 ? Math.round(base / jhTot) : 0,
+                seniorSharePct: jhTot > 0 ? Math.round((srJh / jhTot) * 100) : 0,
+            };
+        },
+
+        bpdeSimArchetypeLabel(code) {
+            return ({
+                tma_corrective_evolutive: 'TMA (Correctif + Évolutif)',
+                forfait_project: 'Forfait Projet',
+                audit_study: 'Audit / Étude',
+                regie_fte: 'Régie / J-H',
+            })[code] || code;
+        },
+
+        syncDriverDraftFromPlan() {
+            const plan = this.bpdeSimCurrentPlan;
+            const d = plan?.sizing_drivers || {};
+            this.bpdeSimDriverDraft = {
+                service_archetype: plan?.service_archetype || 'tma_corrective_evolutive',
+                duration_months: Number(d.duration_months ?? 12),
+                complexity: d.complexity || 'M',
+                sla_tier: d.sla_tier || 'standard',
+                tickets_per_month: Number(d.tickets_per_month ?? 8),
+                evolutive_jh: Number(d.evolutive_jh ?? 50),
+                module_count: Number(d.module_count ?? 4),
+                integration_count: Number(d.integration_count ?? 2),
+                include_transition: d.include_transition !== false,
+                include_reversibility: Boolean(d.include_reversibility),
+                include_warranty: Boolean(d.include_warranty),
+                include_training: Boolean(d.include_training),
+                utilization_pct: Math.round(Number(d.utilization_rate ?? 0.78) * 100),
+                overhead_pct: Math.round(Number(d.overhead_pct ?? 0.12) * 100),
+                risk_buffer_pct: Math.round(Number(d.risk_buffer_pct ?? 0.15) * 100),
+            };
+        },
+
+        applyP80ToDraft() {
+            const q = Math.max(1, Number(this.bpdeSimCurrentLine?.qty || 1));
+            const p80 = this.bpdeSimPertStats?.p80Ht;
+            if (p80 > 0) {
+                this.bpdeSimDraftPuHt = Math.round(p80 / q);
+                Alpine.store('app')?.showToast?.(`P80 (${this.formatMad(p80)} DH HT) appliqué au PU retenu.`, 'info');
+            }
+        },
+
+        async recalculateCurrentBpdeParametric() {
+            const ln = this.bpdeSimCurrentLine;
+            if (!ln || !ln.ref || this.bpdeSimRecalculating) return;
+            const ref = String(ln.ref).trim();
+            this.bpdeSimRecalculating = true;
+            this.bpdeSimError = '';
+            try {
+                const d = this.bpdeSimDriverDraft;
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/bpde/line-parametric`, {
+                    ref,
+                    designation: String(ln.designation || ''),
+                    unit: ln.unit || null,
+                    qty: ln.qty != null ? Number(ln.qty) : 1,
+                    service_archetype: d.service_archetype,
+                    drivers: {
+                        duration_months: Number(d.duration_months || 12),
+                        complexity: d.complexity || 'M',
+                        sla_tier: d.sla_tier || 'standard',
+                        tickets_per_month: Number(d.tickets_per_month ?? 8),
+                        evolutive_jh: Number(d.evolutive_jh ?? 50),
+                        module_count: Number(d.module_count ?? 4),
+                        integration_count: Number(d.integration_count ?? 2),
+                        include_transition: Boolean(d.include_transition),
+                        include_reversibility: Boolean(d.include_reversibility),
+                        include_warranty: Boolean(d.include_warranty),
+                        include_training: Boolean(d.include_training),
+                        utilization_rate: Math.max(0.5, Math.min(1.0, Number(d.utilization_pct || 78) / 100)),
+                        overhead_pct: Math.max(0.0, Math.min(0.6, Number(d.overhead_pct || 0) / 100)),
+                        risk_buffer_pct: Math.max(0.0, Math.min(0.5, Number(d.risk_buffer_pct || 0) / 100)),
+                    },
+                    tjm_grid_ht: this.simParams?.tjm_grid_ht || null,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res && res.ok && data.success && data.plan) {
+                    this.bpdeSimPlansByRef = { ...this.bpdeSimPlansByRef, [ref]: data.plan };
+                    if (data.plan.pu_ht_base != null) {
+                        this.bpdeSimDraftPuHt = Math.round(Number(data.plan.pu_ht_base));
+                    }
+                    Alpine.store('app')?.showToast?.('WBS déterministe recalculé (0 IA, reproductible).', 'success');
+                } else {
+                    this.bpdeSimError = data?.detail || 'Recalcul déterministe indisponible.';
+                }
+            } catch (_) {
+                this.bpdeSimError = 'Erreur réseau pendant le recalcul déterministe.';
+            } finally {
+                this.bpdeSimRecalculating = false;
+            }
         },
 
         get bpdeSimCurrentWbsJh() {

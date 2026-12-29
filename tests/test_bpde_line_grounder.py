@@ -217,3 +217,110 @@ async def test_analyze_all_bpde_lines_parallel_cache_and_gc_preservation():
     assert synced["lines"][0]["archetype"] == "VERIFIED_BPDE_QUOTE"
     assert synced["lines"][1]["archetype"] == "EFFORT_WBS"
 
+
+def test_service_archetype_classification_and_zero_drift_parametric_tma():
+    from src.engine.v3.bpde_line_grounder import (
+        classify_service_billing_archetype,
+        compute_loaded_moroccan_tjm_grid,
+        compute_parametric_bpde_line_plan,
+    )
+
+    assert classify_service_billing_archetype(
+        "Maintenance évolutive et corrective du système d'information",
+        unit="Forfait",
+        qty=1.0,
+    ) == "tma_corrective_evolutive"
+    assert classify_service_billing_archetype("Assistance technique", unit="Jours*Hommes", qty=60) == "regie_fte"
+    assert classify_service_billing_archetype("Audit de sécurité SI", unit="Forfait", qty=1) == "audit_study"
+    assert classify_service_billing_archetype("Refonte du portail web", unit="Ensemble", qty=1) == "forfait_project"
+
+    # Loaded TJM accounts for utilization & overhead (1000 / 0.78 * 1.12 ≈ 1435.9)
+    loaded = compute_loaded_moroccan_tjm_grid(
+        {"junior": 600, "confirmed": 1000, "senior": 1500, "lead": 2000},
+        utilization_rate=0.78,
+        overhead_pct=0.12,
+    )
+    assert loaded["confirmed"] > 1400.0
+    assert loaded["senior"] > 2100.0
+
+    # Zero-drift determinism: calling twice with identical drivers yields identical output
+    kwargs = dict(
+        ref="P1",
+        designation="Volets évolutif et correctif du SI",
+        unit="Forfait",
+        qty=1.0,
+        service_archetype="tma_corrective_evolutive",
+        drivers={
+            "duration_months": 12,
+            "complexity": "M",
+            "sla_tier": "4h",
+            "tickets_per_month": 10,
+            "evolutive_jh": 50,
+            "include_transition": True,
+            "include_reversibility": True,
+            "utilization_rate": 0.78,
+            "overhead_pct": 0.12,
+            "risk_buffer_pct": 0.15,
+        },
+        contract_signals={"duration_months": 12, "has_reversibility": True},
+    )
+    run1 = compute_parametric_bpde_line_plan(**kwargs)
+    run2 = compute_parametric_bpde_line_plan(**kwargs)
+    assert run1["wbs_tasks"] == run2["wbs_tasks"]
+    assert run1["line_total_base_ht"] == run2["line_total_base_ht"]
+    assert run1["p80_total_ht"] == run2["p80_total_ht"]
+    assert run1["estimation_mode"] == "PARAMETRIC_ZERO_LLM"
+    assert run1["line_total_min_ht"] < run1["pert_total_ht"] < run1["p80_total_ht"] < run1["line_total_max_ht"]
+    assert run1["recommended_bid_ht"] > run1["p80_total_ht"]
+    task_names = " | ".join(t["task"] for t in run1["wbs_tasks"])
+    assert "Transition-in" in task_names
+    assert "Maintenance corrective" in task_names
+    assert "Volet évolutif" in task_names
+    assert "Pilotage" in task_names
+    assert "Réversibilité" in task_names
+
+
+@pytest.mark.asyncio
+async def test_analyze_bpde_line_caps_confidence_when_multiple_items_missing():
+    async def fake_caller(**kwargs):
+        return {
+            "model": "gemini-3.5-flash-lite",
+            "cost_usd": 0.0003,
+            "latency_ms": 120,
+            "parsed": {
+                "archetype": "EFFORT_WBS",
+                "scope_summary": "TMA évolutive et corrective",
+                "requirements": [],
+                "wbs_tasks": [
+                    {"task": "Dev", "profile": "confirmed", "min_jh": 20, "likely_jh": 50, "max_jh": 90},
+                ],
+                "missing_from_pdf": [
+                    "Volume de tickets mensuel absent",
+                    "Nombre d'applications et stack technique absents",
+                ],
+                "confidence": "HIGH",
+            },
+        }
+
+    ev = extract_bpde_line_pdf_evidence(
+        _sample_dce_bundle(),
+        ref="BPDE-TMA",
+        designation="Portail internet maintenance évolutive et corrective",
+    )
+    out = await analyze_bpde_line_from_pdfs(
+        ref="BPDE-TMA",
+        designation="Portail internet maintenance évolutive et corrective",
+        unit="Forfait",
+        qty=1.0,
+        excerpts=ev["excerpts"],
+        stage_caller=fake_caller,
+    )
+    assert out["confidence"] == "LOW"
+    assert out["confidence_capped_reason"] is not None
+    assert out["service_archetype"] == "tma_corrective_evolutive"
+    codes = {c["code"] for c in out["sanity_checks"]}
+    assert "wide_spread" in codes
+    assert "low_confidence_gate" in codes
+    assert "light_senior_mix" in codes
+
+

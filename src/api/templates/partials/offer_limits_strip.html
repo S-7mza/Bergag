@@ -53,8 +53,8 @@
         <!-- 2. Plafond Art. 91 (BDC segment matching) ou Caution / Estimation (AO) -->
         <div class="rounded-xl border p-2.5 space-y-0.5 cursor-pointer transition-colors"
              role="button" tabindex="0"
-             @click="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
-             @keydown.enter.prevent="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
+             @click="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_art91_label || buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
+             @keydown.enter.prevent="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_art91_label || buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
              :class="isClosedTender
                  ? 'bg-slate-900/70 border-slate-700/80 text-slate-200 hover:border-indigo-400'
                  : (tender.source_type === 'ao'
@@ -63,7 +63,7 @@
                          ? 'bg-rose-950/20 border-rose-500/40 text-rose-200 hover:border-rose-400'
                          : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400'))">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
-                 x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capExact ? '2. Plafond Art. 91 (Ce secteur)' : '2. Plafond Art. 91 (500k/an)')"></div>
+                 x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : (buyerArt91Hint?.matching_art91_code ? '2. Plafond Art. 91 (Annexe 4)' : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capExact ? '2. Plafond Art. 91 (Ce secteur)' : '2. Plafond Art. 91 (500k/an)'))"></div>
             <div class="font-bold leading-snug"
                  x-text="tender.source_type === 'ao'
                      ? (tender.ao_detail?.caution_provisoire_mad ? ('Caution : ' + Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Caution : Voir RC')

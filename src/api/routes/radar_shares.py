@@ -204,6 +204,10 @@ def sanitize_radar_share_profile(
         "art91_multi_nature_count",
         "matching_ligne_label",
         "matching_ligne",
+        "matching_art91_code",
+        "matching_art91_label",
+        "matching_art91_source",
+        "matching_art91_line",
         "rows_truncated",
     ):
         data.pop(secret_key, None)

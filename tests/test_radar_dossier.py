@@ -1177,5 +1177,154 @@ async def test_radar_background_prewarm_client_and_server_cache(monkeypatch):
     assert "'bergag_radar_'" in api_js
 
 
+@pytest.mark.asyncio
+async def test_buyer_matching_art91_resolves_annexe4_across_radar_sectors():
+    """
+    Regression test for BDC #437825: a SaaS/AI software title whose official portal
+    prestation_type is `annexe4_fourn_it_logiciels` must match buyer awards in that
+    Annexe 4 legal line even when the radar sector labels differ
+    ('Software, Web & Data / IA' vs 'Matériel IT & Réseaux').
+    """
+    now_2026 = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    mock_session = AsyncMock()
+
+    aw1 = _make_award(
+        1,
+        "001/2026",
+        "FACULTE D'ECONOMIE ET DE GESTION DE SAFI",
+        "Achat de matériel informatique pour la Faculté d'Economie et de Gestion de Safi",
+        "IT SELLER A",
+        142440.0,
+        now_2026,
+        devis_count=2,
+    )
+    aw1.legal_nature_code = "annexe4_fourn_it_logiciels"
+    aw1.legal_nature_source = "portal"
+    aw1.sector_slug = "it_hardware"
+
+    aw2 = _make_award(
+        2,
+        "002/2026",
+        "FACULTE D'ECONOMIE ET DE GESTION DE SAFI",
+        "Achat de matériel de bureau pour la Faculté d'Economie et de Gestion de Safi",
+        "IT SELLER B",
+        160560.0,
+        now_2026,
+        devis_count=3,
+    )
+    aw2.legal_nature_code = "annexe4_fourn_it_logiciels"
+    aw2.legal_nature_source = "db"
+    aw2.sector_slug = "it_hardware"
+
+    res_years = MagicMock()
+    res_years.all.return_value = [MagicMock(yr=2026)]
+
+    res_rows = MagicMock()
+    res_rows.all.return_value = [
+        (aw1, "bdc", "Fournitures", "Achat de matériel technique, de logiciels et de matériel informatique", None),
+        (aw2, "bdc", "Fournitures", None, None),
+    ]
+
+    res_other = MagicMock()
+    res_other.all.return_value = []
+
+    res_active = MagicMock()
+    res_active.scalar.return_value = 1
+
+    mock_session.execute.side_effect = [res_years, res_rows, res_other, res_active]
+    buyer_radar = BuyerRadar(mock_session)
+    dossier = await buyer_radar.get_buyer_dossier(
+        "FACULTE D'ECONOMIE ET DE GESTION DE SAFI",
+        year=2026,
+        title_hint="Acquisition de licences logicielles en mode SaaS – Solution d’Intelligence Artificielle Générative Claude Team",
+        prestation_type="Achat de matériel technique, de logiciels et de matériel informatique",
+        main_category="Fournitures",
+    )
+
+    assert dossier["found"] is True
+    # Legacy radar sector lookup stays unchanged (doesn't match Matériel IT & Réseaux)
+    assert dossier["matching_ligne_label"] == "Software, Web & Data / IA"
+    assert dossier["matching_ligne"] is None
+    # Annexe 4 legal line resolves accurately to annexe4_fourn_it_logiciels (303,000 MAD = 60.6%)
+    assert dossier["matching_art91_code"] == "annexe4_fourn_it_logiciels"
+    assert dossier["matching_art91_source"] == "portal"
+    assert dossier["matching_art91_line"] is not None
+    assert dossier["matching_art91_line"]["bdc_count"] == 2
+    assert dossier["matching_art91_line"]["total_spent_mad"] == 303000.0
+    assert dossier["matching_art91_line"]["remaining_mad"] == 197000.0
+    assert dossier["matching_art91_line"]["exhaustion_pct"] == 60.6
+
+
+@pytest.mark.asyncio
+async def test_buyer_matching_art91_falls_back_to_title_signals():
+    """When prestation_type is omitted, title_hint still resolves via Annexe 4 signals."""
+    now_2026 = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    mock_session = AsyncMock()
+
+    aw1 = _make_award(
+        1,
+        "001/2026",
+        "FACULTE TEST",
+        "Achat de matériel informatique",
+        "IT SELLER",
+        250000.0,
+        now_2026,
+        devis_count=2,
+    )
+    aw1.legal_nature_code = "annexe4_fourn_it_logiciels"
+    aw1.legal_nature_source = "portal"
+    aw1.sector_slug = "it_hardware"
+
+    res_years = MagicMock()
+    res_years.all.return_value = [MagicMock(yr=2026)]
+    res_rows = MagicMock()
+    res_rows.all.return_value = [(aw1, "bdc", "Fournitures", None, None)]
+    res_other = MagicMock()
+    res_other.all.return_value = []
+    res_active = MagicMock()
+    res_active.scalar.return_value = 0
+
+    mock_session.execute.side_effect = [res_years, res_rows, res_other, res_active]
+    dossier = await BuyerRadar(mock_session).get_buyer_dossier(
+        "FACULTE TEST",
+        year=2026,
+        title_hint="Acquisition de licences logicielles en mode SaaS",
+    )
+
+    assert dossier["matching_art91_code"] == "annexe4_fourn_it_logiciels"
+    assert dossier["matching_art91_source"] == "signals"
+    assert dossier["matching_art91_line"] is not None
+    assert dossier["matching_art91_line"]["exhaustion_pct"] == 50.0
+
+
+@pytest.mark.asyncio
+async def test_buyer_matching_art91_ao_scope_nulls_line():
+    """AO scope must not attach BDC Annexe 4 line stats."""
+    now_2026 = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    mock_session = AsyncMock()
+
+    aw1 = _make_award(1, "10/2026", "FACULTE TEST", "Acquisition serveurs", "AO WIN", 1000000.0, now_2026, devis_count=4)
+    res_years = MagicMock()
+    res_years.all.return_value = [MagicMock(yr=2026)]
+    res_rows = MagicMock()
+    res_rows.all.return_value = [(aw1, "ao", "Fournitures", None, None)]
+    res_other = MagicMock()
+    res_other.all.return_value = []
+    res_active = MagicMock()
+    res_active.scalar.return_value = 0
+
+    mock_session.execute.side_effect = [res_years, res_rows, res_other, res_active]
+    dossier = await BuyerRadar(mock_session).get_buyer_dossier(
+        "FACULTE TEST",
+        year=2026,
+        source_type="ao",
+        prestation_type="Achat de matériel technique, de logiciels et de matériel informatique",
+    )
+
+    assert dossier["matching_art91_code"] == "annexe4_fourn_it_logiciels"
+    assert dossier["matching_art91_line"] is None
+
+
+
 
 

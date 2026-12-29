@@ -819,6 +819,8 @@ async def get_buyer_dossier(
     year: Optional[int] = Query(None, description="Fiscal year (0 = all years, omit = current year)"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     title_hint: Optional[str] = Query(None, description="Tender title to resolve matching Art. 91 budget line"),
+    prestation_type: Optional[str] = Query(None, description="Official portal prestation_type to resolve exact Annexe 4 Art. 91 line"),
+    main_category: Optional[str] = Query(None, description="Tender macro category (Fournitures/Services/Travaux) to aid Annexe 4 matching"),
     source_type: str = Query("all", description="Contract scope: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
@@ -834,7 +836,8 @@ async def get_buyer_dossier(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     cache_key = (
         f"bergag:radar:e:{radar_epoch}:buyer360:{_norm_key_token(buyer_name.lower())}:"
-        f"{year if year is not None else ''}:{_norm_key_token(keyword)}:{_norm_key_token(title_hint)}:{source_type}"
+        f"{year if year is not None else ''}:{_norm_key_token(keyword)}:{_norm_key_token(title_hint)}:"
+        f"{_norm_key_token(prestation_type)}:{_norm_key_token(main_category)}:{source_type}"
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -848,6 +851,8 @@ async def get_buyer_dossier(
         title_keyword=keyword,
         title_hint=title_hint,
         source_type=source_type,
+        prestation_type=prestation_type,
+        main_category=main_category,
     )
     if not result.get("found"):
         raise HTTPException(status_code=404, detail=f"No award records found for buyer '{buyer_name}'")

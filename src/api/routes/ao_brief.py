@@ -729,14 +729,21 @@ def build_bdc_ai_prompt(
     art91_note = "- Plafond légal BDC (Art. 91) : 500 000,00 MAD TTC maximum (vérifier cumul annuel acheteur sur cette ligne)."
     buyer_hist_lines: List[str] = []
     if buyer_dossier and buyer_dossier.get("found"):
-        seg = buyer_dossier.get("matching_ligne")
+        seg = buyer_dossier.get("matching_art91_line") or (
+            None if buyer_dossier.get("matching_art91_label") else buyer_dossier.get("matching_ligne")
+        )
         if seg:
             rem_mad = float(seg.get("remaining_mad") or 0)
             art91_note = (
                 f"- Plafond Art. 91 (ligne '{seg.get('ligne_label')}') : {seg.get('exhaustion_pct', 0)}% consommé "
                 f"({float(seg.get('total_spent_mad') or 0):,.0f} / 500 000 DH — reste estimé : {rem_mad:,.0f} DH TTC). "
-                f"Concurrence sur ce secteur : {seg.get('distinct_winners_count', 0)} titulaire(s) sur {seg.get('bdc_count', 0)} BDC "
+                f"Concurrence sur cette ligne : {seg.get('distinct_winners_count', 0)} titulaire(s) sur {seg.get('bdc_count', 0)} BDC "
                 f"(leader : {seg.get('top_winner_name', 'N/A')} {seg.get('top_winner_share_pct', 0)}%)."
+            )
+        elif buyer_dossier.get("matching_art91_label"):
+            art91_note = (
+                f"- Plafond Art. 91 (Annexe 4 : '{buyer_dossier['matching_art91_label']}') : "
+                "0 BDC attribué recensé sur cette ligne sur l'exercice en cours (reste estimé : 500 000 DH TTC)."
             )
     if radar_awards:
         for aw in radar_awards[:5]:
@@ -1035,6 +1042,8 @@ async def generate_ao_ai_prompt(
                 buyer_dossier = await BuyerRadar(session).get_buyer_dossier(
                     buyer_name=buyer_name,
                     title_hint=getattr(t, "title", None),
+                    prestation_type=getattr(t, "prestation_type", None),
+                    main_category=getattr(t, "main_category", None),
                 )
             except Exception:
                 buyer_dossier = None

@@ -206,7 +206,7 @@
                             x-show="(docPreviewData?.alerts?.length || 0) > 2"
                             @click="showAllAlerts = !showAllAlerts"
                             class="text-[11px] font-semibold text-sky-500 hover:text-sky-400 underline underline-offset-2"
-                            x-text="showAllAlerts ? 'Réduire les alertes' : ('Voir les ' + docPreviewData.alerts.length + ' points à vérifier')"></button>
+                            x-text="showAllAlerts ? 'Réduire les alertes' : ('Voir les ' + (docPreviewData?.alerts?.length || 0) + ' points à vérifier')"></button>
                 </div>
 
                 <!-- Scrollable Content Body -->

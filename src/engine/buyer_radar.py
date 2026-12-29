@@ -1109,6 +1109,8 @@ class BuyerRadar:
         title_keyword: Optional[str] = None,
         title_hint: Optional[str] = None,
         source_type: str = "all",
+        prestation_type: Optional[str] = None,
+        main_category: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Builds a full Before-Sales & Article 91 intelligence dossier for a public buyer,
@@ -1949,6 +1951,44 @@ class BuyerRadar:
             if matching_ligne_label
             else None
         )
+        matching_art91_code: Optional[str] = None
+        matching_art91_label: Optional[str] = None
+        matching_art91_source: Optional[str] = None
+        if isinstance(prestation_type, str) and prestation_type.strip():
+            prest_res = resolve_legal_nature(nature_raw=prestation_type, explicit_nature_map=legal_natures_map)
+            p_code = prest_res.get("legal_nature_code")
+            if (
+                p_code
+                and p_code != UNRESOLVED_CODE
+                and not str(p_code).startswith("hors_champ_")
+                and isinstance(annexe4_cat.get(p_code), dict)
+            ):
+                matching_art91_code = str(p_code)
+                matching_art91_label = str(annexe4_cat[p_code].get("label") or p_code)
+                matching_art91_source = "portal"
+        if not matching_art91_code and isinstance(title_hint, str) and title_hint.strip():
+            macro_hint = main_category.strip() if isinstance(main_category, str) and main_category.strip() else None
+            sig_match = match_annexe4_signals(
+                title_hint,
+                annexe4_cat,
+                macro_category_hint=macro_hint,
+                title_text=title_hint,
+            )
+            s_code = sig_match.get("code") if isinstance(sig_match, dict) else None
+            if (
+                s_code
+                and s_code != UNRESOLVED_CODE
+                and not str(s_code).startswith("hors_champ_")
+                and isinstance(annexe4_cat.get(s_code), dict)
+            ):
+                matching_art91_code = str(s_code)
+                matching_art91_label = str(annexe4_cat[s_code].get("label") or s_code)
+                matching_art91_source = "signals"
+        matching_art91_line = (
+            next((yl for yl in art91_yaml_lines if yl.get("legal_nature_code") == matching_art91_code), None)
+            if matching_art91_code
+            else None
+        )
         zero_amount_bdc_count = sum(1 for x in all_bdcs if (x.get("amount_ttc") or 0.0) <= 0.0)
         total_bdc_mad = round(sum(x["amount_ttc"] for x in all_bdcs), 2)
         total_ao_mad = round(sum(x["amount_ttc"] for x in ao_awards), 2)
@@ -2447,6 +2487,10 @@ class BuyerRadar:
             "lignes_count": len(lignes_budgetaires),
             "matching_ligne_label": matching_ligne_label,
             "matching_ligne": matching_ligne,
+            "matching_art91_code": matching_art91_code,
+            "matching_art91_label": matching_art91_label,
+            "matching_art91_source": matching_art91_source,
+            "matching_art91_line": matching_art91_line if st_clean != "ao" else None,
             "overall_concentration": overall_conc,
             "ao_concentration": ao_conc,
             "lignes_budgetaires": lignes_budgetaires if st_clean != "ao" else [],

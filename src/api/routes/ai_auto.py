@@ -3720,6 +3720,17 @@ async def analyze_bpde_line_endpoint(
             "evidence": ev,
         }
 
+    prev_plan = plans.get(ref_key) if isinstance(plans.get(ref_key), dict) else None
+    if prev_plan and prev_plan.get("line_total_base_ht"):
+        prev_tot = float(prev_plan.get("line_total_base_ht") or 0.0)
+        new_tot = float(plan.get("line_total_base_ht") or 0.0)
+        delta_pct = round(((new_tot - prev_tot) / prev_tot) * 100.0, 1) if prev_tot > 0 else 0.0
+        plan["previous_plan_summary"] = {
+            "total_jh_base": prev_plan.get("total_jh_base"),
+            "line_total_base_ht": prev_tot,
+            "delta_pct": delta_pct,
+        }
+
     plans[ref_key] = plan
     meta["bpde_line_plans"] = plans
     if prep is None:
@@ -3742,6 +3753,110 @@ async def analyze_bpde_line_endpoint(
         "cache_hit": False,
         "portal_id": int(portal_id),
         "evidence": ev,
+        "plan": plan,
+    }
+
+
+class BpdeLineParametricRequest(BaseModel):
+    ref: str
+    designation: str = ""
+    unit: Optional[str] = None
+    qty: Optional[float] = 1.0
+    service_archetype: Optional[str] = None
+    drivers: Dict[str, Any] = Field(default_factory=dict)
+    tjm_grid_ht: Optional[Dict[str, float]] = None
+
+
+@router.post("/api/tenders/{portal_id}/bpde/line-parametric")
+async def recalculate_bpde_line_parametric(
+    portal_id: int,
+    payload: BpdeLineParametricRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Zero-LLM deterministic parametric + PERT recalculation for ONE BPDE line from explicit sizing drivers."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from src.models.preparation import TenderPreparation
+    from src.engine.v3.bpde_line_grounder import (
+        _norm_ref,
+        compute_parametric_bpde_line_plan,
+        extract_bpde_line_pdf_evidence,
+    )
+    from src.engine.v3.cost_grounding import _resolve_tjm_grid
+
+    tenant_id = user.tenant_id
+    ref_key = _norm_ref(payload.ref)
+    if not ref_key:
+        raise HTTPException(status_code=400, detail="Référence BPDE requise.")
+
+    t = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)))).scalar_one_or_none()
+    src_type = str(getattr(t, "source_type", "ao") or "ao") if t is not None else "ao"
+
+    prep = (
+        await session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tenant_id,
+                TenderPreparation.portal_id == int(portal_id),
+            )
+        )
+    ).scalar_one_or_none()
+    meta = dict(prep.analysis_meta or {}) if prep is not None else {}
+    plans = dict(meta.get("bpde_line_plans") or {}) if isinstance(meta.get("bpde_line_plans"), dict) else {}
+    existing_plan = plans.get(ref_key) if isinstance(plans.get(ref_key), dict) else None
+
+    contract_signals = (existing_plan or {}).get("contract_signals") or None
+    if not contract_signals:
+        zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
+        if zip_path.exists():
+            dce_bundle = await asyncio.to_thread(
+                extract_dce_texts_for_prompt, zip_path, max_chars=80000, source_type=src_type
+            )
+            ev = await asyncio.to_thread(
+                extract_bpde_line_pdf_evidence,
+                dce_bundle,
+                ref=payload.ref,
+                designation=payload.designation or payload.ref,
+                unit=payload.unit,
+                qty=payload.qty,
+            )
+            contract_signals = ev.get("contract_signals") or {}
+
+    cfg = await load_ai_runtime_config(session)
+    tjm_grid = payload.tjm_grid_ht or _resolve_tjm_grid(cfg)
+    eff_qty = float(payload.qty) if (payload.qty is not None and payload.qty > 0) else 1.0
+
+    plan = compute_parametric_bpde_line_plan(
+        ref=payload.ref,
+        designation=payload.designation or payload.ref,
+        unit=payload.unit,
+        qty=eff_qty,
+        service_archetype=payload.service_archetype,
+        drivers=payload.drivers,
+        contract_signals=contract_signals,
+        existing_plan=existing_plan,
+        tjm_grid=tjm_grid,
+    )
+
+    plans[ref_key] = plan
+    meta["bpde_line_plans"] = plans
+    if prep is None:
+        prep = TenderPreparation(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            source_type=src_type,
+            analysis_meta=meta,
+            updated_by=f"bpde_parametric:{user.email}",
+        )
+        session.add(prep)
+    else:
+        prep.analysis_meta = meta
+        prep.updated_by = f"bpde_parametric:{user.email}"
+        flag_modified(prep, "analysis_meta")
+    await session.commit()
+
+    return {
+        "success": True,
+        "portal_id": int(portal_id),
         "plan": plan,
     }
 

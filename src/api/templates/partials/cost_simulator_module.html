@@ -133,15 +133,148 @@
                             </div>
                         </div>
 
+                        <!-- Snapshot Drift Warning (when forced re-analysis shifts total >15%) -->
+                        <div x-show="bpdeSimCurrentPlan.previous_plan_summary && Math.abs(Number(bpdeSimCurrentPlan.previous_plan_summary.delta_pct || 0)) >= 15"
+                             class="rounded-lg bg-amber-500/10 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                            <span x-text="'⚠️ Dérive IA détectée vs version précédente : ' + (bpdeSimCurrentPlan.previous_plan_summary?.delta_pct > 0 ? '+' : '') + bpdeSimCurrentPlan.previous_plan_summary?.delta_pct + '% (' + formatMad(bpdeSimCurrentPlan.previous_plan_summary?.line_total_base_ht) + ' → ' + formatMad(bpdeSimCurrentPlan.line_total_base_ht) + ' DH HT). Utilisez le modèle déterministe ci-dessous pour figer les hypothèses.'"></span>
+                        </div>
+
+                        <!-- Low-Confidence Gate Banner -->
+                        <div x-show="bpdeSimCurrentPlan.confidence === 'LOW'"
+                             class="rounded-lg bg-rose-500/10 border border-rose-500/40 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200 space-y-1">
+                            <div class="font-bold" x-text="'⛔ Confiance faible — ne pas chiffrer un forfait ferme sur une valeur unique' + (bpdeSimCurrentPlan.confidence_capped_reason ? ' (' + bpdeSimCurrentPlan.confidence_capped_reason + ')' : '')"></div>
+                            <div>Ajustez les paramètres de dimensionnement ci-dessous ou appliquez le <strong>P80 recommandé</strong> + réserve de risque.</div>
+                        </div>
+
+                        <!-- Deterministic PERT Summary Strip (O / PERT / P80 / P + Blended TJM + % Senior) -->
+                        <div x-show="bpdeSimCurrentPlan.wbs_tasks?.length"
+                             class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[11px]">
+                            <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
+                                <div class="text-[9px] uppercase text-slate-500 font-semibold">Optimiste (O)</div>
+                                <div class="font-mono font-bold text-slate-700 dark:text-slate-200" x-text="formatMad(bpdeSimPertStats.lowHt) + ' HT'"></div>
+                            </div>
+                            <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
+                                <div class="text-[9px] uppercase text-slate-500 font-semibold">PERT attendu (E)</div>
+                                <div class="font-mono font-bold text-slate-900 dark:text-white" x-text="formatMad(bpdeSimPertStats.pertHt) + ' HT'"></div>
+                            </div>
+                            <div class="rounded-lg bg-emerald-500/10 border border-emerald-500/40 px-2.5 py-1.5">
+                                <div class="text-[9px] uppercase text-emerald-700 dark:text-emerald-300 font-bold">P80 recommandé</div>
+                                <div class="font-mono font-extrabold text-emerald-700 dark:text-emerald-300" x-text="formatMad(bpdeSimPertStats.p80Ht) + ' HT'"></div>
+                            </div>
+                            <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
+                                <div class="text-[9px] uppercase text-slate-500 font-semibold">Pessimiste (P)</div>
+                                <div class="font-mono font-bold text-rose-700 dark:text-rose-300" x-text="formatMad(bpdeSimPertStats.highHt) + ' HT'"></div>
+                            </div>
+                            <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
+                                <div class="text-[9px] uppercase text-slate-500 font-semibold">TJM moyen / Mix</div>
+                                <div class="font-mono font-bold text-slate-700 dark:text-slate-200" x-text="formatMad(bpdeSimPertStats.blendedTjm) + ' · ' + bpdeSimPertStats.seniorSharePct + '% Sr'"></div>
+                            </div>
+                            <button type="button" @click="applyP80ToDraft()"
+                                    class="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 text-[10px] font-bold text-center transition-colors">
+                                Utiliser P80<br>comme PU HT
+                            </button>
+                        </div>
+
+                        <!-- Collapsible Deterministic Parametric Sizing Drivers (Zero-LLM, 0 Drift!) -->
+                        <div class="rounded-lg border bg-analysis-inset/60 overflow-hidden">
+                            <button type="button" @click="bpdeSimDriversOpen = !bpdeSimDriversOpen; if (bpdeSimDriversOpen) syncDriverDraftFromPlan()"
+                                    class="w-full px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-left text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-200/40 dark:hover:bg-slate-800/40">
+                                <span x-text="'📐 Paramètres déterministes (0 IA, reproductible à 100%)' + (bpdeSimCurrentPlan.service_archetype ? ' · ' + bpdeSimArchetypeLabel(bpdeSimCurrentPlan.service_archetype) : '')"></span>
+                                <span class="text-indigo-600 dark:text-indigo-300 font-semibold" x-text="bpdeSimDriversOpen ? 'Masquer ▴' : 'Ajuster ▾'"></span>
+                            </button>
+                            <div x-show="bpdeSimDriversOpen" x-cloak class="border-t p-3 space-y-3 text-[11px]">
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                    <label class="space-y-0.5 col-span-2 sm:col-span-1">
+                                        <span class="text-[10px] font-semibold text-slate-500">Modèle de service</span>
+                                        <select x-model="bpdeSimDriverDraft.service_archetype" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
+                                            <option value="tma_corrective_evolutive">TMA (Correctif + Évolutif)</option>
+                                            <option value="forfait_project">Forfait Projet (Build)</option>
+                                            <option value="audit_study">Audit / Étude / Conseil</option>
+                                            <option value="regie_fte">Régie / Jours-Hommes</option>
+                                        </select>
+                                    </label>
+                                    <label class="space-y-0.5">
+                                        <span class="text-[10px] font-semibold text-slate-500">Durée (mois)</span>
+                                        <input type="number" min="1" max="60" x-model.number="bpdeSimDriverDraft.duration_months" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5">
+                                        <span class="text-[10px] font-semibold text-slate-500">Complexité</span>
+                                        <select x-model="bpdeSimDriverDraft.complexity" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
+                                            <option value="S">S (Simple ×0.7)</option>
+                                            <option value="M">M (Standard ×1.0)</option>
+                                            <option value="L">L (Complexe ×1.45)</option>
+                                        </select>
+                                    </label>
+                                    <label class="space-y-0.5">
+                                        <span class="text-[10px] font-semibold text-slate-500">SLA</span>
+                                        <select x-model="bpdeSimDriverDraft.sla_tier" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
+                                            <option value="standard">Heures ouvrées (×1.0)</option>
+                                            <option value="4h">SLA ≤ 4h (×1.25)</option>
+                                            <option value="24_7">24×7 / Astreinte (×1.55)</option>
+                                        </select>
+                                    </label>
+                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                        <span class="text-[10px] font-semibold text-slate-500">Tickets / mois</span>
+                                        <input type="number" min="0" max="500" x-model.number="bpdeSimDriverDraft.tickets_per_month" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                        <span class="text-[10px] font-semibold text-slate-500">Enveloppe Évolutif (JH)</span>
+                                        <input type="number" min="0" max="2000" x-model.number="bpdeSimDriverDraft.evolutive_jh" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                        <span class="text-[10px] font-semibold text-slate-500">Nb modules</span>
+                                        <input type="number" min="1" max="40" x-model.number="bpdeSimDriverDraft.module_count" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                        <span class="text-[10px] font-semibold text-slate-500">Nb intégrations / API</span>
+                                        <input type="number" min="0" max="20" x-model.number="bpdeSimDriverDraft.integration_count" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5">
+                                        <span class="text-[10px] font-semibold text-slate-500">Taux d'occupation (%)</span>
+                                        <input type="number" min="50" max="100" x-model.number="bpdeSimDriverDraft.utilization_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5">
+                                        <span class="text-[10px] font-semibold text-slate-500">Structure / outils (%)</span>
+                                        <input type="number" min="0" max="50" x-model.number="bpdeSimDriverDraft.overhead_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                    <label class="space-y-0.5">
+                                        <span class="text-[10px] font-semibold text-slate-500">Réserve risque (%)</span>
+                                        <input type="number" min="0" max="50" x-model.number="bpdeSimDriverDraft.risk_buffer_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    </label>
+                                </div>
+                                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                    <div class="flex flex-wrap gap-3 text-[10px] text-slate-600 dark:text-slate-300">
+                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_transition"> Transition-in
+                                        </label>
+                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_reversibility"> Réversibilité
+                                        </label>
+                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_warranty"> Garantie corrective
+                                        </label>
+                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_training"> Formation
+                                        </label>
+                                    </div>
+                                    <button type="button" @click="recalculateCurrentBpdeParametric()"
+                                            :disabled="bpdeSimRecalculating"
+                                            class="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 hover:opacity-90 disabled:opacity-50 text-white text-[11px] font-bold">
+                                        <span x-text="bpdeSimRecalculating ? 'Calcul…' : '⚙️ Recalculer WBS déterministe (0 IA)'"></span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Interactive Editable WBS Table (when EFFORT_WBS) -->
                         <template x-if="bpdeSimCurrentPlan.wbs_tasks?.length">
                             <div class="overflow-x-auto rounded-lg border">
                                 <table class="w-full text-[11px] text-left">
                                     <thead class="bg-analysis-inset border-b text-[10px] uppercase text-slate-500">
                                         <tr>
-                                            <th class="px-2.5 py-1.5">Tâche (issue du PDF)</th>
+                                            <th class="px-2.5 py-1.5">Tâche (source)</th>
                                             <th class="px-2.5 py-1.5">Profil</th>
-                                            <th class="px-2.5 py-1.5 text-right">Jours (JH édit.)</th>
+                                            <th class="px-2.5 py-1.5 text-right">Fourchette O / M / P</th>
                                             <th class="px-2.5 py-1.5 text-right">TJM HT</th>
                                             <th class="px-2.5 py-1.5 text-right">Coût HT</th>
                                         </tr>
@@ -150,8 +283,13 @@
                                         <template x-for="(wt, wIdx) in bpdeSimCurrentPlan.wbs_tasks" :key="'bwbs-' + wIdx">
                                             <tr>
                                                 <td class="px-2.5 py-1.5 font-sans">
-                                                    <div class="font-medium text-slate-800 dark:text-slate-100" x-text="wt.task"></div>
-                                                    <div x-show="wt.pdf_basis" class="text-[9px] text-slate-500" x-text="wt.pdf_basis"></div>
+                                                    <div class="flex flex-wrap items-center gap-1.5">
+                                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold font-mono"
+                                                              :class="wt.basis_type === 'CPS' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : (wt.basis_type === 'PARAMETRIC' ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300')"
+                                                              x-text="wt.basis_type === 'CPS' ? 'CPS' : (wt.basis_type === 'PARAMETRIC' ? 'PARAM' : 'HYP')"></span>
+                                                        <span class="font-medium text-slate-800 dark:text-slate-100" x-text="wt.task"></span>
+                                                    </div>
+                                                    <div x-show="wt.pdf_basis" class="text-[9px] text-slate-500 mt-0.5" x-text="wt.pdf_basis"></div>
                                                 </td>
                                                 <td class="px-2.5 py-1.5 font-sans">
                                                     <select x-model="wt.profile" @change="syncBpdeDraftFromWbs()"
@@ -162,14 +300,16 @@
                                                         <option value="lead">Chef de projet</option>
                                                     </select>
                                                 </td>
-                                                <td class="px-2.5 py-1.5 text-right">
+                                                <td class="px-2.5 py-1.5 text-right whitespace-nowrap">
+                                                    <span class="text-[9px] text-slate-400 mr-1" x-text="(wt.min_jh ?? wt.likely_jh) + ' /'"></span>
                                                     <input type="number" min="0" max="500" step="0.5" x-model.number="wt.likely_jh" @input="syncBpdeDraftFromWbs()"
-                                                           class="w-16 px-1.5 py-0.5 rounded border bg-analysis-inset text-right text-[11px]">
+                                                           class="w-14 px-1 py-0.5 rounded border bg-analysis-inset text-right text-[11px]">
+                                                    <span class="text-[9px] text-slate-400 ml-1" x-text="'/ ' + (wt.max_jh ?? wt.likely_jh)"></span>
                                                 </td>
                                                 <td class="px-2.5 py-1.5 text-right text-slate-500"
-                                                    x-text="formatMad((simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1))"></td>
+                                                    x-text="formatMad((bpdeSimCurrentPlan.tjm_grid_used?.[wt.profile] ?? simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1))"></td>
                                                 <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white"
-                                                    x-text="formatMad(Math.round(Number(wt.likely_jh || 0) * Number(simParams.jh_multiplier ?? 1) * Number(simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1)))"></td>
+                                                    x-text="formatMad(Math.round(Number(wt.likely_jh || 0) * Number(simParams.jh_multiplier ?? 1) * Number(bpdeSimCurrentPlan.tjm_grid_used?.[wt.profile] ?? simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1)))"></td>
                                             </tr>
                                         </template>
                                     </tbody>
@@ -182,6 +322,17 @@
                                         </tr>
                                     </tfoot>
                                 </table>
+                            </div>
+                        </template>
+
+                        <!-- Engineering Sanity Checks -->
+                        <template x-if="bpdeSimCurrentPlan.sanity_checks?.length">
+                            <div class="space-y-1">
+                                <template x-for="(sc, scIdx) in bpdeSimCurrentPlan.sanity_checks" :key="'bsc-' + scIdx">
+                                    <div class="rounded-lg border px-2.5 py-1.5 text-[11px]"
+                                         :class="sc.severity === 'danger' ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : (sc.severity === 'warning' ? 'bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-200' : 'bg-sky-500/10 border-sky-500/35 text-sky-800 dark:text-sky-200')"
+                                         x-text="(sc.severity === 'danger' ? '⛔ ' : (sc.severity === 'warning' ? '⚠️ ' : 'ℹ️ ')) + sc.message"></div>
+                                </template>
                             </div>
                         </template>
 

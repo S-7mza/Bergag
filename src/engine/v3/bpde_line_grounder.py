@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -41,8 +42,30 @@ _CROSS_CUTTING_TERMS = (
     "expert", "ingénieur", "ingenieur", "développeur", "developpeur", "livrable",
     "garantie", "délai", "delai", "pénalité", "penalite", "formation", "hébergement",
     "hebergement", "maintenance", "réception", "reception", "retenue", "caution",
-    "jours", "mois", "exigences techniques",
+    "jours", "mois", "exigences techniques", "tma", "mco", "sla", "évolutif", "evolutif",
+    "correctif", "ticket", "anomalie", "astreinte", "réversibilité", "reversibilite",
+    "environnement", "préproduction", "preproduction", "recette", "module", "api",
+    "sso", "ldap", "migration", "sécurité", "securite", "backlog", "sprint",
+    "unité d'œuvre", "unite d'oeuvre", "rétablissement", "retablissement",
 )
+
+_BOILERPLATE_ADMIN_TERMS = (
+    "cautionnement provisoire", "cautionnement définitif", "tribunal compétent",
+    "force majeure", "résiliation", "resiliation", "droit de timbre",
+    "impôts et taxes", "impots et taxes", "nanti", "nantissement",
+    "élection de domicile", "election de domicile",
+)
+
+_VALID_SERVICE_ARCHETYPES = {
+    "tma_corrective_evolutive",
+    "forfait_project",
+    "regie_fte",
+    "audit_study",
+}
+
+_COMPLEXITY_MULT = {"S": 0.7, "M": 1.0, "L": 1.45}
+_SLA_MULT = {"standard": 1.0, "4h": 1.25, "24_7": 1.55}
+_CONF_RISK_BUFFER = {"HIGH": 0.06, "MEDIUM": 0.15, "LOW": 0.25}
 
 _VALID_PROFILES = {"junior", "confirmed", "senior", "lead"}
 _VALID_ARCHETYPES = {
@@ -73,18 +96,62 @@ def _tokenize_line_keywords(designation: str) -> List[str]:
 
 
 def _extract_contract_signals(all_text: str) -> Dict[str, Any]:
-    """Quick deterministic signals from attached DCE docs (warranty, delay, penalty, team mentions)."""
+    """Quick deterministic signals from attached DCE docs (warranty, delay, SLA, TMA, team, volumes)."""
     low = (all_text or "").lower()
     signals: Dict[str, Any] = {}
     m_w = re.search(r"garantie\s+(?:de\s+)?(\d{1,2})\s*mois", low)
     if m_w:
         signals["warranty_months"] = int(m_w.group(1))
-    m_d = re.search(r"d[ée]lai\s+d['’]ex[ée]cution\s*(?:est\s+fix[ée]\s+[àa]|de|:)?\s*(\d{1,3})\s*(jours?|mois)", low)
+    m_d = re.search(
+        r"d[ée]lai\s+d['’]ex[ée]cution\s*(?:est\s+fix[ée]\s+[àa]|de|:)?\s*(\d{1,3})\s*(jours?|mois|an(?:s|n[ée]e)?)",
+        low,
+    )
     if m_d:
-        signals["execution_delay"] = f"{m_d.group(1)} {m_d.group(2)}"
+        unit_d = m_d.group(2)
+        val_d = int(m_d.group(1))
+        signals["execution_delay"] = f"{val_d} {unit_d}"
+        if "mois" in unit_d:
+            signals["duration_months"] = val_d
+        elif "an" in unit_d:
+            signals["duration_months"] = val_d * 12
+        elif "jour" in unit_d and val_d >= 20:
+            signals["duration_months"] = max(1, round(val_d / 30))
+    if "duration_months" not in signals:
+        m_dur = re.search(
+            r"dur[ée]e\s+(?:du\s+march[ée]|de\s+la\s+prestation|contractuelle)\s*(?:est\s+fix[ée]e\s+[àa]|de|:)?\s*(\d{1,2})\s*(mois|an(?:s|n[ée]e)?)",
+            low,
+        )
+        if m_dur:
+            v_dur = int(m_dur.group(1))
+            signals["duration_months"] = v_dur * 12 if "an" in m_dur.group(2) else v_dur
+
     m_p = re.search(r"paiement\s*(?:sous|de|:)?\s*(\d{2,3})\s*jours", low)
     if m_p:
         signals["payment_days"] = int(m_p.group(1))
+    m_rg = re.search(r"retenue\s+de\s+garantie\s*(?:de\s*)?(\d{1,2}(?:[.,]\d+)?)\s*%", low)
+    if m_rg:
+        signals["retenue_garantie_pct"] = float(m_rg.group(1).replace(",", "."))
+
+    # SLA & TMA signals
+    m_sla = re.search(r"(?:d[ée]lai\s+(?:d['’]intervention|de\s+r[ée]solution|de\s+r[ée]tablissement)|sla)[^.\n]{0,40}?(\d{1,2})\s*h(?:eures?)?", low)
+    if m_sla:
+        signals["sla_hours"] = int(m_sla.group(1))
+    signals["is_24_7"] = bool(re.search(r"\b(24\s*[h/x×]\s*7|h24|24/24|astreinte)\b", low))
+    signals["has_evo_and_corr"] = bool(
+        re.search(r"(?:évolutif|evolutif|évolutive|evolutive)", low)
+        and re.search(r"(?:correctif|corrective|anomalie|maintenance\s+corrective)", low)
+    )
+    signals["has_reversibility"] = bool(re.search(r"r[ée]versibilit[ée]|transfert\s+de\s+comp[ée]tences", low))
+    m_tk = re.search(r"(\d{1,4})\s*(?:tickets?|incidents?|anomalies?|demandes?)\s*(?:/|par)\s*mois", low)
+    if m_tk:
+        signals["tickets_per_month"] = int(m_tk.group(1))
+    m_jh = re.search(r"(\d{2,4})\s*(?:j\s*/\s*h|jh|jours[\s\-*]+hommes?)", low)
+    if m_jh:
+        signals["explicit_jh_cap"] = int(m_jh.group(1))
+    m_apps = re.search(r"(\d{1,2})\s*(?:applications?|plateformes?|portails?|syst[èe]mes?)", low)
+    if m_apps:
+        signals["app_count"] = int(m_apps.group(1))
+    signals["on_site_required"] = bool(re.search(r"\b(pr[ée]sence\s+sur\s+site|sur\s+site|r[ée]sident|in\s+situ)\b", low))
     signals["mentions_profiles"] = bool(re.search(r"\b(profil(?:s)?|cv\s+des|chef\s+de\s+projet|intervenants?)\b", low))
     signals["mentions_training"] = "formation" in low
     signals["mentions_hosting"] = bool(re.search(r"\b(h[ée]bergement|cloud|serveur|datacenter)\b", low))
@@ -107,8 +174,8 @@ def extract_bpde_line_pdf_evidence(
     designation: str,
     unit: Optional[str] = None,
     qty: Optional[float] = None,
-    max_excerpts: int = 6,
-    snippet_chars: int = 900,
+    max_excerpts: int = 8,
+    snippet_chars: int = 1100,
 ) -> Dict[str, Any]:
     """Deterministically pull the highest-relevance VERBATIM excerpts from DCE files for ONE BPDE line."""
     files = list((dce_bundle or {}).get("files_included") or [])
@@ -136,8 +203,8 @@ def extract_bpde_line_pdf_evidence(
         fn_low = fname.lower()
         file_bonus = 4 if "cps" in fn_low else (3 if any(k in fn_low for k in ("rc", "bpde", "bpu", "détail", "detail", "xlsx")) else 1)
 
-        capped = txt[:45000]
-        step = max(350, snippet_chars - 180)
+        capped = txt[:100000]
+        step = max(400, snippet_chars - 220)
         for start in range(0, len(capped), step):
             win = capped[start : start + snippet_chars].strip()
             if len(win) < 50:
@@ -146,15 +213,20 @@ def extract_bpde_line_pdf_evidence(
             matched_line = [kw for kw in line_kws if kw in w_low]
             matched_bg = [bg for bg in bigrams if bg in w_low]
             matched_cross = [ct for ct in _CROSS_CUTTING_TERMS if ct in w_low]
+            matched_admin = [at for at in _BOILERPLATE_ADMIN_TERMS if at in w_low]
             # Must hit at least one line keyword OR bigram OR strong cross-cutting term (profiles/warranty)
             if not matched_line and not matched_bg and len(matched_cross) < 2:
                 continue
+            admin_penalty = 5 if (matched_admin and not matched_bg and len(matched_line) < 2) else 0
             score = (
                 file_bonus
                 + len(matched_bg) * 8
                 + len(matched_line) * 4
-                + min(4, len(matched_cross)) * 2
+                + min(6, len(matched_cross)) * 2
+                - admin_penalty
             )
+            if score <= 0:
+                continue
             article = _find_nearest_article(capped, start)
             clean_snip = re.sub(r"[ \t]+", " ", win).strip()
             candidates.append((
@@ -246,25 +318,380 @@ def _parse_json_obj(raw_text: str) -> Dict[str, Any]:
     return {}
 
 
+def classify_service_billing_archetype(
+    designation: str,
+    unit: Optional[str] = None,
+    qty: Optional[float] = None,
+    combined_text: str = "",
+) -> str:
+    """Classify an IT/service BPDE line into its real billing/costing archetype."""
+    u = (unit or "").strip().lower()
+    des = (designation or "").strip().lower()
+    blob = f"{des}\n{(combined_text or '')[:6000].lower()}"
+
+    if re.search(r"\b(j\s*/\s*h|jh|jour(?:s)?[\s\-*]+homme(?:s)?|h\s*/\s*j|mois[\s\-/]*homme|homme[\s\-/]*mois)\b", u):
+        return "regie_fte"
+    if re.search(r"(tma|tierce\s+maintenance|maintenance\s+[ée]volutive|maintenance\s+corrective|mco|volet\s+[ée]volutif|volets?\s+[ée]volutifs?\s+et\s+correctifs?)", blob):
+        return "tma_corrective_evolutive"
+    if re.search(r"(audit|diagnostic|sch[ée]ma\s+directeur|[ée]tude\s+technique|conseil|assistance\s+[àa]\s+ma[îi]trise\s+d['’]ouvrage|amoa|formation\s+des)", des):
+        return "audit_study"
+    if re.search(r"(mise\s+[àa]\s+disposition|r[ée]sident|r[ée]gie|renfort\s+d['’][ée]quipe)", des):
+        return "regie_fte"
+    return "forfait_project"
+
+
+def compute_loaded_moroccan_tjm_grid(
+    base_grid: Optional[Dict[str, float]] = None,
+    *,
+    utilization_rate: float = 1.0,
+    overhead_pct: float = 0.0,
+) -> Dict[str, float]:
+    """Adjust base salary÷20 TJM grid for real productive utilization (e.g. 0.75) and overhead."""
+    util = max(0.45, min(1.0, float(_safe_float(utilization_rate, 1.0) or 1.0)))
+    ov = max(0.0, min(0.60, float(_safe_float(overhead_pct, 0.0) or 0.0)))
+    grid = dict(DEFAULT_MOROCCAN_TJM_GRID_HT)
+    if isinstance(base_grid, dict):
+        for k in ("junior", "confirmed", "senior", "lead"):
+            v = _safe_float(base_grid.get(k), None)
+            if v and v > 0:
+                grid[k] = float(v)
+    mult = (1.0 / util) * (1.0 + ov)
+    return {k: round(v * mult, 2) for k, v in grid.items()}
+
+
+def extract_default_sizing_drivers(
+    service_archetype: str,
+    contract_signals: Optional[Dict[str, Any]] = None,
+    *,
+    designation: str = "",
+    unit: Optional[str] = None,
+    qty: float = 1.0,
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """Build explicit editable sizing drivers and tag each as 'CPS' (extracted) or 'ASSUMPTION'."""
+    sig = contract_signals or {}
+    sources: Dict[str, str] = {}
+
+    if sig.get("duration_months"):
+        duration_months = max(1, min(60, int(sig["duration_months"])))
+        sources["duration_months"] = "CPS"
+    else:
+        duration_months = 12 if service_archetype == "tma_corrective_evolutive" else 3
+        sources["duration_months"] = "ASSUMPTION"
+
+    if sig.get("is_24_7"):
+        sla_tier = "24_7"
+        sources["sla_tier"] = "CPS"
+    elif sig.get("sla_hours") and int(sig["sla_hours"]) <= 4:
+        sla_tier = "4h"
+        sources["sla_tier"] = "CPS"
+    else:
+        sla_tier = "standard"
+        sources["sla_tier"] = "CPS" if sig.get("sla_hours") else "ASSUMPTION"
+
+    if sig.get("tickets_per_month"):
+        tickets_per_month = max(1, min(500, int(sig["tickets_per_month"])))
+        sources["tickets_per_month"] = "CPS"
+    else:
+        tickets_per_month = 8
+        sources["tickets_per_month"] = "ASSUMPTION"
+
+    if sig.get("explicit_jh_cap"):
+        evolutive_jh = max(5, min(2000, int(sig["explicit_jh_cap"])))
+        sources["evolutive_jh"] = "CPS"
+    elif service_archetype == "regie_fte" and qty > 1:
+        evolutive_jh = int(round(qty))
+        sources["evolutive_jh"] = "CPS"
+    else:
+        evolutive_jh = 50 if service_archetype == "tma_corrective_evolutive" else 40
+        sources["evolutive_jh"] = "ASSUMPTION"
+
+    if sig.get("app_count"):
+        app_count = max(1, min(20, int(sig["app_count"])))
+        sources["app_count"] = "CPS"
+    else:
+        app_count = 1
+        sources["app_count"] = "ASSUMPTION"
+
+    drivers: Dict[str, Any] = {
+        "duration_months": duration_months,
+        "complexity": "M",
+        "sla_tier": sla_tier,
+        "app_count": app_count,
+        "tickets_per_month": tickets_per_month,
+        "evolutive_jh": evolutive_jh,
+        "module_count": 4,
+        "integration_count": 2,
+        "include_transition": service_archetype == "tma_corrective_evolutive",
+        "include_reversibility": bool(sig.get("has_reversibility", False)),
+        "include_warranty": bool(sig.get("warranty_months", 0) >= 6),
+        "include_training": bool(sig.get("mentions_training", False)),
+        "utilization_rate": 0.78,
+        "overhead_pct": 0.12,
+        "risk_buffer_pct": 0.15,
+    }
+    sources.setdefault("complexity", "ASSUMPTION")
+    sources.setdefault("module_count", "ASSUMPTION")
+    sources.setdefault("integration_count", "ASSUMPTION")
+    if sig.get("has_reversibility"):
+        sources["include_reversibility"] = "CPS"
+    if sig.get("warranty_months"):
+        sources["include_warranty"] = "CPS"
+    if sig.get("mentions_training"):
+        sources["include_training"] = "CPS"
+    return drivers, sources
+
+
+def _make_pert_task(
+    task: str,
+    profile: str,
+    likely_jh: float,
+    *,
+    low_ratio: float = 0.75,
+    high_ratio: float = 1.45,
+    basis_type: str = "PARAMETRIC",
+    pdf_basis: str = "",
+) -> Dict[str, Any]:
+    m = round(max(0.5, float(likely_jh)), 1)
+    o = round(max(0.5, m * low_ratio), 1)
+    p = round(max(m + 0.5, m * high_ratio), 1)
+    return {
+        "task": task,
+        "profile": profile if profile in _VALID_PROFILES else "confirmed",
+        "min_jh": o,
+        "likely_jh": m,
+        "max_jh": p,
+        "basis_type": basis_type,
+        "pdf_basis": pdf_basis or None,
+    }
+
+
+def build_parametric_wbs(
+    service_archetype: str,
+    drivers: Dict[str, Any],
+    *,
+    driver_sources: Optional[Dict[str, str]] = None,
+    contract_signals: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Deterministic, zero-drift WBS builder with locked profile mix & PERT bands."""
+    d_src = driver_sources or {}
+    sig = contract_signals or {}
+    arch = service_archetype if service_archetype in _VALID_SERVICE_ARCHETYPES else "forfait_project"
+    comp = _COMPLEXITY_MULT.get(str(drivers.get("complexity") or "M").upper(), 1.0)
+    sla_key = str(drivers.get("sla_tier") or "standard").lower()
+    sla_mult = _SLA_MULT.get(sla_key, 1.0)
+    months = max(1, min(60, int(_safe_float(drivers.get("duration_months"), 12) or 12)))
+    apps = max(1, min(20, int(_safe_float(drivers.get("app_count"), 1) or 1)))
+    tickets_mo = max(0, min(500, int(_safe_float(drivers.get("tickets_per_month"), 8) or 8)))
+    evo_jh = max(0.0, float(_safe_float(drivers.get("evolutive_jh"), 40) or 40))
+    modules = max(1, min(40, int(_safe_float(drivers.get("module_count"), 4) or 4)))
+    integrations = max(0, min(20, int(_safe_float(drivers.get("integration_count"), 2) or 2)))
+
+    tasks: List[Dict[str, Any]] = []
+    if arch == "tma_corrective_evolutive":
+        if drivers.get("include_transition", True):
+            trans_jh = round((6.0 + 3.0 * apps) * comp, 1)
+            tasks.append(_make_pert_task(
+                "Transition-in : audit du code, environnements & prise en main",
+                "senior",
+                trans_jh,
+                low_ratio=0.75,
+                high_ratio=1.50,
+                basis_type="PARAMETRIC",
+                pdf_basis=f"{apps} app(s) × prise en main",
+            ))
+        if tickets_mo > 0:
+            corr_jh = round(months * tickets_mo * 0.35 * comp * sla_mult, 1)
+            b_type = "CPS" if (d_src.get("duration_months") == "CPS" and d_src.get("tickets_per_month") == "CPS") else "ASSUMPTION"
+            tasks.append(_make_pert_task(
+                f"MCO & Maintenance corrective ({months} mois, ~{tickets_mo} tickets/mois, SLA {sla_key})",
+                "confirmed",
+                corr_jh,
+                low_ratio=0.65,
+                high_ratio=1.60,
+                basis_type=b_type,
+                pdf_basis=f"{months}m × {tickets_mo} tk/m × 0.35j × {sla_mult} SLA",
+            ))
+        if evo_jh > 0:
+            evo_b_type = "CPS" if d_src.get("evolutive_jh") == "CPS" else "ASSUMPTION"
+            tasks.append(_make_pert_task(
+                "Volet évolutif — cadrage, conception & revue d'architecture (12%)",
+                "senior",
+                max(2.0, evo_jh * 0.12),
+                low_ratio=0.80,
+                high_ratio=1.35,
+                basis_type="PARAMETRIC",
+                pdf_basis="Ratio standard 12% du build évolutif",
+            ))
+            tasks.append(_make_pert_task(
+                "Volet évolutif — développement & intégration (enveloppe build)",
+                "confirmed",
+                evo_jh,
+                low_ratio=0.75 if evo_b_type == "ASSUMPTION" else 0.90,
+                high_ratio=1.50 if evo_b_type == "ASSUMPTION" else 1.20,
+                basis_type=evo_b_type,
+                pdf_basis="Enveloppe JH évolutif (CPS)" if evo_b_type == "CPS" else "Hypothèse JH évolutif à confirmer",
+            ))
+            tasks.append(_make_pert_task(
+                "QA, tests de non-régression & recette (22%)",
+                "confirmed",
+                max(2.0, evo_jh * 0.22),
+                low_ratio=0.80,
+                high_ratio=1.40,
+                basis_type="PARAMETRIC",
+                pdf_basis="Ratio standard 22% du build",
+            ))
+            tasks.append(_make_pert_task(
+                "Déploiement, CI/CD, mise en production & doc (8%)",
+                "senior",
+                max(1.5, evo_jh * 0.08),
+                low_ratio=0.80,
+                high_ratio=1.35,
+                basis_type="PARAMETRIC",
+                pdf_basis="Ratio standard 8% du build",
+            ))
+        # Governance / COPIL scales with duration
+        gov_jh = round(max(2.0, months * 0.75), 1)
+        tasks.append(_make_pert_task(
+            f"Pilotage, COPIL mensuel & reporting SLA ({months} mois)",
+            "lead",
+            gov_jh,
+            low_ratio=0.80,
+            high_ratio=1.30,
+            basis_type="PARAMETRIC",
+            pdf_basis="0.75 JH/mois de gouvernance",
+        ))
+        if drivers.get("include_reversibility"):
+            tasks.append(_make_pert_task(
+                "Réversibilité & transfert de compétences",
+                "senior",
+                round(max(4.0, 3.0 * apps * comp), 1),
+                low_ratio=0.75,
+                high_ratio=1.40,
+                basis_type="CPS" if sig.get("has_reversibility") else "PARAMETRIC",
+                pdf_basis="Clause de réversibilité CPS" if sig.get("has_reversibility") else "Option réversibilité",
+            ))
+    elif arch == "audit_study":
+        base_study = round((10.0 + 3.0 * apps) * comp, 1)
+        tasks = [
+            _make_pert_task("Cadrage, collecte documentaire & entretiens", "lead", base_study * 0.25, basis_type="PARAMETRIC", pdf_basis="25% charge étude"),
+            _make_pert_task("Diagnostic & analyse technique / fonctionnelle", "senior", base_study * 0.45, basis_type="PARAMETRIC", pdf_basis="45% charge étude"),
+            _make_pert_task("Ateliers de restitution & plan d'action", "senior", base_study * 0.20, basis_type="PARAMETRIC", pdf_basis="20% charge étude"),
+            _make_pert_task("Rédaction des livrables finaux", "confirmed", max(2.0, base_study * 0.15), basis_type="PARAMETRIC", pdf_basis="15% charge étude"),
+        ]
+    else:
+        # forfait_project (or regie_fte fallback when WBS requested)
+        build_jh = round((modules * 8.0 + integrations * 5.0) * comp, 1)
+        tasks = [
+            _make_pert_task("Cadrage fonctionnel, UX/UI & architecture", "senior", max(3.0, build_jh * 0.15), basis_type="PARAMETRIC", pdf_basis="Ratio 15% du build"),
+            _make_pert_task(f"Développement ({modules} modules) & intégrations ({integrations})", "confirmed", build_jh, low_ratio=0.70, high_ratio=1.55, basis_type="ASSUMPTION", pdf_basis=f"{modules} mod. × 8j + {integrations} int. × 5j"),
+            _make_pert_task("Sécurité, performance & revue de code", "senior", max(2.0, build_jh * 0.10), basis_type="PARAMETRIC", pdf_basis="Ratio 10% du build"),
+            _make_pert_task("QA, tests & accompagnement recette", "confirmed", max(3.0, build_jh * 0.22), basis_type="PARAMETRIC", pdf_basis="Ratio 22% du build"),
+            _make_pert_task("Déploiement, mise en production & documentation", "senior", max(2.0, build_jh * 0.08), basis_type="PARAMETRIC", pdf_basis="Ratio 8% du build"),
+        ]
+        if drivers.get("include_training"):
+            tasks.append(_make_pert_task("Formation des utilisateurs & administrateurs", "confirmed", round(max(2.0, 2.0 * comp), 1), basis_type="CPS" if sig.get("mentions_training") else "PARAMETRIC", pdf_basis="Formation exigée CPS"))
+        if drivers.get("include_warranty"):
+            w_m = sig.get("warranty_months") or 12
+            tasks.append(_make_pert_task(f"Réserve garantie corrective ({w_m} mois)", "confirmed", max(2.0, build_jh * 0.10), low_ratio=0.50, high_ratio=1.60, basis_type="CPS" if sig.get("warranty_months") else "PARAMETRIC", pdf_basis=f"Ratio 10% build · garantie {w_m}m"))
+    return tasks
+
+
+def evaluate_costing_sanity_checks(
+    *,
+    total_jh_min: float,
+    total_jh_base: float,
+    total_jh_max: float,
+    senior_share_pct: float,
+    confidence: str,
+    contract_signals: Optional[Dict[str, Any]] = None,
+    sizing_drivers: Optional[Dict[str, Any]] = None,
+    missing_from_pdf: Optional[List[str]] = None,
+) -> List[Dict[str, str]]:
+    """Deterministic engineering sanity checks on effort, profile mix, spread & feasibility."""
+    checks: List[Dict[str, str]] = []
+    sig = contract_signals or {}
+    drv = sizing_drivers or {}
+
+    if total_jh_min > 0 and (total_jh_max / total_jh_min) >= 2.0:
+        checks.append({
+            "code": "wide_spread",
+            "severity": "warning",
+            "message": f"Forte incertitude : fourchette max/min = {total_jh_max / total_jh_min:.1f}×. Demander éclaircissement écrit ou provisionner P80.",
+        })
+
+    months = _safe_float(drv.get("duration_months") or sig.get("duration_months"), None)
+    if months and months >= 3 and total_jh_base > 0:
+        fte = total_jh_base / (months * 20.0)
+        if fte < 0.35:
+            checks.append({
+                "code": "low_fte_density",
+                "severity": "info",
+                "message": f"Densité faible ({fte:.2f} ETP sur {int(months)} mois) — vérifier si le CPS exige une présence dédiée / sur site.",
+            })
+        elif fte > 4.0:
+            checks.append({
+                "code": "high_fte_density",
+                "severity": "warning",
+                "message": f"Charge lourde ({fte:.1f} ETP sur {int(months)} mois) — vérifier la capacité de staffing et le délai d'exécution.",
+            })
+
+    if total_jh_base >= 15:
+        if senior_share_pct > 50.0:
+            checks.append({
+                "code": "heavy_senior_mix",
+                "severity": "warning",
+                "message": f"Mix Senior/Lead élevé ({senior_share_pct:.0f}%) — risque de sur-chiffrage si les tâches de dev sont exécutables en Confirmé.",
+            })
+        elif senior_share_pct < 10.0:
+            checks.append({
+                "code": "light_senior_mix",
+                "severity": "warning",
+                "message": f"Encadrement Senior/Lead faible ({senior_share_pct:.0f}%) — sous-risque qualité/architecture.",
+            })
+
+    missing_cnt = len(missing_from_pdf or [])
+    if missing_cnt >= 2 or confidence == "LOW":
+        checks.append({
+            "code": "low_confidence_gate",
+            "severity": "danger",
+            "message": f"Confiance faible ({missing_cnt} donnée(s) manquante(s) dans le PDF) : ne pas soumettre un forfait ferme sur la valeur moyenne seule — utiliser P80 + réserve risque.",
+        })
+    return checks
+
+
 def compute_line_plan_totals(
     plan: Dict[str, Any],
     *,
     qty: float = 1.0,
     tjm_grid: Optional[Dict[str, float]] = None,
+    utilization_rate: Optional[float] = None,
+    overhead_pct: Optional[float] = None,
+    risk_buffer_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Deterministically calculate unit & line HT totals in Python from a line's WBS tasks or unit estimate."""
-    grid = dict(DEFAULT_MOROCCAN_TJM_GRID_HT)
-    if isinstance(tjm_grid, dict):
-        for k in ("junior", "confirmed", "senior", "lead"):
-            v = _safe_float(tjm_grid.get(k), None)
-            if v and v > 0:
-                grid[k] = float(v)
+    """Deterministically calculate PERT (O/E/P/P80/P90) unit & line HT totals in Python."""
+    if utilization_rate is not None or overhead_pct is not None:
+        grid = compute_loaded_moroccan_tjm_grid(
+            tjm_grid,
+            utilization_rate=utilization_rate if utilization_rate is not None else 1.0,
+            overhead_pct=overhead_pct if overhead_pct is not None else 0.0,
+        )
+    else:
+        grid = dict(DEFAULT_MOROCCAN_TJM_GRID_HT)
+        if isinstance(tjm_grid, dict):
+            for k in ("junior", "confirmed", "senior", "lead"):
+                v = _safe_float(tjm_grid.get(k), None)
+                if v and v > 0:
+                    grid[k] = float(v)
 
     eff_qty = qty if (qty and qty > 0) else 1.0
     raw_tasks = list(plan.get("wbs_tasks") or [])
     tasks_out: List[Dict[str, Any]] = []
     sum_min = sum_base = sum_max = 0.0
     total_jh_min = total_jh_base = total_jh_max = 0.0
+    pert_jh_sum = 0.0
+    pert_ht_sum = 0.0
+    pert_var_ht_sum = 0.0
+    senior_jh_sum = 0.0
 
     for wt in raw_tasks[:12]:
         if not isinstance(wt, dict):
@@ -276,39 +703,91 @@ def compute_line_plan_totals(
         min_jh = max(0.0, float(_safe_float(wt.get("min_jh"), 0.0) or 0.0))
         lik_jh = max(min_jh, float(_safe_float(wt.get("likely_jh"), min_jh) or min_jh))
         max_jh = max(lik_jh, float(_safe_float(wt.get("max_jh"), lik_jh) or lik_jh))
+        pert_jh = (min_jh + 4.0 * lik_jh + max_jh) / 6.0
+        sigma_jh = (max_jh - min_jh) / 6.0
         low_ht = round(min_jh * tjm, 2)
         base_ht = round(lik_jh * tjm, 2)
         high_ht = round(max_jh * tjm, 2)
+        pert_ht = round(pert_jh * tjm, 2)
+        sigma_ht = sigma_jh * tjm
+
         sum_min += low_ht
         sum_base += base_ht
         sum_max += high_ht
         total_jh_min += min_jh
         total_jh_base += lik_jh
         total_jh_max += max_jh
+        pert_jh_sum += pert_jh
+        pert_ht_sum += pert_ht
+        pert_var_ht_sum += sigma_ht * sigma_ht
+        if prof in ("senior", "lead"):
+            senior_jh_sum += lik_jh
+
+        basis_type = str(wt.get("basis_type") or "").upper()
+        if basis_type not in ("CPS", "PARAMETRIC", "ASSUMPTION"):
+            basis_type = "CPS" if wt.get("pdf_basis") else "ASSUMPTION"
+
         tasks_out.append({
             "task": str(wt.get("task") or "Tâche")[:160],
             "profile": prof,
             "min_jh": round(min_jh, 1),
             "likely_jh": round(lik_jh, 1),
             "max_jh": round(max_jh, 1),
+            "pert_jh": round(pert_jh, 1),
             "tjm_ht": tjm,
             "low_ht": low_ht,
             "base_ht": base_ht,
             "high_ht": high_ht,
+            "pert_ht": pert_ht,
+            "basis_type": basis_type,
             "pdf_basis": str(wt.get("pdf_basis") or "")[:120] or None,
         })
 
+    conf = str(plan.get("confidence") or "MEDIUM").upper()
+    rec_risk_pct = _CONF_RISK_BUFFER.get(conf, 0.15)
+    applied_risk_pct = max(0.0, min(0.50, float(risk_buffer_pct))) if risk_buffer_pct is not None else 0.0
+
     if tasks_out and sum_base > 0:
-        # WBS gives total effort cost for the whole line; PU = total / eff_qty
+        pert_sigma_ht = math.sqrt(pert_var_ht_sum)
+        p80_ht = round(pert_ht_sum + 0.84 * pert_sigma_ht, 2)
+        p90_ht = round(pert_ht_sum + 1.28 * pert_sigma_ht, 2)
+        recommended_bid_ht = round(p80_ht * (1.0 + applied_risk_pct), 2)
+        senior_share_pct = round((senior_jh_sum / total_jh_base) * 100.0, 1) if total_jh_base > 0 else 0.0
+        blended_tjm_ht = round(sum_base / total_jh_base, 2) if total_jh_base > 0 else 0.0
+        band_ratio = round(sum_max / sum_min, 2) if sum_min > 0 else None
         pu_min = round(sum_min / eff_qty, 2)
         pu_base = round(sum_base / eff_qty, 2)
         pu_max = round(sum_max / eff_qty, 2)
+        sanity_checks = evaluate_costing_sanity_checks(
+            total_jh_min=total_jh_min,
+            total_jh_base=total_jh_base,
+            total_jh_max=total_jh_max,
+            senior_share_pct=senior_share_pct,
+            confidence=conf,
+            contract_signals=plan.get("contract_signals"),
+            sizing_drivers=plan.get("sizing_drivers"),
+            missing_from_pdf=plan.get("missing_from_pdf"),
+        )
         return {
             **plan,
             "wbs_tasks": tasks_out,
             "total_jh_min": round(total_jh_min, 1),
             "total_jh_base": round(total_jh_base, 1),
             "total_jh_max": round(total_jh_max, 1),
+            "pert_total_jh": round(pert_jh_sum, 1),
+            "pert_total_ht": round(pert_ht_sum, 2),
+            "pert_sigma_ht": round(pert_sigma_ht, 2),
+            "p80_total_ht": p80_ht,
+            "p90_total_ht": p90_ht,
+            "recommended_bid_ht": recommended_bid_ht,
+            "blended_tjm_ht": blended_tjm_ht,
+            "senior_share_pct": senior_share_pct,
+            "confidence_band_ratio": band_ratio,
+            "risk_buffer_pct_recommended": rec_risk_pct,
+            "risk_buffer_pct_applied": applied_risk_pct,
+            "utilization_rate_applied": utilization_rate,
+            "overhead_pct_applied": overhead_pct,
+            "sanity_checks": sanity_checks,
             "pu_ht_min": pu_min,
             "pu_ht_base": pu_base,
             "pu_ht_max": pu_max,
@@ -330,6 +809,18 @@ def compute_line_plan_totals(
         "total_jh_min": 0.0,
         "total_jh_base": 0.0,
         "total_jh_max": 0.0,
+        "pert_total_jh": 0.0,
+        "pert_total_ht": round(u_base * eff_qty, 2) if u_base > 0 else None,
+        "pert_sigma_ht": 0.0,
+        "p80_total_ht": round(u_max * eff_qty, 2) if u_base > 0 else None,
+        "p90_total_ht": round(u_max * eff_qty, 2) if u_base > 0 else None,
+        "recommended_bid_ht": round(u_max * eff_qty * (1.0 + applied_risk_pct), 2) if u_base > 0 else None,
+        "blended_tjm_ht": 0.0,
+        "senior_share_pct": 0.0,
+        "confidence_band_ratio": round(u_max / u_min, 2) if u_min > 0 else None,
+        "risk_buffer_pct_recommended": rec_risk_pct,
+        "risk_buffer_pct_applied": applied_risk_pct,
+        "sanity_checks": [],
         "pu_ht_min": round(u_min, 2) if u_base > 0 else None,
         "pu_ht_base": round(u_base, 2) if u_base > 0 else None,
         "pu_ht_max": round(u_max, 2) if u_base > 0 else None,
@@ -338,6 +829,71 @@ def compute_line_plan_totals(
         "line_total_max_ht": round(u_max * eff_qty, 2) if u_base > 0 else None,
         "tjm_grid_used": grid,
     }
+
+
+def compute_parametric_bpde_line_plan(
+    *,
+    ref: str,
+    designation: str,
+    unit: Optional[str],
+    qty: float,
+    service_archetype: Optional[str] = None,
+    drivers: Optional[Dict[str, Any]] = None,
+    contract_signals: Optional[Dict[str, Any]] = None,
+    existing_plan: Optional[Dict[str, Any]] = None,
+    tjm_grid: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
+    """Zero-LLM deterministic recalculation of a service BPDE line from explicit sizing drivers."""
+    sig = contract_signals or (existing_plan.get("contract_signals") if isinstance(existing_plan, dict) else None) or {}
+    arch = (service_archetype or "").strip().lower()
+    if arch not in _VALID_SERVICE_ARCHETYPES:
+        arch = classify_service_billing_archetype(designation, unit, qty, json.dumps(sig, ensure_ascii=False))
+    def_drv, d_src = extract_default_sizing_drivers(arch, sig, designation=designation, unit=unit, qty=qty)
+    merged_drv = {**def_drv, **(drivers or {})}
+    if isinstance(existing_plan, dict) and isinstance(existing_plan.get("driver_sources"), dict):
+        for k, v in existing_plan["driver_sources"].items():
+            if k not in (drivers or {}):
+                d_src[k] = v
+    for k in (drivers or {}):
+        d_src[k] = "USER"
+
+    tasks = build_parametric_wbs(arch, merged_drv, driver_sources=d_src, contract_signals=sig)
+    missing = list((existing_plan or {}).get("missing_from_pdf") or [])
+    conf = str((existing_plan or {}).get("confidence") or "MEDIUM").upper()
+    assumed_cnt = sum(1 for v in d_src.values() if v == "ASSUMPTION")
+    if assumed_cnt >= 3 and len(missing) >= 2:
+        conf = "LOW"
+    elif assumed_cnt == 0 and len(missing) == 0:
+        conf = "HIGH"
+
+    util = _safe_float(merged_drv.get("utilization_rate"), None)
+    ov = _safe_float(merged_drv.get("overhead_pct"), None)
+    risk = _safe_float(merged_drv.get("risk_buffer_pct"), None)
+
+    plan_base: Dict[str, Any] = {
+        **(existing_plan or {}),
+        "ref": ref,
+        "designation": designation,
+        "unit": unit,
+        "qty": qty,
+        "archetype": "EFFORT_WBS",
+        "service_archetype": arch,
+        "sizing_drivers": merged_drv,
+        "driver_sources": d_src,
+        "contract_signals": sig,
+        "wbs_tasks": tasks,
+        "estimation_mode": "PARAMETRIC_ZERO_LLM",
+        "confidence": conf,
+        "missing_from_pdf": missing,
+    }
+    return compute_line_plan_totals(
+        plan_base,
+        qty=qty,
+        tjm_grid=tjm_grid,
+        utilization_rate=util,
+        overhead_pct=ov,
+        risk_buffer_pct=risk,
+    )
 
 
 async def analyze_bpde_line_from_pdfs(
@@ -397,8 +953,21 @@ async def analyze_bpde_line_from_pdfs(
     conf = str(parsed.get("confidence") or "MEDIUM").upper()
     if conf not in ("HIGH", "MEDIUM", "LOW"):
         conf = "MEDIUM"
+    missing_items = [str(x)[:180] for x in (parsed.get("missing_from_pdf") or [])[:6] if str(x).strip()]
+    confidence_capped_reason: Optional[str] = None
     if not excerpts:
         conf = "LOW"
+        confidence_capped_reason = "Aucun extrait PDF correspondant."
+    elif len(missing_items) >= 2 and conf != "LOW":
+        conf = "LOW"
+        confidence_capped_reason = f"{len(missing_items)} données essentielles absentes du PDF."
+
+    combined_excerpts_text = "\n".join(str(e.get("snippet") or "") for e in (excerpts or []))
+    contract_signals = _extract_contract_signals(combined_excerpts_text)
+    svc_arch = classify_service_billing_archetype(designation, unit, qty, combined_excerpts_text)
+    sizing_drivers, driver_sources = extract_default_sizing_drivers(
+        svc_arch, contract_signals, designation=designation, unit=unit, qty=qty
+    )
 
     clean_plan = {
         "ref": ref,
@@ -406,6 +975,11 @@ async def analyze_bpde_line_from_pdfs(
         "unit": unit,
         "qty": qty,
         "archetype": arch,
+        "service_archetype": svc_arch,
+        "sizing_drivers": sizing_drivers,
+        "driver_sources": driver_sources,
+        "contract_signals": contract_signals,
+        "estimation_mode": "AI_PDF_GROUNDED",
         "scope_summary": str(parsed.get("scope_summary") or "").strip()[:500],
         "requirements": [
             {
@@ -419,8 +993,9 @@ async def analyze_bpde_line_from_pdfs(
         "wbs_tasks": list(parsed.get("wbs_tasks") or []),
         "unit_estimate_ht": parsed.get("unit_estimate_ht") if isinstance(parsed.get("unit_estimate_ht"), dict) else {},
         "hidden_cost_flags": [str(x)[:160] for x in (parsed.get("hidden_cost_flags") or [])[:6] if str(x).strip()],
-        "missing_from_pdf": [str(x)[:180] for x in (parsed.get("missing_from_pdf") or [])[:6] if str(x).strip()],
+        "missing_from_pdf": missing_items,
         "confidence": conf,
+        "confidence_capped_reason": confidence_capped_reason,
         "model": res.get("model") or model,
         "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
         "latency_ms": lat_ms,
