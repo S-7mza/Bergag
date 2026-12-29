@@ -2772,11 +2772,21 @@ window.BergagDossierMixin = function () {
             try {
                 const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch-server`, {});
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    if (data && (data.downloading || data.status === 'downloading')) {
+                        this.ocrStatus = data;
+                        this.pollOcrStatus(this.tender.portal_id, 90);
+                        return true;
+                    }
                     if (!silent) Alpine.store('app').showToast('Pièces récupérées depuis le serveur !', 'success');
-                    const filesRes = await window.BergagAPI.get(`/api/tenders/${this.tender.portal_id}/attachment/files`);
-                    if (filesRes.ok) {
-                        const f = await filesRes.json();
-                        if (f && f.available) this.attachmentFiles = f;
+                    if (data && data.available) {
+                        this.attachmentFiles = data;
+                    } else {
+                        const filesRes = await window.BergagAPI.get(`/api/tenders/${this.tender.portal_id}/attachment/files`);
+                        if (filesRes.ok) {
+                            const f = await filesRes.json();
+                            if (f && f.available) this.attachmentFiles = f;
+                        }
                     }
                     this.pollOcrStatus(this.tender.portal_id);
                     return true;
@@ -2811,7 +2821,21 @@ window.BergagDossierMixin = function () {
                 return { active: true, pct: 38, step: 1, tone: 'indigo', label: 'Import du DCE (.ZIP) en cours…', sub: 'Extraction de l’archive', indeterminate: true };
             }
             if (this.attachmentFetchingServer) {
-                return { active: true, pct: 32, step: 1, tone: 'emerald', label: 'Téléchargement des pièces officielles…', sub: 'Récupération automatique depuis TGR', indeterminate: true };
+                return { active: true, pct: 20, step: 1, tone: 'emerald', label: 'Connexion au portail TGR…', sub: 'Récupération des pièces officielles', indeterminate: true };
+            }
+            if (st && st.status === 'downloading') {
+                const readB = Number(st.bytes_read || 0);
+                const totalB = Number(st.total_bytes || 0);
+                const fmtMb = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} Mo` : `${Math.max(1, Math.round(b / 1024))} Ko`);
+                const rawPct = Number(st.download_pct || 10);
+                const barPct = Math.min(44, Math.max(12, Math.round(10 + rawPct * 0.34)));
+                const sizeSub = totalB > 0
+                    ? `${fmtMb(readB)} / ${fmtMb(totalB)} (${rawPct}%) · flux TGR en arrière-plan`
+                    : (readB > 0 ? `${fmtMb(readB)} reçus · flux TGR en arrière-plan` : 'Initialisation du téléchargement TGR…');
+                return { active: true, pct: barPct, step: 1, tone: 'emerald', label: 'Téléchargement des pièces officielles…', sub: sizeSub, indeterminate: totalB === 0 };
+            }
+            if (st && st.status === 'download_error' && !hasFiles) {
+                return { active: true, pct: 100, step: 0, tone: 'rose', label: 'Téléchargement TGR interrompu', sub: st.error || 'Veuillez réessayer.', indeterminate: false, isError: true };
             }
             if (this.attachmentChecking && !hasFiles) {
                 return { active: true, pct: 16, step: 1, tone: 'slate', label: 'Vérification du dossier officiel…', sub: 'Lecture du cache serveur', indeterminate: true };
@@ -2936,11 +2960,22 @@ window.BergagDossierMixin = function () {
                 clearTimeout(this._ocrPollTimer);
                 this._ocrPollTimer = null;
             }
+            const prevStatus = this.ocrStatus?.status;
             const status = await this.fetchOcrStatus(pid);
-            if (status && status.status === 'running' && maxAttempts > 1) {
+            if (prevStatus === 'downloading' && status && status.status !== 'downloading' && status.status !== 'download_error') {
+                try {
+                    const filesRes = await window.BergagAPI.get(`/api/tenders/${pid}/attachment/files`);
+                    if (filesRes.ok) {
+                        const f = await filesRes.json();
+                        if (f && f.available) this.attachmentFiles = f;
+                    }
+                } catch {}
+            }
+            if (status && (status.status === 'running' || status.status === 'downloading') && maxAttempts > 1) {
+                const delayMs = status.status === 'downloading' ? 2000 : 1500;
                 this._ocrPollTimer = setTimeout(() => {
                     this.pollOcrStatus(pid, maxAttempts - 1);
-                }, 1500);
+                }, delayMs);
             }
             return status;
         },

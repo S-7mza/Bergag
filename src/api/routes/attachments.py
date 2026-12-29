@@ -392,17 +392,133 @@ def _inspect_ocr_status_sync(cache_file: Path, *, is_running: bool = False) -> D
     }
 
 
+_TGR_DOWNLOAD_TASKS: Dict[int, asyncio.Task] = {}
+_TGR_DOWNLOAD_PROGRESS: Dict[int, Dict[str, Any]] = {}
+
+
+def _ensure_background_tgr_download(
+    portal_id: int,
+    attachment_url: Optional[str],
+    cache_file: Path,
+) -> asyncio.Task:
+    """Start or reuse a deduplicated background TGR attachment stream so slow portal throttles never hit proxy timeouts."""
+    existing = _TGR_DOWNLOAD_TASKS.get(portal_id)
+    if existing is not None and not existing.done():
+        return existing
+
+    _TGR_DOWNLOAD_PROGRESS[portal_id] = {
+        "status": "downloading",
+        "bytes_read": 0,
+        "total_bytes": 0,
+        "download_pct": 5,
+        "error": None,
+    }
+
+    async def _runner() -> None:
+        from src.database.session import async_session_factory
+        from src.scraper.attachment_worker import wrap_as_tender_zip
+
+        client = PortalHttpClient(read_timeout_seconds=120.0)
+        try:
+            url = attachment_url
+            if not url:
+                spider = DetailSpider(client)
+                _, detail_data = await spider.fetch_detail(portal_id)
+                url = detail_data.get("attachment_url")
+            if not url:
+                _TGR_DOWNLOAD_PROGRESS[portal_id] = {
+                    "status": "download_error",
+                    "bytes_read": 0,
+                    "total_bytes": 0,
+                    "download_pct": 0,
+                    "error": "Aucune pièce jointe disponible sur TGR pour cet avis.",
+                }
+                return
+
+            def _on_prog(read_b: int, total_b: int) -> None:
+                pct = int(min(98, max(5, round((read_b / total_b) * 100)))) if total_b > 0 else 25
+                _TGR_DOWNLOAD_PROGRESS[portal_id] = {
+                    "status": "downloading",
+                    "bytes_read": read_b,
+                    "total_bytes": total_b,
+                    "download_pct": pct,
+                    "error": None,
+                }
+
+            raw_bytes = await client.download_binary(url, on_progress=_on_prog)
+            zip_bytes = wrap_as_tender_zip(raw_bytes, fallback_stem=f"tender_{portal_id}")
+            if not zip_bytes:
+                _TGR_DOWNLOAD_PROGRESS[portal_id] = {
+                    "status": "download_error",
+                    "bytes_read": len(raw_bytes),
+                    "total_bytes": len(raw_bytes),
+                    "download_pct": 0,
+                    "error": "Le fichier reçu depuis TGR n'est pas une archive ou pièce exploitable.",
+                }
+                return
+
+            tmp_file = cache_file.with_suffix(".zip.part")
+            tmp_file.write_bytes(zip_bytes)
+            tmp_file.replace(cache_file)
+            try:
+                async with async_session_factory() as db_s:
+                    row = (await db_s.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+                    if row is not None:
+                        row.attachment_available = True
+                        if url and not row.attachment_url:
+                            row.attachment_url = url
+                        await db_s.commit()
+            except Exception:
+                pass
+            _TGR_DOWNLOAD_PROGRESS.pop(portal_id, None)
+            schedule_background_attachment_extraction(portal_id, cache_file)
+        except Exception as exc:
+            logger.warning("Background TGR download failed for #%s: %s", portal_id, exc)
+            _TGR_DOWNLOAD_PROGRESS[portal_id] = {
+                "status": "download_error",
+                "bytes_read": 0,
+                "total_bytes": 0,
+                "download_pct": 0,
+                "error": f"Téléchargement TGR interrompu : {exc}",
+            }
+        finally:
+            await client.close()
+            _TGR_DOWNLOAD_TASKS.pop(portal_id, None)
+
+    task = asyncio.create_task(_runner(), name=f"tgr-dl-{portal_id}")
+    _TGR_DOWNLOAD_TASKS[portal_id] = task
+    return task
+
+
 @router.get("/tenders/{portal_id}/attachment/ocr-status")
 async def get_tender_ocr_status(
     portal_id: int,
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Reports live background OCR/text-extraction readiness for a tender's cached .zip archive."""
+    """Reports live background TGR download and OCR/text-extraction readiness for a tender's cached .zip archive."""
     import asyncio
     from src.scraper.attachment_worker import HAS_TESSERACT
 
     cache_file = Path("data/attachments") / f"tender_{portal_id}.zip"
     if not cache_file.exists() or cache_file.stat().st_size == 0:
+        dl_prog = _TGR_DOWNLOAD_PROGRESS.get(portal_id)
+        if dl_prog:
+            return {
+                "portal_id": portal_id,
+                "status": dl_prog.get("status", "downloading"),
+                "has_zip": False,
+                "bytes_read": dl_prog.get("bytes_read", 0),
+                "total_bytes": dl_prog.get("total_bytes", 0),
+                "download_pct": dl_prog.get("download_pct", 5),
+                "error": dl_prog.get("error"),
+                "files_total": 0,
+                "files_ready": 0,
+                "pages_total": 0,
+                "pages_read": 0,
+                "chars_extracted": 0,
+                "ocr_applied": False,
+                "ocr_available": HAS_TESSERACT,
+            }
         return {
             "portal_id": portal_id,
             "status": "no_archive",
@@ -632,27 +748,27 @@ async def fetch_single_tender_attachment_on_server(
         await session.commit()
     else:
         if not cache_file.exists() or cache_file.stat().st_size == 0:
-            attachment_url = t.attachment_url
-            client = PortalHttpClient()
+            task = _ensure_background_tgr_download(portal_id, t.attachment_url, cache_file)
             try:
-                if not attachment_url:
-                    spider = DetailSpider(client)
-                    _, detail_data = await spider.fetch_detail(portal_id)
-                    attachment_url = detail_data.get("attachment_url")
-                    if attachment_url:
-                        t.attachment_url = attachment_url
-                if not attachment_url:
-                    raise HTTPException(status_code=404, detail="Aucune pièce jointe disponible sur TGR pour cet avis.")
-                from src.scraper.attachment_worker import wrap_as_tender_zip
-                raw_bytes = await client.download_binary(attachment_url)
-                zip_bytes = wrap_as_tender_zip(raw_bytes, fallback_stem=f"tender_{portal_id}")
-                if not zip_bytes:
-                    raise HTTPException(status_code=502, detail="Le fichier reçu depuis TGR n'est ni une archive valide (.ZIP/.RAR) ni un document exploitable (.PDF/.DOC/.DOCX/Image).")
-                cache_file.write_bytes(zip_bytes)
-                t.attachment_available = True
-                await session.commit()
-            finally:
-                await client.close()
+                await asyncio.wait_for(asyncio.shield(task), timeout=8.0)
+            except asyncio.TimeoutError:
+                prog = _TGR_DOWNLOAD_PROGRESS.get(portal_id) or {"bytes_read": 0, "total_bytes": 0, "download_pct": 10}
+                return {
+                    "portal_id": portal_id,
+                    "available": False,
+                    "downloading": True,
+                    "status": "downloading",
+                    "bytes_read": prog.get("bytes_read", 0),
+                    "total_bytes": prog.get("total_bytes", 0),
+                    "download_pct": prog.get("download_pct", 10),
+                    "files": [],
+                }
+            if not cache_file.exists() or cache_file.stat().st_size == 0:
+                err_prog = _TGR_DOWNLOAD_PROGRESS.get(portal_id) or {}
+                raise HTTPException(
+                    status_code=502,
+                    detail=err_prog.get("error") or "Impossible de récupérer les pièces depuis TGR.",
+                )
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}" if t.attachment_url else None
 
     schedule_background_attachment_extraction(portal_id, cache_file)

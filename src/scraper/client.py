@@ -110,14 +110,27 @@ class PortalHttpClient:
         response.raise_for_status()
         return response.text
 
-    async def download_binary(self, url: str) -> bytes:
+    async def download_binary(self, url: str, *, on_progress=None) -> bytes:
         client = await self._get_client()
+        await self._ensure_session(client)
         await self._polite_delay()
 
         full_url = url if url.startswith("http") else f"{self.base_url}{url}"
-        response = await client.get(full_url)
-        response.raise_for_status()
-        return response.content
+        chunks: list[bytes] = []
+        bytes_read = 0
+        async with client.stream("GET", full_url) as response:
+            response.raise_for_status()
+            raw_cl = response.headers.get("content-length")
+            total_bytes = int(raw_cl) if (raw_cl and raw_cl.isdigit()) else 0
+            if on_progress:
+                on_progress(0, total_bytes)
+            async for chunk in response.aiter_bytes(chunk_size=32768):
+                if chunk:
+                    chunks.append(chunk)
+                    bytes_read += len(chunk)
+                    if on_progress:
+                        on_progress(bytes_read, total_bytes)
+        return b"".join(chunks)
 
     async def close(self):
         if self.client and not self.client.is_closed:
