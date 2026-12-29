@@ -371,13 +371,12 @@ async def execute_server_ai_run(
     from src.engine.ai_quota import get_quota_status, resolve_tenant_ai_auto_policy, sync_redis_quota_counter
     from src.engine.ai_runner import load_ai_runtime_config
     from src.profiles.loader import load_profile
-    from src.engine.similarity import AwardSimilarityEngine
+    from src.engine.award_similarity import AwardSimilarityEngine
     from src.engine.v3.gates import evaluate_release_gates
     from src.engine.v3.pipeline import run_v3_analysis_pipeline
     from src.models.ai_auto import AiAnalysisRun
-    from src.models.ao_detail import AoDetail
     from src.models.tenant import Tenant
-    from src.models.tender import Buyer, Tender
+    from src.models.tender import AoDetail, Buyer, Tender
 
     sf = session_factory or async_session_factory
     run_id = uuid.UUID(str(run_id_str))
