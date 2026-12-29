@@ -1305,15 +1305,17 @@ table.feed-data-table {
     table-layout: fixed;
     border-collapse: collapse;
 }
-table.feed-data-table col.col-score { width: 128px; }
-table.feed-data-table col.col-buyer { width: 196px; }
-table.feed-data-table col.col-deadline { width: 112px; }
-table.feed-data-table col.col-actions { width: 92px; }
+table.feed-data-table col.col-score { width: 176px; }
+table.feed-data-table col.col-id { width: 108px; }
+table.feed-data-table col.col-buyer { width: 172px; }
+table.feed-data-table col.col-deadline { width: 144px; }
+table.feed-data-table col.col-actions { width: 136px; }
 @media (min-width: 1280px) {
-    table.feed-data-table col.col-score { width: 136px; }
-    table.feed-data-table col.col-buyer { width: 224px; }
-    table.feed-data-table col.col-deadline { width: 120px; }
-    table.feed-data-table col.col-actions { width: 96px; }
+    table.feed-data-table col.col-score { width: 192px; }
+    table.feed-data-table col.col-id { width: 126px; }
+    table.feed-data-table col.col-buyer { width: 232px; }
+    table.feed-data-table col.col-deadline { width: 156px; }
+    table.feed-data-table col.col-actions { width: 140px; }
 }
 table.feed-data-table th,
 table.feed-data-table td {

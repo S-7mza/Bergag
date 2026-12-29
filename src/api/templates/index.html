@@ -2465,6 +2465,7 @@
                         <table class="feed-data-table w-full text-left border-collapse text-xs">
                             <colgroup>
                                 <col class="col-score">
+                                <col class="col-id">
                                 <col>
                                 <col class="col-buyer">
                                 <col class="col-deadline">
@@ -2473,22 +2474,37 @@
 
                             <thead>
                                 <tr class="bg-slate-950/90 border-b border-slate-800/90 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                                    <th class="py-2.5 pl-3.5 pr-2 select-none align-middle overflow-hidden">
+                                    <th class="py-3 pl-3.5 pr-2 select-none align-middle overflow-hidden">
+                                        <div class="feed-score-header">
+                                            <button type="button"
+                                                    @click.stop="toggleSort('score')"
+                                                    :class="isSortActive('score') ? 'text-emerald-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
+                                                    class="inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                                                    title="Trier par pertinence secteur">
+                                                <span>Pertinence</span>
+                                                <span x-show="sortBy === 'score_desc'" class="text-emerald-400 text-[10px]">▼</span>
+                                                <span x-show="sortBy === 'score_asc'" class="text-emerald-400 text-[10px]">▲</span>
+                                                <span x-show="!isSortActive('score')" class="text-slate-600 text-[10px]">⇅</span>
+                                            </button>
+                                        </div>
+                                    </th>
+
+                                    <th class="py-3 px-2 select-none align-middle overflow-hidden">
                                         <button type="button"
-                                                @click.stop="toggleSort('score')"
-                                                :class="isSortActive('score') ? 'text-emerald-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
-                                                class="inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
-                                                title="Trier par pertinence unifiée">
-                                            <span>Pertinence</span>
-                                            <span x-show="sortBy === 'score_desc'" class="text-emerald-400 text-[10px]">▼</span>
-                                            <span x-show="sortBy === 'score_asc'" class="text-emerald-400 text-[10px]">▲</span>
-                                            <span x-show="!isSortActive('score')" class="text-slate-600 text-[10px]">⇅</span>
+                                                @click.stop="toggleSort('id')"
+                                                :class="isSortActive('id') ? 'text-emerald-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
+                                                class="group inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                                                title="Trier par identifiant consultation (# ID)">
+                                            <span>ID &amp; Réf</span>
+                                            <span x-show="sortBy === 'id_desc'" class="text-emerald-400 text-[10px]">▼</span>
+                                            <span x-show="sortBy === 'id_asc'" class="text-emerald-400 text-[10px]">▲</span>
+                                            <span x-show="!isSortActive('id')" class="text-slate-600 group-hover:text-slate-400 text-[10px]">⇅</span>
                                         </button>
                                     </th>
 
-                                    <th class="py-2.5 px-3 select-none align-middle overflow-hidden">
+                                    <th class="py-3 px-3 select-none align-middle overflow-hidden">
                                         <div class="flex items-center justify-between gap-2 min-w-0">
-                                            <span class="truncate">Consultation</span>
+                                            <span class="truncate">Objet de la consultation</span>
                                             <div class="flex items-center gap-1 shrink-0">
                                                 <button type="button"
                                                         x-show="sourceType === 'ao'"
@@ -2506,7 +2522,7 @@
                                                         :class="isSortActive('items') ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
                                                         class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal whitespace-nowrap"
                                                         title="Trier par nombre d'articles au devis">
-                                                    <span>Art.</span>
+                                                    <span>Articles</span>
                                                     <span x-show="sortBy === 'items_desc'" class="text-emerald-400 text-[9px]">▼</span>
                                                     <span x-show="sortBy === 'items_asc'" class="text-emerald-400 text-[9px]">▲</span>
                                                     <span x-show="!isSortActive('items')" class="text-slate-600 text-[9px]">⇅</span>
@@ -2515,11 +2531,11 @@
                                         </div>
                                     </th>
 
-                                    <th class="py-2.5 px-2.5 align-middle overflow-hidden">
-                                        <span class="block truncate">Acheteur &amp; Lieu</span>
+                                    <th class="py-3 px-2.5 align-middle overflow-hidden">
+                                        <span class="block truncate">Acheteur public &amp; Lieu</span>
                                     </th>
 
-                                    <th class="py-2.5 px-2.5 text-right select-none align-middle overflow-hidden">
+                                    <th class="py-3 px-2.5 text-right select-none align-middle overflow-hidden">
                                         <button type="button"
                                                 @click.stop="toggleSort('deadline')"
                                                 :class="isSortActive('deadline') ? 'text-amber-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
@@ -2532,8 +2548,8 @@
                                         </button>
                                     </th>
 
-                                    <th class="py-2.5 pl-2 pr-3.5 text-right align-middle overflow-hidden">
-                                        <span class="sr-only">Actions</span>
+                                    <th class="py-3 pl-2 pr-3.5 text-right align-middle overflow-hidden">
+                                        <span class="whitespace-nowrap">Actions</span>
                                     </th>
                                 </tr>
                             </thead>
@@ -2546,109 +2562,224 @@
                                         :class="{'row-alt': idx % 2 === 1, 'row-selected': selectedIndex === idx}"
                                         @click="openModal(item.portal_id)">
 
-                                        <!-- Score unifié (strictement compact) -->
-                                        <td class="py-2.5 pl-3.5 pr-2 align-middle">
-                                            <div class="flex flex-col items-start gap-0.5">
+                                        <!-- Score & Décision -->
+                                        <td class="py-2.5 pl-4 pr-2 align-middle">
+                                            <div class="flex flex-col items-start gap-1">
                                                 <template x-if="!window.BergagLabels?.isClosedTender(item)">
-                                                    <span :class="{
-                                                        'text-emerald-300 bg-emerald-500/[0.12] border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
-                                                        'text-amber-300 bg-amber-500/[0.12] border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
-                                                        'text-rose-300 bg-rose-500/[0.12] border-rose-500/35': item.decision_verdict === 'NO-GO'
-                                                    }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums whitespace-nowrap"
-                                                          :title="(item.xyz_evaluation ? ('Alignement ' + Math.round(item.xyz_evaluation.technical_fit_x ?? item.match_score) + '% · Valeur ' + Math.round(item.xyz_evaluation.commercial_value_y ?? 50) + '% · Accessibilité ' + Math.round(item.xyz_evaluation.win_probability_z ?? 50) + '%') : ('Score unifié : ' + Math.round(item.match_score) + '%')) + (item.priority_tier ? ' · ' + item.priority_tier : '') + (item.ai_matching?.primary_domain ? ' · ' + item.ai_matching.primary_domain : '')">
+                                                    <div class="flex items-center gap-1 whitespace-nowrap">
                                                         <span :class="{
-                                                            'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
-                                                            'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
-                                                            'bg-rose-400': item.decision_verdict === 'NO-GO'
-                                                        }" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
-                                                        <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
-                                                    </span>
-                                                </template>
-                                                <template x-if="window.BergagLabels?.isClosedTender(item)">
-                                                    <span :class="{
-                                                        'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': BergagLabels.closedOutcome(item).tone === 'emerald',
-                                                        'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': BergagLabels.closedOutcome(item).tone === 'amber',
-                                                        'bg-rose-500/[0.12] text-rose-300 border-rose-500/35': BergagLabels.closedOutcome(item).tone === 'rose',
-                                                        'bg-purple-500/[0.12] text-purple-300 border-purple-500/35': BergagLabels.closedOutcome(item).tone === 'purple'
-                                                    }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1 text-[11px] whitespace-nowrap"
-                                                          :title="'Alignement secteur : ' + Math.round(item.match_score || 0) + '%'">
-                                                        <span x-text="BergagLabels.closedOutcome(item).icon"></span>
-                                                        <span x-text="BergagLabels.closedOutcome(item).label"></span>
-                                                    </span>
-                                                </template>
-                                                <template x-if="item.alignment_feedback || item.antigravity_study">
-                                                    <div @click.stop class="flex items-center gap-1 mt-0.5 text-[10px] leading-none">
-                                                        <span x-show="item.antigravity_study" class="text-emerald-300 font-mono font-semibold" x-text="'🧠 ' + (item.antigravity_study?.priority_tier || '')"></span>
-                                                        <button x-show="item.alignment_feedback === 'aligned'" @click="toggleAlignment(item)" title="Confirmé aligné — cliquer pour réinitialiser" class="text-emerald-300/90 hover:text-emerald-200 font-medium">Aligné ✕</button>
-                                                        <button x-show="item.alignment_feedback === 'misaligned'" @click="toggleAlignment(item)" title="Signalé hors profil — cliquer pour réinitialiser" class="text-rose-300/90 hover:text-rose-200 font-medium">Hors profil ✕</button>
+                                                            'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
+                                                            'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
+                                                            'bg-rose-500/[0.12] text-rose-300 border-rose-500/35': item.decision_verdict === 'NO-GO'
+                                                        }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1.5 text-[11px] tabular-nums"
+                                                              :title="item.xyz_evaluation ? ('Alignement ' + Math.round(item.xyz_evaluation.technical_fit_x ?? item.match_score) + '% · Valeur ' + Math.round(item.xyz_evaluation.commercial_value_y ?? 50) + '% · Accessibilité ' + Math.round(item.xyz_evaluation.win_probability_z ?? 50) + '%') : ('Score unifié : ' + Math.round(item.match_score) + '%')">
+                                                            <span :class="{
+                                                                'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 70),
+                                                                'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 45 && item.match_score < 70),
+                                                                'bg-rose-400': item.decision_verdict === 'NO-GO'
+                                                            }" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
+                                                            <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
+                                                        </span>
+                                                        <template x-if="item.priority_tier && !item.antigravity_study">
+                                                            <span :class="{
+                                                                'bg-emerald-500/15 text-emerald-300 border-emerald-500/35': item.priority_tier === 'P1',
+                                                                'bg-sky-500/10 text-sky-300 border-sky-500/30': item.priority_tier === 'P2',
+                                                                'bg-slate-800/80 text-slate-400 border-slate-700/80': item.priority_tier !== 'P1' && item.priority_tier !== 'P2'
+                                                            }" class="px-1.5 py-0.5 rounded font-mono font-semibold border inline-flex items-center text-[10px]"
+                                                                  :title="item.priority_score != null ? ('Priorité globale (Fit + Valeur + Gain) : ' + Math.round(item.priority_score)) : 'Priorité globale'"
+                                                                  x-text="item.priority_tier"></span>
+                                                        </template>
+                                                        <template x-if="item.antigravity_study">
+                                                            <span class="px-1.5 py-0.5 rounded font-mono font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-[10px]"
+                                                                  :title="'Étude Experte (' + item.antigravity_study.priority_tier + ')'"
+                                                                  x-text="'🧠 ' + item.antigravity_study.priority_tier"></span>
+                                                        </template>
                                                     </div>
                                                 </template>
+                                                <template x-if="window.BergagLabels?.isClosedTender(item)">
+                                                    <div class="flex items-center gap-1 flex-wrap">
+                                                        <span :class="{
+                                                            'bg-emerald-500/[0.12] text-emerald-300 border-emerald-500/35': BergagLabels.closedOutcome(item).tone === 'emerald',
+                                                            'bg-amber-500/[0.12] text-amber-300 border-amber-500/35': BergagLabels.closedOutcome(item).tone === 'amber',
+                                                            'bg-rose-500/[0.12] text-rose-300 border-rose-500/35': BergagLabels.closedOutcome(item).tone === 'rose',
+                                                            'bg-purple-500/[0.12] text-purple-300 border-purple-500/35': BergagLabels.closedOutcome(item).tone === 'purple'
+                                                        }" class="px-2 py-0.5 rounded-md font-semibold border inline-flex items-center gap-1 text-[11px]">
+                                                            <span x-text="BergagLabels.closedOutcome(item).icon"></span>
+                                                            <span x-text="BergagLabels.closedOutcome(item).label"></span>
+                                                        </span>
+                                                        <span x-show="item.match_score != null"
+                                                              class="px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] border bg-slate-900/80 border-slate-700/80 text-slate-400"
+                                                              :title="'Alignement secteur : ' + Math.round(item.match_score || 0) + '%'"
+                                                              x-text="BergagLabels.sectorFitLabel(item.match_score)"></span>
+                                                    </div>
+                                                </template>
+
+                                                <div class="flex flex-wrap items-center gap-1">
+                                                    <template x-if="item.ai_matching?.primary_domain">
+                                                        <span class="px-1.5 py-0.5 rounded font-medium border border-indigo-500/25 bg-indigo-500/10 text-indigo-300/90 text-[10px] truncate max-w-[168px]"
+                                                              :title="item.ai_matching.primary_domain"
+                                                              x-text="item.ai_matching.primary_domain"></span>
+                                                    </template>
+
+                                                    <template x-if="item.dedicated_risk">
+                                                        <span class="px-1.5 py-0.5 rounded font-medium border text-[10px] inline-flex items-center gap-1"
+                                                              :class="item.dedicated_risk.level === 'high' ? 'border-amber-500/45 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-slate-800/80 text-slate-300'"
+                                                              :title="'Indice marché orienté : ' + (item.dedicated_risk.reasons || []).join(' • ')"
+                                                              x-text="(item.dedicated_risk.level === 'high' ? '⚠️ ' : '⏱️ ') + item.dedicated_risk.label"></span>
+                                                    </template>
+
+                                                    <!-- Compact Alignment Feedback -->
+                                                    <div @click.stop class="inline-flex items-center">
+                                                        <template x-if="item.alignment_feedback === 'aligned'">
+                                                            <button @click="toggleAlignment(item)"
+                                                                    title="Confirmé aligné avec le secteur. Cliquer pour réinitialiser."
+                                                                    class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors inline-flex items-center gap-1">
+                                                                <span>Aligné</span>
+                                                                <span class="text-[9px] opacity-60">✕</span>
+                                                            </button>
+                                                        </template>
+                                                        <template x-if="item.alignment_feedback === 'misaligned'">
+                                                            <button @click="toggleAlignment(item)"
+                                                                    title="Signalé hors secteur. Cliquer pour réinitialiser."
+                                                                    class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-colors inline-flex items-center gap-1">
+                                                                <span>Hors profil</span>
+                                                                <span class="text-[9px] opacity-60">✕</span>
+                                                            </button>
+                                                        </template>
+                                                        <template x-if="!item.alignment_feedback">
+                                                            <div class="inline-flex items-center gap-1.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                                                                <button @click="submitAlignment(item, true)"
+                                                                        title="Confirmer pertinent pour ce profil (+15% boost)"
+                                                                        class="feed-thumb-desktop p-1 rounded bg-slate-900/90 hover:bg-emerald-500/15 text-slate-400 hover:text-emerald-300 border border-slate-800 hover:border-emerald-500/30 transition-colors">
+                                                                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+                                                                </button>
+                                                                <button @click="submitAlignment(item, false)"
+                                                                        title="Signaler hors secteur / faux positif"
+                                                                        class="feed-thumb-desktop p-1 rounded bg-slate-900/90 hover:bg-rose-500/15 text-slate-500 hover:text-rose-300 border border-slate-800 hover:border-rose-500/30 transition-colors">
+                                                                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+                                                                </button>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                </div>
                                             </div>
                                         </td>
 
-                                        <!-- Consultation (strictement 2 lignes : Titre + Méta texte sobre) -->
-                                        <td class="py-2.5 px-3 align-middle overflow-hidden" data-title-box>
-                                            <div class="font-semibold text-slate-100 group-hover:text-emerald-300 truncate text-[13px] leading-snug tracking-tight transition-colors"
+                                        <!-- ID & Réf -->
+                                        <td class="py-2.5 px-2 align-middle font-mono overflow-hidden">
+                                            <div class="font-semibold text-slate-100 text-xs tabular-nums group-hover:text-emerald-400 transition-colors" x-text="'#' + item.portal_id"></div>
+                                            <div class="text-[11px] text-slate-400 truncate mt-0.5" :title="item.reference" x-text="item.reference"></div>
+                                        </td>
+
+                                        <!-- Objet de la Consultation -->
+                                        <td class="py-2.5 px-3 align-middle" data-title-box>
+                                            <div class="font-semibold text-slate-100 group-hover:text-emerald-300 line-clamp-2 break-words whitespace-normal text-[13px] leading-snug tracking-tight transition-colors"
                                                  data-preview-always="1"
                                                  :data-full-title="item.title"
                                                  :data-title-meta="'#' + item.portal_id + (item.reference ? ' • ' + item.reference : '') + (item.buyer_name ? ' • ' + item.buyer_name : '') + (item.execution_location ? ' • ' + item.execution_location : '') + (item.deadline_at ? ' • Clôture : ' + item.deadline_at : '') + ' • ' + (item.main_category === 'Fournitures' ? 'Matériel' : (item.main_category || 'Autre')) + ' (' + (item.line_item_count || 0) + ' art.)' + (item.source_type === 'ao' && item.ao_detail?.estimation_mad ? ' • Est. ' + Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH' : '')"
                                                  x-text="item.title"></div>
-                                            <div class="text-[11px] text-slate-400 truncate mt-0.5 font-mono tabular-nums flex items-center gap-1.5">
-                                                <span class="text-slate-300/90" x-text="'#' + item.portal_id"></span>
-                                                <span class="text-slate-600">·</span>
-                                                <span x-text="item.line_item_count + ' art.'"></span>
-                                                <span class="text-slate-600">·</span>
-                                                <span class="font-sans" x-text="item.main_category === 'Fournitures' ? 'Matériel' : item.main_category"></span>
-                                                <template x-if="item.source_type === 'ao' && item.ao_detail?.estimation_mad">
-                                                    <span class="text-emerald-300/90 font-semibold" x-text="'· ' + (item.ao_detail.estimation_mad >= 1000000 ? (item.ao_detail.estimation_mad / 1000000).toFixed(1).replace('.', ',') + ' M DH' : Math.round(item.ao_detail.estimation_mad / 1000) + ' k DH')"></span>
+                                            <button type="button" data-title-expand x-show="(item.title || '').length > 95" @click.stop class="mt-0.5 text-[10px] font-semibold text-emerald-400/90 hover:text-emerald-300">Voir tout ▾</button>
+                                            <div class="mt-1.5 flex items-center gap-2 flex-wrap">
+                                                <span class="bg-slate-800/80 text-slate-300 border border-slate-700/60 px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium"
+                                                      x-text="item.line_item_count + (item.line_item_count > 1 ? ' articles' : ' article')"></span>
+
+                                                <span :class="{
+                                                    'bg-sky-500/10 text-sky-300 border-sky-500/25': item.main_category === 'Fournitures',
+                                                    'bg-purple-500/10 text-purple-300 border-purple-500/25': item.main_category === 'Services',
+                                                    'bg-amber-500/10 text-amber-300 border-amber-500/25': item.main_category === 'Travaux'
+                                                }" class="px-2 py-0.5 rounded-md text-[10px] font-medium border inline-flex items-center gap-1.5 shrink-0">
+                                                    <span :class="{
+                                                        'bg-sky-400': item.main_category === 'Fournitures',
+                                                        'bg-purple-400': item.main_category === 'Services',
+                                                        'bg-amber-400': item.main_category === 'Travaux'
+                                                    }" class="w-1.5 h-1.5 rounded-full"></span>
+                                                    <span x-text="item.main_category === 'Fournitures' ? 'Matériel' : item.main_category"></span>
+                                                </span>
+
+                                                <template x-if="item.source_type === 'ao' && item.ao_detail">
+                                                    <span :class="item.ao_detail.estimation_mad ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25' : 'bg-slate-800/70 text-slate-400 border-slate-700/60'"
+                                                          class="px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-semibold border inline-flex items-center gap-1 shrink-0"
+                                                          :title="'Estimation MO : ' + (item.ao_detail.estimation_mad ? Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' • Caution : ' + (item.ao_detail.caution_provisoire_mad ? Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' • ' + (item.ao_detail.attribution_mode || 'Moins-disant')">
+                                                        <span>🏛️</span>
+                                                        <span x-text="item.ao_detail.estimation_mad ? ('Est. ' + Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Est. N/C'"></span>
+                                                    </span>
                                                 </template>
-                                                <template x-if="item.source_type === 'ao' && aoTypeInfo(item).allotmentShort">
-                                                    <span class="text-slate-400 font-sans" x-text="'· ' + aoTypeInfo(item).allotmentShort"></span>
+
+                                                <template x-if="item.source_type === 'ao' && item.ao_detail?.caution_provisoire_mad">
+                                                    <span class="bg-amber-500/10 text-amber-300 border border-amber-500/25 px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium shrink-0"
+                                                          :title="'Caution provisoire exigée : ' + Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"
+                                                          x-text="'Caution ' + Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></span>
                                                 </template>
-                                                <template x-if="item.source_type === 'ao' && aoTypeInfo(item).isOffreSpontanee">
-                                                    <span class="text-pink-300 font-sans font-semibold">· Offre spontanée</span>
+
+                                                <template x-if="item.source_type === 'ao'">
+                                                    <span class="inline-flex items-center gap-1 flex-wrap">
+                                                        <span class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border shrink-0"
+                                                              :class="aoTypeInfo(item).procedureClass"
+                                                              :title="'Procédure : ' + aoTypeInfo(item).procedureFull"
+                                                              x-text="aoTypeInfo(item).procedureShort"></span>
+                                                        <span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold border shrink-0"
+                                                              :class="aoTypeInfo(item).formClass"
+                                                              :title="aoTypeInfo(item).formFull + ' · ' + aoTypeInfo(item).confidenceLabel + (aoTypeInfo(item).evidence ? ' — ' + aoTypeInfo(item).evidence : '')"
+                                                              x-text="aoTypeInfo(item).formShort"></span>
+                                                        <span x-show="aoTypeInfo(item).allotmentShort"
+                                                              class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-medium border shrink-0"
+                                                              :class="aoTypeInfo(item).allotmentClass"
+                                                              x-text="aoTypeInfo(item).allotmentShort"></span>
+                                                        <span x-show="aoTypeInfo(item).isOffreSpontanee"
+                                                              class="px-1.5 py-0.5 rounded-md bg-pink-500/15 text-pink-300 border border-pink-500/35 text-[10px] font-bold shrink-0">💡 Offre spontanée</span>
+                                                    </span>
                                                 </template>
                                             </div>
                                         </td>
 
-                                        <!-- Acheteur & Lieu (2 lignes + alerte intégrité discrète) -->
+                                        <!-- Acheteur Public & Lieu -->
                                         <td class="py-2.5 px-2.5 align-middle overflow-hidden">
-                                            <div class="flex items-center gap-1 min-w-0">
-                                                <span class="font-medium text-slate-200 text-xs truncate" :title="item.buyer_name" x-text="item.buyer_name"></span>
-                                                <template x-if="item.dedicated_risk && item.dedicated_risk.level === 'high'">
-                                                    <span class="shrink-0 text-[11px] text-amber-400 cursor-help"
-                                                          :title="'Alerte marché orienté : ' + item.dedicated_risk.label + ((item.dedicated_risk.reasons || []).length ? ' — ' + item.dedicated_risk.reasons.join(' • ') : '')">⚠️</span>
-                                                </template>
+                                            <div class="font-medium text-slate-200 text-xs truncate" :title="item.buyer_name" x-text="item.buyer_name"></div>
+                                            <div class="text-[11px] text-slate-400 flex items-center gap-1 mt-1 truncate" :title="item.execution_location">
+                                                <svg class="w-3 h-3 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+                                                <span class="truncate" x-text="item.execution_location || 'Non précisé'"></span>
                                             </div>
-                                            <div class="text-[11px] text-slate-400 truncate mt-0.5" :title="item.execution_location" x-text="item.execution_location || 'Non précisé'"></div>
                                         </td>
 
-                                        <!-- Échéance (2 lignes sobres) -->
+                                        <!-- Échéance -->
                                         <td class="py-2.5 px-2.5 align-middle whitespace-nowrap text-right overflow-hidden">
-                                            <div class="font-mono tabular-nums text-xs font-semibold" :class="getCountdownUrgencyClass(item.deadline_at)" x-text="formatCountdownText(item.deadline_at)"></div>
-                                            <div class="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5" :title="item.deadline_at" x-text="(item.deadline_at || '').replace('/2026', '').replace('/2027', '/27')"></div>
+                                            <div class="font-mono tabular-nums text-xs font-semibold flex items-center justify-end gap-1.5"
+                                                 :class="getCountdownUrgencyClass(item.deadline_at)">
+                                                <template x-if="getCountdownUrgencyLevel(item.deadline_at) === 'critical'">
+                                                    <svg class="w-3.5 h-3.5 shrink-0 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
+                                                </template>
+                                                <template x-if="getCountdownUrgencyLevel(item.deadline_at) === 'soon'">
+                                                    <svg class="w-3.5 h-3.5 shrink-0 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                                                </template>
+                                                <template x-if="getCountdownUrgencyLevel(item.deadline_at) === 'normal'">
+                                                    <span class="relative inline-flex items-center justify-center w-5 h-5 shrink-0 text-slate-300" style="width:20px;height:20px;" aria-hidden="true">
+                                                        <svg width="20" height="20" style="width:20px;height:20px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                                            <rect x="3" y="4" width="18" height="18" rx="3"/>
+                                                            <line x1="16" y1="2" x2="16" y2="6"/>
+                                                            <line x1="8" y1="2" x2="8" y2="6"/>
+                                                            <line x1="3" y1="9" x2="21" y2="9"/>
+                                                        </svg>
+                                                        <span class="absolute text-[8px] leading-none font-bold font-mono tabular-nums text-slate-200 pointer-events-none" style="bottom:2.5px;font-size:8px;line-height:1;" x-text="getDeadlineDay(item.deadline_at)"></span>
+                                                    </span>
+                                                </template>
+                                                <span x-text="formatCountdownText(item.deadline_at)"></span>
+                                            </div>
+                                            <div class="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5" :title="item.deadline_at" x-text="item.deadline_at"></div>
                                         </td>
 
-                                        <!-- Actions (1 ligne : votes au survol + lien portail) -->
+                                        <!-- Actions -->
                                         <td class="py-2.5 pl-2 pr-3.5 align-middle whitespace-nowrap text-right overflow-hidden" @click.stop>
-                                            <div class="flex items-center justify-end gap-1">
-                                                <template x-if="!item.alignment_feedback">
-                                                    <div class="inline-flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                                                        <button @click="submitAlignment(item, true)"
-                                                                title="Pertinent pour ce profil"
-                                                                class="p-1 rounded hover:bg-emerald-500/15 text-slate-500 hover:text-emerald-300 transition-colors">
-                                                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
-                                                        </button>
-                                                        <button @click="submitAlignment(item, false)"
-                                                                title="Hors secteur / faux positif"
-                                                                class="p-1 rounded hover:bg-rose-500/15 text-slate-500 hover:text-rose-300 transition-colors">
-                                                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
-                                                        </button>
-                                                    </div>
-                                                </template>
+                                            <div class="flex items-center justify-end gap-1.5">
+                                                <button @click="openModal(item.portal_id)"
+                                                        title="Ouvrir la Fiche 60s interactive : chiffrage, couverture catalogue & arbitrage"
+                                                        class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-lg text-xs transition-all shadow-sm hover:shadow-emerald-500/20 active:scale-95 inline-flex items-center gap-1.5 shrink-0">
+                                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                                                    <span>Fiche</span>
+                                                </button>
+
                                                 <a :href="item.portal_url" target="_blank" rel="noopener noreferrer"
-                                                   title="Avis officiel marchespublics.gov.ma"
-                                                   class="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-white rounded-md transition-colors inline-flex items-center justify-center shrink-0">
+                                                   title="Consulter l'avis officiel sur marchespublics.gov.ma"
+                                                   class="p-1.5 bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition-colors border border-slate-700/70 inline-flex items-center justify-center shrink-0">
                                                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                                                 </a>
                                             </div>
@@ -2659,7 +2790,7 @@
                                 </template>
 
                                 <tr x-show="items.length === 0 && !loading">
-                                    <td colspan="5" class="py-16 text-center text-slate-400">
+                                    <td colspan="6" class="py-16 text-center text-slate-400">
                                         <svg class="w-8 h-8 text-slate-600 mx-auto mb-3" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                                         <div class="text-sm font-medium text-slate-200">Aucune opportunité ne correspond actuellement à vos critères.</div>
                                         <div x-show="marketPulse?.last_sync_display" x-cloak class="text-xs text-slate-400 mt-1" x-text="'Dernière vérification des données : ' + (marketPulse?.last_sync_display || '')"></div>
