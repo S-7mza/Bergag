@@ -3326,34 +3326,33 @@ async def _build_tender_pricing_intelligence(
             payload["is_sourced"] = True
             payload["v3_hydrated"] = True
 
-        # Attach 3 selling-price scenarios (from v3 analysis when available, else computed cleanly on full cost HT)
-        if v3_bridge and v3_bridge.get("pricing_scenarios") and not saved_override:
+        # Attach 3 selling-price scenarios computed strictly on live full cost HT so they always reconcile with line_estimates
+        full_cost = float(payload.get("base_cost_ht") or 0.0) + float(payload.get("logistics_cost_mad") or 0.0)
+        eff_tva = float(payload.get("tva_rate") if payload.get("tva_rate") is not None else default_tva)
+        if full_cost > 0:
+            payload["pricing_scenarios"] = [
+                {
+                    "key": sk,
+                    "name": sn,
+                    "margin_pct": sm,
+                    "margin_basis": "selling_price",
+                    "full_cost_ht": round(full_cost, 2),
+                    "selling_price_ht": round(full_cost / (1.0 - sm / 100.0), 2),
+                    "selling_price_ttc": round((full_cost / (1.0 - sm / 100.0)) * (1.0 + eff_tva / 100.0), 2),
+                    "margin_amount": round((full_cost / (1.0 - sm / 100.0)) - full_cost, 2),
+                    "recommended": sk == "balanced",
+                    "basis": "AI_V3" if hydrated_from_v3 else "COMPUTED",
+                }
+                for sk, sn, sm in [
+                    ("aggressive", "Agressif (Plancher)", 10.0),
+                    ("balanced", "Équilibré (Cible)", 25.0),
+                    ("comfort", "Confort", 35.0),
+                ]
+            ]
+        elif v3_bridge and v3_bridge.get("pricing_scenarios"):
             payload["pricing_scenarios"] = v3_bridge["pricing_scenarios"]
         else:
-            full_cost = float(payload.get("base_cost_ht") or 0.0) + float(payload.get("logistics_cost_mad") or 0.0)
-            eff_tva = float(payload.get("tva_rate") if payload.get("tva_rate") is not None else default_tva)
-            if full_cost > 0:
-                payload["pricing_scenarios"] = [
-                    {
-                        "key": sk,
-                        "name": sn,
-                        "margin_pct": sm,
-                        "margin_basis": "selling_price",
-                        "full_cost_ht": round(full_cost, 2),
-                        "selling_price_ht": round(full_cost / (1.0 - sm / 100.0), 2),
-                        "selling_price_ttc": round((full_cost / (1.0 - sm / 100.0)) * (1.0 + eff_tva / 100.0), 2),
-                        "margin_amount": round((full_cost / (1.0 - sm / 100.0)) - full_cost, 2),
-                        "recommended": sk == "balanced",
-                        "basis": "COMPUTED",
-                    }
-                    for sk, sn, sm in [
-                        ("aggressive", "Agressif (Plancher)", 10.0),
-                        ("balanced", "Équilibré (Cible)", 25.0),
-                        ("comfort", "Confort", 35.0),
-                    ]
-                ]
-            else:
-                payload["pricing_scenarios"] = []
+            payload["pricing_scenarios"] = []
 
         _attach_pricing_baselines(
             payload,

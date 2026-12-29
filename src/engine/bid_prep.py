@@ -474,6 +474,10 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
         )
     )
     if prefer_bpde:
+        ov_meta = meta.get("pricing_override") if isinstance(meta.get("pricing_override"), dict) else {}
+        apply_margin = bool(ov_meta.get("apply_margin_to_bpde") and ov_meta.get("target_margin_pct") is not None)
+        ov_m_pct = float(ov_meta.get("target_margin_pct") or 0.0) if apply_margin else 0.0
+        ov_m_basis = str(ov_meta.get("margin_basis") or "selling_price") if apply_margin else None
         out: List[Dict[str, Any]] = []
         for idx, b in enumerate(bpde_ovr, start=1):
             qty = b.get("qty") if b.get("qty") is not None else b.get("quantity")
@@ -491,7 +495,7 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
                 tva_f = float(tva) if tva is not None else 20.0
             except (TypeError, ValueError):
                 tva_f = 20.0
-            out.append({
+            row_d: Dict[str, Any] = {
                 "id": str(b.get("ref") or f"bpde-{idx}"),
                 "ref": str(b.get("ref") or f"P{idx}"),
                 "item_order": idx,
@@ -499,14 +503,19 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
                 "specs": str(b.get("specs") or ""),
                 "unit": str(b.get("unit") or "U"),
                 "quantity": qty_f if qty_f > 0 else 1.0,
-                "buy_price_ht": 0.0,
+                "buy_price_ht": round(pu_f, 2) if apply_margin else 0.0,
                 "sell_price_ht": round(pu_f, 2),
-                "margin_pct": 0.0,
+                "margin_pct": ov_m_pct if apply_margin else 0.0,
                 "tva_rate": tva_f,
                 "source_mode": "bpde_verified",
                 "lot_num": b.get("lot_num"),
                 "proof_doc": "Conforme au CPS / BPDE",
-            })
+            }
+            if apply_margin and ov_m_basis:
+                row_d["margin_basis"] = ov_m_basis
+            out.append(row_d)
+        if apply_margin:
+            normalize_financials(out, analysis_meta={"pricing_override": ov_meta})
         return out
     return s_items
 

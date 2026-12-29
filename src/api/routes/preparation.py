@@ -876,6 +876,7 @@ async def download_preparation_document(
         ov_copy = dict(meta_copy.get("pricing_override") or {})
         ov_copy["target_margin_pct"] = float(margin_pct)
         ov_copy["margin_basis"] = eff_basis
+        ov_copy["apply_margin_to_bpde"] = True
         meta_copy["pricing_override"] = ov_copy
         state["analysis_meta"] = meta_copy
         s_items = [dict(si) for si in (state.get("sourcing_items") or []) if isinstance(si, dict)]
