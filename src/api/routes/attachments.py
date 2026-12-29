@@ -49,6 +49,9 @@ def _normalize_ao_dce_url(raw_url: Optional[str], ao_obj: Optional[AoDetail], pi
     return None
 
 
+BROWSER_RENDERABLE_EXTS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".html", ".htm"}
+
+
 def _build_attachment_files_payload(
     cache_file: Path,
     portal_id: int,
@@ -56,7 +59,6 @@ def _build_attachment_files_payload(
     file_token: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Inspects a cached consultation ZIP archive and returns Folder Discovery metadata for browser/Office viewing."""
-    BROWSER_RENDERABLE_EXTS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".html", ".htm"}
     ft_suffix = f"&ft={quote(file_token)}" if file_token else ""
     files_list = []
     folder_names = set()
