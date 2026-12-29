@@ -182,3 +182,156 @@ def test_checkin_slots_and_best_windows_sum_to_100():
     assert best["best_day"] == "Vendredi"
     assert best["best_hour"] == 15
     assert best["best_hour_label"] == "15:00"
+
+
+def test_caution_enforcement_classifier_and_breakdown():
+    from src.engine.bdc_timing_analytics import (
+        build_friday_trap_audit,
+        classify_caution_enforcement_type,
+    )
+
+    # #419983 regression: POST_OPENING ("concurrent retenu") MUST override "sous peine de rejet"
+    assert (
+        classify_caution_enforcement_type(
+            "Le concurrent retenu doit transmettre par email, dans un délai de 24 heures, "
+            "la caution provisoire sous peine de rejet."
+        )
+        == "POST_OPENING_SOFT"
+    )
+    # #421539 regression: typo tolerance "appres la confirmation"
+    assert (
+        classify_caution_enforcement_type(
+            "Caution provisoire à déposer dans le délai de 24h appres la confirmation."
+        )
+        == "POST_OPENING_SOFT"
+    )
+    # #419086: explicit pre-opening + physical channel -> PRE_OPENING_HARD_CHANNEL
+    assert (
+        classify_caution_enforcement_type(
+            "Caution provisoire de 2 000 DH à déposer au bureau d'ordre avant l'ouverture des plis."
+        )
+        == "PRE_OPENING_HARD_CHANNEL"
+    )
+    # Explicit pre-opening text without separate channel -> PRE_OPENING_HARD_TEXT
+    assert (
+        classify_caution_enforcement_type(
+            "Caution provisoire exigée avant la date limite de dépôt des offres."
+        )
+        == "PRE_OPENING_HARD_TEXT"
+    )
+    # Explicit pre-opening time beats ambiguous concurrent mention
+    assert (
+        classify_caution_enforcement_type(
+            "Caution provisoire à envoyer par email à x@y.ma avant l'ouverture par le concurrent retenu."
+        )
+        == "PRE_OPENING_HARD_CHANNEL"
+    )
+    # Separate channel without timing -> CHANNEL_ONLY_AMBIGUOUS
+    assert (
+        classify_caution_enforcement_type(
+            "Caution provisoire de 5 000 DH (copie par email à marche@org.ma)."
+        )
+        == "CHANNEL_ONLY_AMBIGUOUS"
+    )
+    # #428854: bare amount -> AMBIGUOUS_VAGUE
+    assert (
+        classify_caution_enforcement_type("- Caution de 1 000 dhs - Catalogues et prospectus")
+        == "AMBIGUOUS_VAGUE"
+    )
+
+    audit = build_friday_trap_audit([
+        {
+            "portal_id": 419086,
+            "buyer": "Buyer Hard",
+            "weekday_py": 4,
+            "hr": 16,
+            "bank_hours": 0.5,
+            "deposit_status": "bank_deposit",
+            "deposit_amount": "2 000 DH",
+            "delivery_channel": "PHYSICAL_OFFICE",
+            "enforcement_type": "PRE_OPENING_HARD_CHANNEL",
+            "has_pdf": True,
+            "devis_received_count": 8,
+            "award_status": "attribue",
+            "pub_fr": "Fri 11/12 16:00",
+            "dl_fr": "Mon 14/12 09:00",
+            "garantie_excerpt": "Caution provisoire bureau d'ordre avant l'ouverture",
+        },
+        {
+            "portal_id": 428854,
+            "buyer": "Buyer Vague",
+            "weekday_py": 4,
+            "hr": 17,
+            "bank_hours": 0.2,
+            "deposit_status": "bank_deposit",
+            "deposit_amount": "1 000 DH",
+            "delivery_channel": "PORTAL_OR_UNSPECIFIED",
+            "enforcement_type": "AMBIGUOUS_VAGUE",
+            "has_pdf": False,
+            "devis_received_count": 16,
+            "award_status": "attribue",
+            "pub_fr": "Fri 11/12 17:00",
+            "dl_fr": "Sun 13/12 18:00",
+            "garantie_excerpt": "- Caution de 1 000 dhs - Catalogues",
+        },
+        {
+            "portal_id": 428855,
+            "buyer": "Buyer Infruct",
+            "weekday_py": 2,
+            "hr": 11,
+            "bank_hours": 14.0,
+            "deposit_status": "bank_deposit",
+            "deposit_amount": "1 500 DH",
+            "delivery_channel": "PORTAL_OR_UNSPECIFIED",
+            "enforcement_type": "AMBIGUOUS_VAGUE",
+            "has_pdf": True,
+            "devis_received_count": None,
+            "award_status": "infructueux",
+            "pub_fr": "Wed 09/12 11:00",
+            "dl_fr": "Fri 11/12 11:00",
+            "garantie_excerpt": "Caution de 1 500 dhs",
+        },
+        {
+            "portal_id": 419983,
+            "buyer": "Buyer Soft",
+            "weekday_py": 4,
+            "hr": 18,
+            "bank_hours": 0.0,
+            "deposit_status": "bank_deposit",
+            "deposit_amount": "3 000 DH",
+            "delivery_channel": "EMAIL_SEPARATE",
+            "enforcement_type": "POST_OPENING_SOFT",
+            "has_pdf": True,
+            "devis_received_count": 14,
+            "award_status": "attribue",
+            "pub_fr": "Fri 11/12 18:00",
+            "dl_fr": "Sun 13/12 18:30",
+            "garantie_excerpt": "Le concurrent retenu doit transmettre par email sous peine de rejet",
+        },
+    ])
+
+    by_sub = {r["subtype"]: r for r in audit["enforcement_breakdown"]}
+    assert set(by_sub.keys()) == {
+        "PRE_OPENING_HARD_CHANNEL",
+        "PRE_OPENING_HARD_TEXT",
+        "CHANNEL_ONLY_AMBIGUOUS",
+        "AMBIGUOUS_VAGUE",
+        "POST_OPENING_SOFT",
+    }
+    assert by_sub["AMBIGUOUS_VAGUE"]["n"] == 2
+    assert by_sub["AMBIGUOUS_VAGUE"]["share_pct"] == 50.0
+    assert by_sub["AMBIGUOUS_VAGUE"]["avg_devis"] == 16.0
+    assert by_sub["AMBIGUOUS_VAGUE"]["infruct_n"] == 1
+    assert by_sub["AMBIGUOUS_VAGUE"]["infruct_pct"] == 50.0
+    assert by_sub["AMBIGUOUS_VAGUE"]["pct_att"] == 50.0
+    assert by_sub["PRE_OPENING_HARD_CHANNEL"]["fri_pm_avg_devis"] == 8.0
+    assert by_sub["POST_OPENING_SOFT"]["avg_devis"] == 14.0
+    # Ensure trap_cases carry enforcement_type + provisional_guarantee parity
+    tc_map = {tc["portal_id"]: tc for tc in audit["trap_cases"]}
+    assert tc_map[419983]["enforcement_type"] == "POST_OPENING_SOFT"
+    assert tc_map[419983]["provisional_guarantee"]["enforcement_type"] == "POST_OPENING_SOFT"
+    assert tc_map[428854]["enforcement_type"] == "AMBIGUOUS_VAGUE"
+    assert tc_map[428854]["has_pdf"] is False
+    assert tc_map[428854]["devis_received_count"] == 16
+    assert tc_map[419086]["enforcement_type"] == "PRE_OPENING_HARD_CHANNEL"
+    assert tc_map[419086]["has_pdf"] is True

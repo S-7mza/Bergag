@@ -3,7 +3,7 @@
 {% block title %}Timing &amp; Préparation BDC &bull; Radar &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/radar_timing.js?v=20261229a"></script>
+<script src="/static/js/pages/radar_timing.js?v=20261229b"></script>
 {% endblock %}
 
 {% block shell %}
@@ -600,21 +600,94 @@
                                    class="block rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] px-2.5 py-1.5 hover:border-rose-500/60 transition-colors">
                                     <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
                                         <span class="font-bold text-rose-700 dark:text-rose-300" x-text="'#' + tc.portal_id + (tc.amount_label ? ' · ' + tc.amount_label : '')"></span>
-                                        <div class="flex items-center gap-1">
-                                            <span x-show="tc.delivery_channel === 'EMAIL_SEPARATE'"
-                                                  class="px-1 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-bold text-[9px]">EMAIL</span>
-                                            <span x-show="tc.delivery_channel === 'PHYSICAL_OFFICE'"
-                                                  class="px-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-bold text-[9px]">BUREAU</span>
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <span class="px-1.5 rounded font-bold text-[9px] border"
+                                                  :class="tc.enforcement_tone === 'safe' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (tc.enforcement_tone === 'danger' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300' : (tc.enforcement_tone === 'warning' ? 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300' : 'bg-slate-200/70 dark:bg-slate-700/70 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200'))"
+                                                  x-text="tc.enforcement_type"></span>
+                                            <span x-show="tc.has_pdf"
+                                                  class="px-1 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold text-[9px]">PDF</span>
+                                            <span x-show="tc.devis_received_count"
+                                                  class="px-1 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-[9px]"
+                                                  x-text="tc.devis_received_count + ' devis'"></span>
+                                            <span x-show="String(tc.award_status || '').toLowerCase().includes('infruct')"
+                                                  class="px-1 rounded bg-orange-500/15 text-orange-700 dark:text-orange-300 font-bold text-[9px]">INFRUCT.</span>
                                             <span class="px-1.5 rounded font-bold text-[9.5px]"
                                                   :class="tc.operational_risk === 'CRITICAL' ? 'bg-rose-600 text-white' : (tc.operational_risk === 'HIGH' ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300')"
                                                   x-text="tc.operational_risk + ' · ' + tc.bank_hours + ' h'"></span>
                                         </div>
                                     </div>
                                     <div class="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 truncate" x-text="tc.buyer"></div>
-                                    <div class="text-[9.5px] font-mono text-slate-500" x-text="tc.pub_fr + ' → ' + tc.dl_fr + ' · Revue Art. 91'"></div>
+                                    <div class="text-[9.5px] font-mono text-slate-500" x-text="tc.pub_fr + ' → ' + tc.dl_fr + ' · ' + (tc.enforcement_label || 'Revue Art. 91')"></div>
                                 </a>
                             </template>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Enforcement Sub-Type Breakdown & Real Market Impact (Devis / Infructueux) -->
+                <div x-show="(data?.friday_trap_audit?.enforcement_breakdown || []).some(e => e.n > 0)"
+                     class="rounded-xl border border-slate-200 dark:border-slate-700/70 overflow-hidden">
+                    <div class="px-3 py-2 bg-slate-50 dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-xs font-bold text-slate-900 dark:text-white">
+                                Types d'exigence &amp; Impact réel (devis reçus / infructueux)
+                            </h3>
+                            <p class="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                Distingue les vraies barrières pré-ouverture des cautions post-ouverture (concurrent retenu uniquement) et des clauses floues cachées dans le PDF.
+                            </p>
+                        </div>
+                        <span class="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300">
+                            BDC · Art. 91 uniquement
+                        </span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-[11px] text-left">
+                            <thead class="bg-slate-50/70 dark:bg-[#0f172a]/70 border-b border-slate-200 dark:border-slate-700/70 text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">
+                                <tr>
+                                    <th class="px-3 py-2">Type d'exigence</th>
+                                    <th class="px-2 py-2 text-right">n (% cautions)</th>
+                                    <th class="px-2 py-2 text-right">Devis moy.</th>
+                                    <th class="px-2 py-2 text-right">Devis Ven PM</th>
+                                    <th class="px-2 py-2 text-right">Infructueux</th>
+                                    <th class="px-2 py-2 text-right">% PDF</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-200/70 dark:divide-slate-700/60">
+                                <template x-for="eb in (data?.friday_trap_audit?.enforcement_breakdown || [])" :key="'eb-' + eb.subtype">
+                                    <tr class="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                                        <td class="px-3 py-2">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border"
+                                                      :class="eb.tone === 'safe' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (eb.tone === 'danger' ? 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-300' : (eb.tone === 'warning' ? 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300' : 'bg-slate-200/70 dark:bg-slate-700/70 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200'))"
+                                                      x-text="eb.subtype"></span>
+                                                <span class="font-semibold text-slate-800 dark:text-slate-100" x-text="eb.label"></span>
+                                            </div>
+                                            <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug" x-text="eb.action_hint"></div>
+                                        </td>
+                                        <td class="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-slate-800 dark:text-slate-100"
+                                            x-text="eb.n + ' (' + eb.share_pct + '%)'"></td>
+                                        <td class="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap"
+                                            :title="eb.awarded_n + ' BDC attribués avec nombre de devis'">
+                                            <span class="font-bold text-slate-900 dark:text-white" x-text="eb.avg_devis != null ? eb.avg_devis : '—'"></span>
+                                            <span x-show="eb.awarded_n > 0" class="block text-[9px] text-slate-400" x-text="'méd. ' + eb.med_devis + ' · n=' + eb.awarded_n"></span>
+                                        </td>
+                                        <td class="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap"
+                                            :title="eb.fri_pm_n + ' BDC ven. soir (' + eb.fri_pm_devis_n + ' avec devis)'">
+                                            <span class="font-semibold"
+                                                  :class="eb.tone === 'danger' && eb.fri_pm_avg_devis != null ? 'text-rose-700 dark:text-rose-300 font-bold' : 'text-slate-700 dark:text-slate-200'"
+                                                  x-text="eb.fri_pm_avg_devis != null ? eb.fri_pm_avg_devis : '—'"></span>
+                                            <span x-show="eb.fri_pm_n > 0" class="block text-[9px] text-slate-400" x-text="'n=' + eb.fri_pm_n"></span>
+                                        </td>
+                                        <td class="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                                            <span :class="eb.infruct_pct >= 8 ? 'text-amber-700 dark:text-amber-300 font-bold' : 'text-slate-600 dark:text-slate-300'"
+                                                  x-text="eb.infruct_n + ' (' + eb.infruct_pct + '%)'"></span>
+                                        </td>
+                                        <td class="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300"
+                                            x-text="eb.pct_att + '%'"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </section>

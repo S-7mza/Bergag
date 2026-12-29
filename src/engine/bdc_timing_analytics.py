@@ -83,6 +83,100 @@ _PHYSICAL_CHANNEL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Real caution enforcement sub-type classifier (precedence: POST_OPENING > PRE_OPENING > CHANNEL_ONLY > AMBIGUOUS_VAGUE).
+# Includes OCR/buyer typo tolerance ("appres" seen in real PMP notices e.g. #421539).
+_POST_OPENING_RE = re.compile(
+    r"concurrent\s+retenu|attributaire|adjudicataire|(?:apr[èe]s|appres)\s+la\s+confirmation|"
+    r"(?:apr[èe]s|appres)\s+notification|(?:apr[èe]s|appres)\s+ouverture|en\s+cas\s+d['’]attribution|"
+    r"une\s+fois\s+retenu|si\s+(?:votre\s+offre|il)\s+est\s+retenu|(?:apr[èe]s|appres)\s+le\s+choix|"
+    r"(?:apr[èe]s|appres)\s+l['’]avis\s+de\s+la\s+commission|"
+    r"dans\s+(?:un\s+)?d[ée]lai\s+de\s+\d+\s*(?:h|heures?|j|jours?)\s*(?:apr[èe]s|appres)",
+    re.IGNORECASE,
+)
+_PRE_OPENING_EXPLICIT_TIME_RE = re.compile(
+    r"avant\s+(?:l['’]ouverture|la\s+date\s+limite|l['’]heure\s+limite|le\s+d[ée]p[ôo]t\s+des\s+plis|"
+    r"la\s+s[ée]ance|1\s*h|une\s+heure|l['’]expiration)|"
+    r"au\s+plus\s+tard\s+(?:la\s+veille|le\s+jour|\d+\s*h?\s+avant)",
+    re.IGNORECASE,
+)
+_PRE_OPENING_PENALTY_RE = re.compile(
+    r"sous\s+peine\s+(?:de\s+rejet|d['’][ée]limination|d['’][ée]cartement)|"
+    r"d[ée]pos[ée]e?\s+(?:obligatoirement\s+)?avant|obligatoirement\s+joint|"
+    r"jointe?\s+(?:obligatoirement\s+)?[àa]\s+(?:l['’]offre|la\s+soumission|au\s+pli)",
+    re.IGNORECASE,
+)
+
+ENFORCEMENT_TYPE_ORDER: Tuple[str, ...] = (
+    "PRE_OPENING_HARD_CHANNEL",
+    "PRE_OPENING_HARD_TEXT",
+    "CHANNEL_ONLY_AMBIGUOUS",
+    "AMBIGUOUS_VAGUE",
+    "POST_OPENING_SOFT",
+)
+
+ENFORCEMENT_TYPE_META: Dict[str, Dict[str, str]] = {
+    "PRE_OPENING_HARD_CHANNEL": {
+        "label": "Pré-ouverture · Canal imposé",
+        "short_label": "Barrière dure (canal)",
+        "tone": "danger",
+        "action_hint": "Dépôt email/bureau exigé avant clôture : vérifiez immédiatement la banque avant de préparer l'offre.",
+    },
+    "PRE_OPENING_HARD_TEXT": {
+        "label": "Pré-ouverture · Clause stricte",
+        "short_label": "Barrière dure (texte)",
+        "tone": "danger",
+        "action_hint": "Échéance pré-ouverture ou sanction de rejet mentionnée : confirmez le canal exact auprès de l'acheteur.",
+    },
+    "CHANNEL_ONLY_AMBIGUOUS": {
+        "label": "Canal séparé · Échéance floue",
+        "short_label": "Canal flou",
+        "tone": "warning",
+        "action_hint": "Email ou bureau mentionné sans délai clair (avant vs après ouverture). Ouvrez le PDF ou appelez.",
+    },
+    "AMBIGUOUS_VAGUE": {
+        "label": "Clause vague · Vérifier PDF",
+        "short_label": "Vague (PDF ?)",
+        "tone": "muted",
+        "action_hint": "Le portail n'affiche qu'un libellé court (souvent un montant seul). L'exigence réelle peut être dans le PDF.",
+    },
+    "POST_OPENING_SOFT": {
+        "label": "Post-ouverture · Retenu uniquement",
+        "short_label": "Post-ouverture (sûr)",
+        "tone": "safe",
+        "action_hint": "Demandée au concurrent retenu après ouverture : aucun blocage bancaire pour déposer le devis.",
+    },
+}
+
+
+def classify_caution_enforcement_type(
+    text_val: Optional[str],
+    delivery_channel: Optional[str] = None,
+) -> str:
+    """Classify WHEN a BDC provisional caution is actually enforced.
+
+    Fixed precedence verified against real PMP notices:
+      1. POST_OPENING_SOFT overrides penalty wording (e.g. #419983 "concurrent retenu ... sous peine de rejet",
+         #421539 "24h appres la confirmation") unless an explicit pre-opening deadline is also present.
+      2. Explicit pre-opening deadline or penalty clause -> PRE_OPENING_HARD_CHANNEL / PRE_OPENING_HARD_TEXT.
+      3. Separate email/physical channel with no clear timing -> CHANNEL_ONLY_AMBIGUOUS.
+      4. Everything else (e.g. #428854 "Caution de 1 000 dhs") -> AMBIGUOUS_VAGUE.
+    """
+    t = (text_val or "").strip()
+    if delivery_channel is None:
+        delivery_channel, _ = detect_guarantee_channel_and_basis(t)
+    has_post = bool(_POST_OPENING_RE.search(t))
+    has_pre_explicit = bool(_PRE_OPENING_EXPLICIT_TIME_RE.search(t))
+    has_pre_penalty = bool(_PRE_OPENING_PENALTY_RE.search(t))
+    has_channel = delivery_channel in ("EMAIL_SEPARATE", "PHYSICAL_OFFICE")
+
+    if has_post and not has_pre_explicit:
+        return "POST_OPENING_SOFT"
+    if has_pre_explicit or has_pre_penalty:
+        return "PRE_OPENING_HARD_CHANNEL" if has_channel else "PRE_OPENING_HARD_TEXT"
+    if has_channel:
+        return "CHANNEL_ONLY_AMBIGUOUS"
+    return "AMBIGUOUS_VAGUE"
+
 
 def parse_bank_hhmm(raw: Optional[str], default: Tuple[int, int]) -> Tuple[int, int]:
     """Parse 'HH:MM' safely within 06:00..20:00."""
@@ -239,6 +333,7 @@ def build_friday_trap_audit(
     counts = {"bank_deposit": 0, "sample": 0, "visit": 0, "none_or_other": 0, "unknown": 0}
     risk_counts = {"CRITICAL": 0, "HIGH": 0, "ELEVATED": 0, "NORMAL": 0}
     channel_counts = {"EMAIL_SEPARATE": 0, "PHYSICAL_OFFICE": 0, "PORTAL_OR_UNSPECIFIED": 0}
+    enf_buckets: Dict[str, List[Dict[str, Any]]] = {k: [] for k in ENFORCEMENT_TYPE_ORDER}
     for r in records:
         st = str(r.get("deposit_status") or "unknown")
         counts[st] = counts.get(st, 0) + 1
@@ -247,6 +342,10 @@ def build_friday_trap_audit(
             risk_counts[rk] = risk_counts.get(rk, 0) + 1
             ch = str(r.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED")
             channel_counts[ch] = channel_counts.get(ch, 0) + 1
+            et = str(r.get("enforcement_type") or "")
+            if et not in enf_buckets:
+                et = classify_caution_enforcement_type(r.get("garantie_excerpt"), ch)
+            enf_buckets[et].append(r)
         wd = int(r["weekday_py"])  # 0=Mon..4=Fri..6=Sun
         hr = int(r["hr"])
         if wd == 4 and hr >= 15:
@@ -310,6 +409,48 @@ def build_friday_trap_audit(
         verdict_title = "Pas de sur-taux le vendredi soir — MAIS piège d'accessibilité bancaire réel"
         verdict_detail = f"Fréquence similaire ({s_fp['pct_deposit']}% vs {s_wp['pct_deposit']}%, RR={rr}, p={pv}). En revanche, {s_fp['trap_rate_among_cautions_pct']}% des BDC à caution du vendredi soir ({s_fp['n_trap_4h']}/{s_fp['n_deposit']}) laissent ≤ 4 h bancaires (vs 0% Lun–Jeu)."
 
+    total_cautions = max(0, counts["bank_deposit"])
+    enforcement_breakdown: List[Dict[str, Any]] = []
+    for sub in ENFORCEMENT_TYPE_ORDER:
+        items = enf_buckets[sub]
+        n_sub = len(items)
+        devis_vals = sorted(
+            int(x["devis_received_count"])
+            for x in items
+            if x.get("devis_received_count") is not None and int(x["devis_received_count"]) > 0
+        )
+        fri_pm_items = [x for x in items if int(x.get("weekday_py", -1)) == 4 and int(x.get("hr", -1)) >= 15]
+        fri_pm_devis = [
+            int(x["devis_received_count"])
+            for x in fri_pm_items
+            if x.get("devis_received_count") is not None and int(x["devis_received_count"]) > 0
+        ]
+        infruct_n = sum(1 for x in items if "infruct" in str(x.get("award_status") or "").lower())
+        att_n = sum(1 for x in items if bool(x.get("has_pdf")))
+        meta = ENFORCEMENT_TYPE_META[sub]
+        med_devis: Optional[float] = None
+        if devis_vals:
+            mid = len(devis_vals) // 2
+            med_devis = float(devis_vals[mid]) if len(devis_vals) % 2 == 1 else round((devis_vals[mid - 1] + devis_vals[mid]) / 2.0, 1)
+        enforcement_breakdown.append({
+            "subtype": sub,
+            "label": meta["label"],
+            "short_label": meta["short_label"],
+            "tone": meta["tone"],
+            "action_hint": meta["action_hint"],
+            "n": n_sub,
+            "share_pct": round(100.0 * n_sub / total_cautions, 1) if total_cautions > 0 else 0.0,
+            "awarded_n": len(devis_vals),
+            "avg_devis": round(sum(devis_vals) / len(devis_vals), 1) if devis_vals else None,
+            "med_devis": med_devis,
+            "fri_pm_n": len(fri_pm_items),
+            "fri_pm_devis_n": len(fri_pm_devis),
+            "fri_pm_avg_devis": round(sum(fri_pm_devis) / len(fri_pm_devis), 1) if fri_pm_devis else None,
+            "infruct_n": infruct_n,
+            "infruct_pct": round(100.0 * infruct_n / n_sub, 1) if n_sub > 0 else 0.0,
+            "pct_att": round(100.0 * att_n / n_sub, 1) if n_sub > 0 else 0.0,
+        })
+
     # Concrete weekend-lockout bank-deposit cases (sorted tightest bank_hours first)
     trap_cases = sorted(
         [
@@ -318,6 +459,42 @@ def build_friday_trap_audit(
         ],
         key=lambda x: (float(x.get("bank_hours") or 0.0), str(x.get("pub_fr") or "")),
     )[:max_cases]
+
+    def _case_payload(c: Dict[str, Any]) -> Dict[str, Any]:
+        ch = c.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED"
+        et = str(c.get("enforcement_type") or classify_caution_enforcement_type(c.get("garantie_excerpt"), ch))
+        meta = ENFORCEMENT_TYPE_META.get(et, ENFORCEMENT_TYPE_META["AMBIGUOUS_VAGUE"])
+        rk = classify_banking_risk(float(c.get("bank_hours") or 0.0))
+        return {
+            "portal_id": c["portal_id"],
+            "buyer": str(c.get("buyer") or "Acheteur public")[:60],
+            "pub_fr": c.get("pub_fr"),
+            "dl_fr": c.get("dl_fr"),
+            "bank_hours": c.get("bank_hours"),
+            "amount_label": c.get("deposit_amount"),
+            "excerpt": str(c.get("garantie_excerpt") or "")[:140],
+            "operational_risk": rk,
+            "delivery_channel": ch,
+            "enforcement_type": et,
+            "enforcement_label": meta["short_label"],
+            "enforcement_tone": meta["tone"],
+            "has_pdf": bool(c.get("has_pdf")),
+            "devis_received_count": c.get("devis_received_count"),
+            "award_status": c.get("award_status"),
+            "provisional_guarantee": {
+                "required": True,
+                "amount_label": c.get("deposit_amount"),
+                "basis_hint": c.get("basis_hint") or "UNSPECIFIED",
+                "applicable_legal_regime": "BDC_ART_91",
+                "legal_rule": "DECREE_2_22_431_ART_91_ARRETE_1692_23_ART_43_45",
+                "legal_status": "CAUTION_LEGAL_REVIEW",
+                "enforcement_type": et,
+                "submission_channel": ch,
+                "banking_hours_available": c.get("bank_hours"),
+                "operational_risk": rk,
+                "financial_burden_note": "Montant facial distinct des frais bancaires, du blocage cash et de la ligne de caution.",
+            },
+        }
 
     return {
         "scope": "BDC_ONLY",
@@ -336,33 +513,9 @@ def build_friday_trap_audit(
         "deposit_counts": counts,
         "risk_counts": risk_counts,
         "channel_counts": channel_counts,
+        "enforcement_breakdown": enforcement_breakdown,
         "total_known_html": sum(counts[k] for k in ("bank_deposit", "sample", "visit", "none_or_other")),
-        "trap_cases": [
-            {
-                "portal_id": c["portal_id"],
-                "buyer": str(c.get("buyer") or "Acheteur public")[:60],
-                "pub_fr": c.get("pub_fr"),
-                "dl_fr": c.get("dl_fr"),
-                "bank_hours": c.get("bank_hours"),
-                "amount_label": c.get("deposit_amount"),
-                "excerpt": str(c.get("garantie_excerpt") or "")[:140],
-                "operational_risk": classify_banking_risk(float(c.get("bank_hours") or 0.0)),
-                "delivery_channel": c.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED",
-                "provisional_guarantee": {
-                    "required": True,
-                    "amount_label": c.get("deposit_amount"),
-                    "basis_hint": c.get("basis_hint") or "UNSPECIFIED",
-                    "applicable_legal_regime": "BDC_ART_91",
-                    "legal_rule": "DECREE_2_22_431_ART_91_ARRETE_1692_23_ART_43_45",
-                    "legal_status": "CAUTION_LEGAL_REVIEW",
-                    "submission_channel": c.get("delivery_channel") or "PORTAL_OR_UNSPECIFIED",
-                    "banking_hours_available": c.get("bank_hours"),
-                    "operational_risk": classify_banking_risk(float(c.get("bank_hours") or 0.0)),
-                    "financial_burden_note": "Montant facial distinct des frais bancaires, du blocage cash et de la ligne de caution.",
-                },
-            }
-            for c in trap_cases
-        ],
+        "trap_cases": [_case_payload(c) for c in trap_cases],
     }
 
 # Heuristic preparation effort tiers (transparently tagged HEURISTIQUE)
@@ -886,21 +1039,34 @@ async def compute_bdc_timing_analytics(
     # 7b. Real portal HTML 'Garanties exigées' audit (deposit requirement & weekend bank-hour trap)
     conn = await session.connection()
     # Restrict raw HTML lookup to the exact filtered cohort (fast on single sectors!)
+    awards_join = """
+        LEFT JOIN (
+            SELECT DISTINCT ON (tender_id) tender_id, devis_received_count, status AS award_status
+            FROM awards
+            ORDER BY tender_id, published_at DESC NULLS LAST
+        ) a ON a.tender_id = t.portal_id
+    """
     if eff_slug:
         cohort_sql = f"""
-            SELECT DISTINCT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer
+            SELECT DISTINCT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer,
+                   COALESCE(t.attachment_available, false) AS has_att,
+                   a.devis_received_count, a.award_status
             FROM profile_matches pm
             JOIN company_profiles cp ON cp.id = pm.profile_id
             JOIN tenders t ON t.portal_id = pm.tender_id
             LEFT JOIN buyers b ON b.id = t.buyer_id
+            {awards_join}
             WHERE cp.tenant_id = :tid AND cp.profile_slug = :pslug AND pm.overall_score >= 45
               AND {" AND ".join(where_clauses)}
         """
     else:
         cohort_sql = f"""
-            SELECT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer
+            SELECT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer,
+                   COALESCE(t.attachment_available, false) AS has_att,
+                   a.devis_received_count, a.award_status
             FROM tenders t
             LEFT JOIN buyers b ON b.id = t.buyer_id
+            {awards_join}
             WHERE {" AND ".join(where_clauses)}
         """
     cohort_rows = (await session.execute(text(cohort_sql), params)).mappings().all()
@@ -946,9 +1112,13 @@ async def compute_bdc_timing_analytics(
         if pid_i in gar_by_pid:
             gtxt = extract_garanties_text(gar_by_pid[pid_i])
             d_stat, d_amt = classify_deposit_requirement(gtxt)
-            d_ch, d_basis = detect_guarantee_channel_and_basis(gtxt) if d_stat == "bank_deposit" else ("PORTAL_OR_UNSPECIFIED", "UNSPECIFIED")
+            if d_stat == "bank_deposit":
+                d_ch, d_basis = detect_guarantee_channel_and_basis(gtxt)
+                d_enf = classify_caution_enforcement_type(gtxt, d_ch)
+            else:
+                d_ch, d_basis, d_enf = "PORTAL_OR_UNSPECIFIED", "UNSPECIFIED", None
         else:
-            gtxt, d_stat, d_amt, d_ch, d_basis = "", "unknown", None, "PORTAL_OR_UNSPECIFIED", "UNSPECIFIED"
+            gtxt, d_stat, d_amt, d_ch, d_basis, d_enf = "", "unknown", None, "PORTAL_OR_UNSPECIFIED", "UNSPECIFIED", None
 
         rec = {
             "portal_id": pid_i,
@@ -963,6 +1133,10 @@ async def compute_bdc_timing_analytics(
             "deposit_amount": d_amt,
             "delivery_channel": d_ch,
             "basis_hint": d_basis,
+            "enforcement_type": d_enf,
+            "has_pdf": bool(cr.get("has_att")),
+            "devis_received_count": int(cr["devis_received_count"]) if cr.get("devis_received_count") is not None else None,
+            "award_status": cr.get("award_status"),
             "garantie_excerpt": gtxt[:140],
         }
         deposit_records.append(rec)
@@ -1084,4 +1258,79 @@ async def compute_bdc_timing_analytics(
         ],
         "closing_hours": closing_hours,
         "friday_trap_audit": friday_trap_audit,
+    }
+
+
+async def get_bdc_caution_badge_for_portal(
+    session: AsyncSession,
+    portal_id: int,
+    *,
+    open_hhmm: Tuple[int, int] = (8, 30),
+    close_hhmm: Tuple[int, int] = (16, 30),
+) -> Optional[Dict[str, Any]]:
+    """Return BDC-only Caution Enforcement & Banking Accessibility badge payload for `/avis/{portal_id}`.
+
+    Returns None when:
+      - tender does not exist or is NOT a BDC (`source_type != 'bdc'`),
+      - no raw detail HTML exists, or
+      - the portal 'Garanties exigées' clause does not request an upfront bank caution.
+    Never applies AO Article 24 2% ceiling rules to BDCs.
+    """
+    t_row = (
+        await session.execute(
+            text(
+                "SELECT source_type, published_at, deadline_at, COALESCE(attachment_available, false) AS has_att "
+                "FROM tenders WHERE portal_id = :pid"
+            ),
+            {"pid": int(portal_id)},
+        )
+    ).mappings().first()
+    if not t_row:
+        return None
+    if str(t_row.get("source_type") or "bdc").lower() != "bdc":
+        return None
+
+    conn = await session.connection()
+    raw_res = await conn.exec_driver_sql(
+        """
+        SELECT CASE WHEN POSITION('Garanties exig' IN html_content) > 0
+                    THEN SUBSTR(html_content, POSITION('Garanties exig' IN html_content), 1100)
+                    ELSE '' END AS g_raw
+        FROM raw_ingestion_log
+        WHERE page_type = 'detail' AND portal_id = $1
+        ORDER BY fetched_at DESC
+        LIMIT 1
+        """,
+        (int(portal_id),),
+    )
+    row_raw = raw_res.fetchone()
+    if not row_raw or not row_raw[0]:
+        return None
+
+    gtxt = extract_garanties_text(row_raw[0])
+    d_stat, d_amt = classify_deposit_requirement(gtxt)
+    if d_stat != "bank_deposit":
+        return None
+
+    ch, basis = detect_guarantee_channel_and_basis(gtxt)
+    enf = classify_caution_enforcement_type(gtxt, ch)
+    meta = ENFORCEMENT_TYPE_META.get(enf, ENFORCEMENT_TYPE_META["AMBIGUOUS_VAGUE"])
+    bh = bank_hours_between(t_row.get("published_at"), t_row.get("deadline_at"), open_hhmm=open_hhmm, close_hhmm=close_hhmm)
+    rk = classify_banking_risk(bh)
+    return {
+        "scope": "BDC_ONLY",
+        "legal_status": "CAUTION_LEGAL_REVIEW",
+        "applicable_legal_regime": "BDC_ART_91",
+        "enforcement_type": enf,
+        "label": meta["label"],
+        "short_label": meta["short_label"],
+        "tone": meta["tone"],
+        "advice": meta["action_hint"],
+        "amount_label": d_amt,
+        "basis_hint": basis,
+        "delivery_channel": ch,
+        "bank_hours": bh,
+        "operational_risk": rk,
+        "has_pdf": bool(t_row.get("has_att")),
+        "excerpt": gtxt[:220],
     }

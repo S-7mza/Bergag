@@ -945,7 +945,7 @@ async def get_bdc_timing_analytics(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     tid = str(user.tenant_id)
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:bdc-timing:v4:{tid}:"
+        f"bergag:radar:e:{radar_epoch}:bdc-timing:v5:{tid}:"
         f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
         f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}:"
         f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}:{_norm_key_token(deposit_filter)}:"
@@ -953,7 +953,8 @@ async def get_bdc_timing_analytics(
     )
     if use_cache:
         cached = await get_cached_json(cache_key)
-        if isinstance(cached, dict) and (cached.get("friday_trap_audit") or {}).get("scope") == "BDC_ONLY":
+        fta = cached.get("friday_trap_audit") if isinstance(cached, dict) else None
+        if isinstance(fta, dict) and fta.get("scope") == "BDC_ONLY" and "enforcement_breakdown" in fta:
             return cached
 
     res = await compute_bdc_timing_analytics(

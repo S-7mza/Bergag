@@ -101,6 +101,26 @@
                               x-text="pricing?.base_cost_ht ? ((pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing?.is_sourced && pricing?.cost_min_ht && pricing?.cost_max_ht && pricing?.cost_min_ht !== pricing?.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : (typeof formatMadAmount === 'function' ? formatMadAmount(pricing?.base_cost_ht) : (Math.round(pricing?.base_cost_ht || 0).toLocaleString('fr-FR') + ' DH')))) : ''"></span>
                     </div>
 
+                    {% if bdc_caution_intel %}
+                    {% set ci = bdc_caution_intel %}
+                    {% set ci_box = 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200' if ci.tone == 'safe' else ('border-rose-500/45 bg-rose-500/10 text-rose-700 dark:text-rose-200' if ci.tone == 'danger' else ('border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-200' if ci.tone == 'warning' else 'border-slate-400/50 bg-slate-500/10 text-slate-700 dark:text-slate-200')) %}
+                    {% set ci_risk = 'bg-rose-600 text-white' if ci.operational_risk == 'CRITICAL' else ('bg-rose-500/20 text-rose-700 dark:text-rose-200 border border-rose-500/40' if ci.operational_risk == 'HIGH' else ('bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40' if ci.operational_risk == 'ELEVATED' else 'bg-slate-500/15 text-slate-700 dark:text-slate-200 border border-slate-500/30')) %}
+                    <div class="rounded-xl border px-3 py-2 text-[11px] space-y-1 {{ ci_box }}" data-bdc-caution-intel="{{ ci.enforcement_type }}">
+                        <div class="flex flex-wrap items-center gap-1.5 font-mono">
+                            <span class="font-bold">Caution BDC{% if ci.amount_label %} · {{ ci.amount_label }}{% endif %}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-white/70 dark:bg-black/25 border border-current/25 text-[10px] font-bold">{{ ci.enforcement_type }}</span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold {{ ci_risk }}">{{ ci.operational_risk }} · {{ ci.bank_hours }} h banque</span>
+                            {% if ci.has_pdf %}
+                            <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-700 dark:text-sky-200 text-[10px] font-bold">PDF joint</span>
+                            {% endif %}
+                            <span class="px-1.5 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-700 dark:text-indigo-200 text-[10px] font-semibold">Revue Art. 91</span>
+                        </div>
+                        <div class="text-[11px] leading-snug opacity-95">
+                            <strong>{{ ci.label }}</strong> — {{ ci.advice }}
+                        </div>
+                    </div>
+                    {% endif %}
+
                     {% include "partials/offer_attribution_banner.html" %}
                     {% include "partials/offer_history_panel.html" %}
                 </div>

@@ -690,6 +690,13 @@ async def serve_avis_deep_link(
         bergag_session=request.cookies.get("bergag_session"),
         session=session,
     )
+    bdc_caution_intel = None
+    if tender_info is None or str(tender_info.get("source_type") or "bdc").lower() == "bdc":
+        try:
+            from src.engine.bdc_timing_analytics import get_bdc_caution_badge_for_portal
+            bdc_caution_intel = await get_bdc_caution_badge_for_portal(session, portal_id)
+        except Exception as e:
+            logger.debug(f"BDC caution badge lookup skipped for #{portal_id}: {e}")
     return page_templates.TemplateResponse(
         request,
         "pages/avis_detail.html",
@@ -698,6 +705,7 @@ async def serve_avis_deep_link(
             "portal_id": portal_id,
             "og_tags": og_tags,
             "ssr_user": ssr_user,
+            "bdc_caution_intel": bdc_caution_intel,
             "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
         },
     )
