@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261229p5"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p6"></script>
 {% endblock %}
 
 {% block content %}
@@ -1742,20 +1742,25 @@
                         </template>
 
                         </div>
-                        <!-- SECTION 2: 3 Selling Price Scenarios + Compact Treasury Strip (zero duplicate indirects table!) -->
+                        <!-- SECTION 2: 3 Clickable Selling Price Scenarios + Direct Devis Download + Compact Treasury Strip -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <h2 class="text-sm font-bold text-white">💰 Scénarios de Prix &amp; Marges</h2>
                                 <span class="text-[11px] text-slate-400"
-                                      x-text="'Base marge : ' + (commercial.margin_basis || 'SELLING_PRICE')"></span>
+                                      x-text="'Cliquez un scénario pour le devis · Base marge : ' + (commercial.margin_basis || 'SELLING_PRICE')"></span>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                                 <template x-for="(sc, sIdx) in (commercial.pricing_scenarios || [])" :key="'sc-' + sIdx">
-                                    <div class="p-3.5 rounded-xl border space-y-2"
-                                         :class="sIdx === 1 ? 'bg-emerald-950/25 border-emerald-500/45' : 'bg-slate-950 border-slate-800'">
+                                    <button type="button" @click="selectPricingScenario(sIdx)"
+                                            class="text-left p-3.5 rounded-xl border space-y-2 transition-all"
+                                            :class="selectedScenarioIdx === sIdx
+                                                ? 'bg-emerald-950/35 border-emerald-400 ring-1 ring-emerald-400/50 shadow-md'
+                                                : (sIdx === 1 ? 'bg-emerald-950/15 border-emerald-500/35 hover:border-emerald-400' : 'bg-slate-950 border-slate-800 hover:border-emerald-500/45')">
                                         <div class="flex items-center justify-between gap-2">
                                             <span class="text-xs font-bold text-white" x-text="sc.name"></span>
-                                            <span x-show="sIdx === 1" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">Recommandé</span>
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                                  :class="selectedScenarioIdx === sIdx ? 'bg-emerald-500/25 text-emerald-200' : (sIdx === 1 ? 'bg-indigo-500/20 text-indigo-200' : 'bg-slate-800 text-slate-400')"
+                                                  x-text="selectedScenarioIdx === sIdx ? '✓ Sélectionné' : (sIdx === 1 ? 'Recommandé' : 'Choisir')"></span>
                                         </div>
                                         <div class="text-base sm:text-lg font-bold text-white tabular-nums" x-text="formatMad(sc.selling_price_ht) + ' HT'"></div>
                                         <div class="text-[11px] text-slate-400 tabular-nums" x-text="formatMad(sc.selling_price_ttc) + ' TTC'"></div>
@@ -1769,8 +1774,40 @@
                                                 <span class="font-semibold text-slate-200 tabular-nums" x-text="formatMad(sc.full_cost_ht)"></span>
                                             </div>
                                         </div>
-                                    </div>
+                                    </button>
                                 </template>
+                            </div>
+
+                            <!-- Direct Devis Download Bar for Selected Scenario (No screen switching!) -->
+                            <div x-show="(commercial.pricing_scenarios || []).length > 0"
+                                 class="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                                <div class="text-[11px] text-slate-300 min-w-0">
+                                    <span>Scénario actif : </span>
+                                    <strong class="text-emerald-300" x-text="(selectedCommercialScenario?.name || 'Équilibré') + ' — ' + formatMad(selectedCommercialScenario?.selling_price_ttc) + ' TTC (' + formatPct(selectedCommercialScenario?.margin_pct) + ')'"></strong>
+                                </div>
+                                <div class="relative shrink-0">
+                                    <button type="button" @click="devisMenuOpen = !devisMenuOpen"
+                                            :disabled="!!devisDownloading"
+                                            class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm">
+                                        <span x-text="devisDownloading ? 'Génération…' : '📥 Télécharger le devis'">📥 Télécharger le devis</span>
+                                        <span class="text-[10px] opacity-90">▾</span>
+                                    </button>
+                                    <div x-show="devisMenuOpen" x-cloak @click.away="devisMenuOpen = false"
+                                         class="absolute right-0 bottom-full mb-1.5 w-52 rounded-xl bg-[#11141b] border border-white/15 shadow-2xl p-1.5 space-y-1 z-30 text-left">
+                                        <button type="button" @click="downloadScenarioDevis('devis_pdf')"
+                                                class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-emerald-200 text-xs font-semibold flex items-center justify-between">
+                                            <span>Devis .PDF</span><span class="text-[10px] text-slate-400">Impression</span>
+                                        </button>
+                                        <button type="button" @click="downloadScenarioDevis('devis_docx')"
+                                                class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-cyan-200 text-xs font-semibold flex items-center justify-between">
+                                            <span>Devis .DOCX</span><span class="text-[10px] text-slate-400">Modifiable</span>
+                                        </button>
+                                        <button type="button" @click="downloadScenarioDevis('devis_xlsx')"
+                                                class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between">
+                                            <span>Bordereau .XLSX</span><span class="text-[10px] text-slate-400">Excel</span>
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
 
                             <!-- Compact 1-line BFR strip (external charges already detailed inside BPDE footer above!) -->

@@ -2998,6 +2998,11 @@ async def restore_initial_bpde(
         flag_modified(latest_run, "result_json")
 
     await session.commit()
+    try:
+        from src.api.routes.feed import _bump_pricing_epoch
+        await _bump_pricing_epoch(int(portal_id))
+    except Exception:
+        pass
     return {
         "success": True,
         "portal_id": int(portal_id),
@@ -3169,6 +3174,11 @@ async def save_bpde_overrides(
         flag_modified(latest_run, "result_json")
 
     await session.commit()
+    try:
+        from src.api.routes.feed import _bump_pricing_epoch
+        await _bump_pricing_epoch(int(portal_id))
+    except Exception:
+        pass
 
     # Sync a verified BPDE summary chunk into dce_chunks (+ pgvector embedding) so Chat Agent RAG finds it immediately
     rag_synced = False

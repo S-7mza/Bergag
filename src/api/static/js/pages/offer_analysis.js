@@ -79,6 +79,9 @@ function offerAnalysisPage(portalId) {
         bpdeVisionResult: null,
         bpdeSaving: false,
         bpdeRestoring: false,
+        selectedScenarioIdx: 1,
+        devisMenuOpen: false,
+        devisDownloading: '',
         bpdeRepricing: false,
         bpdeEditMode: false,
         bpdeDraftRows: [],
@@ -2779,6 +2782,73 @@ function offerAnalysisPage(portalId) {
                 this.bpdeFeedbackIsError = true;
             } finally {
                 this.bpdeRepricing = false;
+            }
+        },
+
+        selectPricingScenario(idx) {
+            const list = Array.isArray(this.commercial?.pricing_scenarios) ? this.commercial.pricing_scenarios : [];
+            if (!list.length) return;
+            this.selectedScenarioIdx = Math.max(0, Math.min(Number(idx) || 0, list.length - 1));
+        },
+
+        get selectedCommercialScenario() {
+            const list = Array.isArray(this.commercial?.pricing_scenarios) ? this.commercial.pricing_scenarios : [];
+            if (!list.length) return null;
+            return list[this.selectedScenarioIdx] || list[1] || list[0];
+        },
+
+        async downloadScenarioDevis(docType = 'devis_pdf') {
+            this.devisMenuOpen = false;
+            if (!this.portalId || this.devisDownloading) return;
+            const sc = this.selectedCommercialScenario;
+            const meta = {
+                devis_pdf: { file: `Devis_Officiel_${this.portalId}.pdf`, label: 'Devis PDF' },
+                devis_docx: { file: `Devis_Officiel_${this.portalId}.docx`, label: 'Devis Word (.DOCX)' },
+                devis_xlsx: { file: `Devis_Bordereau_${this.portalId}.xlsx`, label: 'Bordereau Excel (.XLSX)' },
+            }[docType] || { file: `Devis_Officiel_${this.portalId}.pdf`, label: 'Devis' };
+            this.devisDownloading = docType;
+            try {
+                const qs = new URLSearchParams({ final: 'false', sync_v3: 'true' });
+                if (sc && sc.margin_pct !== undefined && sc.margin_pct !== null) {
+                    qs.set('margin_pct', String(sc.margin_pct));
+                    const rawBasis = String(this.commercial?.margin_basis || 'SELLING_PRICE').toUpperCase();
+                    qs.set('margin_basis', rawBasis.includes('SELLING') || rawBasis.includes('PRICE') ? 'selling_price' : 'markup');
+                }
+                const url = `/api/dossier/${this.portalId}/preparer/download/${docType}?${qs.toString()}`;
+                const res = await fetch(url, {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers: window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {},
+                });
+                if (res.status === 401) {
+                    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+                    return;
+                }
+                if (!res.ok) {
+                    let msg = `Erreur génération ${meta.label} (${res.status})`;
+                    try {
+                        const err = await res.json();
+                        if (err && err.detail) msg = err.detail;
+                    } catch (_) {}
+                    Alpine.store('app')?.showToast?.(msg, 'error');
+                    return;
+                }
+                const blob = await res.blob();
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = meta.file;
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+                const scLabel = sc?.name ? ` (${sc.name})` : '';
+                Alpine.store('app')?.showToast?.(`${meta.label}${scLabel} téléchargé.`, 'success');
+            } catch (_) {
+                Alpine.store('app')?.showToast?.(`Impossible de générer le ${meta.label}.`, 'error');
+            } finally {
+                this.devisDownloading = '';
             }
         },
 

@@ -824,6 +824,9 @@ async def download_preparation_document(
     lot_num: Optional[int] = Query(None),
     final: bool = Query(False),
     format: Optional[str] = Query(None),
+    margin_pct: Optional[float] = Query(None, ge=-50.0, le=150.0),
+    margin_basis: Optional[str] = Query(None),
+    sync_v3: bool = Query(True),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Response:
@@ -833,6 +836,54 @@ async def download_preparation_document(
         tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
     )
     company = load_company_profile(tenant_id=current_user.tenant_id)
+
+    # Bridge analyzed v3 / BPDE prices into Devis export when sourcing_items lacks buy prices
+    if sync_v3 and doc_type in ("devis_xlsx", "devis_docx", "devis_pdf", "acte_docx", "acte_pdf"):
+        try:
+            s_items = state.get("sourcing_items") or []
+            has_any_buy = any(float(si.get("buy_price_ht") or 0.0) > 0 for si in s_items if isinstance(si, dict))
+            if not has_any_buy:
+                from src.api.routes.feed import _load_latest_v3_pricing_bridge
+                from src.engine.bid_prep import sync_pricing_override_to_sourcing
+                v3_b = await _load_latest_v3_pricing_bridge(
+                    portal_id,
+                    session,
+                    tenant_id=current_user.tenant_id,
+                    line_items=list(getattr(tender, "line_items", None) or []),
+                    source_type=str(getattr(tender, "source_type", "bdc") or "bdc"),
+                )
+                if v3_b and v3_b.get("line_costs_ht"):
+                    meta_copy = dict(state.get("analysis_meta") or {})
+                    ov_bridge: Dict[str, Any] = {
+                        "line_costs_ht": v3_b["line_costs_ht"],
+                        "logistics_cost_mad": v3_b["logistics_cost_mad"],
+                        "target_margin_pct": v3_b["target_margin_pct"],
+                        "margin_basis": v3_b["margin_basis"],
+                        "tva_rate": v3_b["tva_rate"],
+                    }
+                    meta_copy["pricing_override"] = ov_bridge
+                    state["analysis_meta"] = meta_copy
+                    state["sourcing_items"] = sync_pricing_override_to_sourcing(s_items, ov_bridge)
+        except Exception as _bridge_exc:
+            logger.debug(f"v3 pricing bridge skipped for export #{portal_id}: {_bridge_exc}")
+
+    # Apply explicit scenario margin override (in-memory only) so download matches selected scenario card
+    if margin_pct is not None and doc_type in ("devis_xlsx", "devis_docx", "devis_pdf", "acte_docx", "acte_pdf"):
+        from src.engine.pricing_math import normalize_margin_basis
+        from src.engine.bid_prep import normalize_financials
+        eff_basis = normalize_margin_basis(margin_basis or "selling_price")
+        meta_copy = dict(state.get("analysis_meta") or {})
+        ov_copy = dict(meta_copy.get("pricing_override") or {})
+        ov_copy["target_margin_pct"] = float(margin_pct)
+        ov_copy["margin_basis"] = eff_basis
+        meta_copy["pricing_override"] = ov_copy
+        state["analysis_meta"] = meta_copy
+        s_items = [dict(si) for si in (state.get("sourcing_items") or []) if isinstance(si, dict)]
+        for si in s_items:
+            si["margin_pct"] = float(margin_pct)
+            si["margin_basis"] = eff_basis
+        normalize_financials(s_items, analysis_meta=meta_copy)
+        state["sourcing_items"] = s_items
 
     docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

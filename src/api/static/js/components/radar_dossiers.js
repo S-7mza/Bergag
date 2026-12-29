@@ -134,6 +134,43 @@ window.BergagDossierMixin = function () {
             } catch {}
         },
 
+        selectedScenarioKey: 'balanced',
+
+        get activePricingScenarios() {
+            const fullCost = Math.max(0, Number(this.baseCostHt || 0)) + (this.pricedLinesCount > 0 ? Math.max(0, Number(this.logisticsCostMad || 0)) : 0);
+            const tva = Math.max(0, Number(this.tvaRate ?? 20)) / 100;
+            if (fullCost <= 0) {
+                return Array.isArray(this.pricing?.pricing_scenarios) ? this.pricing.pricing_scenarios : [];
+            }
+            const baseList = [
+                { key: 'aggressive', name: 'Agressif (Plancher)', margin_pct: 10.0, recommended: false },
+                { key: 'balanced', name: 'Équilibré (Cible)', margin_pct: 25.0, recommended: true },
+                { key: 'comfort', name: 'Confort', margin_pct: 35.0, recommended: false },
+            ];
+            return baseList.map((s) => {
+                const d = Math.max(0.15, 1 - s.margin_pct / 100);
+                const ht = Math.round((fullCost / d) * 100) / 100;
+                const ttc = Math.round(ht * (1 + tva) * 100) / 100;
+                return {
+                    ...s,
+                    margin_basis: 'selling_price',
+                    full_cost_ht: Math.round(fullCost * 100) / 100,
+                    selling_price_ht: ht,
+                    selling_price_ttc: ttc,
+                    margin_amount: Math.round((ht - fullCost) * 100) / 100,
+                };
+            });
+        },
+
+        selectPricingScenario(sc) {
+            if (!sc) return;
+            this.selectedScenarioKey = sc.key || 'custom';
+            this.marginBasis = sc.margin_basis === 'markup' ? 'markup' : 'margin';
+            this.targetMarginPct = Number(sc.margin_pct ?? 25);
+            this.recalculatePricing();
+            Alpine.store('app')?.showToast?.(`Scénario « ${sc.name} » sélectionné (${this.targetMarginPct}% sur prix).`, 'info');
+        },
+
         async downloadDevis(docType = 'devis_pdf') {
             this.pdfMenuOpen = false;
             this.devisMenuOpen = false;
@@ -151,7 +188,12 @@ window.BergagDossierMixin = function () {
             }[docType] || { file: `Devis_Officiel_${portalId}.pdf`, label: 'Devis' };
             this.devisDownloading = docType;
             try {
-                const url = `/api/dossier/${portalId}/preparer/download/${docType}?final=false`;
+                const qs = new URLSearchParams({ final: 'false' });
+                if (this.targetMarginPct !== undefined && this.targetMarginPct !== null) {
+                    qs.set('margin_pct', String(this.targetMarginPct));
+                    qs.set('margin_basis', this.marginBasis === 'margin' ? 'selling_price' : 'markup');
+                }
+                const url = `/api/dossier/${portalId}/preparer/download/${docType}?${qs.toString()}`;
                 const res = await fetch(url, {
                     method: 'GET',
                     credentials: 'same-origin',
@@ -350,9 +392,13 @@ window.BergagDossierMixin = function () {
             if (data.margin_basis) {
                 this.marginBasis = data.margin_basis === 'selling_price' ? 'margin' : 'markup';
             }
-            if (data.estimation_source === 'user_override' && data.target_margin_pct !== undefined) {
+            if ((data.estimation_source === 'user_override' || data.estimation_source === 'ai_v3_analysis') && data.target_margin_pct !== undefined) {
                 this.targetMarginPct = Number(data.target_margin_pct);
             }
+            if (Math.abs(Number(this.targetMarginPct) - 10) < 0.2) this.selectedScenarioKey = 'aggressive';
+            else if (Math.abs(Number(this.targetMarginPct) - 25) < 0.2) this.selectedScenarioKey = 'balanced';
+            else if (Math.abs(Number(this.targetMarginPct) - 35) < 0.2) this.selectedScenarioKey = 'comfort';
+            else this.selectedScenarioKey = 'custom';
             if (!this.bidAmountInput && this.tender?.outcome?.bid_amount_mad) {
                 this.bidAmountInput = this.tender.outcome.bid_amount_mad;
             }

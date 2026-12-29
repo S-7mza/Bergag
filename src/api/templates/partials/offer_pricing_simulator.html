@@ -15,7 +15,9 @@
                       : 'bg-amber-500/15 border-amber-500/35 text-amber-300'"
                   x-text="pricing?.estimation_source === 'user_override'
                       ? '✓ Saisi'
-                      : (pricing?.estimation_source === 'ao_estimation' ? '✓ Est. MO' : 'À sourcer')"></span>
+                      : (pricing?.estimation_source === 'ai_v3_analysis'
+                          ? '✓ Analyse IA'
+                          : (pricing?.estimation_source === 'ao_estimation' ? '✓ Est. MO' : 'À sourcer'))"></span>
         </span>
         <div class="flex items-center gap-2 ml-auto">
             <span class="text-[11px] font-mono text-emerald-400 font-bold"
@@ -42,11 +44,13 @@
                 <span class="font-bold truncate"
                       x-text="pricing?.estimation_source === 'user_override'
                           ? '✓ Chiffrage personnalisé actif'
-                          : (pricing?.estimation_source === 'ao_estimation'
-                              ? '✓ Base Est. MO : ' + Math.round(pricing?.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'
-                              : (pricing?.cost_min_ht && pricing?.cost_max_ht
-                                  ? 'Fourchette auto : ' + Math.round(pricing.cost_min_ht).toLocaleString('fr-FR') + '–' + Math.round(pricing.cost_max_ht).toLocaleString('fr-FR') + ' DH HT'
-                                  : 'Coût auto à confirmer'))"></span>
+                          : (pricing?.estimation_source === 'ai_v3_analysis'
+                              ? '✓ Prix chargés depuis l\'analyse IA / BPDE'
+                              : (pricing?.estimation_source === 'ao_estimation'
+                                  ? '✓ Base Est. MO : ' + Math.round(pricing?.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'
+                                  : (pricing?.cost_min_ht && pricing?.cost_max_ht
+                                      ? 'Fourchette auto : ' + Math.round(pricing.cost_min_ht).toLocaleString('fr-FR') + '–' + Math.round(pricing.cost_max_ht).toLocaleString('fr-FR') + ' DH HT'
+                                      : 'Coût auto à confirmer')))"></span>
                 {{ info_plus(
                     "Calcul du Devis & Marge",
                     "Devis HT = (Somme coûts unitaires × qté + logistique/J-H) × (1 + marge%). Les prix auto sont estimés d'après les spécifications ; saisissez vos prix fournisseurs réels puis cliquez sur Enregistrer.",
@@ -343,6 +347,36 @@
                         </label>
                     </template>
                 </div>
+            </div>
+        </div>
+
+        <!-- Clickable Pricing Scenarios (Agressif / Équilibré / Confort) synced with Analyse IA -->
+        <div x-show="pricedLinesCount > 0 && activePricingScenarios.length > 0" x-cloak
+             class="space-y-2 pt-1.5 border-t border-slate-800/70">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <span class="font-mono uppercase tracking-wider text-emerald-300 font-bold">Scénarios de prix &amp; marges (cliquer pour appliquer au devis)</span>
+                <span class="text-slate-500 font-mono">Base : marge sur prix de vente</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <template x-for="sc in activePricingScenarios" :key="'psel-' + sc.key">
+                    <button type="button" @click="selectPricingScenario(sc)"
+                            class="text-left p-2.5 rounded-xl border transition-all space-y-1"
+                            :class="selectedScenarioKey === sc.key
+                                ? 'bg-emerald-950/35 border-emerald-400 ring-1 ring-emerald-400/50 shadow-md'
+                                : 'bg-slate-950/70 border-slate-800 hover:border-emerald-500/45'">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <span class="text-[11px] font-bold text-white truncate" x-text="sc.name"></span>
+                            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0"
+                                  :class="selectedScenarioKey === sc.key ? 'bg-emerald-500/25 text-emerald-200' : (sc.recommended ? 'bg-indigo-500/20 text-indigo-200' : 'bg-slate-800 text-slate-400')"
+                                  x-text="selectedScenarioKey === sc.key ? '✓ Sélectionné' : (sc.recommended ? 'Reco' : (sc.margin_pct + '%'))"></span>
+                        </div>
+                        <div class="text-sm font-mono font-black text-white tabular-nums" x-text="formatMadAmount(sc.selling_price_ttc) + ' TTC'"></div>
+                        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                            <span x-text="formatMadAmount(sc.selling_price_ht) + ' HT'"></span>
+                            <span class="text-emerald-300 font-semibold" x-text="sc.margin_pct + '% · ' + formatMadAmount(sc.margin_amount)"></span>
+                        </div>
+                    </button>
+                </template>
             </div>
         </div>
 

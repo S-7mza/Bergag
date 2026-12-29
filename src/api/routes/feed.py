@@ -2853,6 +2853,195 @@ class PricingOverridePayload(BaseModel):
     reset: bool = False
 
 
+async def _load_latest_v3_pricing_bridge(
+    portal_id: int,
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    line_items: List[Any],
+    source_type: str = "bdc",
+) -> Optional[Dict[str, Any]]:
+    """Bridge latest v3 AiAnalysisRun & bpde_overrides into Annexe A pricing payload.
+
+    Maps analyzed BPDE unit purchase costs (HT) onto `line_items` by ref/order/designation,
+    extracts logistics/indirects & margin basis/pct, and returns `pricing_scenarios`.
+    """
+    import re as _re
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.ai_auto import AiAnalysisRun
+    from src.models.preparation import TenderPreparation
+
+    tid = parse_tenant_uuid(tenant_id)
+    bpde_overrides: List[Dict[str, Any]] = []
+    rj: Optional[Dict[str, Any]] = None
+
+    try:
+        prep = (
+            await session.execute(
+                select(TenderPreparation).where(
+                    TenderPreparation.tenant_id == tid,
+                    TenderPreparation.portal_id == int(portal_id),
+                )
+            )
+        ).scalar_one_or_none()
+        if prep and isinstance(prep.analysis_meta, dict):
+            bpde_overrides = [x for x in (prep.analysis_meta.get("bpde_overrides") or []) if isinstance(x, dict)]
+    except Exception:
+        bpde_overrides = []
+
+    try:
+        run_row = (
+            await session.execute(
+                select(AiAnalysisRun)
+                .where(
+                    AiAnalysisRun.tenant_id == tid,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.schema_version == "3.0",
+                )
+                .order_by(desc(AiAnalysisRun.created_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if run_row and isinstance(run_row.result_json, dict):
+            rj = run_row.result_json
+    except Exception:
+        rj = None
+
+    if not rj and not bpde_overrides:
+        return None
+
+    pl = (rj.get("pricing_limits") or {}) if isinstance(rj, dict) else {}
+    ca = (rj.get("commercial_analysis") or {}) if isinstance(rj, dict) else {}
+    gc = (rj.get("grounded_cost") or {}) if isinstance(rj, dict) else {}
+
+    def _nref(v: Any) -> str:
+        return _re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+    def _ndes(v: Any) -> str:
+        return _re.sub(r"[^a-z0-9]", "", str(v or "").lower())[:28]
+
+    # Collect priced BPDE rows (bpde_overrides take priority over run bpde_lines)
+    priced_rows: List[Dict[str, Any]] = []
+    for src_rows in (bpde_overrides, pl.get("bpde_lines") or []):
+        for row in src_rows:
+            if not isinstance(row, dict):
+                continue
+            pu = row.get("pu_ht")
+            try:
+                pu_f = float(pu) if pu is not None else None
+            except (TypeError, ValueError):
+                pu_f = None
+            if pu_f is None or pu_f <= 0:
+                continue
+            priced_rows.append({
+                "ref": str(row.get("ref") or "").strip(),
+                "nref": _nref(row.get("ref")),
+                "des": str(row.get("designation") or "").strip(),
+                "ndes": _ndes(row.get("designation")),
+                "pu_ht": round(pu_f, 2),
+                "pu_source": str(row.get("pu_source") or row.get("source") or "ai_estimate"),
+            })
+
+    # Fallback: commercial_analysis.line_costs / grounded_cost.lines
+    gc_by_order: Dict[int, float] = {}
+    for src_lines in (ca.get("line_costs") or [], gc.get("lines") or []):
+        for ln in src_lines:
+            if not isinstance(ln, dict):
+                continue
+            ord_v = ln.get("item_order")
+            base_v = ln.get("base_cost_ht")
+            qty_v = ln.get("quantity") or 1.0
+            try:
+                if ord_v is not None and base_v is not None and float(base_v) > 0:
+                    q_f = float(qty_v) if float(qty_v) > 0 else 1.0
+                    gc_by_order.setdefault(int(ord_v), round(float(base_v) / q_f, 2))
+            except (TypeError, ValueError):
+                continue
+
+    line_costs_ht: Dict[str, float] = {}
+    for idx, li in enumerate(line_items or []):
+        item_order = int(getattr(li, "item_order", None) or (idx + 1))
+        key = str(item_order)
+        des = str(getattr(li, "designation", "") or "").strip()
+        li_ndes = _ndes(des)
+        li_nref = ""
+        m_ref = _re.search(r"r[ée]f[ée]rence\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\s/\-]{1,24})", des, _re.IGNORECASE)
+        if m_ref:
+            li_nref = _nref(m_ref.group(1))
+
+        matched_pu: Optional[float] = None
+        for pr in priced_rows:
+            if li_nref and pr["nref"] == li_nref and li_ndes and pr["ndes"] and (pr["ndes"] in li_ndes or li_ndes in pr["ndes"]):
+                matched_pu = pr["pu_ht"]
+                break
+        if matched_pu is None:
+            for pr in priced_rows:
+                if pr["nref"] and ((li_nref and pr["nref"] == li_nref) or (len(pr["nref"]) >= 4 and pr["nref"] in _nref(des))):
+                    matched_pu = pr["pu_ht"]
+                    break
+        if matched_pu is None and item_order in gc_by_order:
+            matched_pu = gc_by_order[item_order]
+        if matched_pu is None and len(line_items or []) == 1 and len(priced_rows) == 1:
+            matched_pu = priced_rows[0]["pu_ht"]
+
+        if matched_pu is not None and matched_pu > 0:
+            line_costs_ht[key] = matched_pu
+
+    rec_price = ca.get("recommended_price") if isinstance(ca.get("recommended_price"), dict) else {}
+    margin_pct = rec_price.get("margin_pct")
+    if margin_pct is None and isinstance(ca.get("pricing_scenarios"), list) and len(ca["pricing_scenarios"]) >= 2:
+        margin_pct = ca["pricing_scenarios"][1].get("margin_pct")
+    raw_basis = str(ca.get("margin_basis") or "SELLING_PRICE").upper()
+    margin_basis = "selling_price" if "SELLING" in raw_basis or "PRICE" in raw_basis else "markup"
+
+    rollup = ca.get("bpde_cost_rollup") if isinstance(ca.get("bpde_cost_rollup"), dict) else {}
+    ext_ht = rollup.get("financing_overhead_ht")
+    if ext_ht is None and isinstance(ca.get("indirect_costs"), dict):
+        ext_ht = ca["indirect_costs"].get("total_ht")
+    try:
+        logistics_ht = round(max(0.0, float(ext_ht)), 2) if ext_ht is not None else None
+    except (TypeError, ValueError):
+        logistics_ht = None
+
+    tva_val = gc.get("tva_rate_used") or pl.get("tva_rate")
+    try:
+        tva_rate = float(tva_val) if tva_val is not None and float(tva_val) >= 0 else None
+    except (TypeError, ValueError):
+        tva_rate = None
+
+    scenarios_out: List[Dict[str, Any]] = []
+    for s_idx, sc in enumerate(ca.get("pricing_scenarios") or []):
+        if not isinstance(sc, dict):
+            continue
+        scenarios_out.append({
+            "key": ["aggressive", "balanced", "comfort"][s_idx] if s_idx < 3 else f"s{s_idx}",
+            "name": str(sc.get("name") or f"Scénario {s_idx + 1}"),
+            "margin_pct": round(float(sc.get("margin_pct") or 0.0), 1),
+            "margin_basis": margin_basis,
+            "margin_amount": round(float(sc.get("margin_amount") or 0.0), 2),
+            "full_cost_ht": round(float(sc.get("full_cost_ht") or 0.0), 2),
+            "selling_price_ht": round(float(sc.get("selling_price_ht") or 0.0), 2),
+            "selling_price_ttc": round(float(sc.get("selling_price_ttc") or 0.0), 2),
+            "recommended": s_idx == 1,
+            "basis": str(sc.get("basis") or "AI_V3"),
+        })
+
+    if not line_costs_ht and not scenarios_out:
+        return None
+
+    return {
+        "line_costs_ht": line_costs_ht,
+        "logistics_cost_mad": logistics_ht,
+        "target_margin_pct": round(float(margin_pct), 2) if margin_pct is not None else 25.0,
+        "margin_basis": margin_basis,
+        "tva_rate": tva_rate,
+        "pricing_scenarios": scenarios_out,
+        "source_label": "Analyse IA v3 / BPDE",
+        "has_verified_quotes": bool(rollup.get("all_user_quoted") or any(p["pu_source"] == "manual_quote" for p in priced_rows)),
+    }
+
+
 async def _load_pricing_meta(
     portal_id: int,
     session: AsyncSession,
@@ -3076,14 +3265,96 @@ async def _build_tender_pricing_intelligence(
 
         eff_margin = float(target_margin_pct) if target_margin_pct is not None else default_margin
         saved_override, ai_snapshot = await _load_pricing_meta(portal_id, session, tenant_id=user.tenant_id)
+        v3_bridge = await _load_latest_v3_pricing_bridge(
+            portal_id,
+            session,
+            tenant_id=user.tenant_id,
+            line_items=list(t.line_items or []),
+            source_type=t_source,
+        )
+
+        # Auto-hydrate Annexe A from analyzed v3 / BPDE prices when operator hasn't saved custom overrides yet
+        effective_override = saved_override
+        hydrated_from_v3 = False
+        if effective_override is None and v3_bridge and v3_bridge.get("line_costs_ht"):
+            effective_override = {
+                "line_costs_ht": v3_bridge["line_costs_ht"],
+                "logistics_cost_mad": v3_bridge["logistics_cost_mad"] if v3_bridge["logistics_cost_mad"] is not None else default_logistics,
+                "target_margin_pct": float(target_margin_pct) if target_margin_pct is not None else float(v3_bridge["target_margin_pct"]),
+                "margin_basis": v3_bridge["margin_basis"],
+                "tva_rate": v3_bridge["tva_rate"] if v3_bridge["tva_rate"] is not None else default_tva,
+                "source": "ai_v3_analysis",
+            }
+            hydrated_from_v3 = True
+
+        # Expose v3 baseline snapshot if no explicit ai_pricing_snapshot was saved yet
+        effective_ai_snapshot = ai_snapshot
+        if effective_ai_snapshot is None and v3_bridge and v3_bridge.get("line_costs_ht"):
+            v3_ov_for_snap = {
+                "line_costs_ht": v3_bridge["line_costs_ht"],
+                "logistics_cost_mad": v3_bridge["logistics_cost_mad"] if v3_bridge["logistics_cost_mad"] is not None else default_logistics,
+                "target_margin_pct": float(v3_bridge["target_margin_pct"]),
+                "margin_basis": v3_bridge["margin_basis"],
+                "tva_rate": v3_bridge["tva_rate"] if v3_bridge["tva_rate"] is not None else default_tva,
+            }
+            v3_payload_snap = _compute_tender_pricing_payload(
+                t=t,
+                ao_estimation_mad=ao_estimation_mad,
+                target_margin_pct=float(v3_bridge["target_margin_pct"]),
+                default_logistics_mad=default_logistics,
+                default_tva_rate=default_tva,
+                saved_override=v3_ov_for_snap,
+            )
+            effective_ai_snapshot = _build_baseline_summary(
+                v3_payload_snap,
+                "BPDE vérifié" if v3_bridge.get("has_verified_quotes") else "Analyse IA v3",
+            )
+            effective_ai_snapshot["margin_basis"] = v3_bridge["margin_basis"]
+
         payload = _compute_tender_pricing_payload(
             t=t,
             ao_estimation_mad=ao_estimation_mad,
             target_margin_pct=eff_margin,
             default_logistics_mad=default_logistics,
             default_tva_rate=default_tva,
-            saved_override=saved_override,
+            saved_override=effective_override,
         )
+        if hydrated_from_v3 and v3_bridge:
+            payload["estimation_source"] = "ai_v3_analysis"
+            payload["margin_basis"] = v3_bridge["margin_basis"]
+            payload["target_margin_pct"] = float(effective_override["target_margin_pct"])
+            payload["is_sourced"] = True
+            payload["v3_hydrated"] = True
+
+        # Attach 3 selling-price scenarios (from v3 analysis when available, else computed cleanly on full cost HT)
+        if v3_bridge and v3_bridge.get("pricing_scenarios") and not saved_override:
+            payload["pricing_scenarios"] = v3_bridge["pricing_scenarios"]
+        else:
+            full_cost = float(payload.get("base_cost_ht") or 0.0) + float(payload.get("logistics_cost_mad") or 0.0)
+            eff_tva = float(payload.get("tva_rate") if payload.get("tva_rate") is not None else default_tva)
+            if full_cost > 0:
+                payload["pricing_scenarios"] = [
+                    {
+                        "key": sk,
+                        "name": sn,
+                        "margin_pct": sm,
+                        "margin_basis": "selling_price",
+                        "full_cost_ht": round(full_cost, 2),
+                        "selling_price_ht": round(full_cost / (1.0 - sm / 100.0), 2),
+                        "selling_price_ttc": round((full_cost / (1.0 - sm / 100.0)) * (1.0 + eff_tva / 100.0), 2),
+                        "margin_amount": round((full_cost / (1.0 - sm / 100.0)) - full_cost, 2),
+                        "recommended": sk == "balanced",
+                        "basis": "COMPUTED",
+                    }
+                    for sk, sn, sm in [
+                        ("aggressive", "Agressif (Plancher)", 10.0),
+                        ("balanced", "Équilibré (Cible)", 25.0),
+                        ("comfort", "Confort", 35.0),
+                    ]
+                ]
+            else:
+                payload["pricing_scenarios"] = []
+
         _attach_pricing_baselines(
             payload,
             t=t,
@@ -3091,8 +3362,8 @@ async def _build_tender_pricing_intelligence(
             eff_margin=eff_margin,
             default_logistics_mad=default_logistics,
             default_tva_rate=default_tva,
-            saved_override=saved_override,
-            ai_snapshot=ai_snapshot,
+            saved_override=effective_override,
+            ai_snapshot=effective_ai_snapshot,
         )
 
         # Query historical comparables using a meaningful domain keyword (not boilerplate like 'Fourniture'/'Achat')
@@ -3160,7 +3431,7 @@ async def get_tender_pricing_intelligence(
         price_ep = await _get_pricing_epoch(portal_id, True)
         margin_tok = round(float(target_margin_pct), 2) if target_margin_pct is not None else "d"
         cache_key = (
-            f"bergag:pricing:v1:e:{radar_ep}:p:{price_ep}:{user.tenant_id}:{portal_id}:"
+            f"bergag:pricing:v2:e:{radar_ep}:p:{price_ep}:{user.tenant_id}:{portal_id}:"
             f"{(profile_name or 'default').strip()}:{margin_tok}"
         )
         cached = await get_cached_json(cache_key)

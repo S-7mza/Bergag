@@ -538,10 +538,12 @@ def sync_pricing_override_to_sourcing(
                 si["source_mode"] = "quoted"
         if target_margin is not None:
             si["margin_pct"] = float(target_margin)
+        if pricing_override.get("margin_basis"):
+            si["margin_basis"] = str(pricing_override["margin_basis"])
         if tva_rate is not None:
             si["tva_rate"] = float(tva_rate)
 
-    normalize_financials(s_items)
+    normalize_financials(s_items, analysis_meta={"pricing_override": pricing_override})
     return s_items
 
 
