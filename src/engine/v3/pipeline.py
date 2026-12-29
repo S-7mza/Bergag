@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
 from typing import Any, Callable, Dict, List, Optional
 
 from src.config.settings import settings
+from src.engine.agent.sanitizer import wrap_untrusted_dce
 from src.engine.ai_runner import (
     _compute_days_left,
     _extract_usage_tokens,
@@ -48,12 +50,19 @@ async def _call_gemini_stage(
     total_cost = 0.0
     last_exc: Optional[Exception] = None
     for attempt in range(2):
-        gen_cfg = types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            temperature=temperature if attempt == 0 else 0.0,
-            max_output_tokens=max_output_tokens,
-        )
+        # Gemini 3.x deprecates temperature/top_p in favor of thinking_level; omit unless explicitly legacy model.
+        cfg_kwargs: Dict[str, Any] = {
+            "system_instruction": system_instruction,
+            "response_mime_type": "application/json",
+            "max_output_tokens": max_output_tokens,
+        }
+        if "gemini-2." in str(model or "").lower():
+            cfg_kwargs["temperature"] = temperature if attempt == 0 else 0.0
+        else:
+            t_lvl = config.get("v3_thinking_level")
+            if t_lvl:
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=str(t_lvl))
+        gen_cfg = types.GenerateContentConfig(**cfg_kwargs)
         t0 = time.monotonic()
         resp = await asyncio.wait_for(
             client.aio.models.generate_content(model=model, contents=user_payload, config=gen_cfg),
@@ -66,6 +75,13 @@ async def _call_gemini_stage(
         think_t += a_think
         total_cost += estimate_cost_usd(model, a_in, a_out, a_think, config)
         raw = getattr(resp, "text", "") or ""
+        finish_reason = None
+        try:
+            cands = getattr(resp, "candidates", None) or []
+            if cands:
+                finish_reason = str(getattr(cands[0], "finish_reason", None) or "")
+        except Exception:
+            finish_reason = None
         try:
             parsed = parse_api_json(raw)
             return {
@@ -76,6 +92,9 @@ async def _call_gemini_stage(
                 "thinking_tokens": think_t,
                 "cost_usd": total_cost,
                 "latency_ms": latency_ms,
+                "finish_reason": finish_reason,
+                "payload_sha256": hashlib.sha256(user_payload.encode("utf-8", errors="replace")).hexdigest(),
+                "payload_chars": len(user_payload),
             }
         except (json.JSONDecodeError, ValueError) as exc:
             last_exc = exc
@@ -259,6 +278,33 @@ async def run_v3_analysis_pipeline(
         target_margin_pct=target_margin_pct,
         max_input_chars=input_budget,
     )
+    # Deterministic request-span provenance & untrusted DCE wrapping (Blueprint v3 C-4 / G8)
+    _files_inc = list((dce_bundle or {}).get("files_included") or [])
+    _doc_spans = []
+    for _f in _files_inc:
+        _ftxt = str(_f.get("text") or "")
+        _doc_spans.append({
+            "filename": str(_f.get("filename") or "unknown"),
+            "role": str(_f.get("role") or "piece"),
+            "chars_available": len(_ftxt),
+            "sha256": hashlib.sha256(_ftxt.encode("utf-8", errors="replace")).hexdigest() if _ftxt else None,
+            "included_in_payload": bool(_ftxt) and (str(_f.get("filename") or "") in facts_payload or _ftxt[:80] in facts_payload),
+        })
+    _payload_sha = hashlib.sha256(facts_payload.encode("utf-8", errors="replace")).hexdigest()
+    wrapped_facts_payload = wrap_untrusted_dce(
+        facts_payload,
+        chunk_id=f"bundle:{getattr(tender, 'portal_id', 'unknown')}",
+        file_name=f"dce_bundle:{getattr(tender, 'portal_id', 'unknown')}",
+        page=1,
+        sha256=_payload_sha,
+        max_chars=max(len(facts_payload) + 100, input_budget + 8000),
+    )
+    request_spans: Dict[str, Any] = {
+        "payload_sha256": hashlib.sha256(wrapped_facts_payload.encode("utf-8", errors="replace")).hexdigest(),
+        "payload_chars": len(wrapped_facts_payload),
+        "input_budget_chars": input_budget,
+        "documents": _doc_spans,
+    }
     m1 = str(config.get("v3_stage1_model") or config.get("default_model") or "gemini-3.5-flash-lite")
     m2 = str(config.get("v3_stage2_model") or config.get("default_model") or "gemini-3.5-flash-lite")
     caller = stage_caller or _call_gemini_stage
@@ -267,18 +313,27 @@ async def run_v3_analysis_pipeline(
 
     s1_res = await caller(
         system_instruction=build_stage1_audit_system_prompt(),
-        user_payload=facts_payload,
+        user_payload=wrapped_facts_payload,
         model=m1,
         max_output_tokens=int(config.get("v3_max_output_tokens_stage1") or 3500),
         temperature=temp,
         timeout_s=timeout_s,
         config=config,
     )
-    s1_parsed = s1_res["parsed"]
+    s1_parsed = dict(s1_res["parsed"] or {})
+    # Never trust model-authored coverage.files_read as proof of reading (Blueprint v3 G3/C-4)
+    _verified_files_read = [d["filename"] for d in _doc_spans if d["included_in_payload"]]
+    _orig_cov = s1_parsed.get("coverage") if isinstance(s1_parsed.get("coverage"), dict) else {}
+    s1_parsed["coverage"] = {
+        "files_read": _verified_files_read,
+        "model_claimed_files_read": list(_orig_cov.get("files_read") or []),
+        "gaps": list(_orig_cov.get("gaps") or []),
+        "source": "APPLICATION_REQUEST_SPANS",
+    }
 
     # Feed normalized lines summary from Stage 1 (+ verified BPDE lines + optional grounded cost/WBS v3.1) into Stage 2 pricing
     norm_lines = json.dumps(s1_parsed.get("lines") or [], ensure_ascii=False)[:3000]
-    s2_input = f"{facts_payload}\n\nLIGNES_NORMALISEES_STAGE1:\n{norm_lines}"
+    s2_input = f"{wrapped_facts_payload}\n\nLIGNES_NORMALISEES_STAGE1:\n{norm_lines}"
     if bpde_overrides:
         bpde_compact = json.dumps(
             [
@@ -464,6 +519,28 @@ async def run_v3_analysis_pipeline(
         except Exception:
             _bpde_auto_meta = None
             _bpde_overrides_merged = None
+    # Deterministic G1–G10 release gates (Blueprint v3 Phase D — never auto-approved!)
+    gate_results: Optional[Dict[str, Any]] = None
+    if isinstance(built.get("report"), dict):
+        try:
+            from src.engine.v3.gates import evaluate_release_gates
+
+            _cov_for_gates = {
+                "unread_zip_files": [d["filename"] for d in _doc_spans if not d["included_in_payload"]],
+                "unsupported_files": [],
+            }
+            gate_results = evaluate_release_gates(
+                built["report"],
+                archive_coverage=_cov_for_gates,
+                request_spans=request_spans,
+                tenant_scoped=True,
+                dce_wrapped_untrusted=True,
+                human_approved=False,
+            )
+            built["report"]["release_gates"] = gate_results
+        except Exception:
+            gate_results = None
+
     return {
         **built,
         "dce_digest": dce_digest,
@@ -475,9 +552,14 @@ async def run_v3_analysis_pipeline(
         "latency_ms": total_lat,
         "bpde_overrides_merged": _bpde_overrides_merged,
         "bpde_auto_meta": _bpde_auto_meta,
+        "request_spans": request_spans,
+        "gate_results": gate_results,
+        "publication_status": (gate_results or {}).get("publication_status", "DRAFT"),
+        "snapshot_sha256": (gate_results or {}).get("snapshot_sha256"),
         "stage_metrics": {
-            "stage1": {"model": m1, "in": s1_res["input_tokens"], "out": s1_res["output_tokens"], "cost_usd": s1_res["cost_usd"], "latency_ms": s1_res["latency_ms"]},
-            "stage2": {"model": m2, "in": s2_res["input_tokens"], "out": s2_res["output_tokens"], "cost_usd": s2_res["cost_usd"], "latency_ms": s2_res["latency_ms"]},
+            "stage1": {"model": m1, "in": s1_res["input_tokens"], "out": s1_res["output_tokens"], "cost_usd": s1_res["cost_usd"], "latency_ms": s1_res["latency_ms"], "finish_reason": s1_res.get("finish_reason")},
+            "stage2": {"model": m2, "in": s2_res["input_tokens"], "out": s2_res["output_tokens"], "cost_usd": s2_res["cost_usd"], "latency_ms": s2_res["latency_ms"], "finish_reason": s2_res.get("finish_reason")},
+            "request_spans": request_spans,
             **({"bpde_auto": _bpde_auto_meta} if _bpde_auto_meta else {}),
         },
     }

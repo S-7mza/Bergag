@@ -59,7 +59,7 @@ def test_agent_runtime_config_defaults():
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_answer_model"]
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_fallback_model"]
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_prompt_version"] == "v1.1"
-    assert DEFAULT_AI_RUNTIME_CONFIG["ao_award_regime"] in ("mieux_disant", "moins_disant")
+    assert DEFAULT_AI_RUNTIME_CONFIG["ao_award_regime"] == "unknown"
 
 
 def test_agent_models_sqlite_roundtrip_and_profile_pinning():

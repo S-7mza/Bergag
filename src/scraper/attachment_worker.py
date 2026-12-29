@@ -183,6 +183,9 @@ class ExtractedFile:
     ocr_applied: bool = False
     pages_total: int = 0
     pages_read: int = 0
+    parse_status: str = "PARSED"  # PARSED | PARTIALLY_PARSED | OCR_REQUIRED | UNSUPPORTED | PARSE_FAILED | CORRUPT | ENCRYPTED
+    warnings: List[str] = field(default_factory=list)
+    sheet_names: List[str] = field(default_factory=list)
 
 @dataclass
 class ArchiveExtractionResult:
@@ -191,6 +194,7 @@ class ArchiveExtractionResult:
     files: List[ExtractedFile]
     combined_text: str
     combined_tables: List[List[List[str]]]
+    manifest: List[Dict[str, Any]] = field(default_factory=list)
 
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp")
 _ARCHIVE_EXTS = (".zip", ".rar")
@@ -252,6 +256,10 @@ class AttachmentWorker:
         lower_name = (filename or "").lower()
         if lower_name.endswith(".pdf"):
             return self._extract_pdf(raw_bytes, filename, allow_ocr=allow_ocr)
+        if lower_name.endswith(".xlsx"):
+            return self._extract_xlsx(raw_bytes, filename)
+        if lower_name.endswith(".xls"):
+            return self._extract_xls(raw_bytes, filename)
         if lower_name.endswith(".docx"):
             return self._extract_docx(raw_bytes, filename)
         if lower_name.endswith(".doc"):
@@ -336,12 +344,29 @@ class AttachmentWorker:
                 all_text_chunks=all_text_chunks,
                 all_tables=all_tables,
             )
+        manifest = [
+            {
+                "filename": f.filename,
+                "extension": f.extension,
+                "parse_status": f.parse_status,
+                "pages_total": f.pages_total,
+                "pages_read": f.pages_read,
+                "sheet_names": f.sheet_names,
+                "chars": len(f.text or ""),
+                "table_count": len(f.tables or []),
+                "is_scanned": f.is_scanned,
+                "ocr_applied": f.ocr_applied,
+                "warnings": f.warnings,
+            }
+            for f in extracted_files
+        ]
         return ArchiveExtractionResult(
             archive_name=archive_name,
             file_count=len(extracted_files),
             files=extracted_files,
             combined_text="\n\n".join(all_text_chunks),
             combined_tables=all_tables,
+            manifest=manifest,
         )
 
     def _process_member(
@@ -399,7 +424,16 @@ class AttachmentWorker:
         display_name = member_name if depth == 0 else f"{archive_prefix}::{member_name}"
         ef = self.extract_single_bytes(data, display_name, allow_ocr=allow_ocr)
         if ef is None:
-            logger.debug(f"Skipping unsupported file extension: {member_name}")
+            ext = member_name.rsplit(".", 1)[-1].lower() if "." in member_name else "unknown"
+            logger.warning(f"Unsupported file extension retained in manifest: {member_name}")
+            ef = ExtractedFile(
+                filename=display_name,
+                extension=ext,
+                text="",
+                parse_status="UNSUPPORTED",
+                warnings=[f"Extension non prise en charge : .{ext}"],
+            )
+            extracted_files.append(ef)
             return
         budget["files"] += 1
         budget["bytes"] += len(data)
@@ -447,12 +481,29 @@ class AttachmentWorker:
         except zipfile.BadZipFile as e:
             logger.error(f"Corrupt or invalid ZIP archive '{archive_name}': {e}")
 
+        manifest = [
+            {
+                "filename": f.filename,
+                "extension": f.extension,
+                "parse_status": f.parse_status,
+                "pages_total": f.pages_total,
+                "pages_read": f.pages_read,
+                "sheet_names": f.sheet_names,
+                "chars": len(f.text or ""),
+                "table_count": len(f.tables or []),
+                "is_scanned": f.is_scanned,
+                "ocr_applied": f.ocr_applied,
+                "warnings": f.warnings,
+            }
+            for f in extracted_files
+        ]
         return ArchiveExtractionResult(
             archive_name=archive_name,
             file_count=len(extracted_files),
             files=extracted_files,
             combined_text="\n\n".join(all_text_chunks),
             combined_tables=all_tables,
+            manifest=manifest,
         )
 
     def _render_pdf_page_image(
@@ -689,6 +740,138 @@ class AttachmentWorker:
         if use_cache and (allow_ocr or not is_scanned):
             self._write_pdf_cache(pdf_bytes, ef)
         return ef
+
+    def _extract_xlsx(self, xlsx_bytes: bytes, filename: str) -> ExtractedFile:
+        """Extracts sheets, rows, cell provenance, formulas and hidden-sheet flags from `.xlsx` via openpyxl."""
+        warnings: List[str] = []
+        sheet_names: List[str] = []
+        tables: List[List[List[str]]] = []
+        text_parts: List[str] = []
+        try:
+            import openpyxl
+
+            wb_val = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True, read_only=True)
+            wb_fml = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False, read_only=True)
+            try:
+                for sname in wb_val.sheetnames:
+                    sheet_names.append(sname)
+                    ws_val = wb_val[sname]
+                    ws_fml = wb_fml[sname] if sname in wb_fml.sheetnames else None
+                    is_hidden = getattr(ws_val, "sheet_state", "visible") != "visible"
+                    if is_hidden:
+                        warnings.append(f"Feuille masquée détectée : {sname}")
+                    text_parts.append(f"--- Sheet: {sname}{' (masquée)' if is_hidden else ''} ---")
+                    sheet_rows: List[List[str]] = []
+                    formula_no_cache = 0
+                    for r_idx, row_vals in enumerate(ws_val.iter_rows(values_only=True), start=1):
+                        fml_row = None
+                        if ws_fml is not None:
+                            try:
+                                fml_row = next(ws_fml.iter_rows(min_row=r_idx, max_row=r_idx, values_only=True), None)
+                            except Exception:
+                                fml_row = None
+                        cells_out: List[str] = []
+                        has_any = False
+                        for c_idx, val in enumerate(row_vals):
+                            if val is None and fml_row and c_idx < len(fml_row) and isinstance(fml_row[c_idx], str) and fml_row[c_idx].startswith("="):
+                                formula_no_cache += 1
+                                cell_s = f"[FORMULA:{fml_row[c_idx]}]"
+                                has_any = True
+                            elif val is None:
+                                cell_s = ""
+                            else:
+                                cell_s = str(val).strip()
+                                if cell_s:
+                                    has_any = True
+                            cells_out.append(cell_s)
+                        if has_any:
+                            # Trim trailing empty cells for compact markdown readability
+                            while cells_out and cells_out[-1] == "":
+                                cells_out.pop()
+                            sheet_rows.append(cells_out)
+                            text_parts.append(f"R{r_idx}: " + " | ".join(cells_out))
+                    if formula_no_cache:
+                        warnings.append(f"{formula_no_cache} formule(s) sans valeur en cache dans '{sname}'")
+                    if sheet_rows:
+                        tables.append(sheet_rows)
+            finally:
+                wb_val.close()
+                wb_fml.close()
+            txt = "\n".join(text_parts).strip()
+            status = "PARSED" if txt else "PARTIALLY_PARSED"
+            if not txt:
+                warnings.append("Classeur XLSX vide ou sans cellule lisible.")
+            return ExtractedFile(
+                filename=filename,
+                extension="xlsx",
+                text=txt,
+                tables=tables,
+                pages_total=len(sheet_names),
+                pages_read=len(sheet_names) if txt else 0,
+                parse_status=status,
+                warnings=warnings,
+                sheet_names=sheet_names,
+            )
+        except Exception as exc:
+            logger.error(f"Error reading .xlsx file '{filename}': {exc}")
+            return ExtractedFile(
+                filename=filename,
+                extension="xlsx",
+                text="",
+                parse_status="PARSE_FAILED",
+                warnings=[f"Erreur lecture XLSX : {exc}"],
+            )
+
+    def _extract_xls(self, xls_bytes: bytes, filename: str) -> ExtractedFile:
+        """Extracts legacy binary `.xls` using `xlrd` when installed; never routes `.xls` through openpyxl."""
+        try:
+            import xlrd  # type: ignore
+        except ImportError:
+            return ExtractedFile(
+                filename=filename,
+                extension="xls",
+                text="",
+                parse_status="UNSUPPORTED",
+                warnings=["Parseur .xls (xlrd) non installé — fichier conservé comme non lu."],
+            )
+        try:
+            book = xlrd.open_workbook(file_contents=xls_bytes)
+            sheet_names = list(book.sheet_names())
+            tables: List[List[List[str]]] = []
+            text_parts: List[str] = []
+            for sname in sheet_names:
+                sh = book.sheet_by_name(sname)
+                text_parts.append(f"--- Sheet: {sname} ---")
+                srows: List[List[str]] = []
+                for r in range(sh.nrows):
+                    vals = [str(sh.cell_value(r, c)).strip() for c in range(sh.ncols)]
+                    if any(vals):
+                        while vals and vals[-1] == "":
+                            vals.pop()
+                        srows.append(vals)
+                        text_parts.append(f"R{r + 1}: " + " | ".join(vals))
+                if srows:
+                    tables.append(srows)
+            txt = "\n".join(text_parts).strip()
+            return ExtractedFile(
+                filename=filename,
+                extension="xls",
+                text=txt,
+                tables=tables,
+                pages_total=len(sheet_names),
+                pages_read=len(sheet_names) if txt else 0,
+                parse_status="PARSED" if txt else "PARTIALLY_PARSED",
+                sheet_names=sheet_names,
+            )
+        except Exception as exc:
+            logger.error(f"Error reading .xls file '{filename}': {exc}")
+            return ExtractedFile(
+                filename=filename,
+                extension="xls",
+                text="",
+                parse_status="PARSE_FAILED",
+                warnings=[f"Erreur lecture XLS : {exc}"],
+            )
 
     def _extract_docx(self, docx_bytes: bytes, filename: str) -> ExtractedFile:
         """Extracts narrative paragraphs and structured tables from modern .docx files"""

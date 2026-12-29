@@ -68,8 +68,8 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "agent_deepen_prev_answer_chars": 4000,
     "agent_prompt_version": "v1.1",
     "agent_provisional_daily_usd_cap": 1.0,
-    # Moving-law regime switch (June 2026 draft decree watch): "mieux_disant" | "moins_disant"
-    "ao_award_regime": "mieux_disant",
+    # Moving-law regime switch: NEVER globally default to mieux_disant; resolve per tender/RC/regime.
+    "ao_award_regime": "unknown",
     # Live Gemini google_search Moroccan supplier price research (off until enabled in admin config)
     "price_research_enabled": False,
     "price_research_model": "gemini-3.6-flash",
@@ -103,12 +103,14 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
         "medium_min_n": 3,
         "medium_min_sim": 40.0,
     },
+    # Pricing table versioned per Google Developer API pricing page (checked 2026-12-28).
     # NOTE: gemini-3.6-flash paid tier is $0.75/$3.75 per 1M through 2026-12-31;
     # update to $1.50/$7.50 starting 2027-01-01 per ai.google.dev pricing page.
+    "pricing_table_version": "2026-12-28",
     "price_in_per_1m": {
         "gemini-3.6-flash": 0.75,
         "gemini-3.5-flash": 0.75,
-        "gemini-3.5-flash-lite": 0.10,
+        "gemini-3.5-flash-lite": 0.30,
         "gemini-2.5-flash-lite": 0.10,
         "gemini-2.5-flash": 0.30,
         "gemini-2.0-flash-lite": 0.075,
@@ -117,7 +119,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "price_out_per_1m": {
         "gemini-3.6-flash": 3.75,
         "gemini-3.5-flash": 3.75,
-        "gemini-3.5-flash-lite": 0.40,
+        "gemini-3.5-flash-lite": 2.50,
         "gemini-2.5-flash-lite": 0.40,
         "gemini-2.5-flash": 2.50,
         "gemini-2.0-flash-lite": 0.30,
@@ -179,6 +181,13 @@ class AiAnalysisRun(Base, TimestampMixin):
     result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     result_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
     schema_version: Mapped[str] = mapped_column(String(8), default="v2", nullable=False)
+    # Separated lifecycle vs provenance status (Blueprint v3 A-1)
+    # publication_status: DRAFT | REVIEW_REQUIRED | READY_FOR_HUMAN_APPROVAL | APPROVED | SUPERSEDED
+    publication_status: Mapped[str] = mapped_column(String(32), default="DRAFT", nullable=False)
+    # verification_status: LEGACY_UNVERIFIED | CURRENT | REVALIDATED
+    verification_status: Mapped[str] = mapped_column(String(32), default="CURRENT", nullable=False)
+    gate_results_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    snapshot_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     stage_metrics: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

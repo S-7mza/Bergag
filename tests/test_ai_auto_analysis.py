@@ -51,11 +51,11 @@ def test_model_routing_cost_and_key_masking():
     assert select_model("bdc", 750000.0, cfg) == "gemini-3.5-flash-lite"
     assert select_model("ao", 100000.0, cfg) == "gemini-3.5-flash-lite"
 
-    # Explicit price entry for gemini-3.5-flash-lite (thinking tokens billed at output rate)
+    # Verified 2026-12-28 pricing for gemini-3.5-flash-lite ($0.30 in / $2.50 out incl. thinking)
     c_no_think = estimate_cost_usd("gemini-3.5-flash-lite", 6000, 1800, 0, cfg)
     c_with_think = estimate_cost_usd("gemini-3.5-flash-lite", 6000, 1800, 1000, cfg)
-    assert c_no_think == pytest.approx(0.00132, abs=1e-5)
-    assert c_with_think == pytest.approx(0.00172, abs=1e-5)
+    assert c_no_think == pytest.approx(0.00630, abs=1e-5)
+    assert c_with_think == pytest.approx(0.00880, abs=1e-5)
 
     assert mask_api_key("AIzaSyDUMMYKEY123456") == "····3456"
     assert mask_api_key("") == ""

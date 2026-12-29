@@ -84,9 +84,9 @@ def test_unified_pricing_helper_parity():
     assert r_pr["selling_price_ht"] == 13333.33
     assert r_pr["markup_on_cost_pct"] == 33.33
 
-    # Confirm both ai_runner and v3/economics delegate to compute_selling_price_ht
+    # Confirm ai_runner uses compute_selling_price_ht and v3/economics uses canonical Decimal compute_sell_from_cost
     assert "compute_selling_price_ht" in Path("src/engine/ai_runner.py").read_text(encoding="utf-8")
-    assert "compute_selling_price_ht" in Path("src/engine/v3/economics.py").read_text(encoding="utf-8")
+    assert "compute_sell_from_cost" in Path("src/engine/v3/economics.py").read_text(encoding="utf-8")
 
 
 def test_fact_register_roundtrip_and_bdc33_contradiction_detection():

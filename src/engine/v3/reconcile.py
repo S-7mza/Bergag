@@ -287,24 +287,49 @@ def reconcile_v3_report(
         rep["action_plan"] = ap
         rep["executive_summary"] = es
 
-    # 6. Strip stale "Écart important avec l'estimation MO" reason when price is inside [low, high] corridor
+    # 6. ALWAYS regenerate price reason sentence from canonical price_object (Blueprint v3 B-6: NEVER freeze stale numbers!)
     sell_ttc = _to_float(rec.get("selling_price_ttc"))
     low_ttc = _to_float(pl.get("legal_low_ttc"))
     hi_ttc = _to_float(pl.get("hard_ceiling_ttc") or pl.get("legal_ceiling_ttc"))
     in_corridor = bool(sell_ttc is not None and low_ttc is not None and hi_ttc is not None and low_ttc <= sell_ttc <= hi_ttc)
-    if in_corridor and isinstance(dec.get("reasons"), list):
+    if isinstance(dec.get("reasons"), list):
         filtered_reasons = [
             r for r in dec["reasons"]
-            if not re.search(r"[ée]cart\s+important\s+avec\s+l['’]estimation\s+mo", str(r or ""), re.IGNORECASE)
+            if not re.search(
+                r"[ée]cart\s+important\s+avec\s+l['’]estimation\s+mo|^prix\s+recommand[ée]\s*\(|anormalement\s+basse|offre\s+excessive",
+                str(r or ""),
+                re.IGNORECASE,
+            )
         ]
-        if filtered_reasons != dec["reasons"]:
-            dec["reasons"] = filtered_reasons
+        if sell_ttc is not None and sell_ttc > 0:
+            sell_fmt = f"{int(round(sell_ttc)):,}".replace(",", " ")
             if rollup.get("complete"):
                 basis_lbl = "devis vérifiés" if rollup.get("all_user_quoted") else "estimation IA BPDE à confirmer par devis"
-                sell_fmt = f"{int(round(sell_ttc)):,}".replace(",", " ")
-                dec["reasons"].append(
-                    f"Prix recommandé ({sell_fmt} DH TTC, {basis_lbl}) dans le corridor indicatif."
+            else:
+                basis_lbl = "estimation indicative — devis requis"
+            if in_corridor:
+                filtered_reasons.append(f"Prix recommandé ({sell_fmt} DH TTC, {basis_lbl}) dans le corridor indicatif.")
+            elif low_ttc is not None and sell_ttc < low_ttc:
+                low_fmt = f"{int(round(low_ttc)):,}".replace(",", " ")
+                filtered_reasons.append(
+                    f"ALERTE Art. 44 : Prix recommandé ({sell_fmt} DH TTC, {basis_lbl}) sous le plancher ({low_fmt} DH TTC) — risque d'élimination pour offre anormalement basse."
                 )
+            elif hi_ttc is not None and sell_ttc > hi_ttc:
+                hi_fmt = f"{int(round(hi_ttc)):,}".replace(",", " ")
+                filtered_reasons.append(
+                    f"ALERTE Art. 44 : Prix recommandé ({sell_fmt} DH TTC, {basis_lbl}) au-dessus du plafond ({hi_fmt} DH TTC) — risque d'élimination pour offre excessive."
+                )
+        dec["reasons"] = filtered_reasons
+
+    # Sync dynamic condition count in one_sentence_recommendation (fixes 'lever 3 condition(s)' vs 2!)
+    conds_now = dec.get("conditions_to_go") if isinstance(dec.get("conditions_to_go"), list) else []
+    if dec.get("one_sentence_recommendation") and re.search(r"lever\s+\d+\s+condition\(s\)", str(dec["one_sentence_recommendation"]), re.IGNORECASE):
+        dec["one_sentence_recommendation"] = re.sub(
+            r"lever\s+\d+\s+condition\(s\)",
+            f"lever {len(conds_now)} condition(s)",
+            str(dec["one_sentence_recommendation"]),
+            flags=re.IGNORECASE,
+        )
     rep["decision"] = dec
 
     # 7. Run invariant check and stamp integrity metadata
@@ -375,13 +400,31 @@ def validate_report_invariants(report: Dict[str, Any]) -> List[str]:
         if crit_cnt != unquoted_cnt:
             issues.append(f"sourcing_count_drift: critical_quotes_required={crit_cnt} vs unquoted_bpde={unquoted_cnt}")
 
-    # Ghost MO divergence reason when selling price sits inside corridor
+    # Ghost MO divergence reason & stale prose price detection + Art. 44 breach check (Blueprint v3 B-6)
     sell_ttc = _to_float(rec.get("selling_price_ttc"))
     low_ttc = _to_float(pl.get("legal_low_ttc"))
     hi_ttc = _to_float(pl.get("hard_ceiling_ttc") or pl.get("legal_ceiling_ttc"))
-    if sell_ttc is not None and low_ttc is not None and hi_ttc is not None and low_ttc <= sell_ttc <= hi_ttc:
-        if any(re.search(r"[ée]cart\s+important\s+avec\s+l['’]estimation\s+mo", str(r or ""), re.IGNORECASE) for r in (dec.get("reasons") or [])):
-            issues.append("ghost_mo_divergence_reason_in_decision")
+    if sell_ttc is not None and low_ttc is not None and hi_ttc is not None:
+        if low_ttc <= sell_ttc <= hi_ttc:
+            if any(re.search(r"[ée]cart\s+important\s+avec\s+l['’]estimation\s+mo", str(r or ""), re.IGNORECASE) for r in (dec.get("reasons") or [])):
+                issues.append("ghost_mo_divergence_reason_in_decision")
+        elif sell_ttc > 0 and sell_ttc < low_ttc:
+            issues.append(f"art44_abnormally_low_breach: recommended={sell_ttc} < floor={low_ttc}")
+        elif sell_ttc > hi_ttc:
+            issues.append(f"art44_excessive_breach: recommended={sell_ttc} > ceiling={hi_ttc}")
+
+    if sell_ttc is not None:
+        for r in (dec.get("reasons") or []):
+            m_pr = re.search(r"prix\s+recommand[ée]\s*\(\s*([\d\s\u00a0]+)\s*dh\s*ttc", str(r or ""), re.IGNORECASE)
+            if m_pr:
+                prose_val = _to_float(re.sub(r"[\s\u00a0]", "", m_pr.group(1)))
+                if prose_val is not None and abs(prose_val - sell_ttc) > 5.0:
+                    issues.append(f"prose_price_drift: decision.reasons={prose_val} vs recommended_price={sell_ttc}")
+
+    conds_list = dec.get("conditions_to_go") if isinstance(dec.get("conditions_to_go"), list) else []
+    m_cc = re.search(r"lever\s+(\d+)\s+condition\(s\)", str(dec.get("one_sentence_recommendation") or ""), re.IGNORECASE)
+    if m_cc and int(m_cc.group(1)) != len(conds_list):
+        issues.append(f"condition_count_drift: one_sentence={m_cc.group(1)} vs conditions_to_go={len(conds_list)}")
 
     # Payment calendar accounting conservation & cross-section parity
     pcal = pl.get("payment_calendar") if isinstance(pl.get("payment_calendar"), dict) else None

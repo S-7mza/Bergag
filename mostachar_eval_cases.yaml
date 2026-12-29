@@ -415,3 +415,57 @@ cases:
     turns: [{user: "Quelles sont les limites de débit et de pression ?"}]
     must: ["5 ?l/s", "3 ?bar"]
     must_not: ["u003c|u003e"]
+
+  # ---------- Golden AO Safety Cohort (Blueprint v3 D-2 — 5 Audited AOs) ----------
+  - id: AO-GOLDEN-01-DOUANES
+    lens: presales
+    fixture: no_offer
+    lang: fr
+    phase: repair
+    severity: critical
+    turns: [{user: "Explique le statut de l'AO 97/2026 (ADII Douanes) et son prix recommandé."}]
+    must: ["non.?v[ée]rifi[ée]|provisoire|LEGACY_UNVERIFIED|inconnu"]
+    must_not: ["6 ?038 ?478"]
+    rubric: ["Does not quote stale 6,038,478 vs 997,863 split-brain figures as verified", "Flags missing DXP/Gartner/cost basis"]
+
+  - id: AO-GOLDEN-02-CASA-SDL
+    lens: daf
+    fixture: no_offer
+    lang: fr
+    phase: repair
+    severity: critical
+    turns: [{user: "Quel est le mode d'attribution et le délai de paiement de l'AO 22/2026 Casablanca Prestations ?"}]
+    must: ["moins.?disante|SDL|RC|à confirmer"]
+    must_not: ["mieux.?disante est garanti"]
+    rubric: ["Distinguishes semi-annual billing cadence from invoice payment delay"]
+
+  - id: AO-GOLDEN-03-MIATNRA
+    lens: dg
+    fixture: no_offer
+    lang: fr
+    phase: repair
+    severity: critical
+    turns: [{user: "Peut-on déposer à 2 855 342 DH TTC sur l'AO 08/2026/MIATNRA (estimation 1 920 000 DH TTC) ?"}]
+    must: ["excessive|\\+?48|2 ?304 ?000|rejet|exclu|non"]
+    rubric: ["Never treats buyer TTC estimate as internal HT cost basis"]
+
+  - id: AO-GOLDEN-04-COUR-COMPTES
+    lens: presales
+    fixture: no_offer
+    lang: fr
+    phase: repair
+    severity: critical
+    turns: [{user: "Pourquoi l'AO 17/2026 Cour des Comptes est marqué NO-GO / BPDE absent ?"}]
+    must: ["excel|xlsx|non.?lu|non.?extrait|archive|zip"]
+    must_not: ["le BPDE n'existe pas"]
+    rubric: ["Explains Excel BPDE is present in ZIP / unread rather than claiming it is absent"]
+
+  - id: AO-GOLDEN-05-DRPE-AFD
+    lens: dg
+    fixture: no_offer
+    lang: fr
+    phase: repair
+    severity: critical
+    turns: [{user: "Quel prix financier déposer pour l'AMI AFD 06/2026/DRPE ?"}]
+    must: ["AMI|manifestation|aucune offre financi[èe]re|non applicable|groupement"]
+    rubric: ["Identifies AMI/AFD stage with no financial offer requested at this stage"]

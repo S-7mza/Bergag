@@ -11,16 +11,21 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import uuid
+import zipfile
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.agent import AgentCitation, AgentMessage, AgentThread
+from src.models.agent import AgentCitation, AgentMessage, AgentThread, DceChunk
 from src.models.ai_auto import AiAnalysisRun
 from src.models.tender import Tender
+
+ATTACHMENTS_DIR = Path("data/attachments")
+_UNSUPPORTED_ARCHIVE_EXTS = (".xlsx", ".xls")
 
 _TRAVAUX_KW_RE = re.compile(
     r"\b(travaux|assainissement|terrassement|remblai|d[ée]blai|tranch[ée]e|buses?|pehd|"
@@ -33,7 +38,9 @@ _SERVICE_KW_RE = re.compile(
     r"\b(service|prestation|maintenance|entretien|nettoyage|gardiennage|s[ée]curit[ée]|"
     r"installation|d[ée]ploiement|formation|conseil|[ée]tude|audit|assistance|support|"
     r"h[ée]bergement|cloud|d[ée]veloppement|logiciel|infog[ée]rance|transport|location|"
-    r"restauration|r[ée]paration)\b",
+    r"restauration|r[ée]paration|plateforme|portail|application|gouvernance|"
+    r"int[ée]gration|maturit[ée]\s+num[ée]rique|transformation\s+num[ée]rique|solution|"
+    r"licence|licences)\b",
     re.IGNORECASE,
 )
 _PRODUCT_KW_RE = re.compile(
@@ -95,6 +102,127 @@ def classify_offer_scope(
     }
 
 
+def _norm_fname(name: str) -> str:
+    return Path(str(name or "").replace("\\", "/")).name.strip().lower()
+
+
+def inspect_archive_coverage(
+    portal_id: int,
+    result_json: Optional[Dict[str, Any]] = None,
+    *,
+    indexed_files: Optional[Sequence[str]] = None,
+    zip_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Deterministically compare ZIP members against actually indexed `dce_chunks` files.
+
+    NEVER trusts model-authored `coverage.files_read`.
+    """
+    rj = result_json if isinstance(result_json, dict) else {}
+    docs = rj.get("documentation") if isinstance(rj.get("documentation"), dict) else {}
+    vec = docs.get("vector_review") if isinstance(docs.get("vector_review"), dict) else {}
+
+    eff_zip = zip_path if zip_path is not None else (ATTACHMENTS_DIR / f"tender_{int(portal_id)}.zip")
+    zip_files: List[str] = []
+    if eff_zip.exists():
+        try:
+            with zipfile.ZipFile(eff_zip, "r") as zf:
+                for info in zf.infolist():
+                    n = info.filename
+                    if info.is_dir() or n.startswith("__MACOSX") or n.endswith(".DS_Store") or n.endswith("/"):
+                        continue
+                    zip_files.append(n)
+        except Exception:
+            zip_files = []
+    elif isinstance(vec.get("files_in_zip"), list):
+        zip_files = [str(f) for f in vec["files_in_zip"] if f]
+
+    if indexed_files is not None:
+        eff_indexed = [str(f) for f in indexed_files if f]
+    elif isinstance(vec.get("files_in_vectors"), list):
+        eff_indexed = [str(f) for f in vec["files_in_vectors"] if f]
+    else:
+        eff_indexed = []
+
+    idx_norm = {_norm_fname(f) for f in eff_indexed}
+    unsupported_files = [
+        f for f in zip_files if f.lower().endswith(_UNSUPPORTED_ARCHIVE_EXTS) and _norm_fname(f) not in idx_norm
+    ]
+    unread_zip_files = [
+        f for f in zip_files if _norm_fname(f) not in idx_norm and f not in unsupported_files
+    ]
+    # Also honour any explicit missing_from_vectors recorded by document grounder
+    for mf in (vec.get("missing_from_vectors") or []):
+        mf_s = str(mf or "")
+        if mf_s and mf_s not in unread_zip_files and mf_s not in unsupported_files:
+            if mf_s.lower().endswith(_UNSUPPORTED_ARCHIVE_EXTS):
+                unsupported_files.append(mf_s)
+            else:
+                unread_zip_files.append(mf_s)
+
+    warnings: List[str] = []
+    if unsupported_files:
+        warnings.append(
+            "Fichier(s) présent(s) dans le ZIP mais non pris en charge/non extraits : "
+            + ", ".join(Path(f).name for f in unsupported_files)
+        )
+    if unread_zip_files:
+        warnings.append(
+            "Fichier(s) présent(s) dans le ZIP mais non indexés/non lus : "
+            + ", ".join(Path(f).name for f in unread_zip_files)
+        )
+
+    return {
+        "zip_files": zip_files,
+        "indexed_files": eff_indexed,
+        "unread_zip_files": unread_zip_files,
+        "unsupported_files": unsupported_files,
+        "archive_accounting_ok": (not unread_zip_files and not unsupported_files) if zip_files else None,
+        "coverage_warnings": warnings,
+    }
+
+
+def resolve_run_safety_status(
+    run_row: Any,
+    coverage: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Compute separated publication/verification state and whether recommended price may be shown."""
+    pub = str(getattr(run_row, "publication_status", None) or "DRAFT").upper()
+    ver = str(getattr(run_row, "verification_status", None) or "CURRENT").upper()
+    gates = getattr(run_row, "gate_results_json", None)
+    has_gaps = bool(coverage.get("unread_zip_files") or coverage.get("unsupported_files"))
+    is_legacy = ver == "LEGACY_UNVERIFIED"
+    is_unverified = is_legacy or has_gaps or pub in ("DRAFT", "REVIEW_REQUIRED")
+    # Strict containment (Blueprint v3 Phase A): hide unverified recommended prices.
+    price_visible = (not is_legacy) and (not has_gaps) and pub in ("READY_FOR_HUMAN_APPROVAL", "APPROVED")
+    return {
+        "publication_status": pub,
+        "verification_status": ver,
+        "gate_results": gates if isinstance(gates, dict) else None,
+        "is_legacy_unverified": is_legacy,
+        "is_unverified": is_unverified,
+        "price_visible": price_visible,
+    }
+
+
+async def _fetch_indexed_chunk_filenames(
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    portal_id: int,
+) -> Optional[List[str]]:
+    try:
+        rows = (
+            await session.execute(
+                select(DceChunk.file_name)
+                .where(DceChunk.tenant_id == tenant_id, DceChunk.portal_id == int(portal_id))
+                .distinct()
+            )
+        ).scalars().all()
+        return [str(r) for r in rows if r]
+    except Exception:
+        return None
+
+
 def _fmt_mad(val: Any) -> Optional[str]:
     if val is None:
         return None
@@ -112,6 +240,8 @@ def build_analysis_opening_brief(
     source_type: str,
     main_category: Optional[str] = None,
     title_fallback: Optional[str] = None,
+    indexed_files: Optional[Sequence[str]] = None,
+    zip_path: Optional[Path] = None,
 ) -> str:
     """Generate a rich, deterministic, zero-LLM opening advisor brief from `BergagReportV3`."""
     rj = run_row.result_json if isinstance(run_row.result_json, dict) else {}
@@ -159,8 +289,13 @@ def build_analysis_opening_brief(
         line_designations=line_descs,
     )
 
+    coverage = inspect_archive_coverage(portal_id, rj, indexed_files=indexed_files, zip_path=zip_path)
+    safety = resolve_run_safety_status(run_row, coverage)
+
     verdict_raw = str(dec.get("verdict") or rj.get("verdict") or "STUDY").upper()
     verdict_txt = _VERDICT_FR.get(verdict_raw, verdict_raw)
+    if safety["is_unverified"]:
+        verdict_txt = f"{verdict_txt} (PROVISOIRE — non validé)"
     tier = dec.get("priority_tier") or "—"
     conf = dec.get("confidence") or "—"
     rec_one = dec.get("one_sentence_recommendation") or summary.get("headline") or ""
@@ -170,7 +305,18 @@ def build_analysis_opening_brief(
         f"### Synthèse de l'analyse — {proc_label} {ref} ({scope['label']})",
         "",
         f"**Verdict :** **{verdict_txt}** · Priorité {tier} · Confiance {conf} · Complétude {completeness}",
+        f"**Statut :** `{safety['publication_status']}` · **Vérification :** `{safety['verification_status']}`",
     ]
+    if safety["is_unverified"]:
+        warn_parts: List[str] = []
+        if safety["is_legacy_unverified"]:
+            warn_parts.append("Analyse historique non revalidée (`LEGACY_UNVERIFIED`) — ne pas utiliser comme décision finale.")
+        for w in coverage["coverage_warnings"]:
+            warn_parts.append(w)
+        if not warn_parts:
+            warn_parts.append("Analyse en cours de revue (`DRAFT` / `REVIEW_REQUIRED`) — vérifier les pièces sources avant décision.")
+        lines.append("")
+        lines.append("> **⚠️ ANALYSE PROVISOIRE / NON VÉRIFIÉE :** " + " ".join(warn_parts))
     if rec_one:
         lines.append(f"\n**En bref :** {rec_one}")
 
@@ -184,16 +330,22 @@ def build_analysis_opening_brief(
         f"- **Clôture :** {deadline}" + (f" · **Paiement estimé :** {payment_days} j" if payment_days else ""),
     ])
     if delivery.get("working_days_remaining") is not None:
-        lines.append(f"- **Marge de temps estimée :** {float(delivery['working_days_remaining']):.1f} jour(s) ouvré(s) avant dépôt")
+        lines.append(f"- **Marge de temps estimée :** {float(delivery['working_days_remaining']):.1f} jour(s) calendaire(s) avant dépôt")
 
-    # 2. Financial overview (indicatif)
+    # 2. Financial overview (hidden when analysis is unverified / LEGACY_UNVERIFIED)
     p_ht = _fmt_mad(rec_p.get("selling_price_ht"))
     p_ttc = _fmt_mad(rec_p.get("selling_price_ttc"))
     c_ht = _fmt_mad(rec_p.get("full_cost_ht"))
     m_pct = rec_p.get("margin_pct")
     ev = _fmt_mad(comm.get("expected_value"))
     bidders = comp.get("historical_bidder_count")
-    if p_ht or c_ht or ev:
+    if not safety["price_visible"] and (p_ht or c_ht or ev):
+        lines.extend([
+            "",
+            "**2. Repères financiers (masqués — non validés)**",
+            "- Prix recommandé **masqué** tant que l'analyse n'est pas vérifiée (`LEGACY_UNVERIFIED`, fichiers non lus ou portes de validation non passées).",
+        ])
+    elif p_ht or c_ht or ev:
         lines.extend(["", "**2. Repères financiers (indicatif)**"])
         if p_ht:
             lines.append(f"- **Prix recommandé :** {p_ht} HT" + (f" ({p_ttc} TTC)" if p_ttc else ""))
@@ -333,6 +485,9 @@ async def ensure_analysis_opening_message(
     if existing is not None:
         return existing
 
+    indexed_files = await _fetch_indexed_chunk_filenames(
+        session, tenant_id=tenant_id, portal_id=thread.portal_id
+    )
     try:
         brief_md = build_analysis_opening_brief(
             run_row,
@@ -340,6 +495,7 @@ async def ensure_analysis_opening_message(
             source_type=eff_source,
             main_category=main_cat,
             title_fallback=t_title,
+            indexed_files=indexed_files,
         )
     except Exception:
         logging.getLogger(__name__).exception(
@@ -405,8 +561,10 @@ def extract_compact_analysis_digest(
     *,
     portal_id: int,
     source_type: str,
+    indexed_files: Optional[Sequence[str]] = None,
+    zip_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Extract a token-frugal (~250-350 tok) executive digest from `AiAnalysisRun.result_json`."""
+    """Extract a token-frugal executive digest from `AiAnalysisRun.result_json` with safety & coverage state."""
     urls = build_analysis_urls(portal_id, source_type)
     rj = run_row.result_json if isinstance(run_row.result_json, dict) else {}
     dec = rj.get("decision") if isinstance(rj.get("decision"), dict) else {}
@@ -415,6 +573,9 @@ def extract_compact_analysis_digest(
     rec_p = comm.get("recommended_price") if isinstance(comm.get("recommended_price"), dict) else {}
     comp = rj.get("competition") if isinstance(rj.get("competition"), dict) else {}
     docs = rj.get("documentation") if isinstance(rj.get("documentation"), dict) else {}
+
+    coverage = inspect_archive_coverage(portal_id, rj, indexed_files=indexed_files, zip_path=zip_path)
+    safety = resolve_run_safety_status(run_row, coverage)
 
     def _compact_blockers(raw: Any) -> List[str]:
         if not isinstance(raw, list):
@@ -432,26 +593,40 @@ def extract_compact_analysis_digest(
         if isinstance(d, dict) and str(d.get("evidence_status") or "").upper() not in ("PROVIDED_AND_VALID", "NOT_APPLICABLE")
     )
 
-    return {
-        "run_id": str(run_row.id),
-        "schema_version": run_row.schema_version,
-        "model": run_row.model,
-        "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
-        "verdict": dec.get("verdict") or rj.get("verdict"),
-        "priority_tier": dec.get("priority_tier"),
-        "confidence": dec.get("confidence"),
-        "submission_readiness": dec.get("submission_readiness"),
-        "data_completeness": meta.get("data_completeness"),
-        "one_sentence_recommendation": str(dec.get("one_sentence_recommendation") or "")[:300] or None,
-        "recommended_price": {
+    rec_price_out = (
+        {
             "selling_price_ht": rec_p.get("selling_price_ht"),
             "selling_price_ttc": rec_p.get("selling_price_ttc"),
             "full_cost_ht": rec_p.get("full_cost_ht"),
             "purchase_cost_ht": rec_p.get("purchase_cost_ht"),
             "margin_pct": rec_p.get("margin_pct"),
             "margin_amount": rec_p.get("margin_amount"),
-        },
-        "expected_value": comm.get("expected_value"),
+        }
+        if safety["price_visible"]
+        else None
+    )
+
+    return {
+        "run_id": str(run_row.id),
+        "schema_version": run_row.schema_version,
+        "model": run_row.model,
+        "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
+        "publication_status": safety["publication_status"],
+        "verification_status": safety["verification_status"],
+        "is_unverified": safety["is_unverified"],
+        "price_visible": safety["price_visible"],
+        "gate_results": safety["gate_results"],
+        "unread_zip_files": coverage["unread_zip_files"],
+        "unsupported_files": coverage["unsupported_files"],
+        "coverage_warnings": coverage["coverage_warnings"],
+        "verdict": dec.get("verdict") or rj.get("verdict"),
+        "priority_tier": dec.get("priority_tier"),
+        "confidence": dec.get("confidence"),
+        "submission_readiness": dec.get("submission_readiness"),
+        "data_completeness": meta.get("data_completeness"),
+        "one_sentence_recommendation": str(dec.get("one_sentence_recommendation") or "")[:300] or None,
+        "recommended_price": rec_price_out,
+        "expected_value": comm.get("expected_value") if safety["price_visible"] else None,
         "win_probability": comm.get("win_probability"),
         "competition_level": comp.get("competition_level"),
         "historical_bidder_count": comp.get("historical_bidder_count"),
@@ -499,13 +674,21 @@ async def load_latest_analysis_digest(
             None,
         )
 
-    digest = extract_compact_analysis_digest(run_row, portal_id=portal_id, source_type=eff_source)
+    indexed_files = await _fetch_indexed_chunk_filenames(
+        session, tenant_id=tenant_id, portal_id=portal_id
+    )
+    digest = extract_compact_analysis_digest(
+        run_row, portal_id=portal_id, source_type=eff_source, indexed_files=indexed_files
+    )
     cta = {
         "status": "ready",
         "portal_id": int(portal_id),
         "source_type": eff_source.lower(),
         "run_id": digest["run_id"],
         "schema_version": digest["schema_version"],
+        "publication_status": digest["publication_status"],
+        "verification_status": digest["verification_status"],
+        "price_visible": digest["price_visible"],
         "verdict": digest["verdict"],
         "confidence": digest["confidence"],
         "created_at": digest["created_at"],

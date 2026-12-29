@@ -442,7 +442,7 @@ def build_system_prompt(
         pinned_buyer_name=pinned_buyer_name,
     )
     context_lines = [
-        f"CONTEXT:\n- {offer_ctx}\n- Current award regime config (watch flag): {ao_award_regime}\n"
+        f"CONTEXT:\n- {offer_ctx}\n- Award regime config (never assume — confirm in RC/regime): {ao_award_regime}\n"
         "- Maintain the conversation language/script consistently unless the user explicitly switches."
     ]
     if radar_block:
@@ -455,6 +455,7 @@ def build_system_prompt(
         "\n".join(context_lines),
         "GROUNDING, ADAPTIVE STRUCTURE & DELIVERABLES:\n"
         "- Start substantive answers with ONE direct lead sentence answering the user's real goal (not repeating the prompt).\n"
+        "- ANALYSIS SAFETY & COVERAGE GUARD (CRITICAL): If `ANALYSIS_RESULTS_DIGEST` has `verification_status='LEGACY_UNVERIFIED'`, `publication_status` in (`DRAFT`,`REVIEW_REQUIRED`), `price_visible=false`, OR non-empty `unread_zip_files` / `unsupported_files`, explicitly warn the user FIRST that the stored analysis is provisional/unverified. NEVER defend a stale `NO_GO`/`GO` verdict as fact, NEVER quote a hidden unverified recommended price, and NEVER say a BPDE/CPS/RC is 'absent' if any file appears in `unread_zip_files` or `unsupported_files` — say clearly that the file exists in the archive but has not been parsed/indexed yet.\n"
         "- Adapt layout to the user's intent:\n"
         "  * Document requirements: compact table separating confirmed vs unconfirmed (NEVER invent mandatory docs).\n"
         "  * Compliance matrix ('matrice de conformité'): one row per requirement with exact source document + page; mark every unknown company capability strictly as « à confirmer » (NEVER assume « conforme » without company evidence).\n"
@@ -703,7 +704,7 @@ async def run_agent_turn(
     fallback_model = str(cfg.get("agent_fallback_model") or base_default_model)
     gate_model = str(cfg.get("agent_gate_model") or base_default_model)
     prompt_version = str(cfg.get("agent_prompt_version") or PROMPT_VERSION)
-    ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
+    ao_award_regime = str(cfg.get("ao_award_regime") or "unknown")
 
     # 2. Refresh 3-layer persistent profile card on EVERY turn
     try:

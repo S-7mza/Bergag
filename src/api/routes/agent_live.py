@@ -509,7 +509,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         parse_radar_page_context,
     )
     radar_context = parse_radar_page_context(page_ctx)
-    ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
+    ao_award_regime = str(cfg.get("ao_award_regime") or "unknown")
     tool_schemas = build_live_tool_declarations()
     radar_preload_snap = await _preload_radar_voice_snapshot(
         radar_context=radar_context,

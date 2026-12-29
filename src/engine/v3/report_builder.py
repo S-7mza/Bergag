@@ -2,10 +2,48 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from src.engine.v3.schema import BergagReportV3
+
+# Moroccan fixed national public holidays (month, day). Lunar holidays require annual table update.
+_MOROCCO_FIXED_HOLIDAYS = frozenset({
+    (1, 1),   # Nouvel An
+    (1, 11),  # Manifeste de l'Indépendance
+    (1, 14),  # Nouvel An Amazigh (Yennayer)
+    (5, 1),   # Fête du Travail
+    (7, 30),  # Fête du Trône
+    (8, 14),  # Allégeance Oued Eddahab
+    (8, 20),  # Révolution du Roi et du Peuple
+    (8, 21),  # Fête de la Jeunesse
+    (11, 6),  # Marche Verte
+    (11, 18), # Fête de l'Indépendance
+})
+
+
+def compute_moroccan_working_days(
+    deadline_str: Optional[str],
+    *,
+    today: Optional[date] = None,
+) -> Optional[int]:
+    """Count working days (Mon–Fri excluding fixed Moroccan public holidays) until `deadline_str`."""
+    if not deadline_str:
+        return None
+    try:
+        dl = datetime.fromisoformat(str(deadline_str).replace("Z", "+00:00")).date()
+    except Exception:
+        return None
+    ref = today or datetime.now(timezone.utc).date()
+    if dl <= ref:
+        return 0
+    count = 0
+    cur = ref + timedelta(days=1)
+    while cur <= dl:
+        if cur.weekday() < 5 and (cur.month, cur.day) not in _MOROCCO_FIXED_HOLIDAYS:
+            count += 1
+        cur += timedelta(days=1)
+    return count
 
 
 def build_v3_report(
@@ -249,6 +287,15 @@ def build_v3_report(
         {"section_id": "final_recommendation", "title": "15. Recommandation Finale", "display_order": 15, "visibility": "VISIBLE", "short_answer": _verdict_fr.get(verdict, verdict), "explanation": one_liner, "key_findings": conds, "tables": [], "warnings": [], "recommendations": [most_urgent], "evidence_references": []},
     ]
 
+    # Preserve Stage 1 extracted execution_days when delivery_days wasn't passed (fixes Douanes 180d -> null drop!)
+    _ple = stage1.get("pricing_limits_evidence") if isinstance(stage1.get("pricing_limits_evidence"), dict) else {}
+    _eff_exec_days = delivery_days
+    if _eff_exec_days is None and _ple.get("execution_days"):
+        try:
+            _eff_exec_days = int(_ple["execution_days"])
+        except (TypeError, ValueError):
+            _eff_exec_days = None
+
     payload = {
         "meta": {
             "schema_version": "3.0",
@@ -311,9 +358,9 @@ def build_v3_report(
             "estimated_amount_ht": None,
             "estimated_amount_ttc": None,
             "delivery_location": delivery_location,
-            "delivery_deadline": f"{delivery_days} jours" if delivery_days else None,
+            "delivery_deadline": f"{_eff_exec_days} jours" if _eff_exec_days else None,
             "payment_terms_days": payment_days,
-            "contract_duration": None,
+            "contract_duration": f"{_eff_exec_days} jours" if _eff_exec_days else None,
             "guarantee_conditions": None,
             "penalties": None,
             "samples_required": None,
@@ -361,7 +408,8 @@ def build_v3_report(
         },
         "delivery_execution": {
             "overall_feasibility": "FEASIBLE" if (days_left is not None and days_left >= 2) else "NEEDS_CONFIRMATION",
-            "working_days_remaining": days_left,
+            "calendar_days_remaining": days_left,
+            "working_days_remaining": compute_moroccan_working_days(deadline_str),
             "preparation_days_required": economics["preparation_effort_jh"],
             "supplier_lead_time_days": None,
             "delivery_deadline_days": delivery_days,

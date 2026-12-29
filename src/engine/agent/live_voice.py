@@ -277,7 +277,7 @@ def build_live_voice_system_prompt(
     portal_id: Optional[int],
     lot_num: Optional[int],
     active_profile_slug: Optional[str],
-    ao_award_regime: str = "mieux_disant",
+    ao_award_regime: str = "unknown",
     page_ctx: str = "",
     radar_context: Optional[Dict[str, Any]] = None,
     preloaded_radar_summary: Optional[str] = None,

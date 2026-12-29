@@ -631,47 +631,87 @@ def compute_pricing_limits(
     eff_tva = max(0.0, _to_float(gc.get("tva_rate_used")) or _to_float(tva_rate) or 20.0)
     dce_s = str(dce_text or "")
 
-    # ---- Layer 1: Legal / Regulatory Limits ----
+    # ---- Layer 1: Legal / Regulatory Limits (Blueprint v3 B-3 / B-4: Decimal + Rule Resolver) ----
+    from decimal import Decimal as _Dec
+    from src.engine.pricing_math import q2 as _q2, to_dec as _to_dec, ttc_to_ht as _ttc_to_ht
+    from src.engine.v3.legal_morocco import resolve_procurement_rule
+
     cat_blob = f"{main_category} {title}".lower()
     is_travaux = bool(re.search(r"\btravaux\b", cat_blob))
-    nature_label = "Travaux" if is_travaux else "Fournitures / Services"
+    is_studies = bool(re.search(r"\b([eé]tudes?|ami\b|manifestation\s+d['’]int[eé]r[eê]t)\b", cat_blob))
+    nature_label = "Travaux" if is_travaux else ("Études / AMI" if is_studies else "Fournitures / Services")
 
-    # Rulebook detection (LLM quote > regex fallback > default Decree 2-22-431)
+    # Rulebook detection (LLM quote > regex fallback > explicit resolver — never silently force State decree on SDL/AFD)
     reg_regime = str(ev.get("regulation_regime") or "").strip().lower()
     reg_quote = str(ev.get("regulation_source_quote") or "").strip()[:200] or None
-    if reg_regime not in ("decree_2_22_431", "internal_sdl", "special_other"):
-        m_sdl = re.search(
-            r"r[èe]glement\s+des\s+march[ée]s\s+(?:de\s+(?:la\s+soci[ée]t[ée]\s+)?)?([^\n.;,]{4,60})",
-            dce_s,
-            re.IGNORECASE,
-        )
-        if m_sdl and not re.search(r"2[\-\s]?22[\-\s]?431|march[ée]s\s+publics\s*$", m_sdl.group(1), re.IGNORECASE):
-            reg_regime = "internal_sdl"
-            reg_quote = reg_quote or f"règlement des marchés de {' '.join(m_sdl.group(1).split()).strip()}"
+    if reg_regime not in ("decree_2_22_431", "internal_sdl", "special_other", "donor_afd"):
+        if re.search(r"\b(afd|agence\s+fran[cç]aise\s+de\s+d[eé]veloppement)\b", dce_s, re.IGNORECASE):
+            reg_regime = "donor_afd"
         else:
-            reg_regime = "decree_2_22_431"
+            m_sdl = re.search(
+                r"r[èe]glement\s+des\s+march[ée]s\s+(?:de\s+(?:la\s+soci[ée]t[ée]\s+)?)?([^\n.;,]{4,60})",
+                dce_s,
+                re.IGNORECASE,
+            )
+            if m_sdl and not re.search(r"2[\-\s]?22[\-\s]?431|march[ée]s\s+publics\s*$", m_sdl.group(1), re.IGNORECASE):
+                reg_regime = "internal_sdl"
+                reg_quote = reg_quote or f"règlement des marchés de {' '.join(m_sdl.group(1).split()).strip()}"
+            elif re.search(r"2[\-\s\.]?22[\-\s\.]?431", dce_s):
+                reg_regime = "decree_2_22_431"
+            else:
+                reg_regime = "decree_2_22_431"
 
-    # Threshold percentages: explicit from OCR/LLM > Decree 2-22-431 defaults (marked indicative on SDL!)
+    rule_res = resolve_procurement_rule(
+        legal_regime=reg_regime.upper(),
+        procedure_type=str(getattr(ao_detail, "procedure_type", None) or ("BDC" if is_bdc else "UNKNOWN")),
+        contract_category="WORKS" if is_travaux else ("STUDIES" if is_studies else "SERVICES_NON_STUDY"),
+        dce_text=dce_s,
+        title=title,
+        visite_date=visite_date if visite_date is not None else (getattr(ao_detail, "visite_date", None) if ao_detail is not None else None),
+        deadline_date=deadline_at,
+    )
+    if reg_regime == "internal_sdl" and rule_res.get("legal_regime") == "INTERNAL_SDL":
+        pass
+    elif rule_res.get("legal_regime") == "DONOR_AFD":
+        reg_regime = "donor_afd"
+
+    # Threshold percentages: explicit from OCR/LLM > rule resolver (None for STUDIES/DONOR_AFD!)
     ev_low = _to_float(ev.get("abnormally_low_pct"))
     ev_high = _to_float(ev.get("excessive_high_pct"))
     if ev_low is not None and -60.0 <= ev_low <= -5.0:
-        low_pct = round(ev_low, 1)
+        low_pct: Optional[float] = round(ev_low, 1)
         low_source = "DOCUMENT_EXPLICIT"
-    else:
+    elif rule_res.get("abnormally_low_pct") is not None:
+        low_pct = float(rule_res["abnormally_low_pct"])
+        low_source = "DEFAULT_DECREE_2_22_431"
+    elif reg_regime == "internal_sdl":
         low_pct = -20.0 if is_travaux else -25.0
-        low_source = "DEFAULT_INDICATIVE" if reg_regime != "decree_2_22_431" else "DEFAULT_DECREE_2_22_431"
+        low_source = "DEFAULT_INDICATIVE"
+    else:
+        low_pct = None
+        low_source = str(rule_res.get("thresholds_status") or "UNKNOWN")
 
     if ev_high is not None and 5.0 <= ev_high <= 60.0:
-        high_pct = round(ev_high, 1)
+        high_pct: Optional[float] = round(ev_high, 1)
         high_source = "DOCUMENT_EXPLICIT"
-    else:
+    elif rule_res.get("excessive_high_pct") is not None:
+        high_pct = float(rule_res["excessive_high_pct"])
+        high_source = "DEFAULT_DECREE_2_22_431"
+    elif reg_regime == "internal_sdl":
         high_pct = 20.0
-        high_source = "DEFAULT_INDICATIVE" if reg_regime != "decree_2_22_431" else "DEFAULT_DECREE_2_22_431"
+        high_source = "DEFAULT_INDICATIVE"
+    else:
+        high_pct = None
+        high_source = str(rule_res.get("thresholds_status") or "UNKNOWN")
 
     thresholds_source = (
         "DOCUMENT_EXPLICIT"
         if (low_source == "DOCUMENT_EXPLICIT" and high_source == "DOCUMENT_EXPLICIT")
-        else ("DEFAULT_INDICATIVE" if reg_regime != "decree_2_22_431" else "DEFAULT_DECREE_2_22_431")
+        else (
+            "DEFAULT_INDICATIVE"
+            if reg_regime in ("internal_sdl", "special_other")
+            else (low_source if low_pct is not None else str(rule_res.get("thresholds_status") or "UNKNOWN"))
+        )
     )
 
     regulation_note: Optional[str] = None
@@ -680,19 +720,36 @@ def compute_pricing_limits(
         regulation_note = (
             f"Règlement interne SDL détecté{lbl} : seuils {low_pct:.0f}% / +{high_pct:.0f}% "
             f"{'extraits du document' if thresholds_source == 'DOCUMENT_EXPLICIT' else 'indicatifs (Décret 2-22-431) — vérifier le règlement interne'}."
+            if (low_pct is not None and high_pct is not None)
+            else f"Règlement interne SDL détecté{lbl} — vérifier les seuils dans le RC."
         )
+    elif reg_regime == "donor_afd":
+        regulation_note = "Marché financé par bailleur (AFD) : directives bailleur applicables (seuils Art. 44 non appliqués automatiquement)."
     elif reg_regime == "special_other":
         regulation_note = (
             f"Régime spécial détecté : vérifier les seuils d'offre anormalement basse/excessive "
             f"(indicatifs {low_pct:.0f}% / +{high_pct:.0f}%)."
+            if (low_pct is not None and high_pct is not None)
+            else "Régime spécial détecté : vérifier les seuils applicables."
         )
 
-    # Estimation MO (TTC & HT)
+    # Estimation MO (TTC & HT) — exact Decimal arithmetic (B-3)
     est_ttc = _to_float(getattr(ao_detail, "estimation_mad", None)) if ao_detail is not None else None
     est_source = "DB_AO_DETAIL" if (est_ttc and est_ttc > 0) else "UNKNOWN"
-    est_ht = round(est_ttc / (1.0 + eff_tva / 100.0), 2) if (est_ttc and est_ttc > 0) else None
-    legal_low_ttc = round(est_ttc * (1.0 + low_pct / 100.0), 2) if (est_ttc and est_ttc > 0) else None
-    legal_ceiling_ttc = round(est_ttc * (1.0 + high_pct / 100.0), 2) if (est_ttc and est_ttc > 0) else None
+    if est_ttc and est_ttc > 0:
+        _est_d = _to_dec(est_ttc)
+        _tva_d = _to_dec(eff_tva)
+        est_ht: Optional[float] = float(_ttc_to_ht(_est_d, tva_rate=_tva_d)["ht"])
+        legal_low_ttc: Optional[float] = (
+            float(_q2(_est_d * (_Dec("1") + _to_dec(low_pct) / _Dec("100")))) if low_pct is not None else None
+        )
+        legal_ceiling_ttc: Optional[float] = (
+            float(_q2(_est_d * (_Dec("1") + _to_dec(high_pct) / _Dec("100")))) if high_pct is not None else None
+        )
+    else:
+        est_ht = None
+        legal_low_ttc = None
+        legal_ceiling_ttc = None
 
     # Scope: annual vs multi-year reconductible
     contract_form = str(getattr(ao_detail, "contract_form", None) or "").strip().lower()
@@ -727,9 +784,25 @@ def compute_pricing_limits(
         if det_rg is not None:
             retenue_garantie_pct = det_rg
             retenue_source = "DOCUMENT_REGEX"
-    payment_days = _to_float(ev.get("payment_cadence_days")) or _to_float(gc_terms.get("payment_days"))
-    if payment_days is None and re.search(r"tous\s+les\s+(?:six|6)\s+mois", dce_s, re.IGNORECASE):
-        payment_days = 180.0
+    # Separate billing cadence from invoice payment delay (Blueprint v3 B-2 — NEVER map 'tous les 6 mois' -> payment_days=180!)
+    billing_cadence = str(ev.get("billing_cadence") or "").strip().lower() or None
+    if billing_cadence not in ("single_delivery", "monthly", "quarterly", "semi_annual", "milestone"):
+        if re.search(r"tous\s+les\s+(?:six|6)\s+mois|semestriel(?:le)?", dce_s, re.IGNORECASE):
+            billing_cadence = "semi_annual"
+        elif re.search(r"tous\s+les\s+(?:trois|3)\s+mois|trimestriel(?:le)?", dce_s, re.IGNORECASE):
+            billing_cadence = "quarterly"
+        elif re.search(r"\bmensuel(?:le)?\b|chaque\s+mois", dce_s, re.IGNORECASE):
+            billing_cadence = "monthly"
+        else:
+            billing_cadence = None
+
+    payment_delay_after_invoice = _to_float(ev.get("payment_delay_after_invoice_days"))
+    payment_days = payment_delay_after_invoice or _to_float(gc_terms.get("payment_days"))
+    # Only accept ev.payment_cadence_days if distinct from billing cadence length (avoid 180d semi-annual leak)
+    if payment_days is None:
+        raw_pcd = _to_float(ev.get("payment_cadence_days"))
+        if raw_pcd is not None and not (billing_cadence == "semi_annual" and raw_pcd == 180.0):
+            payment_days = raw_pcd
     warranty_months = _to_float(ev.get("warranty_months")) or _to_float(gc_terms.get("warranty_months"))
     if warranty_months is None and re.search(r"garantie\s+minimale.{0,140}(?:trois|3)\s*\(?3?\)?\s*ans?", dce_s, re.IGNORECASE | re.DOTALL):
         warranty_months = 36.0
@@ -741,22 +814,40 @@ def compute_pricing_limits(
                 penalty_day_mad = float(m_p.group(1).replace(" ", "").replace(".", "").replace(",", "."))
             except ValueError:
                 penalty_day_mad = None
+    # Distinguish per-mille (1‰ = 0.001) from percent (1% = 0.01) — fixes OCR 1‰ -> 1% 10x error!
+    penalty_rate_per_mille: Optional[float] = None
+    if re.search(r"(?:un|1)\s*pour\s*mille|1\s*[‰%o]|1\s*‰", dce_s, re.IGNORECASE):
+        if re.search(r"p[ée]nalit[ée].{0,180}?(?:un|1)\s*pour\s*mille|p[ée]nalit[ée].{0,180}?1\s*‰|p[ée]nalit[ée].{0,180}?1\s*%o", dce_s, re.IGNORECASE | re.DOTALL):
+            penalty_rate_per_mille = 1.0
     penalty_cap_pct = _to_float(ev.get("penalty_cap_pct"))
     if penalty_cap_pct is None and dce_s:
         m_pc = re.search(r"plafonn[ée]e?s?\s+[àa]\s*(\d+(?:[.,]\d+)?)\s*%", dce_s, re.IGNORECASE)
         if m_pc:
             penalty_cap_pct = float(m_pc.group(1).replace(",", "."))
 
+    avance_clause_detected = bool(
+        re.search(r"2[\-\s]?14[\-\s]?272|octroy[ée]\s+au\s+titulaire\s+du\s+march[ée]\s+une\s+avance", dce_s, re.IGNORECASE)
+    )
+
+    # Remove silent default to 'mieux_disante' (Blueprint v3 B-1)
     award_mode = str(ev.get("award_mode") or "").strip().lower()
     if award_mode not in ("mieux_disante", "moins_disante", "technical_financial_weighted"):
         attr_raw = str(getattr(ao_detail, "attribution_mode", None) or "").lower()
-        award_mode = "moins_disante" if "moins" in attr_raw else "mieux_disante"
+        if "moins" in attr_raw or re.search(r"offre\s+financi[èe]re\s+la\s+moins[\s-]?disante", dce_s, re.IGNORECASE):
+            award_mode = "moins_disante"
+        elif "mieux" in attr_raw or re.search(r"offre\s+la\s+mieux[\s-]?disante", dce_s, re.IGNORECASE):
+            award_mode = "mieux_disante"
+        elif "pond[ée]r" in attr_raw:
+            award_mode = "technical_financial_weighted"
+        else:
+            award_mode = "unknown"
 
+    # Match both 'fermes et non révisables' and plain 'à prix ferme' (Blueprint v3 B-1)
     price_nature = str(ev.get("price_nature") or "").strip().lower()
     if price_nature not in ("ferme", "revisable", "mixte"):
-        if re.search(r"fermes?\s+et\s+non\s+r[ée]visables", dce_s, re.IGNORECASE):
+        if re.search(r"fermes?\s+et\s+non\s+r[ée]visables|[àa]\s+prix\s+fermes?|prix\s+est\s+ferme", dce_s, re.IGNORECASE):
             price_nature = "ferme"
-        elif re.search(r"r[ée]visables?", dce_s, re.IGNORECASE):
+        elif re.search(r"\b(?:prix\s+)?r[ée]visables?\b", dce_s, re.IGNORECASE):
             price_nature = "revisable"
         else:
             price_nature = "unknown"
@@ -935,7 +1026,7 @@ def compute_pricing_limits(
             target_low_ttc = round(hard_floor_ttc, 2)
             target_high_ttc = round(min(hard_ceiling_ttc, est_ttc if est_ttc else hard_ceiling_ttc), 2)
             target_label = "Moins-disante : rester proche du plancher légal / coût réel"
-        else:
+        elif award_mode == "mieux_disante":
             anchor_hi = est_ttc if est_ttc else hard_ceiling_ttc
             if comp_p50 and hard_floor_ttc <= comp_p50 <= hard_ceiling_ttc:
                 target_low_ttc = round(max(hard_floor_ttc, min(comp_p50, anchor_hi) * 0.95), 2)
@@ -944,6 +1035,10 @@ def compute_pricing_limits(
                 target_low_ttc = round(max(hard_floor_ttc, (est_ttc or hard_floor_ttc) * 0.85), 2)
                 target_high_ttc = round(min(hard_ceiling_ttc, (est_ttc or hard_ceiling_ttc) * 1.00), 2)
             target_label = "Mieux-disante : cibler autour du prix de référence (estimation + offres)"
+        else:
+            target_low_ttc = round(hard_floor_ttc, 2)
+            target_high_ttc = round(hard_ceiling_ttc, 2)
+            target_label = "Mode d'attribution non confirmé dans le RC : vérifier moins-disante vs mieux-disante"
 
     bpde_missing_alerts: List[str] = []
     for bl in bpde_lines:
@@ -1078,12 +1173,24 @@ def compute_pricing_limits(
         "price_nature": price_nature,
         "caution_provisoire_mad": round(caution_mad, 2) if caution_mad else None,
         "caution_pct_of_estimation": caution_pct,
+        "caution_cap_exceeded": bool(
+            caution_pct is not None
+            and rule_res.get("caution_cap_pct") is not None
+            and caution_pct > float(rule_res["caution_cap_pct"])
+        ),
         "caution_definitive_pct": caution_def_pct,
         "retenue_garantie_pct": retenue_garantie_pct,
+        "billing_cadence": billing_cadence,
+        "payment_delay_after_invoice_days": int(payment_delay_after_invoice) if payment_delay_after_invoice else None,
         "payment_days": int(payment_days) if payment_days else None,
+        "avance_clause_detected": avance_clause_detected,
         "warranty_months": int(warranty_months) if warranty_months else None,
         "penalty_per_day_mad": penalty_day_mad,
+        "penalty_rate_per_mille": penalty_rate_per_mille,
+        "penalty_rate_normalized": (penalty_rate_per_mille / 1000.0) if penalty_rate_per_mille is not None else None,
         "penalty_cap_pct": penalty_cap_pct,
+        "pricing_applicability": rule_res.get("pricing_applicability"),
+        "rule_resolution": rule_res,
         "comparable_count": comp_n,
         "comparable_p25_ttc": comp_p25,
         "comparable_p50_ttc": comp_p50,

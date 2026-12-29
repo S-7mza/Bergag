@@ -2,7 +2,87 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from decimal import Decimal
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from src.engine.pricing_math import compute_sell_from_cost, ht_to_ttc, q2, to_dec
+
+_PURE_SERVICE_RE = re.compile(
+    r"\b(d[ée]veloppement|portail|logiciel|plateforme|assistance\s+technique|conseil|audit|"
+    r"infog[ée]rance|h[ée]bergement|cloud|maintenance\s+applicative|bi\b|data)\b",
+    re.IGNORECASE,
+)
+_GOODS_RE = re.compile(
+    r"\b(fourniture|livraison|mat[ée]riel|acquisition|mobilier|imprim[ée]s?|consommables?|"
+    r"dispositif\s+m[ée]dical|r[ée]actif|serveurs?|ordinateurs?|v[ée]hicules?)\b",
+    re.IGNORECASE,
+)
+
+
+def evaluate_art44_corridor(
+    *,
+    offer_ttc: Optional[Any],
+    estimate_ttc: Optional[Any],
+    rule_resolution: Optional[Dict[str, Any]] = None,
+    low_pct: Optional[Any] = None,
+    high_pct: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Exact Decimal Art. 44 total-offer corridor check (never modifies cost!)."""
+    rr = rule_resolution if isinstance(rule_resolution, dict) else {}
+    t_status = str(rr.get("thresholds_status") or "").upper()
+    if rr.get("pricing_applicability") == "NOT_APPLICABLE":
+        return {"status": "NOT_APPLICABLE", "delta_pct": None, "low_ttc": None, "high_ttc": None}
+    if t_status == "NOT_APPLICABLE_STUDY_ROUTE":
+        return {"status": "NOT_APPLICABLE_STUDY_ROUTE", "delta_pct": None, "low_ttc": None, "high_ttc": None}
+    if t_status in ("DONOR_FRAMEWORK_REQUIRED", "SDL_INTERNAL_RULE_REQUIRED") and low_pct is None and high_pct is None:
+        return {"status": "RULESET_UNKNOWN", "delta_pct": None, "low_ttc": None, "high_ttc": None}
+
+    eff_low = low_pct if low_pct is not None else rr.get("abnormally_low_pct")
+    eff_hi = high_pct if high_pct is not None else rr.get("excessive_high_pct")
+    if offer_ttc is None or estimate_ttc is None or eff_low is None or eff_hi is None:
+        return {"status": "BASIS_NOT_COMPARABLE", "delta_pct": None, "low_ttc": None, "high_ttc": None}
+
+    off = to_dec(offer_ttc)
+    est = to_dec(estimate_ttc)
+    if est <= Decimal("0") or off <= Decimal("0"):
+        return {"status": "BASIS_NOT_COMPARABLE", "delta_pct": None, "low_ttc": None, "high_ttc": None}
+
+    low_b = q2(est * (Decimal("1") + to_dec(eff_low) / Decimal("100")))
+    hi_b = q2(est * (Decimal("1") + to_dec(eff_hi) / Decimal("100")))
+    delta_pct = float(q2(((off - est) / est) * Decimal("100")))
+    if off > hi_b:
+        status = "TOTAL_OFFER_EXCESSIVE"
+    elif off < low_b:
+        status = "TOTAL_OFFER_ABNORMALLY_LOW"
+    else:
+        status = "WITHIN_TOTAL_OFFER_THRESHOLDS"
+    return {
+        "status": status,
+        "delta_pct": delta_pct,
+        "low_ttc": float(low_b),
+        "high_ttc": float(hi_b),
+    }
+
+
+def evaluate_pricing_preconditions(
+    *,
+    pricing_applicability: str,
+    has_internal_cost_basis: bool,
+    buyer_schedule_count: int = 0,
+    schedule_required: bool = False,
+) -> Tuple[str, List[str]]:
+    """Separate `pricing_applicability`, `buyer_pricing_schedule`, and `internal_cost_lines` (Blueprint v3 §0.2)."""
+    if str(pricing_applicability or "APPLICABLE").upper() == "NOT_APPLICABLE":
+        return "NOT_APPLICABLE", []
+    reasons: List[str] = []
+    if schedule_required and int(buyer_schedule_count or 0) <= 0:
+        reasons.append("BPDE_LINES_MISSING")
+    if not has_internal_cost_basis:
+        reasons.append("COST_BASIS_MISSING")
+    if reasons:
+        return "NOT_READY", reasons
+    return "READY_FOR_REVIEW", []
 
 
 def compute_v3_economics_and_decision(
@@ -104,33 +184,46 @@ def compute_v3_economics_and_decision(
     m_target = max(0.05, min(0.60, float(target_margin_pct or 25.0) / 100.0))
 
     # Working capital financing gap = buyer payment days - supplier payment days
+    title_str = str(getattr(tender, "title", None) or "") if tender is not None else ""
+    is_pure_service = bool(_PURE_SERVICE_RE.search(title_str)) and not bool(_GOODS_RE.search(title_str))
     net_fin_days = max(0, int(payment_days) - int(supplier_payment_days))
-    transport = round(max(t_min, t_pct * cost_likely), 2) if cost_likely > 0 else 0.0
-    financing = round(cost_likely * ann_rate * (net_fin_days / 365.0), 2) if cost_likely > 0 else 0.0
-    risk_buffer = round(max(0.0, risk_w * (cost_max - cost_likely)), 2) if cost_max > cost_likely else 0.0
-    charges = round(transport + financing + risk_buffer, 2)
-    full_cost = round(cost_likely + charges, 2)
+    if cost_likely > 0 and not is_pure_service:
+        transport = float(q2(max(to_dec(t_min), to_dec(t_pct) * to_dec(cost_likely))))
+    else:
+        transport = 0.0
+    financing = float(q2(to_dec(cost_likely) * to_dec(ann_rate) * (to_dec(net_fin_days) / Decimal("365")))) if cost_likely > 0 else 0.0
+    risk_buffer = float(q2(max(Decimal("0"), to_dec(risk_w) * (to_dec(cost_max) - to_dec(cost_likely))))) if cost_max > cost_likely else 0.0
+    charges = float(q2(to_dec(transport) + to_dec(financing) + to_dec(risk_buffer)))
+    full_cost = float(q2(to_dec(cost_likely) + to_dec(charges)))
 
-    def _sell_ht(c: float, m: float) -> float:
-        from src.engine.cost_estimator import compute_selling_price_ht
-
-        sell_ht, _, _ = compute_selling_price_ht(c, m * 100.0, margin_basis=margin_basis)
-        return sell_ht
+    vat_pct = to_dec(vat_rate) * Decimal("100")
 
     def _scn(c_base: float, m: float) -> Dict[str, Any]:
-        c_full = round(c_base + charges, 2) if c_base > 0 else 0.0
-        p_ht = _sell_ht(c_full, m)
-        p_ttc = round(p_ht * (1.0 + vat_rate), 2) if p_ht > 0 else 0.0
-        m_amt = round(p_ht - c_full, 2) if p_ht > 0 else 0.0
-        m_pct = round((m_amt / p_ht) * 100.0, 1) if p_ht > 0 else 0.0
+        c_full_d = q2(to_dec(c_base) + to_dec(charges)) if c_base > 0 else Decimal("0")
+        if c_full_d <= Decimal("0"):
+            return {
+                "purchase_cost_ht": 0.0,
+                "external_charges_ht": charges,
+                "full_cost_ht": 0.0,
+                "selling_price_ht": 0.0,
+                "selling_price_ttc": 0.0,
+                "margin_amount": 0.0,
+                "margin_pct": 0.0,
+            }
+        basis_norm = "margin" if "PRICE" in margin_basis or "MARGIN" in margin_basis else "markup"
+        sell_res = compute_sell_from_cost(c_full_d, to_dec(m) * Decimal("100"), basis=basis_norm)
+        p_ht_d = sell_res["sell_ht"]
+        p_ttc_d = ht_to_ttc(p_ht_d, tva_rate=vat_pct)["ttc"]
+        m_amt_d = q2(p_ht_d - c_full_d)
+        m_pct_f = float(q2((m_amt_d / p_ht_d) * Decimal("100"))) if p_ht_d > Decimal("0") else 0.0
         return {
-            "purchase_cost_ht": round(c_base, 2),
+            "purchase_cost_ht": float(q2(to_dec(c_base))),
             "external_charges_ht": charges,
-            "full_cost_ht": c_full,
-            "selling_price_ht": p_ht,
-            "selling_price_ttc": p_ttc,
-            "margin_amount": m_amt,
-            "margin_pct": m_pct,
+            "full_cost_ht": float(c_full_d),
+            "selling_price_ht": float(p_ht_d),
+            "selling_price_ttc": float(p_ttc_d),
+            "margin_amount": float(m_amt_d),
+            "margin_pct": m_pct_f,
         }
 
     cost_scenarios = {
@@ -183,6 +276,24 @@ def compute_v3_economics_and_decision(
     elig_ready = str(documentation.get("eligibility_readiness") or "NOT_VERIFIED")
 
     conditions_to_go: List[str] = []
+    # Pricing preconditions (Blueprint v3 §0.2) + Company Fit Track B
+    _rule_res = (procurement_compliance or {}).get("rule_resolution") if isinstance(procurement_compliance, dict) else None
+    _pricing_app = str((_rule_res or {}).get("pricing_applicability") or "APPLICABLE").upper()
+    price_status, price_blocking_reasons = evaluate_pricing_preconditions(
+        pricing_applicability=_pricing_app,
+        has_internal_cost_basis=(cost_likely > 0 and bool(line_costs)),
+        buyer_schedule_count=len(line_costs),
+        schedule_required=False,
+    )
+    if profile_match in ("oui", "yes"):
+        company_fit_status = "ELIGIBLE_ON_KNOWN_EVIDENCE"
+    elif profile_match in ("partiel", "partial"):
+        company_fit_status = "ELIGIBLE_WITH_GAPS"
+    elif profile_match in ("non", "no"):
+        company_fit_status = "NOT_ELIGIBLE_ON_EVIDENCE"
+    else:
+        company_fit_status = "UNKNOWN_COMPANY_PROFILE"
+
     if critical_quotes:
         conditions_to_go.append(f"Obtenir {len(critical_quotes)} devis fournisseur(s) sur les lignes à forte exposition.")
     if sub_ready != "READY":
@@ -190,13 +301,17 @@ def compute_v3_economics_and_decision(
     if elig_ready not in ("READY", "NOT_APPLICABLE"):
         conditions_to_go.append("Confirmer l'éligibilité réglementaire / autorisations sectorielles.")
 
+    # Never turn UNKNOWN_COMPANY_PROFILE into automatic NO_GO (only explicit 'non' / critical blocker / <1d / NOT_READY).
     if critical_blockers or (days_left is not None and days_left < 1.0) or profile_match == "non" or sub_ready == "NOT_READY":
         verdict = "NO_GO"
         tier = "P4" if critical_blockers else "P3"
-    elif full_cost > 0 and ev >= ev_mult * prep_cost and not major_blockers and not critical_quotes and sub_ready == "READY":
+    elif price_status == "NOT_APPLICABLE":
+        verdict = "STUDY"
+        tier = "P2"
+    elif price_status == "READY_FOR_REVIEW" and full_cost > 0 and ev >= ev_mult * prep_cost and not major_blockers and not critical_quotes and sub_ready == "READY":
         verdict = "GO"
         tier = "P1"
-    elif full_cost > 0 and ev >= 0 and (conditions_to_go or major_blockers):
+    elif price_status == "READY_FOR_REVIEW" and full_cost > 0 and ev >= 0 and (conditions_to_go or major_blockers):
         verdict = "GO_WITH_CONDITIONS"
         tier = "P2"
     else:
@@ -204,7 +319,7 @@ def compute_v3_economics_and_decision(
         tier = "P3"
 
     confidence = "HIGH" if (cost_likely > 0 and not critical_quotes and not (stage1.get("coverage") or {}).get("gaps")) else (
-        "MEDIUM" if cost_likely > 0 else "INSUFFICIENT"
+        "MEDIUM" if (cost_likely > 0 and not (stage1.get("coverage") or {}).get("gaps")) else "LOW" if cost_likely > 0 else "INSUFFICIENT"
     )
 
     external_charges = []
@@ -219,6 +334,10 @@ def compute_v3_economics_and_decision(
         "verdict": verdict,
         "priority_tier": tier,
         "confidence": confidence,
+        "price_status": price_status,
+        "price_blocking_reasons": price_blocking_reasons,
+        "pricing_applicability": _pricing_app,
+        "company_fit_status": company_fit_status,
         "submission_readiness": sub_ready,
         "critical_blockers": critical_blockers,
         "major_blockers": major_blockers,

@@ -10,10 +10,224 @@ Enforces:
 from __future__ import annotations
 
 import re
+from datetime import date
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 DEFAULT_LEGAL_VERIFICATION_DATE = "2026-12-20"
 ART91_CEILING_TTC = 500000.0
+
+_ABROGATED_DECREE_RE = re.compile(r"\b2[\-\s\.]+12[\-\s\.]+349\b")
+_STUDIES_CATEGORY_RE = re.compile(
+    r"\b([eé]tudes?|ma[iî]trise\s+d['’]œuvre|assistance\s+[àa]\s+ma[iî]trise|"
+    r"conseil|audit\s+(?:technique|financier|organisationnel)|sch[eé]ma\s+directeur|"
+    r"mission\s+d['’][eé]tude|ami\b|manifestation\s+d['’]int[eé]r[eê]t)\b",
+    re.IGNORECASE,
+)
+_WORKS_CATEGORY_RE = re.compile(r"\b(travaux|btp|g[eé]nie\s+civil|voirie|assainissement)\b", re.IGNORECASE)
+_DONOR_AFD_RE = re.compile(r"\b(afd|agence\s+fran[cç]aise\s+de\s+d[eé]veloppement|directives\s+.*afd)\b", re.IGNORECASE)
+_AMI_RE = re.compile(r"\b(appel\s+[àa]\s+manifestation(?:s)?\s+d['’]int[eé]r[eê]t|\bami\b)\b", re.IGNORECASE)
+
+
+def resolve_procurement_rule(
+    *,
+    buyer_type: str = "UNKNOWN",
+    legal_regime: str = "UNKNOWN",
+    procedure_type: str = "UNKNOWN",
+    contract_category: str = "UNKNOWN",
+    consultation_stage: str = "BID_SUBMISSION",
+    publication_date: Optional[date | str] = None,
+    funding_source: str = "UNKNOWN",
+    dce_text: str = "",
+    title: str = "",
+    visite_date: Optional[date | str] = None,
+    deadline_date: Optional[date | str] = None,
+) -> Dict[str, Any]:
+    """Deterministic effective-date legal rule applicability resolver (Blueprint v3 B-4).
+
+    Explains explicitly which rules APPLY, which are SKIPPED, and WHY — never applies
+    a single hardcoded corridor blindly across Works, Supplies, Services, Studies, SDLs,
+    or Donor/AMI tenders. Draft BO reforms (e.g., ±15% / moins-disante project) stay INACTIVE
+    until promulgated with an effective date.
+    """
+    corpus = f"{title or ''}\n{dce_text or ''}"
+    bt = str(buyer_type or "UNKNOWN").strip().upper()
+    reg = str(legal_regime or "UNKNOWN").strip().upper()
+    proc = str(procedure_type or "UNKNOWN").strip().upper()
+    cat = str(contract_category or "UNKNOWN").strip().upper()
+    stage = str(consultation_stage or "BID_SUBMISSION").strip().upper()
+    fund = str(funding_source or "UNKNOWN").strip().upper()
+
+    # Auto-detect clear documentary signals ONLY when caller left field UNKNOWN
+    if fund == "UNKNOWN" and _DONOR_AFD_RE.search(corpus):
+        fund = "AFD"
+    if reg == "UNKNOWN":
+        if fund == "AFD":
+            reg = "DONOR_AFD"
+        elif re.search(r"r[èe]glement\s+des\s+march[ée]s\s+de\s+(?:la\s+soci[ée]t[ée]\s+)?(?!.*2[\-\s]22[\-\s]431)", corpus, re.IGNORECASE):
+            reg = "INTERNAL_SDL"
+            if bt == "UNKNOWN":
+                bt = "SDL"
+        elif re.search(r"2[\-\s\.]?22[\-\s\.]?431", corpus):
+            reg = "DECREE_2_22_431"
+    if proc == "UNKNOWN":
+        if _AMI_RE.search(corpus):
+            proc = "AMI"
+        elif re.search(r"appel\s+d['’]offres\s+ouvert\s+international|\baooi\b", corpus, re.IGNORECASE):
+            proc = "AOOI"
+        elif re.search(r"appel\s+d['’]offres\s+ouvert|\baoo\b|\baoon\b", corpus, re.IGNORECASE):
+            proc = "AOO"
+    if proc == "AMI" and stage == "BID_SUBMISSION":
+        stage = "SCREENING_AMI"
+    if cat == "UNKNOWN":
+        if _WORKS_CATEGORY_RE.search(title or ""):
+            cat = "WORKS"
+        elif _STUDIES_CATEGORY_RE.search(title or ""):
+            cat = "STUDIES"
+        elif title:
+            cat = "SERVICES_NON_STUDY"
+
+    applied: List[Dict[str, str]] = []
+    skipped: List[Dict[str, str]] = []
+    anomalies: List[Dict[str, str]] = []
+    unknowns: List[str] = []
+
+    # 1. Abrogated decree check (always runs on Moroccan text)
+    if _ABROGATED_DECREE_RE.search(corpus):
+        anomalies.append({
+            "code": "ABROGATED_DECREE_CITATION",
+            "severity": "S1",
+            "detail": "Le DCE cite le décret n° 2-12-349 (abrogé par le décret n° 2-22-431) — à clarifier auprès du maître d'ouvrage.",
+        })
+
+    # 2. Pricing applicability
+    if proc == "AMI" or stage == "SCREENING_AMI":
+        pricing_applicability = "NOT_APPLICABLE"
+        skipped.append({
+            "rule_id": "MA_STATE_ART44_TOTAL_THRESHOLDS",
+            "reason": "Stade AMI / présélection : aucune offre financière déposée à ce stade.",
+        })
+    else:
+        pricing_applicability = "APPLICABLE"
+
+    # 3. Art. 44 total-offer thresholds (effective Decree 2-22-431, NOT draft ±15% reform)
+    low_pct: Optional[Decimal] = None
+    high_pct: Optional[Decimal] = None
+    thresholds_status = "UNKNOWN"
+    award_mode_rule = "UNKNOWN"
+    if pricing_applicability == "NOT_APPLICABLE":
+        thresholds_status = "NOT_APPLICABLE"
+        award_mode_rule = "NOT_APPLICABLE"
+    elif reg == "DECREE_2_22_431":
+        if cat == "WORKS":
+            low_pct, high_pct = Decimal("-20"), Decimal("20")
+            thresholds_status = "APPLICABLE_DECREE_2_22_431"
+            award_mode_rule = "DERIVED_FROM_RULE_MIEUX_DISANTE"
+            applied.append({
+                "rule_id": "MA_STATE_ART44_WORKS",
+                "reason": "Travaux sous Décret 2-22-431 : anormalement basse < -20%, excessive > +20% (prix de référence).",
+            })
+        elif cat in ("SUPPLIES", "SERVICES_NON_STUDY"):
+            low_pct, high_pct = Decimal("-25"), Decimal("20")
+            thresholds_status = "APPLICABLE_DECREE_2_22_431"
+            award_mode_rule = "DERIVED_FROM_RULE_MIEUX_DISANTE"
+            applied.append({
+                "rule_id": "MA_STATE_ART44_SUPPLIES_SERVICES",
+                "reason": "Fournitures / services (hors études) sous Décret 2-22-431 : < -25% / > +20% (prix de référence).",
+            })
+        elif cat == "STUDIES":
+            thresholds_status = "NOT_APPLICABLE_STUDY_ROUTE"
+            award_mode_rule = "DERIVED_FROM_RULE_TECHNO_FINANCIAL"
+            skipped.append({
+                "rule_id": "MA_STATE_ART44_TOTAL_THRESHOLDS",
+                "reason": "Prestation d'études : évaluation technico-financière (Art. 144) — seuils Art. 44B non applicables.",
+            })
+        else:
+            unknowns.append("Catégorie de marché (travaux / fournitures / services / études) non résolue pour Art. 44.")
+    elif reg == "INTERNAL_SDL":
+        thresholds_status = "SDL_INTERNAL_RULE_REQUIRED"
+        skipped.append({
+            "rule_id": "MA_STATE_ART44_TOTAL_THRESHOLDS",
+            "reason": "Acheteur SDL soumis à son règlement interne — vérifier le RC avant d'appliquer -25%/-20% ou +20%.",
+        })
+        unknowns.append("Règlement interne SDL : confirmer seuils d'offre anormalement basse/excessive et mode d'attribution dans le RC.")
+    elif reg == "DONOR_AFD" or fund == "AFD":
+        thresholds_status = "DONOR_FRAMEWORK_REQUIRED"
+        skipped.append({
+            "rule_id": "MA_STATE_ART44_TOTAL_THRESHOLDS",
+            "reason": "Marché financé par l'AFD : directives bailleur applicables (ne pas appliquer automatiquement Art. 44).",
+        })
+    else:
+        unknowns.append("Régime juridique non résolu — seuils Art. 44 et mode d'attribution non appliqués par défaut.")
+
+    # 4. Site-visit rules: Art. 26 (attendance) vs Art. 23(I)(1)(i) (5-day schedule)
+    site_visit_rule: Dict[str, Any] = {
+        "attendance_mandatory_by_law": False if (reg == "DECREE_2_22_431" and proc in ("AOO", "AOON", "AOOI")) else None,
+        "absence_eliminatory": False if (reg == "DECREE_2_22_431" and proc in ("AOO", "AOON", "AOOI")) else None,
+        "min_days_before_opening": 5 if (reg == "DECREE_2_22_431" and proc in ("AOO", "AOON", "AOOI")) else None,
+        "schedule_anomaly": None,
+        "source_article": "Décret 2-22-431 Arts. 23(I)(1)(i) & 26" if reg == "DECREE_2_22_431" else None,
+    }
+    if reg == "DECREE_2_22_431" and proc in ("AOO", "AOON", "AOOI"):
+        applied.append({
+            "rule_id": "MA_STATE_ART26_SITE_VISIT",
+            "reason": "Absence à la visite des lieux non éliminatoire à elle seule sur appel d'offres ouvert de l'État.",
+        })
+        if visite_date and deadline_date:
+            try:
+                vd = visite_date if isinstance(visite_date, date) else date.fromisoformat(str(visite_date)[:10])
+                dd = deadline_date if isinstance(deadline_date, date) else date.fromisoformat(str(deadline_date)[:10])
+                gap_days = (dd - vd).days
+                if gap_days < 5:
+                    site_visit_rule["schedule_anomaly"] = (
+                        f"Visite ({vd.isoformat()}) prévue à {gap_days} jour(s) de l'ouverture ({dd.isoformat()}) "
+                        "— inférieur au délai de 5 jours de l'Art. 23(I)(1)(i) (vérifier date ou irrégularité)."
+                    )
+                    anomalies.append({
+                        "code": "ART23_SITE_VISIT_SCHEDULE",
+                        "severity": "S1",
+                        "detail": site_visit_rule["schedule_anomaly"],
+                    })
+            except Exception:
+                pass
+    elif reg == "INTERNAL_SDL":
+        unknowns.append("Visite des lieux SDL : vérifier dans le règlement interne / RC si la présence est éliminatoire.")
+
+    # 5. Art. 24 provisional guarantee cap (State only — flag > 2%, do NOT force on SDL)
+    caution_cap_pct = Decimal("2.0") if reg == "DECREE_2_22_431" else None
+    if caution_cap_pct is not None:
+        applied.append({
+            "rule_id": "MA_STATE_ART24_CAUTION_CAP",
+            "reason": "Plafond indicatif du cautionnement provisoire : 2% de l'estimation (État).",
+        })
+
+    # 6. Draft reform explicitly kept inactive (effective-date control)
+    skipped.append({
+        "rule_id": "MA_DRAFT_REFORM_PM15",
+        "reason": "Projet de réforme (±15% / moins-disante) non promulgué au BO : INACTIF en production.",
+    })
+
+    return {
+        "ruleset_version": "2026-12-28",
+        "buyer_type": bt,
+        "legal_regime": reg,
+        "procedure_type": proc,
+        "contract_category": cat,
+        "consultation_stage": stage,
+        "funding_source": fund,
+        "publication_date": str(publication_date)[:10] if publication_date else None,
+        "pricing_applicability": pricing_applicability,
+        "thresholds_status": thresholds_status,
+        "abnormally_low_pct": float(low_pct) if low_pct is not None else None,
+        "excessive_high_pct": float(high_pct) if high_pct is not None else None,
+        "award_mode_rule": award_mode_rule,
+        "caution_cap_pct": float(caution_cap_pct) if caution_cap_pct is not None else None,
+        "site_visit_rule": site_visit_rule,
+        "applied_rules": applied,
+        "skipped_rules": skipped,
+        "legal_anomalies": anomalies,
+        "blocking_unknowns": unknowns,
+    }
 
 _MEDICAL_DEVICE_RE = re.compile(
     r"(st[eé]rile|seringue|aiguille|cath[eé]ter|edta|pr[eé]l[eè]vement|bowie[\s-]?dick|"

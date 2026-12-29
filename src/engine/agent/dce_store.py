@@ -268,7 +268,8 @@ async def get_indexed_dce_chunks(
         import re
         from src.engine.agent.tools import _read_offer_documents_sync
 
-        res = await asyncio.to_thread(_read_offer_documents_sync, int(portal_id), str(tid), "", 24)
+        # Exhaustive disk OCR fallback (Blueprint v3 C-2: removed legacy 24-chunk truncation cap)
+        res = await asyncio.to_thread(_read_offer_documents_sync, int(portal_id), str(tid), "", 250)
         fallback: List[Dict[str, Any]] = []
         per_page: Dict[tuple[str, int], int] = {}
         for m in res.get("matches") or []:
