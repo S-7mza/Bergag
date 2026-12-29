@@ -46,6 +46,11 @@ window.BergagDossierMixin = function () {
         showManualPromptPreview: false,
         aiAutoRunning: false,
         aiAutoPhase: '',
+        activeRunId: null,
+        activeRunSnapshot: null,
+        _runEventSource: null,
+        _runPollTimer: null,
+        _runVisibilityHandler: null,
         aiDraft: {
             apply_line_costs: true,
             line_rows: [],
@@ -2252,11 +2257,141 @@ window.BergagDossierMixin = function () {
             return null;
         },
 
+        _stopRunWatchers() {
+            if (this._runEventSource) {
+                try { this._runEventSource.close(); } catch (e) {}
+                this._runEventSource = null;
+            }
+            if (this._runPollTimer) {
+                clearTimeout(this._runPollTimer);
+                this._runPollTimer = null;
+            }
+            if (this._runVisibilityHandler) {
+                document.removeEventListener('visibilitychange', this._runVisibilityHandler);
+                this._runVisibilityHandler = null;
+            }
+        },
+
+        async fetchRunSnapshot(portalId, runId) {
+            const pid = portalId || this.tender?.portal_id;
+            const rid = runId || this.activeRunId;
+            if (!pid || !rid) return null;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${pid}/ai-auto/runs/${rid}`);
+                if (res.ok) {
+                    const snap = await res.json();
+                    this.activeRunSnapshot = snap;
+                    return snap;
+                }
+            } catch (e) {}
+            return null;
+        },
+
+        watchServerRun(portalId, runId) {
+            this._stopRunWatchers();
+            this.activeRunId = runId;
+            const terminal = new Set(['ok', 'incomplete', 'error', 'cancelled', 'stopped']);
+
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = (snap) => {
+                    if (settled) return;
+                    settled = true;
+                    this._stopRunWatchers();
+                    resolve(Boolean(snap && snap.status === 'ok'));
+                };
+
+                const applySnap = (snap) => {
+                    if (!snap) return;
+                    if (!this.activeRunSnapshot || Number(snap.seq || 0) >= Number(this.activeRunSnapshot.seq || 0)) {
+                        this.activeRunSnapshot = snap;
+                    }
+                    if (terminal.has(snap.status)) {
+                        finish(snap);
+                    }
+                };
+
+                // Refetch snapshot immediately whenever the user unlocks phone / returns to tab
+                this._runVisibilityHandler = async () => {
+                    if (document.visibilityState === 'visible' && !settled) {
+                        applySnap(await this.fetchRunSnapshot(portalId, runId));
+                    }
+                };
+                document.addEventListener('visibilitychange', this._runVisibilityHandler);
+
+                const startPolling = () => {
+                    if (settled || this._runPollTimer) return;
+                    const tick = async () => {
+                        if (settled) return;
+                        applySnap(await this.fetchRunSnapshot(portalId, runId));
+                        if (!settled) {
+                            this._runPollTimer = setTimeout(tick, 2500);
+                        }
+                    };
+                    this._runPollTimer = setTimeout(tick, 1000);
+                };
+
+                if (typeof EventSource !== 'undefined') {
+                    try {
+                        const es = new EventSource(`/api/tenders/${portalId}/ai-auto/runs/${runId}/events`);
+                        this._runEventSource = es;
+                        es.onmessage = (ev) => {
+                            try { applySnap(JSON.parse(ev.data)); } catch (e) {}
+                        };
+                        es.onerror = () => {
+                            try { es.close(); } catch (e) {}
+                            if (this._runEventSource === es) this._runEventSource = null;
+                            startPolling();
+                        };
+                    } catch (e) {
+                        startPolling();
+                    }
+                } else {
+                    startPolling();
+                }
+            });
+        },
+
+        async resumeServerRun() {
+            const pid = this.tender?.portal_id;
+            const rid = this.activeRunId;
+            if (!pid || !rid || this.aiAutoRunning) return false;
+            this.aiAutoRunning = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${pid}/ai-auto/runs/${rid}/resume`, {});
+                const data = await res.json().catch(() => ({}));
+                if (data.snapshot) this.activeRunSnapshot = data.snapshot;
+                if (res.status === 202 || data.status === 'queued' || data.status === 'running') {
+                    const ok = await this.watchServerRun(pid, rid);
+                    if (ok) window.location.href = `/dossier/${pid}/analyse`;
+                    return ok;
+                }
+                return data.status === 'ok';
+            } finally {
+                this.aiAutoRunning = false;
+            }
+        },
+
+        async cancelServerRun() {
+            const pid = this.tender?.portal_id;
+            const rid = this.activeRunId;
+            if (!pid || !rid) return null;
+            const res = await window.BergagAPI.post(`/api/tenders/${pid}/ai-auto/runs/${rid}/cancel`, {});
+            if (res.ok) {
+                const snap = await res.json().catch(() => null);
+                if (snap) this.activeRunSnapshot = snap;
+                this._stopRunWatchers();
+                this.aiAutoRunning = false;
+                return snap;
+            }
+            return null;
+        },
+
         async runAutoAnalysis() {
             const portalId = this.tender?.portal_id;
-            if (!portalId || this.aiAutoRunning) return;
+            if (!portalId || this.aiAutoRunning) return false;
             this.aiAutoRunning = true;
-            this.aiAutoPhase = 'Analyse IA en cours (Lecture DCE → Scoring → Chiffrage)…';
+            this.aiAutoPhase = 'Vérification des règles, des prix et des documents obligatoires…';
             this.analysisWizardEchoWarning = false;
             this.analysisWizardNoProposalsNotice = false;
             try {
@@ -2265,10 +2400,20 @@ window.BergagDossierMixin = function () {
                     profile_name: activeProfile || null,
                     target_margin_pct: Number(this.targetMarginPct ?? 25),
                     engine_version: 'v3',
+                    async_mode: true,
                 });
                 const data = await res.json().catch(() => ({}));
                 if (data?.quota && this.aiAutoStatus) {
                     this.aiAutoStatus = { ...this.aiAutoStatus, ...data.quota };
+                }
+                // Phase 2/3: hand straight off to /dossier/{id}/analyse (one screen, one bar — no modal wait!)
+                if ((res.status === 202 || data.async) && data.run_id) {
+                    this.activeRunId = data.run_id;
+                    if (data.snapshot) this.activeRunSnapshot = data.snapshot;
+                    this.analysisWizardOpen = false;
+                    this.aiValidationOpen = false;
+                    window.location.href = `/dossier/${portalId}/analyse?run_id=${encodeURIComponent(data.run_id)}`;
+                    return true;
                 }
                 if (res.ok && data.success) {
                     this.aoBriefDecision = data.decision || this.aoBriefDecision;
@@ -2303,28 +2448,32 @@ window.BergagDossierMixin = function () {
                     Alpine.store('app')?.showToast?.(
                         data.cache_hit
                             ? 'Analyse en cache chargée — ouverture du rapport complet…'
-                            : 'Analyse v3.0 terminée & appliquée — ouverture du rapport complet…',
+                            : 'Analyse terminée — ouverture du rapport complet…',
                         'success'
                     );
                     window.location.href = `/dossier/${portalId}/analyse`;
-                    return;
+                    return true;
                 }
-                // Automatic fallback to manual copy/paste prompt mode
-                const msg = data.detail || 'Bascule vers le mode manuel (prompt prêt à copier).';
+                // Automatic fallback to manual copy/paste prompt mode (admin only)
+                const msg = data.detail || 'L’analyse automatique a échoué.';
                 Alpine.store('app')?.showToast?.(msg, 'warning');
                 if (data.reason === 'quota' || data.reason === 'disabled' || data.reason === 'no_key' || data.reason === 'spend_cap') {
                     if (this.aiAutoStatus) {
                         this.aiAutoStatus = { ...this.aiAutoStatus, available: false, reason: data.reason };
                     }
                 }
-                if (!this.aoPromptText) {
+                const isAdmin = Alpine.store('app')?.user?.role === 'admin';
+                if (isAdmin && !this.aoPromptText) {
                     await this.generateAoPrompt();
                 }
+                return false;
             } catch (e) {
-                Alpine.store('app')?.showToast?.('Erreur réseau — bascule vers le mode manuel (quota non débité).', 'warning');
-                if (!this.aoPromptText) {
+                Alpine.store('app')?.showToast?.('Erreur réseau — analyse interrompue (quota non débité).', 'error');
+                const isAdmin = Alpine.store('app')?.user?.role === 'admin';
+                if (isAdmin && !this.aoPromptText) {
                     await this.generateAoPrompt();
                 }
+                return false;
             } finally {
                 this.aiAutoRunning = false;
                 this.aiAutoPhase = '';
@@ -2634,10 +2783,12 @@ window.BergagDossierMixin = function () {
                     this.tender.attachment_available = true;
                 }
                 const count = data.file_count || 0;
-                Alpine.store('app').showToast(`DCE importé (${count} ${count > 1 ? 'documents' : 'document'}) · OCR en cours...`, 'success');
-                if (this.pollOcrStatus) this.pollOcrStatus(pid);
+                Alpine.store('app').showToast(`DCE importé (${count} ${count > 1 ? 'documents' : 'document'}) · Lecture en cours...`, 'success');
+                // Single-poller rule: runFullOfferAnalysis polls ocr-status itself; only poll directly otherwise.
                 if (this.analysisWizardOpen && this.analysisWizardStep === 1 && (this.fullAnalysisStep === 'awaiting_dce' || !this.aoPromptText)) {
                     this.runFullOfferAnalysis({ skipDceCheck: true });
+                } else if (this.pollOcrStatus) {
+                    this.pollOcrStatus(pid);
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur import DCE : ' + (e.message || e), 'error');
@@ -2734,18 +2885,22 @@ window.BergagDossierMixin = function () {
                 steps[1].status = 'in_progress';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 40, message: 'Extraction OCR des PDF...', steps: [...steps] });
 
-                // 2. Wait for background OCR to finish so 100% of extracted text goes into the prompt
+                // 2. Wait for background extraction to finish (single poller; stop clearly if still running)
                 this.fullAnalysisStep = 'ocr';
                 let st = await this.fetchOcrStatus(portalId);
                 let tries = 0;
-                while (st && st.status === 'running' && tries < 20) {
+                while (st && st.status === 'running' && tries < 60) {
                     tries += 1;
-                    await new Promise((r) => setTimeout(r, 1500));
+                    await new Promise((r) => setTimeout(r, 2000));
                     st = await this.fetchOcrStatus(portalId);
                 }
-                steps[1].status = 'done';
+                if (st && st.status === 'ready') {
+                    steps[1].status = 'done';
+                } else {
+                    steps[1].status = 'pending';
+                }
                 steps[2].status = 'in_progress';
-                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 68, message: 'Analyse marché & Art. 91...', steps: [...steps] });
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 68, message: 'Vérification des prix et des règles...', steps: [...steps] });
 
                 // 3. Ensure Market Corridor & Art. 91 buyer intelligence are loaded
                 this.fullAnalysisStep = 'market';
@@ -2767,19 +2922,24 @@ window.BergagDossierMixin = function () {
                 steps[3].status = 'in_progress';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 88, message: 'Préparation de la Trame IA...', steps: [...steps] });
 
-                // 4. If automatic Mostachar AI analysis is available, launch it directly (no extra click!)
+                // 4. Launch automatic analysis directly; never mark a failed run as complete.
                 const autoStatus = this.aiAutoStatus || await this.fetchAiAutoStatus();
                 if (!options?.manualOnly && autoStatus?.available) {
                     this.fullAnalysisStep = 'auto_running';
-                    steps[3].label = 'Analyse automatique Mostachar v3.0';
+                    steps[3].label = 'Analyse automatique du dossier';
                     steps[3].status = 'in_progress';
-                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 85, message: 'Analyse automatique Mostachar v3.0...', steps: [...steps] });
+                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 85, message: 'Analyse automatique en cours...', steps: [...steps] });
                     this.openAnalysisWizard(2);
-                    await this.runAutoAnalysis();
-                    // runAutoAnalysis redirects on success; if it fell back to manual mode, mark complete
-                    this.fullAnalysisStep = 'done';
-                    steps[3].status = 'done';
-                    if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
+                    const ok = await this.runAutoAnalysis();
+                    if (ok) {
+                        this.fullAnalysisStep = 'done';
+                        steps[3].status = 'done';
+                        if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
+                    } else {
+                        this.fullAnalysisStep = 'failed';
+                        steps[3].status = 'failed';
+                        if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'failed', progress: 100, message: `Échec analyse #${portalId}` });
+                    }
                     return;
                 }
 

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,8 +23,10 @@ from src.api.routes.ao_brief import (
     ATTACHMENTS_CACHE_DIR,
     _build_brief_proposals_safe,
     _ensure_bdc_zip_cached,
+    extract_archive_once_async,
     extract_dce_texts_for_prompt,
     save_ao_brief,
+    slice_extracted_result_for_prompt,
 )
 from src.config.settings import settings
 from src.core.tenant_context import use_tenant_context
@@ -80,6 +85,7 @@ class AiAutoRunRequest(BaseModel):
     allow_without_dce: bool = False
     engine_version: Optional[str] = None
     mode: Optional[str] = None  # None (auto-detect) | "post_mortem" | "pre_bid"
+    async_mode: bool = True  # Phase 2 default: return 202 {run_id, status} backed by ARQ + DB heartbeat
 
 
 class AiRuntimeConfigUpdateRequest(BaseModel):
@@ -366,15 +372,259 @@ async def get_ai_auto_status(
     }
 
 
+async def _bg_index_dce_chunks_safe(portal_id: int, tenant_id: Any) -> None:
+    """Deferred post-response vector indexing so embeddings never block the user waiting on the report."""
+    try:
+        from src.database.session import async_session_factory
+        from src.engine.agent.dce_store import index_cached_tender_into_dce_chunks
+
+        async with async_session_factory() as idx_session:
+            await index_cached_tender_into_dce_chunks(
+                idx_session,
+                portal_id=int(portal_id),
+                tenant_id=tenant_id,
+                max_chunks=250,
+                auto_commit=True,
+            )
+    except Exception as exc:
+        logger.debug("Deferred dce_chunks indexing skipped for #%s: %s", portal_id, exc)
+
+
+async def _load_tenant_run_or_404(session: AsyncSession, tenant_id: uuid.UUID, run_id: str, portal_id: Optional[int] = None) -> AiAnalysisRun:
+    """Strictly load a run belonging to the caller's tenant (never leaks cross-tenant runs)."""
+    try:
+        rid = uuid.UUID(str(run_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Analyse introuvable.")
+    stmt = select(AiAnalysisRun).where(AiAnalysisRun.id == rid, AiAnalysisRun.tenant_id == tenant_id)
+    if portal_id is not None:
+        stmt = stmt.where(AiAnalysisRun.portal_id == int(portal_id))
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Analyse introuvable.")
+    return row
+
+
+@router.get("/api/tenders/{portal_id}/ai-auto/runs/{run_id}")
+@router.get("/api/ao/{portal_id}/ai-auto/runs/{run_id}")
+async def get_ai_auto_run_snapshot(
+    portal_id: int,
+    run_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+) -> Dict[str, Any]:
+    """Return the exact server-computed snapshot for an analysis run (tenant-isolated)."""
+    from src.engine.v3.server_run import build_run_snapshot
+
+    tenant_id = _resolve_tenant_uuid(user)
+    row = await _load_tenant_run_or_404(session, tenant_id, run_id, portal_id=portal_id)
+    return build_run_snapshot(row)
+
+
+@router.get("/api/ai-auto/runs/active")
+async def get_active_ai_auto_run(
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+) -> Dict[str, Any]:
+    """Return the caller tenant's latest active/stopped/incomplete run for the global comeback pill."""
+    from src.engine.v3.server_run import build_run_snapshot
+
+    tenant_id = _resolve_tenant_uuid(user)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=6)
+    row = (
+        await session.execute(
+            select(AiAnalysisRun)
+            .where(
+                AiAnalysisRun.tenant_id == tenant_id,
+                AiAnalysisRun.status.in_(("queued", "running", "stopped", "incomplete")),
+                AiAnalysisRun.updated_at >= cutoff,
+            )
+            .order_by(desc(AiAnalysisRun.updated_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return {"active": False, "run": None}
+    return {"active": True, "run": build_run_snapshot(row)}
+
+
+@router.get("/api/tenders/{portal_id}/calendar.ics")
+@router.get("/api/ao/{portal_id}/calendar.ics")
+async def download_tender_deadline_ics(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+):
+    """Download an RFC 5545 `.ics` invite for the tender submission deadline."""
+    from fastapi.responses import Response
+    from src.engine.v3.public_dce_cache import build_tender_deadline_ics
+
+    t = (
+        await session.execute(
+            select(Tender).options(selectinload(Tender.buyer)).where(Tender.portal_id == int(portal_id))
+        )
+    ).scalar_one_or_none()
+    if t is None or getattr(t, "deadline_at", None) is None:
+        raise HTTPException(status_code=404, detail="Date de clôture introuvable pour ce dossier.")
+    buyer_name = getattr(getattr(t, "buyer", None), "official_name", "") or ""
+    ics = build_tender_deadline_ics(
+        portal_id=int(portal_id),
+        title=str(getattr(t, "title", None) or f"Dossier #{portal_id}"),
+        deadline_at=t.deadline_at,
+        buyer_name=buyer_name,
+        source_type=str(getattr(t, "source_type", "ao") or "ao"),
+        detail_url=f"https://bergag.nexenflow.com/dossier/{portal_id}/analyse",
+    )
+    return Response(
+        content=ics.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="cloture-{portal_id}.ics"'},
+    )
+
+
+@router.get("/api/ai-auto/runs/{run_id}")
+async def get_ai_auto_run_snapshot_by_id(
+    run_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+) -> Dict[str, Any]:
+    """Convenience snapshot endpoint keyed by `run_id` alone (tenant-isolated)."""
+    from src.engine.v3.server_run import build_run_snapshot
+
+    tenant_id = _resolve_tenant_uuid(user)
+    row = await _load_tenant_run_or_404(session, tenant_id, run_id)
+    return build_run_snapshot(row)
+
+
+@router.get("/api/tenders/{portal_id}/ai-auto/runs/{run_id}/events")
+@router.get("/api/ao/{portal_id}/ai-auto/runs/{run_id}/events")
+async def stream_ai_auto_run_events(
+    portal_id: int,
+    run_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+):
+    """Stream run snapshots over SSE whenever `seq` advances (polling fallback always available)."""
+    from src.database.session import async_session_factory
+    from src.engine.v3.server_run import TERMINAL_STATUSES, build_run_snapshot
+
+    tenant_id = _resolve_tenant_uuid(user)
+    # Validate ownership immediately before opening the stream
+    row = await _load_tenant_run_or_404(session, tenant_id, run_id, portal_id=portal_id)
+    rid = row.id
+
+    async def _gen():
+        last_seq = -1
+        last_status = ""
+        idle_ticks = 0
+        try:
+            for _ in range(360):  # max ~6 min per connection; client reconnects or polls
+                if await request.is_disconnected():
+                    break
+                async with async_session_factory() as s:
+                    cur = (
+                        await s.execute(
+                            select(AiAnalysisRun).where(AiAnalysisRun.id == rid, AiAnalysisRun.tenant_id == tenant_id)
+                        )
+                    ).scalar_one_or_none()
+                if cur is None:
+                    break
+                snap = build_run_snapshot(cur)
+                if snap["seq"] != last_seq or snap["status"] != last_status:
+                    last_seq = snap["seq"]
+                    last_status = snap["status"]
+                    idle_ticks = 0
+                    yield f"data: {json.dumps(snap, ensure_ascii=False)}\n\n"
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 10:
+                        idle_ticks = 0
+                        yield ": keepalive\n\n"
+                if snap["status"] in TERMINAL_STATUSES:
+                    break
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/api/tenders/{portal_id}/ai-auto/runs/{run_id}/resume")
+@router.post("/api/ao/{portal_id}/ai-auto/runs/{run_id}/resume")
+async def resume_ai_auto_run(
+    portal_id: int,
+    run_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """Resume a stopped/failed run from its last completed checkpoint without double-charging."""
+    from src.core.redis_bus import QUEUE_FAST, enqueue_job
+    from src.engine.v3.server_run import build_run_snapshot, is_run_stale
+
+    tenant_id = _resolve_tenant_uuid(user)
+    row = await _load_tenant_run_or_404(session, tenant_id, run_id, portal_id=portal_id)
+    cur_status = str(row.status or "").lower()
+    if cur_status == "running" and not is_run_stale(row):
+        return JSONResponse(status_code=202, content={"run_id": str(row.id), "status": "running", "snapshot": build_run_snapshot(row)})
+    if cur_status == "ok":
+        return {"run_id": str(row.id), "status": "ok", "snapshot": build_run_snapshot(row)}
+
+    row.status = "queued"
+    row.error_code = None
+    row.error_message = None
+    row.lease_expires_at = None
+    row.run_seq = int(row.run_seq or 0) + 1
+    await session.commit()
+
+    enqueued = False
+    try:
+        enqueued = bool(await enqueue_job("task_run_ai_auto_server", queue_name=QUEUE_FAST, run_id=str(row.id), tenant_id=str(tenant_id)))
+    except Exception as exc:
+        logger.warning("Could not enqueue resumed run %s: %s", row.id, exc)
+    return JSONResponse(
+        status_code=202,
+        content={"run_id": str(row.id), "status": "queued", "enqueued": enqueued, "snapshot": build_run_snapshot(row)},
+    )
+
+
+@router.post("/api/tenders/{portal_id}/ai-auto/runs/{run_id}/cancel")
+@router.post("/api/ao/{portal_id}/ai-auto/runs/{run_id}/cancel")
+async def cancel_ai_auto_run(
+    portal_id: int,
+    run_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Cooperatively cancel an in-flight analysis run (never charged)."""
+    from src.engine.v3.server_run import build_run_snapshot
+
+    tenant_id = _resolve_tenant_uuid(user)
+    row = await _load_tenant_run_or_404(session, tenant_id, run_id, portal_id=portal_id)
+    if str(row.status or "").lower() in ("queued", "running"):
+        row.status = "cancelled"
+        row.lease_expires_at = None
+        row.completed_at = datetime.now(timezone.utc)
+        row.run_seq = int(row.run_seq or 0) + 1
+        await session.commit()
+    return build_run_snapshot(row)
+
+
 @router.post("/api/tenders/{portal_id}/ai-auto/run")
 @router.post("/api/ao/{portal_id}/ai-auto/run")
 async def run_ai_auto_analysis(
     portal_id: int,
     payload: AiAutoRunRequest = AiAutoRunRequest(),
+    background_tasks: BackgroundTasks = None,
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
-    """Run low-cost structured Gemini analysis with strict per-tenant daily quota & manual fallback."""
+    """Run structured Gemini analysis with strict per-tenant daily quota & manual fallback."""
+    t_wall_start = time.monotonic()
     tenant_id = _resolve_tenant_uuid(user)
     cfg = await load_ai_runtime_config(session)
     tenant = await _load_tenant_row(session, tenant_id)
@@ -482,11 +732,161 @@ async def run_ai_auto_analysis(
             ),
             "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
         }
+
+    # Phase 2: Server-owned async run (returns 202 {run_id, status} immediately).
+    # Deduplicates same (tenant_id, portal_id, file_hashes_sha256) so double taps never double-charge.
+    if payload.async_mode:
+        from src.core.redis_bus import QUEUE_FAST, enqueue_job
+        from src.engine.v3.server_run import (
+            build_initial_stages,
+            build_run_snapshot,
+            compute_file_hashes_for_zip,
+            compute_run_dedup_hash,
+            is_run_stale,
+        )
+
+        spend = await get_daily_platform_spend_usd(session)
+        cap = float(cfg.get("daily_spend_cap_usd") or 0.0)
+        if cap > 0 and spend >= cap:
+            return {
+                "success": False,
+                "fallback": "manual",
+                "reason": "spend_cap",
+                "detail": "Budget quotidien API plateforme atteint.",
+                "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+            }
+
+        file_hashes = await asyncio.to_thread(compute_file_hashes_for_zip, zip_path) if zip_path.exists() else {}
+        eng_ver = _resolve_engine_version(payload.engine_version, tenant_id, cfg)
+        prof_name = (getattr(active_profile, "name", None) or getattr(active_profile, "profile_id", None)) if active_profile else None
+        dedup_hash = compute_run_dedup_hash(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            file_hashes=file_hashes,
+            engine_version=eng_ver,
+            profile_name=prof_name,
+        )
+
+        if not payload.force:
+            existing = (
+                await session.execute(
+                    select(AiAnalysisRun)
+                    .where(
+                        AiAnalysisRun.tenant_id == tenant_id,
+                        AiAnalysisRun.portal_id == int(portal_id),
+                        AiAnalysisRun.content_hash == dedup_hash,
+                        AiAnalysisRun.status.in_(("queued", "running", "ok", "incomplete")),
+                    )
+                    .order_by(desc(AiAnalysisRun.created_at))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                snap = build_run_snapshot(existing)
+                eff_st = snap["status"]
+                if eff_st in ("queued", "running") or (eff_st == "running" and not is_run_stale(existing)):
+                    return JSONResponse(
+                        status_code=202,
+                        content={"success": True, "async": True, "deduplicated": True, "run_id": snap["run_id"], "status": eff_st, "snapshot": snap},
+                    )
+                if eff_st in ("ok", "incomplete"):
+                    return JSONResponse(
+                        status_code=200,
+                        content={"success": True, "async": True, "deduplicated": True, "cache_hit": True, "run_id": snap["run_id"], "status": eff_st, "snapshot": snap},
+                    )
+
+        if quota["remaining"] <= 0:
+            return {
+                "success": False,
+                "fallback": "manual",
+                "reason": "quota",
+                "detail": "Quota du jour atteint — renouvelé à 00:00 (heure du Maroc).",
+                "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+            }
+
+        run_row = AiAnalysisRun(
+            tenant_id=tenant_id,
+            user_email=user.email,
+            portal_id=int(portal_id),
+            source_type=source_type,
+            mode="auto",
+            schema_version="3.0" if eng_ver == "v3" else "v2",
+            status="queued",
+            counted=False,
+            content_hash=dedup_hash,
+            run_seq=1,
+            publication_status="DRAFT",
+            verification_status="CURRENT",
+            file_hashes_json=file_hashes or None,
+            progress_json={"stages": build_initial_stages(), "findings": []},
+            checkpoint_json={
+                "profile_name": resolved_profile_id,
+                "target_margin_pct": float(payload.target_margin_pct),
+            },
+        )
+        session.add(run_row)
+        await session.commit()
+        await session.refresh(run_row)
+
+        enqueued = False
+        try:
+            enqueued = bool(
+                await enqueue_job(
+                    "task_run_ai_auto_server",
+                    queue_name=QUEUE_FAST,
+                    run_id=str(run_row.id),
+                    tenant_id=str(tenant_id),
+                )
+            )
+        except Exception as enq_exc:
+            logger.warning("ARQ enqueue failed for run %s: %s", run_row.id, enq_exc)
+        snap = build_run_snapshot(run_row)
+        return JSONResponse(
+            status_code=202,
+            content={
+                "success": True,
+                "async": True,
+                "enqueued": enqueued,
+                "run_id": snap["run_id"],
+                "status": snap["status"],
+                "snapshot": snap,
+            },
+        )
+
+    # Phase 1: Wait for any in-flight background OCR task instead of racing CPU with it,
+    # then extract the archive EXACTLY ONCE and slice in memory for every downstream stage.
+    ocr_wait_ms = 0
+    if zip_path.exists():
+        _t_ocr_wait = time.monotonic()
+        try:
+            from src.api.routes.attachments import await_background_attachment_extraction
+
+            await await_background_attachment_extraction(int(portal_id), timeout=120.0)
+        except Exception as _ow_exc:
+            logger.debug("OCR prewarm await skipped for #%s: %s", portal_id, _ow_exc)
+        ocr_wait_ms = int((time.monotonic() - _t_ocr_wait) * 1000)
+
     cfg_in = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or (32000 if source_type == "ao" else 12000))
     input_budget = max(32000, cfg_in) if source_type == "ao" else max(4000, cfg_in)
-    dce_bundle = await asyncio.to_thread(
-        extract_dce_texts_for_prompt, zip_path, max_chars=input_budget, source_type=source_type
-    )
+    raw_archive_result = None
+    extract_meta: Dict[str, Any] = {"extract_ms": 0, "pages_total": 0, "pages_read": 0, "readers_used": [], "gemini_pdf_cost_usd": 0.0}
+    if zip_path.exists() and zip_path.stat().st_size > 0:
+        _pdf_model = str(cfg.get("v3_stage1_model") or cfg.get("default_model") or "gemini-3.5-flash-lite")
+        raw_archive_result, extract_meta = await extract_archive_once_async(
+            zip_path,
+            source_type=source_type,
+            use_gemini_pdf=bool(cfg.get("use_gemini_pdf_reader", True)),
+            model=_pdf_model,
+            config=cfg,
+        )
+        dce_bundle = slice_extracted_result_for_prompt(
+            raw_archive_result,
+            zip_name=zip_path.name,
+            max_chars=input_budget,
+            source_type=source_type,
+        )
+    else:
+        dce_bundle = {"has_zip": False, "files_included": [], "files_skipped": [], "files_manifest": [], "sections": []}
     outcome_row = (
         await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
     ).scalar_one_or_none()
@@ -989,10 +1389,9 @@ async def run_ai_auto_analysis(
                     if '_pr_run' in locals() and _pr_run and isinstance(_pr_run.analysis_meta, dict):
                         _existing_lp = _pr_run.analysis_meta.get("bpde_line_plans") or {}
                     _full_dce_for_bpde = dce_bundle
-                    _zip_p_lp = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
-                    if _zip_p_lp.exists() and source_type == "ao":
-                        _full_dce_for_bpde = await asyncio.to_thread(
-                            extract_dce_texts_for_prompt, _zip_p_lp, max_chars=80000, source_type=source_type
+                    if raw_archive_result is not None and source_type == "ao":
+                        _full_dce_for_bpde = slice_extracted_result_for_prompt(
+                            raw_archive_result, zip_name=zip_path.name, max_chars=80000, source_type=source_type
                         )
                     _bpde_line_plans_merged, _bpde_line_metrics = await analyze_all_bpde_lines_from_pdfs(
                         dce_bundle=_full_dce_for_bpde,
@@ -1011,29 +1410,25 @@ async def run_ai_auto_analysis(
                 except Exception as _blp_exc:
                     logger.warning("Auto per-BPDE PDF analysis skipped for #%s: %s", portal_id, _blp_exc)
 
-            # Auto-verify required documents against full PDFs (RC Art. 9/10/15, Avis, CPS) & vector chunks
+            # Auto-verify required documents against full PDFs (in-memory slice — zero re-OCR!)
+            # Vector indexing & embeddings are deferred to BackgroundTasks after the response is returned.
+            _doc_verify_status = "SKIPPED"
+            _doc_verify_error: Optional[str] = None
+            _doc_verify_cost = 0.0
+            _doc_verify_ms = 0
             _zip_p_docs = ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip"
-            if _zip_p_docs.exists() and ((dce_bundle or {}).get("files_included") or []):
+            if raw_archive_result is not None and ((dce_bundle or {}).get("files_included") or []):
+                _t_dv = time.monotonic()
                 try:
-                    from src.engine.agent.dce_store import (
-                        get_indexed_dce_chunks,
-                        index_cached_tender_into_dce_chunks,
-                    )
+                    from src.engine.agent.dce_store import get_indexed_dce_chunks
                     from src.engine.v3.document_grounder import (
                         apply_grounded_documents_to_register,
                         ground_required_documents_from_pdfs,
                     )
                     _idx_chunks = await get_indexed_dce_chunks(session, tenant_id=tenant_id, portal_id=int(portal_id))
-                    _full_dce_docs = await asyncio.to_thread(
-                        extract_dce_texts_for_prompt, _zip_p_docs, max_chars=200000, source_type=source_type
+                    _full_dce_docs = slice_extracted_result_for_prompt(
+                        raw_archive_result, zip_name=zip_path.name, max_chars=200000, source_type=source_type
                     )
-                    _zip_names_chk = {str(f.get("filename") or "") for f in (_full_dce_docs.get("files_included") or []) if f.get("filename")}
-                    _vec_names_chk = {str(c.get("file_name") or "") for c in (_idx_chunks or []) if c.get("file_name")}
-                    if _zip_names_chk - _vec_names_chk:
-                        await index_cached_tender_into_dce_chunks(
-                            session, portal_id=int(portal_id), tenant_id=tenant_id, max_chunks=250, auto_commit=False
-                        )
-                        _idx_chunks = await get_indexed_dce_chunks(session, tenant_id=tenant_id, portal_id=int(portal_id))
                     _gdoc_res = await ground_required_documents_from_pdfs(
                         source_type=source_type,
                         title=str(getattr(t, "title", None) or ""),
@@ -1041,20 +1436,98 @@ async def run_ai_auto_analysis(
                         indexed_chunks=_idx_chunks,
                         config=cfg,
                     )
-                    if _gdoc_res.get("documents"):
+                    _doc_verify_ms = int(_gdoc_res.get("latency_ms") or (time.monotonic() - _t_dv) * 1000)
+                    _doc_verify_cost = float(_gdoc_res.get("cost_usd") or 0.0)
+                    _gstatus = str(_gdoc_res.get("status") or ("ok" if _gdoc_res.get("documents") else "error")).lower()
+                    if _gstatus == "ok" and _gdoc_res.get("documents"):
+                        _doc_verify_status = "OK"
                         report_v3["documentation"] = apply_grounded_documents_to_register(
                             report_v3.get("documentation"),
                             _gdoc_res,
                             evidence_overrides=evidence_overrides,
                         )
-                        stage_metrics_store["documentation_pdf_verify"] = {
-                            "documents": len(_gdoc_res.get("documents") or []),
-                            "cost_usd": _gdoc_res.get("cost_usd", 0.0),
-                            "latency_ms": _gdoc_res.get("latency_ms", 0),
-                            "vector_review": _gdoc_res.get("vector_review") or {},
-                        }
+                    elif _gstatus == "skipped_no_evidence":
+                        _doc_verify_status = "SKIPPED"
+                    else:
+                        _doc_verify_status = "FAILED"
+                        _doc_verify_error = str(_gdoc_res.get("error") or "verification_incomplete")[:200]
+                        logger.warning("Auto PDF document verification failed for #%s: %s", portal_id, _doc_verify_error)
+                    stage_metrics_store["documentation_pdf_verify"] = {
+                        "status": _doc_verify_status,
+                        "error": _doc_verify_error,
+                        "documents": len(_gdoc_res.get("documents") or []),
+                        "cost_usd": _doc_verify_cost,
+                        "latency_ms": _doc_verify_ms,
+                        "vector_review": _gdoc_res.get("vector_review") or {},
+                    }
                 except Exception as _gdoc_exc:
+                    _doc_verify_status = "FAILED"
+                    _doc_verify_error = str(_gdoc_exc)[:200]
+                    _doc_verify_ms = int((time.monotonic() - _t_dv) * 1000)
                     logger.warning("Auto PDF document verification skipped for #%s: %s", portal_id, _gdoc_exc)
+                    stage_metrics_store["documentation_pdf_verify"] = {
+                        "status": "FAILED",
+                        "error": _doc_verify_error,
+                        "documents": 0,
+                        "cost_usd": 0.0,
+                        "latency_ms": _doc_verify_ms,
+                    }
+
+                # Defer embedding/indexing until AFTER the analysis response is delivered
+                if background_tasks is not None and _zip_p_docs.exists():
+                    background_tasks.add_task(_bg_index_dce_chunks_safe, int(portal_id), tenant_id)
+
+            # Finalize release gates AFTER all mandatory post-steps (bpde_line_grounder & document_grounder)!
+            _final_gate_results = v3_res.get("gate_results")
+            _final_pub_status = str(v3_res.get("publication_status") or "DRAFT")
+            _final_snap_sha = v3_res.get("snapshot_sha256")
+            try:
+                from src.engine.v3.gates import evaluate_release_gates
+
+                _req_spans = v3_res.get("request_spans") or {}
+                _doc_spans = list(_req_spans.get("documents") or [])
+                _cov_final = {
+                    "unread_zip_files": [d["filename"] for d in _doc_spans if not d.get("included_in_payload")],
+                    "unsupported_files": [
+                        str(m.get("filename") or "")
+                        for m in (getattr(raw_archive_result, "manifest", None) or [])
+                        if isinstance(m, dict) and m.get("parse_status") == "UNSUPPORTED"
+                    ],
+                }
+                _final_gate_results = evaluate_release_gates(
+                    report_v3,
+                    archive_coverage=_cov_final,
+                    request_spans=_req_spans,
+                    tenant_scoped=True,
+                    dce_wrapped_untrusted=True,
+                    human_approved=False,
+                    doc_verification_status=_doc_verify_status if _doc_verify_status in ("OK", "FAILED") else None,
+                    doc_verification_error=_doc_verify_error,
+                )
+                report_v3["release_gates"] = _final_gate_results
+                _final_pub_status = str(_final_gate_results.get("publication_status") or _final_pub_status)
+                _final_snap_sha = _final_gate_results.get("snapshot_sha256") or _final_snap_sha
+            except Exception as _gate_exc:
+                logger.warning("Post-step gate finalization failed for #%s: %s", portal_id, _gate_exc)
+
+            _wall_latency_ms = int((time.monotonic() - t_wall_start) * 1000)
+            stage_metrics_store["timing"] = {
+                "wall_ms": _wall_latency_ms,
+                "ocr_wait_ms": ocr_wait_ms,
+                "extract_ms": int(extract_meta.get("extract_ms") or 0),
+                "pages_total": int(extract_meta.get("pages_total") or 0),
+                "pages_read": int(extract_meta.get("pages_read") or 0),
+                "files_total": int(extract_meta.get("files_total") or 0),
+                "files_cached": int(extract_meta.get("files_cached") or 0),
+                "readers_used": list(extract_meta.get("readers_used") or []),
+                "gemini_pdf_cost_usd": float(extract_meta.get("gemini_pdf_cost_usd") or 0.0),
+                "cost_grounding_ms": int(prebid_cg_metrics.get("latency_ms") or 0),
+                "stage1_ms": int(((v3_res.get("stage_metrics") or {}).get("stage1") or {}).get("latency_ms") or 0),
+                "stage2_ms": int(((v3_res.get("stage_metrics") or {}).get("stage2") or {}).get("latency_ms") or 0),
+                "bpde_line_ms": int(_bpde_line_metrics.get("latency_ms") or 0),
+                "doc_verify_ms": _doc_verify_ms,
+                "embed_deferred": bool(background_tasks is not None and _zip_p_docs.exists()),
+            }
 
             if v3_res.get("bpde_overrides_merged") or v3_res.get("bpde_auto_meta") or _bpde_line_plans_merged:
                 try:
@@ -1102,16 +1575,16 @@ async def run_ai_auto_analysis(
                 mode="auto",
                 model=used_model,
                 schema_version="3.0",
-                publication_status=str(v3_res.get("publication_status") or "DRAFT"),
+                publication_status=_final_pub_status,
                 verification_status="CURRENT",
-                gate_results_json=v3_res.get("gate_results"),
-                snapshot_sha256=v3_res.get("snapshot_sha256"),
+                gate_results_json=_final_gate_results,
+                snapshot_sha256=_final_snap_sha,
                 stage_metrics=stage_metrics_store,
                 input_tokens=int(v3_res["input_tokens"] or 0) + int(prebid_cg_metrics.get("in") or 0),
                 output_tokens=int(v3_res["output_tokens"] or 0) + int(prebid_cg_metrics.get("out") or 0),
                 thinking_tokens=v3_res["thinking_tokens"],
-                cost_usd=round(float(v3_res["cost_usd"] or 0.0) + float(prebid_cg_metrics.get("cost_usd") or 0.0) + float(_bpde_line_metrics.get("cost_usd") or 0.0), 6),
-                latency_ms=int(v3_res["latency_ms"] or 0) + int(prebid_cg_metrics.get("latency_ms") or 0) + int(_bpde_line_metrics.get("latency_ms") or 0),
+                cost_usd=round(float(v3_res["cost_usd"] or 0.0) + float(prebid_cg_metrics.get("cost_usd") or 0.0) + float(_bpde_line_metrics.get("cost_usd") or 0.0) + _doc_verify_cost + float(extract_meta.get("gemini_pdf_cost_usd") or 0.0), 6),
+                latency_ms=_wall_latency_ms,
                 status="ok",
                 counted=True,
                 content_hash=content_hash,
@@ -1148,10 +1621,12 @@ async def run_ai_auto_analysis(
                     "input_tokens": v3_res["input_tokens"],
                     "output_tokens": v3_res["output_tokens"],
                     "thinking_tokens": v3_res["thinking_tokens"],
-                    "cost_usd": v3_res["cost_usd"],
-                    "latency_ms": v3_res["latency_ms"],
+                    "cost_usd": round(float(v3_res["cost_usd"] or 0.0) + float(prebid_cg_metrics.get("cost_usd") or 0.0) + float(_bpde_line_metrics.get("cost_usd") or 0.0) + _doc_verify_cost + float(extract_meta.get("gemini_pdf_cost_usd") or 0.0), 6),
+                    "latency_ms": _wall_latency_ms,
                 },
-                "stage_metrics": v3_res.get("stage_metrics"),
+                "publication_status": _final_pub_status,
+                "gate_results": _final_gate_results,
+                "stage_metrics": stage_metrics_store,
                 "quota": new_quota,
                 "report_v3": report_v3,
                 "prebid_corridor": prebid_corridor,

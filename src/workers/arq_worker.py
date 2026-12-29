@@ -21,6 +21,7 @@ from src.workers.tasks import (
     task_refresh_radar_niche_stats,
     task_resume_batch,
     task_run_ao_sync,
+    task_run_ai_auto_server,
     task_run_awards_sync,
     task_run_bdc_active_sync,
     task_run_bdc_historical,
@@ -55,6 +56,7 @@ class FastWorkerSettings:
         task_evaluate_document_readiness,
         task_dispatch_due_reminders,
         task_sync_embeddings,
+        task_run_ai_auto_server,
     ]
     cron_jobs = [
         cron(task_sync_embeddings, minute={0, 10, 20, 30, 40, 50}, run_at_startup=True, unique=True),

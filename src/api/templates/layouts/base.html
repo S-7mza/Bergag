@@ -109,6 +109,53 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
             <span class="truncate max-w-[260px]" x-text="$store.pwa.prewarmStatus.label || 'Préchargement Redis…'"></span>
         </div>
+        {% if ssr_user is defined and ssr_user %}
+        <!-- Phase 4: Small global comeback pill for active/stopped/incomplete AO analysis -->
+        <div x-data="{
+                 activeRun: null,
+                 _poll: null,
+                 isAnalysePage() { return /\/dossier\/\d+\/analyse/.test(window.location.pathname || ''); },
+                 async check() {
+                     if (this.isAnalysePage()) { this.activeRun = null; return; }
+                     try {
+                         const r = await (window.BergagAPI ? window.BergagAPI.get('/api/ai-auto/runs/active') : fetch('/api/ai-auto/runs/active', {credentials:'same-origin'}));
+                         if (!r || !r.ok) return;
+                         const d = await r.json();
+                         this.activeRun = d && d.active ? d.run : null;
+                     } catch (_) {}
+                     if (this.activeRun && ['queued','running'].includes(this.activeRun.status)) {
+                         if (!this._poll) this._poll = setInterval(() => this.check(), 10000);
+                     } else if (this._poll) {
+                         clearInterval(this._poll); this._poll = null;
+                     }
+                 },
+                 label() {
+                     if (!this.activeRun) return '';
+                     const st = this.activeRun.status;
+                     if (st === 'stopped') return 'Analyse arrêtée — Reprendre';
+                     if (st === 'incomplete') return 'Pièces à vérifier';
+                     return 'Analyse en cours';
+                 },
+                 init() {
+                     this.check();
+                     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.check(); });
+                 }
+             }"
+             x-show="activeRun && !isAnalysePage()"
+             x-cloak
+             class="no-print fixed bottom-20 right-3 sm:bottom-5 sm:right-5 z-[55]">
+            <a :href="activeRun ? ('/dossier/' + activeRun.portal_id + '/analyse?run_id=' + encodeURIComponent(activeRun.run_id)) : '#'"
+               class="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-full shadow-xl border text-xs font-semibold backdrop-blur-md transition-colors"
+               :class="(activeRun?.status === 'stopped' || activeRun?.status === 'incomplete')
+                   ? 'bg-amber-950/95 border-amber-500/50 text-amber-200 hover:bg-amber-900'
+                   : 'bg-slate-900/95 border-emerald-500/45 text-emerald-200 hover:bg-slate-800'">
+                <span class="w-2 h-2 rounded-full shrink-0"
+                      :class="(activeRun?.status === 'stopped' || activeRun?.status === 'incomplete') ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'"></span>
+                <span x-text="label()"></span>
+                <span class="font-mono text-[10px] opacity-80" x-text="'#' + (activeRun?.portal_id || '')"></span>
+            </a>
+        </div>
+        {% endif %}
     </div>
 
     {% if ssr_user is defined and ssr_user %}

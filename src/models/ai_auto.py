@@ -148,6 +148,7 @@ class AiAnalysisRun(Base, TimestampMixin):
         Index("idx_ai_analysis_runs_tenant_created", "tenant_id", "created_at"),
         Index("idx_ai_analysis_runs_content_hash", "content_hash"),
         Index("idx_ai_analysis_runs_tenant_counted", "tenant_id", "counted", "created_at"),
+        Index("idx_ai_analysis_runs_status_lease", "status", "lease_expires_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -172,10 +173,18 @@ class AiAnalysisRun(Base, TimestampMixin):
     thinking_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    # status: ok | error | cache_hit | quota_blocked | spend_cap_blocked
+    # status: queued | running | stopped | incomplete | ok | error | cancelled | cache_hit | quota_blocked | spend_cap_blocked
     status: Mapped[str] = mapped_column(String(32), default="ok", nullable=False)
     counted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Phase 2 server-owned run state, heartbeat, lease & resumable checkpoints
+    run_seq: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    worker_id: Mapped[Optional[str]] = mapped_column(String(96), nullable=True)
+    progress_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    checkpoint_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    file_hashes_json: Mapped[Optional[Dict[str, str]]] = mapped_column(JSONType, nullable=True)
     error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

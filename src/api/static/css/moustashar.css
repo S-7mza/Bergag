@@ -572,4 +572,24 @@ html.light .ms-voice-stage-meta {
   .ms-voice-orb-core {
     transition: none !important;
   }
+  .ms-bar-shimmer::after {
+    animation: none !important;
+  }
+}
+
+/* Phase 3: single 8px progress bar shimmer (only when no unit progress for >10s) */
+.ms-bar-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.ms-bar-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: ms-bar-shimmer-slide 1.8s ease-in-out infinite;
+}
+@keyframes ms-bar-shimmer-slide {
+  100% { transform: translateX(100%); }
 }

@@ -78,15 +78,16 @@ DOCUMENT_GROUNDER_SYSTEM_PROMPT = (
     "4. Pour 'responsible_party', utilise UNIQUEMENT : BIDDER | BUYER | SUPPLIER | MANUFACTURER | PARTNER | BIDDER_AND_BUYER | BIDDER_OR_PARTNER.\n"
     "5. Pour 'requirement_status', utilise UNIQUEMENT : MANDATORY_AT_SUBMISSION | CONDITIONALLY_REQUIRED_AT_SUBMISSION | REQUIRED_AFTER_AWARD | REQUIRED_FOR_DELIVERY | REQUIRED_FOR_PAYMENT | REQUIRED_FOR_ACCEPTANCE.\n"
     "6. Cite toujours le nom exact du fichier source ('source_document'), la clause/article ('legal_article'), et un bref extrait exact ('evidence_quote' ≤ 140 car.).\n"
-    "7. Garde les libellés courts, clairs et lisibles en français (≤ 110 car. pour 'document_name').\n"
-    "8. Maximum 28 documents les plus critiques/distincts (ne fusionne pas les pièces distinctes de l'Offre technique).\n"
+    "7. Garde les libellés courts, clairs et lisibles en français (≤ 100 car. pour 'document_name').\n"
+    "8. Maximum 20 documents les plus critiques/distincts (ne fusionne pas les pièces distinctes de l'Offre technique).\n"
+    "9. N'utilise JAMAIS de guillemets doubles droits à l'intérieur des valeurs texte (remplace par « »).\n"
     "Réponds UNIQUEMENT en JSON valide conforme au schéma :\n"
     '{"documents":[{"document_name":"string","document_category":"submission|conditional_eligibility|after_award|delivery_acceptance_payment",'
     '"requirement_status":"MANDATORY_AT_SUBMISSION|CONDITIONALLY_REQUIRED_AT_SUBMISSION|REQUIRED_AFTER_AWARD|REQUIRED_FOR_DELIVERY|REQUIRED_FOR_PAYMENT|REQUIRED_FOR_ACCEPTANCE",'
-    '"mandatory_reason":"<=180 car.","condition_note":"<=120 car. ou null",'
+    '"mandatory_reason":"<=140 car.","condition_note":"<=100 car. ou null",'
     '"responsible_party":"BIDDER|BUYER|SUPPLIER|MANUFACTURER|PARTNER|BIDDER_AND_BUYER|BIDDER_OR_PARTNER",'
-    '"source_document":"nom exact fichier","legal_article":"<=60 car.","elimination_risk":bool,'
-    '"evidence_quote":"<=140 car."}],'
+    '"source_document":"nom exact fichier","legal_article":"<=50 car.","elimination_risk":bool,'
+    '"evidence_quote":"<=100 car."}],'
     '"envelopes_summary":"<=220 car. ou null",'
     '"electronic_signature_rule":"<=180 car. ou null",'
     '"missing_or_unreadable_files":["string"]}'
@@ -255,6 +256,7 @@ def extract_doc_requirements_evidence(
 
     # Prefer full `dce_bundle` file text (never misses boundaries); supplement with vector-only files
     by_file: Dict[str, str] = {}
+    doc_types_by_file: Dict[str, str] = {}
     for f in files_inc:
         fn = str(f.get("filename") or "").strip()
         if not fn:
@@ -262,11 +264,24 @@ def extract_doc_requirements_evidence(
         cleaned = _strip_binary_garbage(str(f.get("text") or ""))
         if cleaned:
             by_file[fn] = cleaned
+        dt = str(f.get("doc_type") or "").strip().lower()
+        if dt:
+            doc_types_by_file[fn] = dt
     for fn, chunks_txt in vec_texts_by_file.items():
         if fn not in by_file and chunks_txt:
             by_file[fn] = "\n\n".join(chunks_txt)
 
-    ranked_files = sorted(by_file.keys(), key=_file_role_rank)
+    def _eff_rank(fn: str) -> Tuple[int, str]:
+        dt = doc_types_by_file.get(fn)
+        if dt == "rc":
+            return (1, fn.lower())
+        if dt == "avis":
+            return (2, fn.lower())
+        if dt == "cps":
+            return (3, fn.lower())
+        return _file_role_rank(fn)
+
+    ranked_files = sorted(by_file.keys(), key=_eff_rank)
     sections: List[str] = []
     remaining = max(6000, int(max_chars))
     unreadable_files: List[str] = []
@@ -280,11 +295,12 @@ def extract_doc_requirements_evidence(
         if remaining <= 600:
             break
         raw_text = by_file[fn]
-        if _is_rc_file(fn):
+        dt = doc_types_by_file.get(fn)
+        if dt == "rc" or _is_rc_file(fn):
             share = min(remaining, max(16000, int(max_chars * 0.60)))
-        elif _is_avis_file(fn):
+        elif dt == "avis" or _is_avis_file(fn):
             share = min(remaining, 4500)
-        elif _is_cps_file(fn):
+        elif dt == "cps" or _is_cps_file(fn):
             share = min(remaining, max(8000, remaining))
         else:
             files_left = max(1, len(ranked_files) - idx)
@@ -334,6 +350,8 @@ async def ground_required_documents_from_pdfs(
     )
     if not evidence_text.strip():
         return {
+            "status": "skipped_no_evidence",
+            "error": None,
             "documents": [],
             "envelopes_summary": None,
             "electronic_signature_rule": None,
@@ -357,19 +375,50 @@ async def ground_required_documents_from_pdfs(
     )
 
     t0 = time.perf_counter()
-    res = await asyncio.wait_for(
-        caller(
-            system_instruction=DOCUMENT_GROUNDER_SYSTEM_PROMPT,
-            user_payload=user_payload,
-            model=model,
-            max_output_tokens=3600,
-            temperature=0.05,
-            timeout_s=45,
-            config=cfg,
-        ),
-        timeout=50,
-    )
-    lat_ms = int(res.get("latency_ms") or (time.perf_counter() - t0) * 1000)
+    res: Optional[Dict[str, Any]] = None
+    last_err: Optional[Exception] = None
+    total_cost = 0.0
+    for attempt in range(2):
+        eff_prompt = (
+            DOCUMENT_GROUNDER_SYSTEM_PROMPT
+            if attempt == 0
+            else (
+                DOCUMENT_GROUNDER_SYSTEM_PROMPT
+                + "\nIMPORTANT : Limite STRICTEMENT à 14 documents clés maximum, champs ultra-courts (<=80 car.), JSON strict sans virgule finale ni guillemets doubles internes."
+            )
+        )
+        try:
+            res = await asyncio.wait_for(
+                caller(
+                    system_instruction=eff_prompt,
+                    user_payload=user_payload,
+                    model=model,
+                    max_output_tokens=6000,
+                    temperature=0.0,
+                    timeout_s=45,
+                    config=cfg,
+                ),
+                timeout=50,
+            )
+            total_cost += float(res.get("cost_usd") or 0.0)
+            break
+        except Exception as exc:
+            last_err = exc
+            logger.warning("document_grounder attempt %d failed: %s", attempt + 1, exc)
+    if res is None:
+        return {
+            "status": "error",
+            "error": str(last_err or "document_grounder_failed")[:240],
+            "documents": [],
+            "envelopes_summary": None,
+            "electronic_signature_rule": None,
+            "missing_or_unreadable_files": vector_review.get("unreadable_files") or [],
+            "vector_review": vector_review,
+            "cost_usd": round(total_cost, 6),
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+            "model": model,
+        }
+    lat_ms = int((time.perf_counter() - t0) * 1000)
     parsed = res.get("parsed") if isinstance(res.get("parsed"), dict) else {}
 
     normalized_docs: List[Dict[str, Any]] = []
@@ -460,6 +509,8 @@ async def ground_required_documents_from_pdfs(
         })
 
     return {
+        "status": "ok",
+        "error": None,
         "documents": normalized_docs,
         "envelopes_summary": str(parsed.get("envelopes_summary") or "").strip()[:320] or None,
         "electronic_signature_rule": str(parsed.get("electronic_signature_rule") or "").strip()[:260] or None,
@@ -467,7 +518,7 @@ async def ground_required_documents_from_pdfs(
             dict.fromkeys((vector_review.get("unreadable_files") or []) + list(parsed.get("missing_or_unreadable_files") or []))
         ),
         "vector_review": vector_review,
-        "cost_usd": round(float(res.get("cost_usd") or 0.0), 6),
+        "cost_usd": round(total_cost, 6),
         "latency_ms": lat_ms,
         "model": res.get("model") or model,
     }

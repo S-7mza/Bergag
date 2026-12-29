@@ -16,6 +16,26 @@ function offerAnalysisPage(portalId) {
         runningProgress: 0,
         runningElapsed: 0,
         _runTimer: null,
+        // Phase 3: single server-driven 8px progress bar state
+        serverRun: null,
+        activeRunId: null,
+        _serverRunEs: null,
+        _serverRunPoll: null,
+        _serverVisHandler: null,
+        _serverTickTimer: null,
+        _serverClockOffsetMs: 0,
+        _barMaxPct: 0,
+        _lastEtaText: '',
+        _lastEtaUpdatedAt: 0,
+        _lastUnitsKey: '',
+        _lastUnitsChangedAt: 0,
+        _lastAnnouncedStage: '',
+        stageAnnouncement: '',
+        barNowTick: 0,
+        cancelConfirmOpen: false,
+        _wakeLock: null,
+        iosHintDismissed: false,
+        verdictAnswers: {},
         updatingDocId: null,
         headerMenuOpen: false,
         historyOpen: false,
@@ -227,8 +247,16 @@ function offerAnalysisPage(portalId) {
                     this.auditView = 'markdown';
                 }
 
-                // Support ?autorun=1 (direct launch) & ?watching=1 (poll background run started by Mostachar AI)
+                // Phase 3: ?run_id=... attaches straight to the server-owned run bar on /dossier/{id}/analyse
                 const urlParams = new URLSearchParams(window.location.search);
+                const urlRunId = urlParams.get('run_id');
+                if (urlRunId) {
+                    this.activeRunId = urlRunId;
+                    this.loading = false;
+                    await this.attachServerRun(urlRunId);
+                    return;
+                }
+                // Support ?autorun=1 (direct launch) & ?watching=1 (poll background run started by Mostachar AI)
                 if (urlParams.get('autorun') === '1' && !this.report && !this.running) {
                     urlParams.delete('autorun');
                     const cleanQs = urlParams.toString();
@@ -257,22 +285,10 @@ function offerAnalysisPage(portalId) {
         startRunProgressTimer(initialMsg) {
             this.stopRunProgressTimer();
             this.running = true;
-            this.runningElapsed = 0;
-            this.runningProgress = 18;
             if (initialMsg) this.runningMsg = initialMsg;
-            this._runTimer = setInterval(() => {
-                this.runningElapsed += 1;
-                this.runningProgress = Math.min(90, 18 + this.runningElapsed * 3);
-                const isPm = Boolean(this.isPostMortemReport || this.isPostMortemEligible);
-                if (this.runningElapsed >= 20) {
-                    this.runningMsg = isPm
-                        ? 'Finalisation des hypothèses et du scénario gagnant…'
-                        : 'Finalisation du verdict et de la synthèse…';
-                } else if (this.runningElapsed >= 10) {
-                    this.runningMsg = isPm
-                        ? 'Comparaison des modèles marocains et calcul break-even…'
-                        : 'Analyse financière, concurrence et risques…';
-                }
+            if (!this._lastUnitsChangedAt) this._lastUnitsChangedAt = Date.now();
+            this._serverTickTimer = setInterval(() => {
+                this.barNowTick += 1;
             }, 1000);
         },
 
@@ -281,6 +297,448 @@ function offerAnalysisPage(portalId) {
                 clearInterval(this._runTimer);
                 this._runTimer = null;
             }
+            if (this._serverTickTimer) {
+                clearInterval(this._serverTickTimer);
+                this._serverTickTimer = null;
+            }
+        },
+
+        _stopServerRunWatchers() {
+            if (this._serverRunEs) {
+                try { this._serverRunEs.close(); } catch (_) {}
+                this._serverRunEs = null;
+            }
+            if (this._serverRunPoll) {
+                clearTimeout(this._serverRunPoll);
+                this._serverRunPoll = null;
+            }
+            if (this._serverVisHandler) {
+                document.removeEventListener('visibilitychange', this._serverVisHandler);
+                this._serverVisHandler = null;
+            }
+            this.stopRunProgressTimer();
+        },
+
+        _serverNowMs() {
+            return Date.now() + (this._serverClockOffsetMs || 0);
+        },
+
+        _applyServerSnapshot(snap) {
+            if (!snap || typeof snap !== 'object') return;
+            if (this.serverRun && Number(snap.seq || 0) < Number(this.serverRun.seq || 0)) return;
+            if (snap.server_now) {
+                const srvMs = Date.parse(snap.server_now);
+                if (Number.isFinite(srvMs)) {
+                    this._serverClockOffsetMs = srvMs - Date.now();
+                }
+            }
+            // Detect unit movement for the 10s shimmer rule
+            const activeSt = (snap.stages || []).find((s) => s.state === 'running');
+            const uKey = activeSt && activeSt.units
+                ? `${activeSt.id}:${activeSt.units.file || ''}:${activeSt.units.done || 0}:${activeSt.units.total || 0}`
+                : (activeSt ? `${activeSt.id}:nouni` : `status:${snap.status}`);
+            if (uKey !== this._lastUnitsKey) {
+                this._lastUnitsKey = uKey;
+                this._lastUnitsChangedAt = Date.now();
+            }
+            // Screen-reader announcement ONLY on stage transitions
+            const stageAnnKey = activeSt ? `${activeSt.id}:running` : `status:${snap.status}`;
+            if (stageAnnKey !== this._lastAnnouncedStage) {
+                this._lastAnnouncedStage = stageAnnKey;
+                const stageLbls = { eligibilite: 'Éligibilité', prix: 'Prix', dossier: 'Dossier' };
+                if (activeSt) {
+                    this.stageAnnouncement = `Étape en cours : ${stageLbls[activeSt.id] || activeSt.id}`;
+                } else if (snap.status === 'ok') {
+                    this.stageAnnouncement = 'Analyse terminée.';
+                } else if (snap.status === 'incomplete') {
+                    this.stageAnnouncement = 'Analyse incomplète : pièces obligatoires non vérifiées.';
+                } else if (snap.status === 'stopped') {
+                    this.stageAnnouncement = 'Analyse arrêtée. Vous pouvez reprendre.';
+                } else if (snap.status === 'cancelled') {
+                    this.stageAnnouncement = 'Analyse annulée.';
+                } else if (snap.status === 'error') {
+                    this.stageAnnouncement = 'Analyse interrompue par une erreur.';
+                }
+            }
+            // Coarse ETA updated at most every 10 seconds
+            const nowMs = Date.now();
+            if (snap.eta_s != null && (nowMs - this._lastEtaUpdatedAt >= 10000 || !this._lastEtaText)) {
+                this._lastEtaText = this.formatCoarseEta(snap.eta_s);
+                this._lastEtaUpdatedAt = nowMs;
+            }
+            this.serverRun = snap;
+            this.running = ['queued', 'running'].includes(snap.status);
+        },
+
+        formatCoarseEta(etaS) {
+            const s = Number(etaS);
+            if (!Number.isFinite(s) || s <= 0) return '';
+            if (s < 55) return 'Moins d’une minute';
+            const mins = Math.max(1, Math.round(s / 60));
+            return `Environ ${mins} min`;
+        },
+
+        get barExpectedTotalS() {
+            const stages = this.serverRun?.stages || [];
+            return stages.reduce((acc, s) => acc + Math.max(1, Number(s.expected_s || 15)), 0) || 60;
+        },
+
+        get showSingleBar() {
+            if (this.dceUploading) return true;
+            const st = this.serverRun?.status;
+            if (!st) return false;
+            if (['stopped', 'incomplete', 'queued', 'running', 'error'].includes(st)) {
+                if (st === 'queued' && this.barExpectedTotalS < 10) return false;
+                return true;
+            }
+            return false;
+        },
+
+        barSegmentWidthPct(stageId) {
+            const stages = this.serverRun?.stages || [
+                { id: 'eligibilite', expected_s: 20 },
+                { id: 'prix', expected_s: 30 },
+                { id: 'dossier', expected_s: 15 },
+            ];
+            const total = stages.reduce((a, s) => a + Math.max(1, Number(s.expected_s || 15)), 0) || 1;
+            const target = stages.find((s) => s.id === stageId);
+            if (!target) return 33.3;
+            return Math.round((Math.max(1, Number(target.expected_s || 15)) / total) * 1000) / 10;
+        },
+
+        barStageFraction(stage) {
+            if (!stage) return 0;
+            if (stage.state === 'done') return 1;
+            if (stage.state === 'incomplete') return 1;
+            if (stage.state !== 'running') return 0;
+            const _tick = this.barNowTick; // reactive dependency
+            void _tick;
+            if (stage.units && Number(stage.units.total || 0) > 0) {
+                return Math.min(0.98, Math.max(0, Number(stage.units.done || 0) / Number(stage.units.total)));
+            }
+            if (stage.started_at) {
+                const startMs = Date.parse(stage.started_at);
+                const expS = Math.max(5, Number(stage.expected_s || 20));
+                if (Number.isFinite(startMs)) {
+                    const elapsedS = Math.max(0, (this._serverNowMs() - startMs) / 1000);
+                    // Uncountable work eases smoothly toward 0.90; completes ONLY on server event
+                    return Math.min(0.90, 1 - Math.exp(-elapsedS / (expS * 0.65)));
+                }
+            }
+            return 0.08;
+        },
+
+        get barTotalPct() {
+            const _tick = this.barNowTick;
+            void _tick;
+            if (this.dceUploading) {
+                const raw = Math.min(100, Math.max(0, Number(this.dceUploadPct || 0)));
+                return Math.round(raw);
+            }
+            const sr = this.serverRun;
+            if (!sr) return 0;
+            if (sr.status === 'ok') return 100;
+            if (sr.status === 'incomplete') return 100;
+            const stages = sr.stages || [];
+            const totalW = stages.reduce((a, s) => a + Math.max(1, Number(s.expected_s || 15)), 0) || 1;
+            let acc = 0;
+            for (const st of stages) {
+                const w = Math.max(1, Number(st.expected_s || 15));
+                acc += w * this.barStageFraction(st);
+            }
+            const rawPct = Math.min(99, (acc / totalW) * 100);
+            if (rawPct > this._barMaxPct) this._barMaxPct = rawPct;
+            return Math.round(this._barMaxPct);
+        },
+
+        get barIsShimmering() {
+            const _tick = this.barNowTick;
+            void _tick;
+            if (this.dceUploading) return false;
+            const st = this.serverRun?.status;
+            if (st === 'queued') return true;
+            if (st !== 'running') return false;
+            return (Date.now() - (this._lastUnitsChangedAt || Date.now())) >= 10000;
+        },
+
+        get barIsSlow() {
+            const _tick = this.barNowTick;
+            void _tick;
+            const sr = this.serverRun;
+            if (!sr || sr.status !== 'running') return false;
+            const active = (sr.stages || []).find((s) => s.state === 'running');
+            if (!active || !active.started_at) return false;
+            const elapsedS = (this._serverNowMs() - Date.parse(active.started_at)) / 1000;
+            return Number.isFinite(elapsedS) && elapsedS > Math.max(15, Number(active.expected_s || 20) * 1.4);
+        },
+
+        get barLine1() {
+            if (this.dceUploading) return 'Envoi du DCE. Gardez cette page ouverte.';
+            const sr = this.serverRun;
+            if (!sr) return '';
+            if (sr.status === 'queued') return 'En file d’attente. Vous pouvez quitter.';
+            if (sr.status === 'stopped') {
+                const active = (sr.stages || []).find((s) => s.state === 'running' && s.units);
+                if (active && active.units && Number(active.units.done || 0) > 0) {
+                    return `La lecture s’est arrêtée à la page ${active.units.done}.`;
+                }
+                return 'La lecture s’est arrêtée.';
+            }
+            if (sr.status === 'incomplete') return 'Pièces obligatoires non vérifiées.';
+            if (sr.status === 'cancelled') return 'Analyse annulée.';
+            if (sr.status === 'error') return sr.error_message || 'Une erreur est survenue.';
+            if (this.barIsSlow) return 'Plus long que prévu, toujours en cours.';
+            const active = (sr.stages || []).find((s) => s.state === 'running');
+            if (!active) return 'Préparation de l’analyse…';
+            if (active.units && Number(active.units.total || 0) > 0) {
+                const fLbl = active.units.file || 'document';
+                return `Lecture du ${fLbl}, page ${active.units.done || 0} sur ${active.units.total}`;
+            }
+            const verbs = {
+                eligibilite: 'Vérification des règles et de l’éligibilité…',
+                prix: 'Calcul du corridor et estimation des prix…',
+                dossier: 'Vérification des pièces obligatoires…',
+            };
+            return verbs[active.id] || 'Analyse en cours…';
+        },
+
+        get barLine2() {
+            if (this.dceUploading) return '';
+            const sr = this.serverRun;
+            if (!sr || sr.status !== 'running') return '';
+            return this._lastEtaText ? `${this._lastEtaText}. Vous pouvez quitter.` : 'Vous pouvez quitter.';
+        },
+
+        get barLine3() {
+            if (this.dceUploading) return '';
+            const findings = this.serverRun?.findings || [];
+            if (!findings.length) return '';
+            const last = findings[findings.length - 1];
+            if (!last || !last.label) return '';
+            const loc = last.file ? ` (${last.file}${last.page ? `, p. ${last.page}` : ''})` : '';
+            return `Trouvé : ${last.label}${last.value ? ` — ${last.value}` : ''}${loc}`;
+        },
+
+        get barAriaValueText() {
+            return [this.barLine1, this.barLine2].filter(Boolean).join('. ');
+        },
+
+        stageCardState(stageId) {
+            const sr = this.serverRun;
+            if (!sr) return this.report ? 'prêt' : 'aperçu';
+            const st = (sr.stages || []).find((s) => s.id === stageId);
+            if (!st) return 'en attente';
+            if (st.state === 'done') return 'prêt';
+            if (st.state === 'running') return sr.status === 'stopped' ? 'arrêté' : 'en cours';
+            if (st.state === 'incomplete' || (sr.status === 'incomplete' && stageId === 'dossier')) return 'à vérifier';
+            return 'en attente';
+        },
+
+        stageCardBadgeClass(stageId) {
+            const lbl = this.stageCardState(stageId);
+            if (lbl === 'prêt') return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
+            if (lbl === 'en cours') return 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200';
+            if (lbl === 'arrêté' || lbl === 'à vérifier') return 'bg-amber-500/15 border-amber-500/45 text-amber-200';
+            return 'bg-slate-800 border-slate-700 text-slate-400';
+        },
+
+        get deadlineCountdownText() {
+            const raw = this.tender?.deadline_at;
+            if (!raw) return '';
+            const dMs = Date.parse(raw);
+            if (!Number.isFinite(dMs)) return '';
+            const diffDays = Math.ceil((dMs - Date.now()) / 86400000);
+            if (diffDays < 0) return 'Clôturé';
+            if (diffDays === 0) return 'Clôture aujourd’hui';
+            return `Clôture : J-${diffDays}`;
+        },
+
+        get showIosPushHint() {
+            if (this.iosHintDismissed) return false;
+            try {
+                if (localStorage.getItem('ms_ios_hint_dismissed') === '1') return false;
+            } catch (_) {}
+            const ua = (typeof navigator !== 'undefined' ? navigator.userAgent : '') || '';
+            const isIos = /iPhone|iPad|iPod/i.test(ua);
+            const standalone = Boolean(typeof window !== 'undefined' && (window.navigator?.standalone === true || window.matchMedia?.('(display-mode: standalone)')?.matches));
+            return isIos && !standalone;
+        },
+
+        dismissIosPushHint() {
+            this.iosHintDismissed = true;
+            try { localStorage.setItem('ms_ios_hint_dismissed', '1'); } catch (_) {}
+        },
+
+        get optionalQuickPrompt() {
+            // Show AT MOST ONE non-blocking prompt: first unanswered yes/no eligibility question, else calendar invite.
+            let stored = {};
+            try {
+                stored = JSON.parse(localStorage.getItem(`ms_verdict_q_${this.portalId}`) || '{}') || {};
+            } catch (_) { stored = {}; }
+            const merged = { ...stored, ...(this.verdictAnswers || {}) };
+            const refs = Array.isArray(this.tender?.ao_detail?.references_requises)
+                ? this.tender.ao_detail.references_requises
+                : [];
+            for (let i = 0; i < refs.length; i += 1) {
+                const txt = String(refs[i] || '').trim();
+                if (!txt) continue;
+                const key = `ref_${i}`;
+                if (merged[key] === undefined) {
+                    return {
+                        kind: 'yesno',
+                        key,
+                        question: `Disposez-vous de : ${txt.slice(0, 90)} ?`,
+                    };
+                }
+            }
+            if (this.tender?.deadline_at && !merged['calendar_done']) {
+                const dMs = Date.parse(this.tender.deadline_at);
+                if (Number.isFinite(dMs) && dMs > Date.now()) {
+                    return {
+                        kind: 'calendar',
+                        key: 'calendar_done',
+                        question: `Ajouter la clôture (${this.deadlineCountdownText || 'échéance'}) au calendrier ?`,
+                    };
+                }
+            }
+            return null;
+        },
+
+        answerQuickPrompt(key, val) {
+            this.verdictAnswers = { ...(this.verdictAnswers || {}), [key]: val };
+            try {
+                const prev = JSON.parse(localStorage.getItem(`ms_verdict_q_${this.portalId}`) || '{}') || {};
+                prev[key] = val;
+                localStorage.setItem(`ms_verdict_q_${this.portalId}`, JSON.stringify(prev));
+            } catch (_) {}
+        },
+
+        async fetchServerRunSnapshot(runId) {
+            const rid = runId || this.activeRunId;
+            if (!rid) return null;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-auto/runs/${rid}`);
+                if (res && res.ok) {
+                    const snap = await res.json();
+                    this._applyServerSnapshot(snap);
+                    return snap;
+                }
+            } catch (_) {}
+            return null;
+        },
+
+        async attachServerRun(runId) {
+            this._stopServerRunWatchers();
+            this.activeRunId = runId;
+            this._barMaxPct = 0;
+            this.startRunProgressTimer();
+            const initial = await this.fetchServerRunSnapshot(runId);
+            const terminal = new Set(['ok', 'incomplete', 'error', 'cancelled', 'stopped']);
+            if (initial && terminal.has(initial.status)) {
+                this.stopRunProgressTimer();
+                if (initial.status === 'ok' || initial.status === 'incomplete') {
+                    await this._reloadReportAfterRun();
+                }
+                return initial;
+            }
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = async (snap) => {
+                    if (settled) return;
+                    settled = true;
+                    this._stopServerRunWatchers();
+                    if (snap && (snap.status === 'ok' || snap.status === 'incomplete')) {
+                        await this._reloadReportAfterRun();
+                    }
+                    resolve(snap);
+                };
+                const onSnap = (snap) => {
+                    if (!snap) return;
+                    this._applyServerSnapshot(snap);
+                    if (terminal.has(snap.status)) finish(snap);
+                };
+                this._serverVisHandler = async () => {
+                    if (document.visibilityState === 'visible' && !settled) {
+                        onSnap(await this.fetchServerRunSnapshot(runId));
+                    }
+                };
+                document.addEventListener('visibilitychange', this._serverVisHandler);
+
+                const startPoll = () => {
+                    if (settled || this._serverRunPoll) return;
+                    const tick = async () => {
+                        if (settled) return;
+                        onSnap(await this.fetchServerRunSnapshot(runId));
+                        if (!settled) this._serverRunPoll = setTimeout(tick, 2500);
+                    };
+                    this._serverRunPoll = setTimeout(tick, 1200);
+                };
+
+                if (typeof EventSource !== 'undefined') {
+                    try {
+                        const es = new EventSource(`/api/tenders/${this.portalId}/ai-auto/runs/${runId}/events`);
+                        this._serverRunEs = es;
+                        es.onmessage = (ev) => {
+                            try { onSnap(JSON.parse(ev.data)); } catch (_) {}
+                        };
+                        es.onerror = () => {
+                            try { es.close(); } catch (_) {}
+                            if (this._serverRunEs === es) this._serverRunEs = null;
+                            startPoll();
+                        };
+                    } catch (_) {
+                        startPoll();
+                    }
+                } else {
+                    startPoll();
+                }
+            });
+        },
+
+        async _reloadReportAfterRun() {
+            const rRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/report`).catch(() => null);
+            if (rRes && rRes.ok) {
+                const rData = await rRes.json();
+                if (rData.available && rData.report) {
+                    this.report = rData.report;
+                    this.runMeta = {
+                        run_id: rData.run_id,
+                        model: rData.model,
+                        schema_version: rData.schema_version,
+                        created_at: rData.created_at,
+                        publication_status: rData.publication_status,
+                        verification_status: rData.verification_status,
+                    };
+                    if (rData.pricing_limits) this.pricingLimits = rData.pricing_limits;
+                    this.activeTab = 'synthesis';
+                    this.initSimulatorFromReport();
+                }
+            }
+        },
+
+        async resumeActiveRun() {
+            const rid = this.activeRunId || this.serverRun?.run_id;
+            if (!rid) return;
+            const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/ai-auto/runs/${rid}/resume`, {});
+            const data = await res.json().catch(() => ({}));
+            if (data.snapshot) this._applyServerSnapshot(data.snapshot);
+            if (res.status === 202 || data.status === 'queued' || data.status === 'running') {
+                await this.attachServerRun(rid);
+            }
+        },
+
+        async cancelActiveRun() {
+            this.cancelConfirmOpen = false;
+            this.headerMenuOpen = false;
+            const rid = this.activeRunId || this.serverRun?.run_id;
+            if (!rid) return;
+            const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/ai-auto/runs/${rid}/cancel`, {});
+            if (res.ok) {
+                const snap = await res.json().catch(() => null);
+                if (snap) this._applyServerSnapshot(snap);
+            }
+            this._stopServerRunWatchers();
+            this.running = false;
         },
 
         async pollForAnalysisResult(attempts = 30) {
@@ -1638,8 +2096,14 @@ function offerAnalysisPage(portalId) {
             this.dceUploading = true;
             this.dceUploadError = '';
             this.dceUploadPct = 0;
-            this.dceUploadPhase = `Préparation de « ${file.name} »…`;
+            this.dceUploadPhase = `Envoi du DCE…`;
             this.dceUploadMeta = `${(file.size / 1048576).toFixed(1)} Mo`;
+            // Screen Wake Lock during upload only (released immediately after)
+            try {
+                if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+                    this._wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (_) {}
             const startedMs = Date.now();
             try {
                 const fd = new FormData();
@@ -1654,20 +2118,16 @@ function offerAnalysisPage(portalId) {
                     xhr.upload.onprogress = (ev) => {
                         if (!ev.lengthComputable || ev.total <= 0) return;
                         const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
-                        const elapsedS = Math.max(0.2, (Date.now() - startedMs) / 1000);
-                        const speedBps = ev.loaded / elapsedS;
-                        const remainS = speedBps > 0 ? Math.ceil((ev.total - ev.loaded) / speedBps) : 0;
+                        this.dceUploadPct = pct;
+                        this.dceUploadPhase = 'Envoi du DCE. Gardez cette page ouverte.';
                         const loadedMb = (ev.loaded / 1048576).toFixed(1);
                         const totalMb = (ev.total / 1048576).toFixed(1);
-                        const speedMb = (speedBps / 1048576).toFixed(2);
-                        this.dceUploadPct = pct;
-                        this.dceUploadPhase = `Envoi du .ZIP… ${pct}%`;
-                        this.dceUploadMeta = `${loadedMb} / ${totalMb} Mo · ${speedMb} Mo/s` + (remainS > 0 ? ` · ~${remainS}s restant` : '');
+                        this.dceUploadMeta = `${loadedMb} / ${totalMb} Mo`;
                     };
                     xhr.upload.onload = () => {
                         this.dceUploadPct = 100;
-                        this.dceUploadPhase = 'Vérification du .ZIP & lancement OCR (serveur)…';
-                        this.dceUploadMeta = 'Traitement en cours…';
+                        this.dceUploadPhase = 'Envoi terminé. Lancement de l’analyse…';
+                        this.dceUploadMeta = '';
                     };
                     xhr.onerror = () => reject(new Error("Erreur réseau pendant l'envoi du fichier."));
                     xhr.onabort = () => reject(new Error("Envoi interrompu."));
@@ -1683,42 +2143,20 @@ function offerAnalysisPage(portalId) {
                     xhr.send(fd);
                 });
                 if (!data) throw new Error("Réponse vide du serveur.");
-                // Poll real OCR status briefly so scanned PDFs are extracted before auto-rerunning the analysis.
-                const maxWaitMs = 60000;
-                const pollStart = Date.now();
-                this.dceUploadPhase = 'Extraction & OCR des pièces (CPS, RC, BPDE)…';
-                while (Date.now() - pollStart < maxWaitMs) {
-                    try {
-                        const ocrRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/ocr-status`);
-                        if (!ocrRes || !ocrRes.ok) break;
-                        const ocr = await ocrRes.json();
-                        const tot = Number(ocr.files_total || 0);
-                        const ready = Number(ocr.files_ready || 0);
-                        const chars = Number(ocr.chars_extracted || 0);
-                        if (tot > 0) {
-                            const pct = Math.min(100, Math.round((ready / tot) * 100));
-                            this.dceUploadPct = pct;
-                            this.dceUploadPhase = ocr.status === 'running'
-                                ? `Extraction & OCR : ${ready}/${tot} doc.…`
-                                : `Extraction prête (${ready}/${tot} doc.) — lancement IA…`;
-                            this.dceUploadMeta = chars > 0
-                                ? `${(chars >= 1000 ? (Math.round(chars / 100) / 10 + 'k') : chars)} car. extraits`
-                                : 'Lecture en cours…';
-                        }
-                        if (ocr.status !== 'running') break;
-                    } catch {
-                        break;
-                    }
-                    await new Promise((r) => setTimeout(r, 2000));
-                }
+                void startedMs;
                 this.dceModalOpen = false;
-                Alpine.store('app')?.showToast?.('DCE prêt — relance automatique de l’analyse complète…', 'success');
+                this.dceUploading = false;
+                // Phase 2+3: server owns extraction & analysis — start immediately (no 60s blocking OCR poll!)
                 await this.runAnalysis(true, false);
             } catch (err) {
                 this.dceUploadError = err?.message || "Impossible d'importer l'archive .ZIP.";
                 this.dceUploadPhase = '';
                 this.dceUploadMeta = '';
             } finally {
+                if (this._wakeLock) {
+                    try { await this._wakeLock.release(); } catch (_) {}
+                    this._wakeLock = null;
+                }
                 this.dceUploading = false;
                 this.dceUploadPct = 0;
                 if (event?.target) event.target.value = '';
@@ -1750,10 +2188,17 @@ function offerAnalysisPage(portalId) {
                     allow_without_dce: Boolean(allowWithoutDce),
                     engine_version: 'v3',
                     mode: modeToRun,
+                    async_mode: true,
                 });
                 const data = await res.json().catch(() => ({}));
                 if (data?.quota && this.aiAutoStatus) {
                     this.aiAutoStatus = { ...this.aiAutoStatus, ...data.quota };
+                }
+                // Phase 2/3: attach live server-owned 8px bar right on this page (no modal, no redirect!)
+                if ((res.status === 202 || data.async) && data.run_id) {
+                    if (data.snapshot) this._applyServerSnapshot(data.snapshot);
+                    await this.attachServerRun(data.run_id);
+                    return;
                 }
                 if (!res.ok || !data.success) {
                     if (data && data.reason === 'dce_missing') {

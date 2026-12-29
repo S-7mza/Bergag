@@ -37,6 +37,8 @@ def evaluate_release_gates(
     dce_wrapped_untrusted: bool = True,
     human_approved: bool = False,
     privacy_metadata_present: bool = True,
+    doc_verification_status: Optional[str] = None,
+    doc_verification_error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Evaluate G1–G10 deterministically and return publication state + price visibility."""
     pl = report.get("pricing_limits") if isinstance(report.get("pricing_limits"), dict) else {}
@@ -93,7 +95,7 @@ def evaluate_release_gates(
             else _gate("FAIL", "S0", "Prix non prêt ou hors bornes légales.", g2_fail)
         )
 
-    # G3 — Coverage & 100% archive accounting (S0)
+    # G3 — Coverage, 100% archive accounting & mandatory document verification (S0)
     g3_fail: List[str] = []
     if cov.get("unread_zip_files"):
         g3_fail.append(f"unread_zip_files:{len(cov['unread_zip_files'])}")
@@ -101,10 +103,26 @@ def evaluate_release_gates(
         g3_fail.append(f"unsupported_files:{len(cov['unsupported_files'])}")
     if not cov and not request_spans:
         g3_fail.append("no_archive_or_span_manifest")
+    doc_ver_failed = str(doc_verification_status or "").upper() in ("FAILED", "ERROR")
+    if doc_ver_failed:
+        g3_fail.append("doc_verification_failed")
     gates["G3"] = (
-        _gate("PASS", "S0", "100% des pièces du dossier comptabilisées et incluses.")
+        _gate("PASS", "S0", "100% des pièces du dossier comptabilisées et vérifiées.")
         if not g3_fail
-        else _gate("FAIL", "S0", "Pièce(s) non lue(s) ou non prise(s) en charge.", g3_fail)
+        else _gate(
+            "FAIL",
+            "S0",
+            (
+                f"Vérification des pièces obligatoires échouée ({doc_verification_error})."
+                if doc_ver_failed and doc_verification_error
+                else (
+                    "Vérification des pièces obligatoires incomplète."
+                    if doc_ver_failed
+                    else "Pièce(s) non lue(s) ou non prise(s) en charge."
+                )
+            ),
+            g3_fail,
+        )
     )
 
     # G4 — Evidence / request-span provenance (S0)
@@ -168,7 +186,9 @@ def evaluate_release_gates(
     s0_failed = [gid for gid, g in gates.items() if g["severity"] == "S0" and g["status"] == "FAIL"]
     s1_failed = [gid for gid, g in gates.items() if g["severity"] == "S1" and g["status"] == "FAIL"]
 
-    if s0_failed:
+    if doc_ver_failed:
+        pub_status = "INCOMPLETE"
+    elif s0_failed:
         pub_status = "REVIEW_REQUIRED"
     elif s1_failed:
         pub_status = "REVIEW_REQUIRED"

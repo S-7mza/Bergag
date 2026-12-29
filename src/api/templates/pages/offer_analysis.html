@@ -3,10 +3,10 @@
 {% block title %}Analyse Avant-Vente IA #{{ portal_id }} &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261227z2"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p4"></script>
 {% endblock %}
 
 {% block content %}
@@ -32,6 +32,9 @@
                     <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] shrink-0 border"
                           :class="isAo ? 'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30' : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'"
                           x-text="(isAo ? 'AO #' : 'BDC #') + portalId"></span>
+                    <span x-show="deadlineCountdownText" x-cloak
+                          class="text-[11px] font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap"
+                          x-text="deadlineCountdownText"></span>
                     <template x-if="report && decision.priority_tier">
                         <span class="hidden sm:inline-flex ms-tooltip items-center gap-1 px-2 py-0.5 rounded-md bg-analysis-inset border text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-help"
                               tabindex="0">
@@ -125,7 +128,88 @@
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 font-semibold">Télécharger Markdown</button>
                         <button type="button" @click="headerMenuOpen = false; window.print()"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-xs text-slate-700 dark:text-slate-200 font-semibold">Imprimer (A4)</button>
+                        <div x-show="serverRun && ['queued','running'].includes(serverRun.status)" x-cloak class="border-t border-slate-200 dark:border-white/10 my-1"></div>
+                        <button type="button" x-show="serverRun && ['queued','running'].includes(serverRun.status)" x-cloak
+                                @click="headerMenuOpen = false; cancelConfirmOpen = true"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300 font-semibold">Annuler l’analyse</button>
                     </div>
+                </div>
+            </div>
+
+            <!-- Cancel confirmation modal -->
+            <div x-show="cancelConfirmOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+                <div class="w-full max-w-sm bg-analysis-card border rounded-2xl p-5 shadow-2xl space-y-3">
+                    <h3 class="text-sm font-bold text-slate-900 dark:text-white">Annuler l’analyse ?</h3>
+                    <p class="text-xs text-slate-600 dark:text-slate-300">Aucun crédit ne sera débité. Vous pourrez relancer plus tard.</p>
+                    <div class="flex items-center justify-end gap-2 pt-1">
+                        <button type="button" @click="cancelConfirmOpen = false"
+                                class="min-h-[40px] px-3.5 rounded-xl bg-analysis-inset border text-xs font-semibold text-slate-700 dark:text-slate-200">Continuer</button>
+                        <button type="button" @click="cancelActiveRun()"
+                                class="min-h-[40px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold">Annuler l’analyse</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Screen-reader live region announcing stage changes ONLY -->
+            <div class="sr-only" aria-live="polite" aria-atomic="true" x-text="stageAnnouncement"></div>
+
+            <!-- PHASE 3: ONE STICKY 8px PROGRESS BAR (real server state, zero %, zero stopwatch, zero second spinner) -->
+            <div x-show="showSingleBar" x-cloak
+                 class="no-print sticky top-[62px] z-20 bg-analysis-card backdrop-blur-md border rounded-2xl px-3.5 py-3 shadow-sm space-y-2.5">
+                <!-- 8px segmented bar -->
+                <div role="progressbar"
+                     aria-valuemin="0"
+                     aria-valuemax="100"
+                     :aria-valuenow="barTotalPct"
+                     :aria-valuetext="barAriaValueText"
+                     class="w-full h-2 rounded-full bg-slate-800/80 overflow-hidden flex gap-0.5">
+                    <template x-if="dceUploading">
+                        <div class="h-full rounded-full bg-cyan-400 transition-all duration-300"
+                             :style="'width:' + Math.min(100, Math.max(4, dceUploadPct || 0)) + '%'"></div>
+                    </template>
+                    <template x-if="!dceUploading">
+                        <div class="w-full h-full flex gap-0.5">
+                            <template x-for="sid in ['eligibilite','prix','dossier']" :key="'seg-' + sid">
+                                <div class="h-full bg-slate-700/60 overflow-hidden rounded-full"
+                                     :style="'width:' + barSegmentWidthPct(sid) + '%'">
+                                    <div class="h-full transition-all duration-500"
+                                         :class="[
+                                             (serverRun?.status === 'stopped' || (serverRun?.status === 'incomplete' && sid === 'dossier'))
+                                                 ? 'bg-amber-400'
+                                                 : (serverRun?.status === 'error' ? 'bg-rose-500' : 'bg-emerald-500'),
+                                             (barIsShimmering && (serverRun?.stages || []).find(s => s.id === sid)?.state === 'running') ? 'ms-bar-shimmer' : ''
+                                         ]"
+                                         :style="'width:' + Math.round(barStageFraction((serverRun?.stages || []).find(s => s.id === sid)) * 100) + '%'"></div>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Segment labels -->
+                <div x-show="!dceUploading" class="grid grid-cols-3 text-[11px] font-medium text-slate-400 gap-1">
+                    <span :class="stageCardState('eligibilite') === 'prêt' ? 'text-emerald-300' : (stageCardState('eligibilite') === 'en cours' ? 'text-white' : '')">Éligibilité</span>
+                    <span class="text-center" :class="stageCardState('prix') === 'prêt' ? 'text-emerald-300' : (stageCardState('prix') === 'en cours' ? 'text-white' : '')">Prix</span>
+                    <span class="text-right" :class="stageCardState('dossier') === 'prêt' ? 'text-emerald-300' : (stageCardState('dossier') === 'à vérifier' ? 'text-amber-300' : (stageCardState('dossier') === 'en cours' ? 'text-white' : ''))">Dossier</span>
+                </div>
+
+                <!-- Three honest lines under the bar (NO %, NO stopwatch, NO second spinner) -->
+                <div class="space-y-1 text-xs leading-snug">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-medium text-slate-100 break-words" x-text="barLine1"></span>
+                        <button type="button" x-show="serverRun?.status === 'stopped'" x-cloak
+                                @click="resumeActiveRun()"
+                                class="min-h-[36px] px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shrink-0">
+                            Reprendre
+                        </button>
+                        <button type="button" x-show="serverRun?.status === 'incomplete'" x-cloak
+                                @click="activeTab = 'documents'"
+                                class="min-h-[36px] px-3 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold shrink-0">
+                            Vérifier
+                        </button>
+                    </div>
+                    <p x-show="barLine2" x-cloak class="text-[11px] text-slate-400 break-words" x-text="barLine2"></p>
+                    <p x-show="barLine3" x-cloak class="text-[11px] text-emerald-300/90 break-words" x-text="barLine3"></p>
                 </div>
             </div>
 
@@ -154,26 +238,87 @@
                 </div>
             </div>
 
-            <!-- Full progress card while analysis is running (replaces empty state — never asks to launch again) -->
-            <div x-show="running" x-cloak class="bg-slate-900 rounded-2xl border border-emerald-500/40 p-6 sm:p-8 text-center space-y-4">
-                <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xl animate-pulse">
-                    ⏳
-                </div>
-                <div class="space-y-1">
-                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white"
-                        x-text="(isPostMortemReport || isPostMortemEligible) ? 'Forensique post-mortem en cours…' : 'Analyse en cours…'"></h1>
-                    <p class="text-xs sm:text-[13px] text-slate-300 max-w-xl mx-auto" x-text="runningMsg || 'Extraction des pièces, éligibilité, risques et fourchettes de prix…'"></p>
-                </div>
-                <div class="max-w-md mx-auto space-y-2">
-                    <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                        <div class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-700"
-                             :style="'width: ' + (runningProgress || 25) + '%'"></div>
+            <!-- Three progressive cards (visible while running AND before any upload using scraped notice data) -->
+            <div x-show="(!report || showSingleBar)" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <!-- Card 1: Puis-je soumissionner ? -->
+                <div class="rounded-2xl bg-slate-900 border p-3.5 space-y-1.5 transition-colors"
+                     :class="stageCardState('eligibilite') === 'prêt' ? 'border-emerald-500/40' : 'border-slate-800'">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-white">Puis-je soumissionner ?</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0"
+                              :class="stageCardBadgeClass('eligibilite')"
+                              x-text="stageCardState('eligibilite')"></span>
                     </div>
-                    <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                        <span>Les résultats s'afficheront automatiquement</span>
-                        <span x-text="(runningElapsed || 0) + 's'"></span>
-                    </div>
+                    <p class="text-[11px] text-slate-300 leading-snug break-words"
+                       x-text="deadlineCountdownText ? deadlineCountdownText : (tender?.deadline_at ? ('Clôture : ' + formatDate(tender.deadline_at)) : 'Date limite en attente')"></p>
+                    <p x-show="(tender?.ao_detail?.references_requises || []).length > 0" x-cloak
+                       class="text-[11px] text-slate-400 leading-snug break-words"
+                       x-text="'Qualifications : ' + (tender.ao_detail.references_requises || []).slice(0,2).join(' · ')"></p>
+                    <p x-show="serverRun && serverRun.status !== 'ok' && stageCardState('eligibilite') === 'prêt'" x-cloak
+                       class="text-[10px] text-amber-300">Avis provisoire jusqu’à fin de vérification.</p>
                 </div>
+
+                <!-- Card 2: À quel prix ? -->
+                <div class="rounded-2xl bg-slate-900 border p-3.5 space-y-1.5 transition-colors"
+                     :class="stageCardState('prix') === 'prêt' ? 'border-emerald-500/40' : 'border-slate-800'">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-white">À quel prix ?</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0"
+                              :class="stageCardBadgeClass('prix')"
+                              x-text="stageCardState('prix')"></span>
+                    </div>
+                    <p class="text-[11px] text-slate-300 leading-snug break-words"
+                       x-text="prebidCorridor?.estimation_mad_ttc ? ('Estimation : ' + Math.round(prebidCorridor.estimation_mad_ttc).toLocaleString('fr-FR') + ' DH TTC') : 'Estimation non communiquée'"></p>
+                    <p x-show="prebidCorridor?.caution_provisoire_mad" x-cloak
+                       class="text-[11px] text-slate-400 leading-snug break-words"
+                       x-text="'Caution provisoire : ' + Math.round(prebidCorridor.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></p>
+                </div>
+
+                <!-- Card 3: Que préparer ? -->
+                <div class="rounded-2xl bg-slate-900 border p-3.5 space-y-1.5 transition-colors"
+                     :class="stageCardState('dossier') === 'prêt' ? 'border-emerald-500/40' : (stageCardState('dossier') === 'à vérifier' ? 'border-amber-500/45' : 'border-slate-800')">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-white">Que préparer ?</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0"
+                              :class="stageCardBadgeClass('dossier')"
+                              x-text="stageCardState('dossier')"></span>
+                    </div>
+                    <p class="text-[11px] text-slate-300 leading-snug break-words"
+                       x-text="serverRun?.status === 'incomplete'
+                           ? 'Vérification des pièces obligatoires incomplète.'
+                           : (tender?.cached_zip_available ? 'Dossier DCE importé — lecture des pièces.' : 'Importez le .ZIP du dossier pour lister chaque pièce.')"></p>
+                </div>
+            </div>
+
+            <!-- Phase 4: ONE optional, non-blocking prompt (yes/no question OR calendar .ics) -->
+            <div x-show="optionalQuickPrompt" x-cloak
+                 class="no-print rounded-2xl bg-slate-900/80 border border-slate-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span class="text-slate-200 leading-snug break-words" x-text="optionalQuickPrompt?.question"></span>
+                <div class="flex items-center gap-1.5 shrink-0" x-show="optionalQuickPrompt?.kind === 'yesno'">
+                    <button type="button" @click="answerQuickPrompt(optionalQuickPrompt.key, 'yes')"
+                            class="min-h-[36px] px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-semibold">Oui</button>
+                    <button type="button" @click="answerQuickPrompt(optionalQuickPrompt.key, 'no')"
+                            class="min-h-[36px] px-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-semibold">Non</button>
+                    <button type="button" @click="answerQuickPrompt(optionalQuickPrompt.key, 'skip')"
+                            class="min-h-[36px] px-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs">Plus tard</button>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0" x-show="optionalQuickPrompt?.kind === 'calendar'">
+                    <a :href="'/api/tenders/' + portalId + '/calendar.ics'"
+                       @click="answerQuickPrompt('calendar_done', true)"
+                       class="min-h-[36px] inline-flex items-center px-3 rounded-xl bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 text-xs font-semibold">
+                        Ajouter au calendrier
+                    </a>
+                    <button type="button" @click="answerQuickPrompt('calendar_done', 'skip')"
+                            class="min-h-[36px] px-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs">Ignorer</button>
+                </div>
+            </div>
+
+            <!-- Phase 4: Gentle iOS Home-Screen hint for Web Push notifications -->
+            <div x-show="showIosPushHint" x-cloak
+                 class="no-print rounded-2xl bg-slate-900/70 border border-slate-800 px-3.5 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                <span>Sur iPhone, ajoutez le site à l’écran d’accueil pour recevoir les alertes de fin d’analyse.</span>
+                <button type="button" @click="dismissIosPushHint()" aria-label="Fermer"
+                        class="min-h-[32px] min-w-[32px] rounded-lg text-slate-400 hover:text-white shrink-0">&times;</button>
             </div>
 
             <!-- Empty state only when no report exists AND no run is active -->

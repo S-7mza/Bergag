@@ -8,6 +8,7 @@ import zipfile
 import logging
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
@@ -16,6 +17,19 @@ from src.scraper.client import PortalHttpClient
 
 logger = logging.getLogger(__name__)
 PDF_TEXT_CACHE_DIR = Path("data/attachments/text_cache")
+
+# In-process single-flight locks keyed by PDF SHA-256 prefix so concurrent callers never double-OCR.
+_DIGEST_LOCKS_GUARD = threading.Lock()
+_DIGEST_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _get_digest_lock(digest: str) -> threading.Lock:
+    with _DIGEST_LOCKS_GUARD:
+        lock = _DIGEST_LOCKS.get(digest)
+        if lock is None:
+            lock = threading.Lock()
+            _DIGEST_LOCKS[digest] = lock
+        return lock
 
 # Check if external binaries are available in system environment
 HAS_TESSERACT = shutil.which("tesseract") is not None
@@ -186,6 +200,8 @@ class ExtractedFile:
     parse_status: str = "PARSED"  # PARSED | PARTIALLY_PARSED | OCR_REQUIRED | UNSUPPORTED | PARSE_FAILED | CORRUPT | ENCRYPTED
     warnings: List[str] = field(default_factory=list)
     sheet_names: List[str] = field(default_factory=list)
+    doc_type: Optional[str] = None
+    reader: Optional[str] = None  # native | tesseract | gemini_pdf | gemini_pdf+tesseract_fallback
 
 @dataclass
 class ArchiveExtractionResult:
@@ -574,19 +590,21 @@ class AttachmentWorker:
                 ocr_applied=bool(payload.get("ocr_applied", False)),
                 pages_total=int(payload.get("pages_total", 0) or 0),
                 pages_read=int(payload.get("pages_read", 0) or 0),
+                doc_type=payload.get("doc_type") or None,
+                reader=payload.get("reader") or None,
             )
         except Exception:
             return None
 
     def _write_pdf_cache(self, pdf_bytes: bytes, ef: ExtractedFile) -> None:
-        """Caches non-empty extracted PDF text/tables by SHA-256 content hash."""
+        """Atomically caches non-empty extracted PDF text/tables by SHA-256 content hash."""
         if not (ef.text or "").strip():
             return
         try:
             PDF_TEXT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
             digest = hashlib.sha256(pdf_bytes).hexdigest()[:24]
             cache_file = PDF_TEXT_CACHE_DIR / f"{digest}.json"
-            tmp_file = cache_file.with_suffix(".tmp")
+            tmp_file = cache_file.with_name(f"{digest}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp_file.write_text(
                 json.dumps(
                     {
@@ -596,6 +614,8 @@ class AttachmentWorker:
                         "ocr_applied": ef.ocr_applied,
                         "pages_total": ef.pages_total,
                         "pages_read": ef.pages_read,
+                        "doc_type": ef.doc_type,
+                        "reader": ef.reader,
                     },
                     ensure_ascii=False,
                 ),
@@ -612,11 +632,28 @@ class AttachmentWorker:
         use_cache: bool = True,
         allow_ocr: bool = True,
     ) -> ExtractedFile:
-        """2-tier per-page PDF extraction: cached/validated native text (+ tables) first, OSD-rotated OCR fallback."""
+        """2-tier per-page PDF extraction with single-flight SHA-256 cache locking."""
+        digest = hashlib.sha256(pdf_bytes).hexdigest()[:24]
         if use_cache:
             cached = self._read_pdf_cache(pdf_bytes, filename)
             if cached is not None:
                 return cached
+        lock = _get_digest_lock(digest)
+        with lock:
+            if use_cache:
+                cached = self._read_pdf_cache(pdf_bytes, filename)
+                if cached is not None:
+                    return cached
+            return self._extract_pdf_unlocked(pdf_bytes, filename, use_cache=use_cache, allow_ocr=allow_ocr)
+
+    def _extract_pdf_unlocked(
+        self,
+        pdf_bytes: bytes,
+        filename: str,
+        use_cache: bool = True,
+        allow_ocr: bool = True,
+    ) -> ExtractedFile:
+        """Actual PDF extraction (called under per-digest lock)."""
 
         text_pages: List[str] = []
         extracted_tables: List[List[List[str]]] = []
@@ -736,6 +773,7 @@ class AttachmentWorker:
             ocr_applied=ocr_applied,
             pages_total=num_pages,
             pages_read=len(text_pages),
+            reader="tesseract" if ocr_applied else "native",
         )
         if use_cache and (allow_ocr or not is_scanned):
             self._write_pdf_cache(pdf_bytes, ef)

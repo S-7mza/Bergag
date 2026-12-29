@@ -2370,3 +2370,14 @@ async def task_sync_embeddings(
                 await r.aclose()
             except Exception:
                 pass
+
+
+async def task_run_ai_auto_server(
+    ctx: Dict[str, Any],
+    run_id: str,
+    tenant_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Phase 2 server-owned resumable AO/BDC analysis task executed on QUEUE_FAST."""
+    from src.engine.v3.server_run import execute_server_ai_run
+
+    return await execute_server_ai_run(str(run_id), tenant_id_str=str(tenant_id) if tenant_id else None)

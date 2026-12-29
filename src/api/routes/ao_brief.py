@@ -104,13 +104,18 @@ def save_ao_brief(
     return payload
 
 
-def classify_dce_file_priority(filename: str, source_type: str = "ao") -> Tuple[int, str]:
+def classify_dce_file_priority(
+    filename: str,
+    source_type: str = "ao",
+    doc_type: Optional[str] = None,
+) -> Tuple[int, str]:
     """Ranks attachment files cleanly across Additifs, RC, BPDE, CPS, and Annexes."""
     name = (filename or "").lower()
+    dt = (doc_type or "").strip().lower()
     is_additif = bool(re.search(r"(?:^|[^a-z0-9])(additif|rectificatif|modificatif|erratum)(?:$|[^a-z0-9])", name))
-    is_cps = bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|termes|cahier|charge|prescription|technique|descriptif|specification|spécification|fiche)(?:$|[^a-z0-9])", name))
-    is_bpde = bool(re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name))
-    is_rc = bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name))
+    is_cps = dt == "cps" or bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|termes|cahier|charge|prescription|technique|descriptif|specification|spécification|fiche)(?:$|[^a-z0-9])", name))
+    is_bpde = dt == "bpde" or bool(re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name))
+    is_rc = dt in ("rc", "avis") or bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name))
 
     if is_additif:
         return (0, "Additif / Rectificatif")
@@ -187,37 +192,20 @@ def _smart_slice_procurement_text(text: str, slice_limit: int) -> Tuple[str, boo
     return head + "\n[... tronqué pour respecter la limite de contexte ...]", True
 
 
-def extract_dce_texts_for_prompt(
-    zip_path: Path,
+def slice_extracted_result_for_prompt(
+    result: Any,
+    *,
+    zip_name: str = "",
     max_chars: int = 45000,
     source_type: str = "ao",
 ) -> Dict[str, Any]:
-    """Extracts and prioritizes text from a cached DCE/BDC .zip with smart clause slicing and manifest."""
-    if not zip_path.exists() or zip_path.stat().st_size == 0:
-        return {
-            "has_zip": False,
-            "files_included": [],
-            "files_skipped": [],
-            "files_manifest": [],
-            "sections": [],
-        }
-
-    worker = AttachmentWorker()
-    try:
-        result = worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
-    except Exception as e:
-        logger.warning(f"DCE zip extraction failed for {zip_path.name}: {e}")
-        return {
-            "has_zip": True,
-            "files_included": [],
-            "files_skipped": [f"{zip_path.name} (erreur lecture archive: {e})"],
-            "files_manifest": [f"- {zip_path.name} : Erreur lecture ({e})"],
-            "sections": [],
-        }
-
+    """Pure in-memory slicing of an already-extracted `ArchiveExtractionResult` to any char budget."""
     ranked = sorted(
-        result.files,
-        key=lambda f: (classify_dce_file_priority(f.filename, source_type=source_type)[0], f.filename.lower()),
+        list(getattr(result, "files", None) or []),
+        key=lambda f: (
+            classify_dce_file_priority(f.filename, source_type=source_type, doc_type=getattr(f, "doc_type", None))[0],
+            f.filename.lower(),
+        ),
     )
 
     files_included: List[Dict[str, Any]] = []
@@ -227,7 +215,11 @@ def extract_dce_texts_for_prompt(
     remaining = max(4000, int(max_chars))
 
     for idx, ef in enumerate(ranked):
-        prio, role_label = classify_dce_file_priority(ef.filename, source_type=source_type)
+        prio, role_label = classify_dce_file_priority(
+            ef.filename,
+            source_type=source_type,
+            doc_type=getattr(ef, "doc_type", None),
+        )
         raw_lines = [re.sub(r"[ \t]{3,}", "  ", ln).rstrip() for ln in (ef.text or "").splitlines()]
         text = re.sub(r"\n{3,}", "\n\n", "\n".join(raw_lines)).strip()
         orig_len = len(text)
@@ -259,6 +251,10 @@ def extract_dce_texts_for_prompt(
         files_included.append({
             "filename": ef.filename,
             "role": role_label,
+            "doc_type": getattr(ef, "doc_type", None),
+            "reader": getattr(ef, "reader", None),
+            "pages_total": int(getattr(ef, "pages_total", 0) or 0),
+            "pages_read": int(getattr(ef, "pages_read", 0) or 0),
             "text": sliced_text,
             "chars": len(sliced_text),
             "total_chars": orig_len,
@@ -272,6 +268,174 @@ def extract_dce_texts_for_prompt(
         "files_manifest": files_manifest,
         "sections": sections,
     }
+
+
+def extract_dce_texts_for_prompt(
+    zip_path: Path,
+    max_chars: int = 45000,
+    source_type: str = "ao",
+) -> Dict[str, Any]:
+    """Extracts and prioritizes text from a cached DCE/BDC .zip with smart clause slicing and manifest."""
+    if not zip_path.exists() or zip_path.stat().st_size == 0:
+        return {
+            "has_zip": False,
+            "files_included": [],
+            "files_skipped": [],
+            "files_manifest": [],
+            "sections": [],
+        }
+
+    worker = AttachmentWorker()
+    try:
+        result = worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
+    except Exception as e:
+        logger.warning(f"DCE zip extraction failed for {zip_path.name}: {e}")
+        return {
+            "has_zip": True,
+            "files_included": [],
+            "files_skipped": [f"{zip_path.name} (erreur lecture archive: {e})"],
+            "files_manifest": [f"- {zip_path.name} : Erreur lecture ({e})"],
+            "sections": [],
+        }
+
+    return slice_extracted_result_for_prompt(result, zip_name=zip_path.name, max_chars=max_chars, source_type=source_type)
+
+
+async def extract_archive_once_async(
+    zip_path: Path,
+    *,
+    source_type: str = "ao",
+    use_gemini_pdf: bool = True,
+    model: str = "gemini-3.5-flash-lite",
+    config: Optional[Dict[str, Any]] = None,
+) -> Tuple[Optional[Any], Dict[str, Any]]:
+    """Extract a tender ZIP exactly ONCE, preferring cached SHA-256 text & Gemini native PDF for uncached scans."""
+    import asyncio as _asyncio
+    import os as _os
+    import time as _time
+    import zipfile as _zf
+    from src.config.settings import settings as _settings
+    from src.scraper.attachment_worker import ArchiveExtractionResult, ExtractedFile
+    from src.scraper.gemini_pdf_reader import (
+        classify_pdf_page1,
+        extract_scanned_pdf_with_gemini,
+        needs_scanned_pdf_reader,
+    )
+
+    t0 = _time.monotonic()
+    meta: Dict[str, Any] = {
+        "pages_total": 0,
+        "pages_read": 0,
+        "files_total": 0,
+        "files_cached": 0,
+        "readers_used": [],
+        "gemini_pdf_cost_usd": 0.0,
+        "fallback_batches": 0,
+        "extract_ms": 0,
+    }
+    if not zip_path.exists() or zip_path.stat().st_size == 0:
+        return None, meta
+
+    worker = AttachmentWorker()
+    gemini_ok = bool(
+        use_gemini_pdf
+        and not _os.environ.get("PYTEST_CURRENT_TEST")
+        and (getattr(_settings, "gemini_api_key", None) or "").strip()
+    )
+
+    # Fast path: only use Gemini pre-pass for uncached scanned PDFs in a valid ZIP.
+    if gemini_ok and _zf.is_zipfile(zip_path):
+        try:
+            def _read_zip_members() -> List[Tuple[str, bytes]]:
+                out: List[Tuple[str, bytes]] = []
+                with _zf.ZipFile(zip_path) as z:
+                    for info in z.infolist():
+                        if info.is_dir():
+                            continue
+                        nm = info.filename
+                        if nm.startswith("__MACOSX/") or "/." in nm:
+                            continue
+                        out.append((nm, z.read(nm)))
+                return out
+
+            members = await _asyncio.to_thread(_read_zip_members)
+            extracted_files: List[ExtractedFile] = []
+            readers_seen: set[str] = set()
+            for nm, raw in members:
+                if not nm.lower().endswith(".pdf"):
+                    continue
+                meta["files_total"] += 1
+                cached = await _asyncio.to_thread(worker._read_pdf_cache, raw, nm)
+                if cached is not None:
+                    meta["files_cached"] += 1
+                    meta["pages_total"] += cached.pages_total
+                    meta["pages_read"] += cached.pages_read
+                    readers_seen.add(cached.reader or "cache")
+                    extracted_files.append(cached)
+                    continue
+                is_scan, n_pg = await _asyncio.to_thread(needs_scanned_pdf_reader, raw)
+                if not is_scan:
+                    continue
+                # Scanned uncached PDF -> read via Gemini native PDF (5-page batches, 4x parallel) + Tesseract fallback
+                def _fb_ocr(batch_bytes: bytes, fname: str, s0: int, e0: int) -> str:
+                    ef_fb = worker._extract_pdf_unlocked(batch_bytes, fname, use_cache=False, allow_ocr=True)
+                    return ef_fb.text or ""
+
+                cls_info = await classify_pdf_page1(raw, nm, model=model, config=config)
+                g_res = await extract_scanned_pdf_with_gemini(
+                    raw,
+                    nm,
+                    model=model,
+                    config=config,
+                    fallback_ocr_fn=_fb_ocr,
+                )
+                doc_type = g_res.get("doc_type") or cls_info.get("doc_type")
+                ef = ExtractedFile(
+                    filename=nm,
+                    extension="pdf",
+                    text=g_res.get("text") or "",
+                    is_scanned=True,
+                    ocr_applied=True,
+                    pages_total=int(g_res.get("pages_total") or n_pg),
+                    pages_read=int(g_res.get("pages_read") or 0),
+                    doc_type=doc_type,
+                    reader=g_res.get("reader") or "gemini_pdf",
+                )
+                if ef.text.strip():
+                    await _asyncio.to_thread(worker._write_pdf_cache, raw, ef)
+                meta["pages_total"] += ef.pages_total
+                meta["pages_read"] += ef.pages_read
+                meta["gemini_pdf_cost_usd"] += float(g_res.get("cost_usd") or 0.0) + float(cls_info.get("cost_usd") or 0.0)
+                meta["fallback_batches"] += int(g_res.get("fallback_batches") or 0)
+                readers_seen.add(ef.reader or "gemini_pdf")
+                extracted_files.append(ef)
+            # Now extract entire archive once via AttachmentWorker — every scanned PDF hits the SHA-256 cache instantly!
+            result = await _asyncio.to_thread(
+                lambda: worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
+            )
+            # Compute full totals across all files (including native PDFs & xlsx)
+            meta["files_total"] = len(result.files)
+            meta["pages_total"] = sum(int(getattr(f, "pages_total", 0) or 0) for f in result.files)
+            meta["pages_read"] = sum(int(getattr(f, "pages_read", 0) or 0) for f in result.files)
+            for f in result.files:
+                if getattr(f, "reader", None):
+                    readers_seen.add(str(f.reader))
+            meta["readers_used"] = sorted(readers_seen)
+            meta["gemini_pdf_cost_usd"] = round(meta["gemini_pdf_cost_usd"], 6)
+            meta["extract_ms"] = int((_time.monotonic() - t0) * 1000)
+            return result, meta
+        except Exception as gem_exc:
+            logger.warning("Gemini native PDF pre-pass failed for %s (%s); falling back to standard extractor", zip_path.name, gem_exc)
+
+    result = await _asyncio.to_thread(
+        lambda: worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
+    )
+    meta["files_total"] = len(result.files)
+    meta["pages_total"] = sum(int(getattr(f, "pages_total", 0) or 0) for f in result.files)
+    meta["pages_read"] = sum(int(getattr(f, "pages_read", 0) or 0) for f in result.files)
+    meta["readers_used"] = sorted({str(f.reader) for f in result.files if getattr(f, "reader", None)})
+    meta["extract_ms"] = int((_time.monotonic() - t0) * 1000)
+    return result, meta
 
 
 def _format_profile_block(profile: Optional[Any]) -> str:

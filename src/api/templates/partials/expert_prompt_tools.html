@@ -185,8 +185,8 @@
                         </button>
                     </div>
 
-                    <!-- Stepper shown ONLY in manual mode, fallback, or when AO needs DCE upload (Step 1) -->
-                    <div x-show="!(analysisWizardStep === 2 && !manualModeOpen && !aoPromptText && (aiAutoRunning || aiAutoStatus?.available))" x-cloak
+                    <!-- Stepper shown ONLY to admins in manual mode / fallback (never crowds automatic runs) -->
+                    <div x-show="$store.app.user?.role === 'admin' && (manualModeOpen || aoPromptText || (aiAutoStatus && !aiAutoStatus.available)) && analysisWizardStep >= 2" x-cloak
                          class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
                         <button type="button" @click="analysisWizardStep = 1"
                                 class="px-2.5 py-1.5 rounded-lg border font-medium flex items-center justify-center gap-1.5 transition-colors truncate"
@@ -328,58 +328,72 @@
                     <!-- STEP 2: CLEAN, SOLID, SINGLE-VIEW AUTO PIPELINE (zero gradient banding, zero duplicate step bars) -->
                     <div x-show="analysisWizardStep === 2" class="space-y-4">
 
-                        <!-- Single Cohesive Vertical Checklist -->
+                        <!-- Single Cohesive Vertical Checklist (honest server-driven states, zero truncation) -->
                         <div class="rounded-xl border border-slate-800 bg-slate-950/65 divide-y divide-slate-800/80">
                             <!-- Stage 1 -->
-                            <div class="px-4 py-3 flex items-center gap-3">
-                                <span class="w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold"
-                                      :class="(fullAnalysisStep === 'files' || fullAnalysisStep === 'ocr')
-                                          ? 'border-2 border-emerald-400 border-t-transparent animate-spin'
-                                          : 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'">
-                                    <span x-show="fullAnalysisStep !== 'files' && fullAnalysisStep !== 'ocr'">✓</span>
+                            <div class="px-4 py-3 flex items-start gap-3">
+                                <span class="w-5 h-5 mt-0.5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold"
+                                      :class="ocrStatus?.status === 'ready'
+                                          ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
+                                          : ((fullAnalysisStep === 'files' || fullAnalysisStep === 'ocr' || ocrStatus?.status === 'running')
+                                              ? 'border-2 border-emerald-400 border-t-transparent animate-spin'
+                                              : 'bg-slate-800 border border-slate-700 text-slate-400')">
+                                    <span x-show="ocrStatus?.status === 'ready'">✓</span>
+                                    <span x-show="ocrStatus?.status !== 'ready' && !(fullAnalysisStep === 'files' || fullAnalysisStep === 'ocr' || ocrStatus?.status === 'running')">1</span>
                                 </span>
                                 <div class="min-w-0 flex-1">
-                                    <div class="text-xs font-medium text-slate-100">Lecture des pièces &amp; OCR</div>
-                                    <div class="text-[11px] text-slate-400 truncate"
-                                         x-text="ocrStatus?.chars_extracted
-                                             ? ((ocrStatus?.files_ready || 0) + '/' + (ocrStatus?.files_total || 1) + ' doc. · ' + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' caractères extraits')
-                                             : 'Extrait exigences, lignes et pièces obligatoires (4+1)'"></div>
+                                    <div class="text-xs font-medium text-slate-100">Lecture des pièces du dossier</div>
+                                    <div class="text-[11px] text-slate-400 leading-snug break-words"
+                                         x-text="ocrStatus?.status === 'ready'
+                                             ? ((ocrStatus?.files_ready || 0) + '/' + (ocrStatus?.files_total || 1) + ' documents lus')
+                                             : (ocrStatus?.status === 'running'
+                                                 ? ('Lecture en cours : ' + (ocrStatus?.files_ready || 0) + '/' + (ocrStatus?.files_total || 1) + ' documents')
+                                                 : 'En attente des pièces du dossier')"></div>
                                 </div>
                             </div>
 
                             <!-- Stage 2 -->
-                            <div class="px-4 py-3 flex items-center gap-3">
-                                <span class="w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold"
-                                      :class="fullAnalysisStep === 'market' || (aiAutoRunning && !aiAutoPhase?.includes('Application'))
-                                          ? 'border-2 border-emerald-400 border-t-transparent animate-spin'
-                                          : ((aiAutoPhase?.includes('Application') || aoPromptText)
-                                              ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
-                                              : 'bg-slate-800 border border-slate-700 text-slate-500')">
-                                    <span x-show="!(fullAnalysisStep === 'market' || (aiAutoRunning && !aiAutoPhase?.includes('Application')))"
-                                          x-text="(aiAutoPhase?.includes('Application') || aoPromptText) ? '✓' : '2'"></span>
+                            <div class="px-4 py-3 flex items-start gap-3">
+                                <span class="w-5 h-5 mt-0.5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold"
+                                      :class="fullAnalysisStep === 'failed'
+                                          ? 'bg-rose-500/15 border border-rose-500/40 text-rose-400'
+                                          : ((fullAnalysisStep === 'market' || (aiAutoRunning && !aiAutoPhase?.includes('Application')))
+                                              ? 'border-2 border-emerald-400 border-t-transparent animate-spin'
+                                              : ((aiAutoPhase?.includes('Application') || fullAnalysisStep === 'done')
+                                                  ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
+                                                  : 'bg-slate-800 border border-slate-700 text-slate-500'))">
+                                    <span x-show="fullAnalysisStep === 'failed'">!</span>
+                                    <span x-show="fullAnalysisStep !== 'failed' && !(fullAnalysisStep === 'market' || (aiAutoRunning && !aiAutoPhase?.includes('Application')))"
+                                          x-text="(aiAutoPhase?.includes('Application') || fullAnalysisStep === 'done') ? '✓' : '2'"></span>
                                 </span>
                                 <div class="min-w-0 flex-1">
-                                    <div class="text-xs font-medium"
-                                         :class="fullAnalysisStep === 'market' || aiAutoRunning ? 'text-slate-100' : 'text-slate-400'">Conformité, Art. 91 &amp; risques</div>
-                                    <div class="text-[11px] text-slate-400 truncate"
-                                         x-text="aiAutoRunning && !aiAutoPhase?.includes('Application')
-                                             ? (aiAutoPhase || 'Analyse IA v3.0 en cours…')
-                                             : 'Fourchette prix, délais, éligibilité et points bloquants'"></div>
+                                    <div class="text-xs font-medium leading-snug"
+                                         :class="fullAnalysisStep === 'failed' ? 'text-rose-300' : ((fullAnalysisStep === 'market' || aiAutoRunning) ? 'text-slate-100' : 'text-slate-400')">Éligibilité, prix et pièces à préparer</div>
+                                    <div class="text-[11px] leading-snug break-words"
+                                         :class="fullAnalysisStep === 'failed' ? 'text-rose-300/90' : 'text-slate-400'"
+                                         x-text="fullAnalysisStep === 'failed'
+                                             ? 'Analyse interrompue — réessayez'
+                                             : (aiAutoRunning && !aiAutoPhase?.includes('Application')
+                                                 ? 'Vérification des règles, des prix et des documents obligatoires…'
+                                                 : 'Conditions de participation, fourchette de prix, délais et points bloquants')"></div>
                                 </div>
                             </div>
 
                             <!-- Stage 3 -->
-                            <div class="px-4 py-3 flex items-center gap-3">
-                                <span class="w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold"
+                            <div class="px-4 py-3 flex items-start gap-3">
+                                <span class="w-5 h-5 mt-0.5 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold"
                                       :class="aiAutoPhase?.includes('Application')
                                           ? 'border-2 border-emerald-400 border-t-transparent animate-spin'
-                                          : 'bg-slate-800 border border-slate-700 text-slate-500'">
-                                    <span x-show="!aiAutoPhase?.includes('Application')">3</span>
+                                          : (fullAnalysisStep === 'done'
+                                              ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
+                                              : 'bg-slate-800 border border-slate-700 text-slate-500')">
+                                    <span x-show="!aiAutoPhase?.includes('Application')"
+                                          x-text="fullAnalysisStep === 'done' ? '✓' : '3'"></span>
                                 </span>
                                 <div class="min-w-0 flex-1">
-                                    <div class="text-xs font-medium"
-                                         :class="aiAutoPhase?.includes('Application') ? 'text-slate-100' : 'text-slate-400'">Chiffrage &amp; ouverture du rapport</div>
-                                    <div class="text-[11px] text-slate-400 truncate">Application automatique puis redirection vers la page Rapport.</div>
+                                    <div class="text-xs font-medium leading-snug"
+                                         :class="aiAutoPhase?.includes('Application') ? 'text-slate-100' : 'text-slate-400'">Ouverture du rapport</div>
+                                    <div class="text-[11px] text-slate-400 leading-snug break-words">Mise à jour du dossier puis affichage de la synthèse.</div>
                                 </div>
                             </div>
                         </div>
@@ -409,10 +423,10 @@
                                       class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700/80 text-slate-200 font-mono text-[10px] tabular-nums"
                                       x-text="aiAutoStatus?.cached_result_available ? 'Cache · 0 quota' : ((aiAutoStatus?.remaining ?? 0) + '/' + (aiAutoStatus?.limit ?? 2) + ' / jour')"></span>
                                 <span class="text-slate-500"
-                                      x-text="aiAutoStatus?.model_preview ? aiAutoStatus.model_preview : 'Moteur Mostachar v3.0'"></span>
+                                      x-text="aiAutoStatus?.model_preview ? aiAutoStatus.model_preview : 'Analyse automatique'"></span>
                             </div>
 
-                            <div class="flex items-center gap-2">
+                            <div class="flex items-center gap-2" x-show="$store.app.user?.role === 'admin'">
                                 <button type="button" x-show="aoPromptText" @click="showManualPromptPreview = !showManualPromptPreview"
                                         class="text-slate-400 hover:text-slate-200 font-medium transition-colors">
                                     <span x-text="showManualPromptPreview ? 'Masquer prompt' : 'Voir prompt'"></span>
@@ -425,10 +439,10 @@
                                     <span x-text="aoPromptLoading ? 'Préparation…' : (aoPromptText ? 'Copier &amp; Étape 3 →' : 'Générer trame')"></span>
                                 </button>
                                 <button type="button"
-                                        x-show="!manualModeOpen && !aoPromptText && aiAutoStatus?.available"
+                                        x-show="!manualModeOpen && !aoPromptText && aiAutoStatus?.available && !aiAutoRunning"
                                         @click="manualModeOpen = true"
                                         class="text-slate-500 hover:text-slate-300 underline underline-offset-2 transition-colors">
-                                    Mode manuel
+                                    Mode manuel (Admin)
                                 </button>
                             </div>
                         </div>
@@ -742,19 +756,33 @@
                         </div>
                     </template>
 
-                    <!-- Footer Step 2: Trame IA -->
+                    <!-- Footer Step 2: Auto mode shows only clean close action; manual controls are admin-only -->
                     <template x-if="analysisWizardStep === 2">
                         <div class="w-full flex flex-wrap items-center justify-between gap-2">
-                            <button type="button" @click="analysisWizardStep = 1"
-                                    class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Pièces &amp; OCR</button>
-                            <div class="flex items-center gap-2">
-                                <button type="button" @click="openAnalysisWizard(3)"
-                                        class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold">Passer à l'étape 3 →</button>
-                                <button type="button" @click="copyPromptAndAdvance()" :disabled="!aoPromptText"
-                                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
-                                    <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>Copier la Trame →</span>
-                                </button>
-                            </div>
+                            <template x-if="$store.app.user?.role === 'admin' && manualModeOpen && !aiAutoRunning">
+                                <div class="w-full flex flex-wrap items-center justify-between gap-2">
+                                    <button type="button" @click="analysisWizardStep = 1"
+                                            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Pièces</button>
+                                    <div class="flex items-center gap-2">
+                                        <button type="button" @click="openAnalysisWizard(3)"
+                                                class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold">Passer à l'étape 3 →</button>
+                                        <button type="button" @click="copyPromptAndAdvance()" :disabled="!aoPromptText"
+                                                class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
+                                            <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>Copier la Trame →</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                            <template x-if="!($store.app.user?.role === 'admin' && manualModeOpen && !aiAutoRunning)">
+                                <div class="w-full flex items-center justify-between gap-2">
+                                    <span class="text-[11px] text-slate-400"
+                                          x-text="(aiAutoRunning || fullAnalysisRunning) ? 'Vous pouvez fermer — l’analyse continue.' : ''"></span>
+                                    <button type="button" @click="closeAnalysisWizard()"
+                                            class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold ml-auto">
+                                        Fermer
+                                    </button>
+                                </div>
+                            </template>
                         </div>
                     </template>
 
@@ -845,7 +873,7 @@
                 <div style="flex:1 1 0%;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;" class="p-4 sm:p-7">
                     <div x-show="textStudioMode === 'synthesis' && tender?.portal_id"
                          class="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span class="text-emerald-200 font-medium">Rapport structuré v3.0 (Décision, Documents 4+1, Chiffrage, Risques &amp; 15 Sections) disponible.</span>
+                        <span class="text-emerald-200 font-medium">Rapport structuré (Décision, Pièces à préparer, Chiffrage et Risques) disponible.</span>
                         <a :href="'/dossier/' + tender?.portal_id + '/analyse'"
                            class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shrink-0">
                             Ouvrir le rapport complet →
