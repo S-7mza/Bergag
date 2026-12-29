@@ -20,6 +20,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from src.engine.doc_generator import (
     _add_company_header,
     _apply_docx_draft_watermark,
+    _autosize_xlsx_sheet,
     _buyer_name,
     _safe_str,
     _scrub_docx_metadata,
@@ -194,9 +195,13 @@ def generate_tech_planning_xlsx(tender: Any, prep: Dict[str, Any], company: Dict
     ]
     for r in default_rows:
         ws.append(list(r))
-    widths = [22, 42, 40, 28, 13, 13, 12, 24]
-    for idx, w in enumerate(widths, start=1):
-        ws.column_dimensions[chr(64 + idx)].width = w
+    _autosize_xlsx_sheet(
+        ws,
+        header_row=5,
+        last_data_row=5 + len(default_rows),
+        last_row=5 + len(default_rows),
+        ncols=len(headers),
+    )
     return _save_xlsx(wb)
 
 
@@ -320,8 +325,13 @@ def generate_tech_certifs_xlsx(tender: Any, prep: Dict[str, Any], company: Dict[
         c.alignment = Alignment(horizontal="center", wrap_text=True)
     for _ in range(5):
         ws.append(["[À COMPLÉTER]", "[Profil]", "[Ex. PMP / AWS / Java / Solution]", "[Éditeur officiel]", "[URL de vérification]", "[AAAA-MM-JJ]", "Oui / Non"])
-    for idx, w in enumerate([26, 22, 30, 26, 36, 16, 12], start=1):
-        ws.column_dimensions[chr(64 + idx)].width = w
+    _autosize_xlsx_sheet(
+        ws,
+        header_row=4,
+        last_data_row=9,
+        last_row=9,
+        ncols=len(headers),
+    )
     return _save_xlsx(wb)
 
 
@@ -437,10 +447,16 @@ def generate_bon_livraison_xlsx(tender: Any, prep: Dict[str, Any], company: Dict
     for idx, it in enumerate(lines, start=1):
         qty = it.get("quantity") if it.get("quantity") is not None else it.get("qty")
         ws.append([it.get("item_order") or it.get("ref") or idx, it.get("designation") or "", it.get("unit") or "U", qty or 1, qty or 1, ""])
+    last_data_row = max(5, 5 + len(lines))
     ws.append([])
     ws.append(["Signature & cachet du fournisseur :", "", "", "Nom, qualité, date & cachet du réceptionnaire :", "", ""])
-    for idx, w in enumerate([12, 48, 12, 15, 14, 28], start=1):
-        ws.column_dimensions[chr(64 + idx)].width = w
+    _autosize_xlsx_sheet(
+        ws,
+        header_row=5,
+        last_data_row=last_data_row,
+        last_row=last_data_row,
+        ncols=len(headers),
+    )
     return _save_xlsx(wb)
 
 
@@ -468,15 +484,31 @@ def generate_facture_proforma_xlsx(tender: Any, prep: Dict[str, Any], company: D
         pu = float(it.get("effective_unit_sell_ht") or it.get("unit_sell_ht") or it.get("sell_price_ht") or it.get("sell_unit_ht") or 0)
         tva = float(it.get("tva_rate") if it.get("tva_rate") is not None else 20)
         ws.append([it.get("item_order") or idx, it.get("designation") or "", it.get("unit") or "U", qty, pu, tva, f"=D{row_num}*E{row_num}"])
+        ws.cell(row=row_num, column=5).number_format = "#,##0.00"
+        ws.cell(row=row_num, column=7).number_format = "#,##0.00"
         row_num += 1
+    last_data_row = max(6, row_num - 1)
     ws.append([])
+    ht_row = row_num + 1
+    tva_row = row_num + 2
+    ttc_row = row_num + 3
     ws.append(["", "", "", "", "", "Total HT", fin["total_sell_ht"]])
     ws.append(["", "", "", "", "", "Total TVA", fin["total_tva_mad"]])
     ws.append(["", "", "", "", "", "TOTAL TTC", fin["total_sell_ttc"]])
+    for r_tot in (ht_row, tva_row, ttc_row):
+        ws.cell(row=r_tot, column=6).font = _BOLD_FONT
+        ws.cell(row=r_tot, column=7).font = _BOLD_FONT
+        ws.cell(row=r_tot, column=7).number_format = "#,##0.00"
     ws.append([f"Arrêtée la présente facture à la somme de : {amount_to_french_words(fin['total_sell_ttc'])}."])
     ws.append([f"Règlement par virement au RIB : {_safe_str(company.get('rib'))} ({_safe_str(company.get('banque_nom'))})"])
-    for idx, w in enumerate([12, 46, 12, 10, 15, 12, 16], start=1):
-        ws.column_dimensions[chr(64 + idx)].width = w
+    _autosize_xlsx_sheet(
+        ws,
+        header_row=6,
+        last_data_row=last_data_row,
+        last_row=ttc_row,
+        ncols=len(headers),
+        formula_width_hints={7: 14},
+    )
     return _save_xlsx(wb)
 
 

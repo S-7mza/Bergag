@@ -60,7 +60,17 @@ def _classify_column_role(header: str, values: List[str]) -> str:
         h in ("réf", "ref", "réf.") and max_val_len <= 8
     ):
         return "id_compact"
-    if any(k in h for k in ("unité", "unite", "qté", "qte", "quantité", "quantite", "tva", "devise", "retenu", "marge")) or h in ("u", "base"):
+    if (
+        any(
+            k in h
+            for k in (
+                "unité", "unite", "qté", "qte", "quantité", "quantite",
+                "tva", "devise", "retenu", "marge",
+                "semaine", "durée", "duree", "date", "pdf joint", "joint ?",
+            )
+        )
+        or h in ("u", "base")
+    ):
         return "unit_qty"
     if any(k in h for k in ("p.u", "pu ", "prix", "total", "montant", "coût", "cout", " ht", " ttc", "(dh)", "(mad)")):
         return "amount"
@@ -203,14 +213,14 @@ def _autosize_xlsx_sheet(
         if role == "id_compact":
             fw = max(5.0, min(9.0, max(hdr_len, val_max) + 2.5))
         elif role == "unit_qty":
-            fw = max(7.0, min(13.0, max(min(hdr_len, 10), val_max) + 2.5))
+            fw = max(7.0, min(16.0, max(min(hdr_len, 13), val_max) + 2.5))
         elif role == "amount":
             fw = max(14.0, min(22.0, max(min(hdr_len, 15), val_max) + 3.0))
         else:
             if not val_non_empty:
                 fw = max(12.0, min(18.0, hdr_len + 2.0))
             else:
-                fw = max(24.0, min(56.0, max(hdr_len + 2.0, min(val_max + 3.0, 52.0))))
+                fw = max(14.0, min(56.0, max(hdr_len + 2.5, min(val_max + 3.0, 52.0))))
         fw = round(float(fw), 1)
         ws.column_dimensions[get_column_letter(ci + 1)].width = fw
         final_widths.append(fw)
