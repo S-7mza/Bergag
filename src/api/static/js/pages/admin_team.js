@@ -15,6 +15,25 @@ function adminTeamPage() {
         createdCredentials: null,
         copiedCredentials: false,
 
+        functionalRoleOptions: [
+            { id: '', label: 'Hériter du rôle de base' },
+            { id: 'dg_admin', label: 'DG / Admin (Accès total + Validation)' },
+            { id: 'cfo_finance', label: 'CFO / Finance (Fiscal, Cautions, Bilans + Valid. Finance)' },
+            { id: 'bid_manager', label: 'Avant-Vente / Bid Manager (CV, Réfs, Finance)' },
+            { id: 'hr_compliance', label: 'RH / Conformité (Paie CNSS, CV, Statuts + Valid. RH)' },
+            { id: 'tech_lead', label: 'Technique / Delivery (CV, Réfs, ISO + Valid. Tech)' },
+            { id: 'viewer', label: 'Observateur (Standard uniquement)' },
+        ],
+        granularDocPermOptions: [
+            { id: 'documents:bid_technical_hr', label: 'CV & Diplômes (Offre Tech)' },
+            { id: 'documents:financial_legal', label: 'Finance, Cautions & Fiscal' },
+            { id: 'documents:strict_hr_payroll', label: 'Paie & BDS CNSS (RH Strict)' },
+            { id: 'documents:verify_tech', label: 'Valider pièces Tech' },
+            { id: 'documents:verify_finance', label: 'Valider pièces Finance' },
+            { id: 'documents:verify_hr', label: 'Valider pièces RH' },
+            { id: 'documents:verify', label: 'Valider toutes pièces' },
+        ],
+
         newUserForm: {
             full_name: '',
             email: '',
@@ -163,6 +182,32 @@ function adminTeamPage() {
             }
         },
 
+        onFunctionalRoleChange(u) {
+            // Reset custom overrides so the new functional preset applies cleanly on save
+            u.custom_permissions = null;
+            this.updateUserAccess(u);
+        },
+
+        userHasDocPerm(u, perm) {
+            if (u.role === 'admin') return true;
+            if (Array.isArray(u.custom_permissions)) return u.custom_permissions.includes(perm);
+            return Array.isArray(u.permissions) && u.permissions.includes(perm);
+        },
+
+        toggleUserDocPerm(u, perm) {
+            if (u.role === 'admin') return;
+            const current = Array.isArray(u.custom_permissions)
+                ? [...u.custom_permissions]
+                : (u.permissions || []).filter((p) => String(p).startsWith('documents:'));
+            const idx = current.indexOf(perm);
+            if (idx >= 0) {
+                current.splice(idx, 1);
+            } else {
+                current.push(perm);
+            }
+            u.custom_permissions = current;
+        },
+
         async updateUserAccess(u) {
             try {
                 let allowed = Array.isArray(u.allowed_profiles) ? [...u.allowed_profiles] : [];
@@ -177,14 +222,18 @@ function adminTeamPage() {
                     is_active: u.is_active !== false,
                     default_profile: u.default_profile || 'special_ai_hybrid',
                     allowed_profiles: allowed,
+                    functional_role: u.functional_role || null,
+                    custom_permissions: Array.isArray(u.custom_permissions) ? u.custom_permissions : null,
                 });
                 if (res.ok) {
                     const updated = await res.json();
                     u.permissions = updated.permissions;
                     u.allowed_profiles = updated.allowed_profiles;
                     u.is_active = updated.is_active;
+                    u.functional_role = updated.functional_role || '';
+                    u.custom_permissions = updated.custom_permissions || null;
                     Alpine.store('app').showToast(
-                        `Accès mis à jour pour ${u.full_name} (${u.role} • ${u.default_profile})`,
+                        `Accès mis à jour pour ${u.full_name} (${u.role} • ${u.functional_role || u.default_profile})`,
                         'success'
                     );
                 } else {

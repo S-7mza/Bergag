@@ -31,9 +31,11 @@ from src.engine.compliance.readiness_service import compute_company_readiness
 from src.engine.compliance.taxonomy import (
     DOC_TYPE_META,
     SECTOR_LABELS,
+    SENSITIVITY_TIERS,
     get_folder_code_for_doc_type,
     get_sensitivity_for_doc_type,
     normalize_sector_codes,
+    normalize_sensitivity,
 )
 from src.engine.compliance.tender_matcher import match_tender_against_hub
 from src.engine.compliance.validity_engine import compute_entity_change_flags, evaluate_document_validity
@@ -78,14 +80,47 @@ def _parse_date_opt(val: Optional[str]) -> Optional[date]:
 
 def _can_access_sensitivity(user: User, sensitivity: str) -> bool:
     perms = set(user.permissions or [])
-    if sensitivity == "sensitive_hr":
-        return "documents:sensitive_hr" in perms or user.role == "admin"
-    if sensitivity == "financial_legal":
-        return "documents:financial_legal" in perms or user.role in ("admin", "analyst")
-    return True
+    if user.role == "admin" or "*" in perms:
+        return True
+    norm = normalize_sensitivity(sensitivity)
+    if norm == "standard":
+        return True
+    has_profile = bool(getattr(user, "functional_role", None))
+    if norm == "bid_technical_hr":
+        return (
+            "documents:bid_technical_hr" in perms
+            or "documents:sensitive_hr" in perms
+            or "documents:strict_hr_payroll" in perms
+            or (user.role == "analyst" and not has_profile)
+        )
+    if norm == "financial_legal":
+        return "documents:financial_legal" in perms or (user.role == "analyst" and not has_profile)
+    if norm == "strict_hr_payroll":
+        return "documents:strict_hr_payroll" in perms or "documents:sensitive_hr" in perms
+    return False
 
 
-def _serialize_entity(e: CompanyEntity) -> Dict[str, Any]:
+def allowed_sensitivities_for_user(user: User) -> set[str]:
+    return {tier for tier in SENSITIVITY_TIERS if _can_access_sensitivity(user, tier)}
+
+
+def _can_verify_document(user: User, sensitivity: str) -> bool:
+    perms = set(user.permissions or [])
+    if user.role == "admin" or "*" in perms or "documents:verify" in perms:
+        return True
+    if not _can_access_sensitivity(user, sensitivity):
+        return False
+    norm = normalize_sensitivity(sensitivity)
+    if norm == "financial_legal":
+        return "documents:verify_finance" in perms
+    if norm == "strict_hr_payroll":
+        return "documents:verify_hr" in perms
+    if norm == "bid_technical_hr":
+        return "documents:verify_hr" in perms or "documents:verify_tech" in perms
+    return any(p in perms for p in ("documents:verify_tech", "documents:verify_finance", "documents:verify_hr"))
+
+
+def _serialize_entity(e: CompanyEntity, *, include_financial_pii: bool = True) -> Dict[str, Any]:
     return {
         "id": str(e.id),
         "entity_role": e.entity_role,
@@ -95,16 +130,16 @@ def _serialize_entity(e: CompanyEntity) -> Dict[str, Any]:
         "ice": e.ice,
         "rc": e.rc,
         "rc_ville": e.rc_ville,
-        "cnss": e.cnss,
+        "cnss": e.cnss if include_financial_pii else None,
         "patente": e.patente,
-        "identifiant_fiscal": e.identifiant_fiscal,
-        "rib": e.rib,
+        "identifiant_fiscal": e.identifiant_fiscal if include_financial_pii else None,
+        "rib": e.rib if include_financial_pii else None,
         "address": e.address,
         "city": e.city,
         "country": e.country,
         "representant_name": e.representant_name,
         "representant_qualite": e.representant_qualite,
-        "representant_cin": e.representant_cin,
+        "representant_cin": e.representant_cin if include_financial_pii else None,
         "email": e.email,
         "phone": e.phone,
         "capital_mad": e.capital_mad,
@@ -114,6 +149,7 @@ def _serialize_entity(e: CompanyEntity) -> Dict[str, Any]:
         "activities": list(e.activities or []),
         "is_primary": e.is_primary,
         "is_active": e.is_active,
+        "pii_redacted": not include_financial_pii,
     }
 
 
@@ -588,8 +624,16 @@ async def list_documents(
             or ql in (d.certificate_number or "").lower()
         ]
 
-    # RBAC sensitivity filter
-    docs = [d for d in docs if _can_access_sensitivity(current_user, d.sensitivity_level)]
+    # RBAC sensitivity filter (with non-silent restricted summary)
+    visible_docs: List[CompanyDocument] = []
+    restricted_by_sensitivity: Dict[str, int] = {}
+    for d in docs:
+        if _can_access_sensitivity(current_user, d.sensitivity_level):
+            visible_docs.append(d)
+        else:
+            norm_s = normalize_sensitivity(d.sensitivity_level)
+            restricted_by_sensitivity[norm_s] = restricted_by_sensitivity.get(norm_s, 0) + 1
+    docs = visible_docs
 
     ver_ids = [d.current_version_id for d in docs if d.current_version_id]
     versions: Dict[uuid.UUID, CompanyDocumentVersion] = {}
@@ -606,6 +650,8 @@ async def list_documents(
 
     return {
         "success": True,
+        "restricted_hidden_count": sum(restricted_by_sensitivity.values()),
+        "restricted_by_sensitivity": restricted_by_sensitivity,
         "documents": [
             _serialize_document(d, folders_by_doc.get(d.id, []), versions.get(d.current_version_id) if d.current_version_id else None)
             for d in docs
@@ -671,6 +717,8 @@ async def upload_document(
         ).scalar_one_or_none()
         if not doc:
             raise HTTPException(status_code=404, detail="Document à renouveler introuvable.")
+        if not _can_access_sensitivity(current_user, doc.sensitivity_level):
+            raise HTTPException(status_code=403, detail="Accès restreint à ce niveau de confidentialité.")
         prev_versions = (
             await session.execute(
                 select(CompanyDocumentVersion).where(CompanyDocumentVersion.document_id == doc.id)
@@ -913,8 +961,8 @@ async def update_document_metadata(
     if payload.clear_needs_review:
         doc.needs_review_reason = None
     if payload.verification_status is not None:
-        if payload.verification_status == "confirmed" and "documents:verify" not in (current_user.permissions or []) and current_user.role != "admin":
-            raise HTTPException(status_code=403, detail="Permission `documents:verify` requise pour confirmer un document.")
+        if payload.verification_status == "confirmed" and not _can_verify_document(current_user, doc.sensitivity_level):
+            raise HTTPException(status_code=403, detail="Permission de validation requise pour confirmer ce document.")
         doc.verification_status = payload.verification_status
         if payload.verification_status == "confirmed":
             doc.last_verified_at = datetime.now(timezone.utc)
@@ -966,6 +1014,8 @@ async def archive_document(
     ).scalar_one_or_none()
     if not doc:
         raise HTTPException(status_code=404, detail="Document introuvable.")
+    if not _can_access_sensitivity(current_user, doc.sensitivity_level):
+        raise HTTPException(status_code=403, detail="Accès restreint à ce niveau de confidentialité.")
     doc.archived_at = datetime.now(timezone.utc)
     await record_doc_audit(
         session,
@@ -1085,10 +1135,11 @@ async def list_entities(
     assets = (await session.execute(select(CompanyAsset).where(CompanyAsset.tenant_id == current_user.tenant_id))).scalars().all()
     products = (await session.execute(select(CompanyProduct).where(CompanyProduct.tenant_id == current_user.tenant_id))).scalars().all()
     await session.commit()
+    include_fin_pii = _can_access_sensitivity(current_user, "financial_legal")
     return {
         "success": True,
         "primary_entity_id": str(primary.id),
-        "entities": [_serialize_entity(e) for e in entities],
+        "entities": [_serialize_entity(e, include_financial_pii=include_fin_pii) for e in entities],
         "sites": [{"id": str(s.id), "entity_id": str(s.entity_id), "name": s.site_name, "kind": s.site_type, "city": s.city} for s in sites],
         "personnel": [{"id": str(p.id), "entity_id": str(p.entity_id), "name": p.full_name, "kind": p.person_category, "role_title": p.role_title} for p in personnel],
         "assets": [{"id": str(a.id), "entity_id": str(a.entity_id), "name": a.name, "kind": a.asset_type, "identifier": a.identifier} for a in assets],
@@ -1313,6 +1364,18 @@ async def get_tender_compliance_matrix(
     )
     if refresh:
         await session.commit()
+    allowed_sens = allowed_sensitivities_for_user(current_user)
+    for row in result.get("rows") or []:
+        row_sens = normalize_sensitivity(
+            row.get("sensitivity_level") or get_sensitivity_for_doc_type(str(row.get("document_type_code") or ""))
+        )
+        row["sensitivity_level"] = row_sens
+        if row_sens not in allowed_sens:
+            row["access_restricted"] = True
+            row["matched_document_title"] = None
+            row["matched_document_id"] = None
+        else:
+            row["access_restricted"] = False
     return {"success": True, **result}
 
 
@@ -1362,6 +1425,7 @@ async def export_ao_admin_pack_zip(
             caution_required_mad=caution_mad,
             award_delivery_offset_days=award_offset_days,
             allow_incomplete=allow_incomplete,
+            allowed_sensitivities=allowed_sensitivities_for_user(current_user),
         )
     except PreFlightBlockedError as exc:
         raise HTTPException(

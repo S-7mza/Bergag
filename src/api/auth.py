@@ -238,6 +238,8 @@ class User(BaseModel):
     token_version: int = 1
     default_profile: str = "special_ai_hybrid"
     allowed_profiles: List[str] = Field(default_factory=lambda: ["*"])
+    functional_role: Optional[str] = None
+    custom_permissions: Optional[List[str]] = None
     onboarding_dismissed: bool = False
     notification_email: Optional[str] = None
     needs_notification_email: bool = False
@@ -642,6 +644,8 @@ async def authenticate_user_async(
                     token_version=int(getattr(db_user, "token_version", 1) or 1),
                     default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
                     allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
+                    functional_role=getattr(db_user, "functional_role", None),
+                    custom_permissions=getattr(db_user, "custom_permissions", None),
                     onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
                     **notif_fields,
                 )
@@ -769,6 +773,8 @@ async def _resolve_user_by_email(
                 token_version=tv,
                 default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
                 allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
+                functional_role=getattr(db_user, "functional_role", None),
+                custom_permissions=getattr(db_user, "custom_permissions", None),
                 onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
                 **notif_fields,
             )

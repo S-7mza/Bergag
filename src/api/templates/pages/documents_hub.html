@@ -402,11 +402,22 @@
                         <template x-if="!documents.length">
                             <tr>
                                 <td colspan="6" class="px-4 py-10 text-center space-y-3">
-                                    <div class="text-slate-400">Aucun document dans cette vue.</div>
+                                    <div x-show="restrictedHiddenCount > 0" class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-medium">
+                                        <span>🔒</span>
+                                        <span x-text="restrictedHiddenCount + ' document(s) confidentiel(s) archivé(s) dans ce périmètre — accès réservé Finance / RH / DG.'"></span>
+                                    </div>
+                                    <div x-show="!restrictedHiddenCount" class="text-slate-400">Aucun document dans cette vue.</div>
                                     <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openUploadModal()"
                                             class="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs transition-colors">
                                         Téléverser un document
                                     </button>
+                                </td>
+                            </tr>
+                        </template>
+                        <template x-if="documents.length && restrictedHiddenCount > 0">
+                            <tr class="bg-amber-500/5">
+                                <td colspan="6" class="px-4 py-2 text-[11px] text-amber-200">
+                                    🔒 <span x-text="restrictedHiddenCount + ' autre(s) document(s) confidentiel(s) masqué(s) selon votre profil (RH / Finance).'"></span>
                                 </td>
                             </tr>
                         </template>
@@ -775,8 +786,8 @@
 
             <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800 items-center">
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="saveDocChanges(false)" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium">Enregistrer</button>
-                <button type="button" x-show="$store.app?.currentUser?.role === 'admin'" @click="saveDocChanges(true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold">Confirmer &amp; vérifier</button>
-                <span x-show="$store.app?.currentUser?.role !== 'admin' && selectedDoc?.verification_status !== 'confirmed'" class="px-2.5 py-1 rounded-lg text-[11px] hub-badge hub-badge--warn">Validation Admin requise</span>
+                <button type="button" x-show="canVerifySelectedDoc()" @click="saveDocChanges(true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold">Confirmer &amp; vérifier</button>
+                <span x-show="!canVerifySelectedDoc() && selectedDoc?.verification_status !== 'confirmed'" class="px-2.5 py-1 rounded-lg text-[11px] hub-badge hub-badge--warn">Validation propriétaire requise</span>
                 <button type="button" @click="showPreview = !showPreview" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs" x-text="showPreview ? 'Masquer aperçu' : 'Aperçu'"></button>
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openReplaceVersion(selectedDoc)" class="px-3 py-1.5 rounded-lg text-xs hub-badge hub-badge--info">Renouveler (v+1)</button>
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="archiveDoc(selectedDoc.id)" class="ml-auto px-3 py-1.5 rounded-lg text-xs hub-badge hub-badge--danger">Archiver</button>
@@ -859,5 +870,5 @@
         </div>
     </template>
 </div>
-<script src="/static/js/documents_hub.js?v=20261227a"></script>
+<script src="/static/js/documents_hub.js?v=20261229p8"></script>
 {% endblock %}

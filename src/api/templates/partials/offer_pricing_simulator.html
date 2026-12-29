@@ -515,7 +515,7 @@
         </div>
 
         <!-- Single Compact Devis Download Menu (hidden on awarded/closed tenders — two-state AO UX) -->
-        <div x-show="$store.app.user?.role !== 'viewer' && !isClosedTender && tender.outcome?.status !== 'attribue'"
+        <div x-show="$store.app.currentUser?.role !== 'viewer' && !isClosedTender && tender.outcome?.status !== 'attribue'"
              class="pt-2.5 border-t border-slate-800/70 flex items-center justify-between gap-2">
             <div class="text-[11px] text-slate-400 min-w-0">
                 <span class="font-bold text-slate-200">Télécharger le devis</span>

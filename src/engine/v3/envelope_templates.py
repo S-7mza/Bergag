@@ -514,13 +514,18 @@ def generate_envelope_pack_zip(
     company: Dict[str, Any],
     *,
     final: bool = False,
+    vault_files: Optional[List[Dict[str, Any]]] = None,
+    compliance_manifest_md: Optional[str] = None,
 ) -> Tuple[str, bytes]:
-    """Generate a clean ZIP organized into Enveloppe 1 / Enveloppe 2 / Enveloppe 3 / Post-Attribution folders."""
+    """Generate a clean ZIP organized into Enveloppe 1 / Enveloppe 2 / Enveloppe 3 / Post-Attribution folders,
+    optionally merging verified, sensitivity-permitted Vault PDFs directly into their Arrêté 1692-23 envelopes."""
     slug = _ref_slug(tender)
     pid = getattr(tender, "portal_id", "AO")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"00_Etat_des_Pieces_{slug}.docx", generate_etat_pieces_docx(tender, prep, company, final=final))
+        if compliance_manifest_md:
+            zf.writestr("00_MANIFESTE_CONFORMITE_COFFRE.md", compliance_manifest_md)
         # Enveloppe 1 : Admin & Technique
         zf.writestr(f"01_Enveloppe_Admin_Tech/01_Declaration_Honneur_{slug}.docx", generate_declaration_honneur_docx(tender, prep, company, final=final))
         zf.writestr(f"01_Enveloppe_Admin_Tech/02_Demande_Eclaircissements_Art5_{slug}.docx", generate_demande_eclaircissements_docx(tender, prep, company, final=final))
@@ -542,14 +547,28 @@ def generate_envelope_pack_zip(
         zf.writestr(f"04_Apres_Attribution_Execution/Facture_Conforme_{slug}.xlsx", generate_facture_proforma_xlsx(tender, prep, company))
         zf.writestr(f"04_Apres_Attribution_Execution/PV_Reception_{slug}.docx", generate_pv_reception_docx(tender, prep, company, final=final))
 
+        # Merge verified Vault PDFs into their target Arrêté 1692-23 envelopes
+        for vf in (vault_files or []):
+            vname = str(vf.get("name") or "").strip()
+            vbytes = vf.get("content")
+            if not vname or not isinstance(vbytes, (bytes, bytearray)):
+                continue
+            slot = vf.get("folder_slot") or "env1"
+            if slot == "env2":
+                zf.writestr(f"02_Enveloppe_Offre_Technique/Coffre/{vname}", vbytes)
+            elif slot == "post_award":
+                zf.writestr(f"04_Apres_Attribution_Execution/Coffre/{vname}", vbytes)
+            else:
+                zf.writestr(f"01_Enveloppe_Admin_Tech/Coffre/{vname}", vbytes)
+
         readme = (
             f"PACK PAR ENVELOPPES — Consultation #{pid} ({slug})\n"
             "==================================================\n"
             "Structure conforme à l'Arrêté n° 1692-23 (Arts. 6, 12, 13) :\n"
-            "- 01_Enveloppe_Admin_Tech/ : à compléter avec vos pièces du Coffre (Statuts, PV/Procuration, Attestations de référence, CPS & RC signés, e-caution portail).\n"
-            "- 02_Enveloppe_Offre_Technique/ : 1 fichier séparé par pièce (ajoutez Pièce 4 Diplômes certifiés, PDF certificats et Pièce 7 Attestation éditeur si exigée).\n"
+            "- 01_Enveloppe_Admin_Tech/ : modèles + pièces vérifiées du Coffre (Coffre/) — vérifiez CPS & RC signés et e-caution portail.\n"
+            "- 02_Enveloppe_Offre_Technique/ : 1 fichier séparé par pièce + diplômes/références vérifiés du Coffre (Coffre/).\n"
             "- 03_Enveloppe_Offre_Financiere/ : vérifiez la parfaite cohérence HT/TVA/TTC (chiffres = lettres) avant signature électronique.\n"
-            "- 04_Apres_Attribution_Execution/ : modèles prêts après attribution (à NE PAS déposer dans les enveloppes de soumission).\n\n"
+            "- 04_Apres_Attribution_Execution/ : modèles + attestations fiscales/CNSS/RC (à NE PAS déposer avant attribution sauf mention RC).\n\n"
             "IMPORTANT : Convertissez chaque fichier final en PDF et signez-le INDIVIDUELLEMENT par certificat électronique qualifié.\n"
         )
         zf.writestr("00_LISEZ_MOI.txt", readme)

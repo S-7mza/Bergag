@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.compliance.bootstrap import ensure_primary_company_entity, seed_compliance_rules
-from src.engine.compliance.taxonomy import normalize_sector_codes
+from src.engine.compliance.taxonomy import get_sensitivity_for_doc_type, normalize_sector_codes
 from src.engine.compliance.validity_engine import evaluate_document_validity
 from src.models.agent import DossierRequirement
 from src.models.documents_hub import (
@@ -550,6 +550,11 @@ async def match_tender_against_hub(
                 "matched_document_id": str(matched_doc.id) if matched_doc else None,
                 "matched_document_title": matched_doc.title if matched_doc else None,
                 "matched_version_id": str(matched_doc.current_version_id) if (matched_doc and matched_doc.current_version_id) else None,
+                "sensitivity_level": (
+                    matched_doc.sensitivity_level
+                    if matched_doc
+                    else get_sensitivity_for_doc_type(rule.document_type_code)
+                ),
                 "document_issue_date": matched_doc.issue_date.isoformat() if (matched_doc and matched_doc.issue_date) else None,
                 "document_expiry_condition": (
                     matched_doc.expiry_date.isoformat()
@@ -574,6 +579,18 @@ async def match_tender_against_hub(
                     "esign_certificate_meta": "DOC-SUB-ESIG",
                     "acte_engagement": "DOC-SUB-FIN",
                     "cautionnement_provisoire": "DOC-SUB-CAUTION",
+                    "declaration_honneur": "DOC-SUB-DH",
+                    "bpde": "DOC-SUB-BPDE",
+                    "cps_rc_signed": "DOC-SUB-CPS",
+                    "attestation_fiscale": "DOC-AWARD-FISC",
+                    "attestation_cnss": "DOC-AWARD-CNSS",
+                    "rc_modele_9": "DOC-AWARD-RC",
+                    "statuts_societe": "DOC-COND-STATUTS",
+                    "procuration_pouvoirs": "DOC-COND-POUVOIRS",
+                    "technical_reference": "DOC-TECH-REF",
+                    "cv_diploma": "DOC-TECH-CV",
+                    "assurance_rc_pro": "DOC-AWARD-ASSUR",
+                    "btp_qualification": "DOC-COND-QUALIF",
                 }
                 v3_doc_id = v3_key_map.get(rule.document_type_code)
                 if v3_doc_id:

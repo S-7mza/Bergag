@@ -147,6 +147,13 @@ function offerAnalysisPage(portalId) {
         verifyingDocs: false,
         verifyDocsError: '',
         docTierFilter: 'all',
+        docPriorityOnly: false,
+        // Inline Vault upload / confirm modal state (Tab 2 <-> Hub bridge)
+        inlineVaultDoc: null,
+        inlineVaultFile: null,
+        inlineVaultScope: 'vault',
+        inlineVaultUploading: false,
+        confirmingVaultDocId: null,
         // Progressive disclosure toggles (simple view first!)
         pmDetailsOpen: false,
         simAdvancedOpen: false,
@@ -179,6 +186,21 @@ function offerAnalysisPage(portalId) {
         async init() {
             this.loading = true;
             this.error = null;
+            // Default lens from user's functional_role when no manual preference is saved
+            try {
+                const savedLens = localStorage.getItem('ms_analysis_lens');
+                if (!savedLens) {
+                    const frole = Alpine.store('app')?.currentUser?.functional_role || '';
+                    const lensMap = {
+                        dg_admin: 'gm',
+                        cfo_finance: 'cfo',
+                        bid_manager: 'presales',
+                        hr_compliance: 'compliance',
+                        tech_lead: 'presales',
+                    };
+                    if (lensMap[frole]) this.activeLens = lensMap[frole];
+                }
+            } catch {}
             try {
                 const initUrlParams = new URLSearchParams(window.location.search || '');
                 const urlMode = String(initUrlParams.get('mode') || '').trim().toLowerCase();
@@ -1853,6 +1875,7 @@ function offerAnalysisPage(portalId) {
         vaultBadgeLabel(st) {
             const map = {
                 PRESENT_VALID: '✓ Au Coffre',
+                AWAITING_VERIFICATION: '⏳ À confirmer',
                 EXPIRING_SOON: '⚠ Expire bientôt',
                 EXPIRED: '✕ Expiré au Coffre',
                 MISSING_IN_VAULT: 'Absent du Coffre',
@@ -1862,6 +1885,7 @@ function offerAnalysisPage(portalId) {
 
         vaultBadgeClass(st) {
             if (st === 'PRESENT_VALID') return 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+            if (st === 'AWAITING_VERIFICATION') return 'bg-sky-500/15 border-sky-500/35 text-sky-300';
             if (st === 'EXPIRING_SOON') return 'bg-amber-500/15 border-amber-500/35 text-amber-300';
             if (st === 'EXPIRED') return 'bg-rose-500/15 border-rose-500/35 text-rose-300';
             return 'bg-slate-800/80 border-slate-700 text-slate-400';
@@ -1882,10 +1906,32 @@ function offerAnalysisPage(portalId) {
             return Array.from(set).map((code) => ({ code, label: labels[code] || code }));
         },
 
+        _docMatchesActiveLens(doc) {
+            const lens = this.activeLens || 'all';
+            if (lens === 'all' || lens === 'gm') return true;
+            const code = String(doc?.canonical_code || '').toLowerCase();
+            const env = String(doc?.envelope || '').toLowerCase();
+            if (lens === 'cfo') {
+                return ['attestation_fiscale', 'cautionnement_provisoire', 'acte_engagement', 'bpde', 'devis_bdc', 'rib', 'financial_statements', 'assurance_rc_pro', 'assurance_trc', 'paiement_cnss'].includes(code) || env === 'env3_financial';
+            }
+            if (lens === 'presales') {
+                return ['technical_offer', 'technical_reference', 'cv_diploma', 'iso_certificate', 'oem_authorization', 'reseller_certificate', 'passi_provider', 'passi_auditor', 'btp_qualification', 'bet_agrement', 'cps_rc_signed'].includes(code) || env === 'env2_tech_offer';
+            }
+            if (lens === 'compliance') {
+                return ['declaration_honneur', 'statuts_societe', 'procuration_pouvoirs', 'rc_modele_9', 'attestation_cnss', 'bds_cnss', 'liste_nominative_salaries', 'bulletins_paie_virements', 'cv_diploma', 'esign_certificate_meta', 'assurance_accidents_travail', 'agent_carte_pro'].includes(code) || env === 'env1_admin_tech';
+            }
+            return true;
+        },
+
         get docGroups() {
             const d = this.documentation;
             const tf = this.docTierFilter || 'all';
-            const filt = (arr) => (arr || []).filter((it) => tf === 'all' || !it.tier || it.tier === tf);
+            const prioOnly = Boolean(this.docPriorityOnly) && this.activeLens && this.activeLens !== 'all';
+            const filt = (arr) => (arr || []).filter((it) => {
+                if (tf !== 'all' && it.tier && it.tier !== tf) return false;
+                if (prioOnly && !this._docMatchesActiveLens(it)) return false;
+                return true;
+            });
             return [
                 { key: 'submission', title: '1. Pièces obligatoires au dépôt', tone: 'rose', items: filt(d.submission_documents) },
                 { key: 'conditional', title: '2. Pièces d’éligibilité conditionnelles', tone: 'amber', items: filt(d.conditional_eligibility_documents) },
@@ -1895,13 +1941,115 @@ function offerAnalysisPage(portalId) {
             ].filter((g) => g.items.length > 0);
         },
 
+        openInlineVaultUpload(doc) {
+            this.inlineVaultDoc = doc;
+            this.inlineVaultFile = null;
+            const tenderOnlyCodes = ['cautionnement_provisoire', 'declaration_honneur', 'acte_engagement', 'bpde', 'cps_rc_signed', 'devis_bdc', 'technical_offer', 'assurance_trc'];
+            this.inlineVaultScope = tenderOnlyCodes.includes(doc?.canonical_code) ? 'tender' : 'vault';
+        },
+
+        async submitInlineVaultUpload() {
+            if (!this.inlineVaultDoc || !this.inlineVaultFile || this.inlineVaultUploading) return;
+            this.inlineVaultUploading = true;
+            try {
+                const fd = new FormData();
+                fd.append('file', this.inlineVaultFile);
+                fd.append('document_type_code', this.inlineVaultDoc.canonical_code || '');
+                fd.append('title', this.inlineVaultDoc.document_name || this.inlineVaultFile.name);
+                const isTender = this.inlineVaultScope === 'tender';
+                fd.append('is_tender_specific', isTender ? 'true' : 'false');
+                if (isTender) fd.append('source_portal_id', String(this.portalId));
+                const r = await fetch('/api/documents/upload', { method: 'POST', credentials: 'same-origin', body: fd });
+                if (!r.ok) {
+                    const err = await r.json().catch(() => ({}));
+                    Alpine.store('app')?.showToast?.(err.detail || 'Erreur lors du dépôt dans le Coffre.', 'error');
+                    return;
+                }
+                this.inlineVaultDoc = null;
+                this.inlineVaultFile = null;
+                Alpine.store('app')?.showToast?.('Pièce déposée dans le Coffre. Statut mis à jour.', 'success');
+                window.dispatchEvent(new CustomEvent('hub-vault-updated', { detail: { portalId: this.portalId } }));
+                await this.refreshReportOnly();
+            } catch {
+                Alpine.store('app')?.showToast?.('Erreur réseau pendant le dépôt.', 'error');
+            } finally {
+                this.inlineVaultUploading = false;
+            }
+        },
+
+        async confirmVaultDoc(doc) {
+            if (!doc?.matched_vault_doc_id || this.confirmingVaultDocId) return;
+            this.confirmingVaultDocId = doc.matched_vault_doc_id;
+            try {
+                const r = await fetch(`/api/documents/items/${doc.matched_vault_doc_id}`, {
+                    method: 'PATCH',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ verification_status: 'confirmed', clear_needs_review: true }),
+                });
+                if (!r.ok) {
+                    const err = await r.json().catch(() => ({}));
+                    Alpine.store('app')?.showToast?.(err.detail || 'Permission insuffisante pour confirmer cette pièce.', 'error');
+                    return;
+                }
+                Alpine.store('app')?.showToast?.('Pièce confirmée au Coffre.', 'success');
+                window.dispatchEvent(new CustomEvent('hub-vault-updated', { detail: { portalId: this.portalId } }));
+                await this.refreshReportOnly();
+            } catch {
+                Alpine.store('app')?.showToast?.('Erreur réseau pendant la confirmation.', 'error');
+            } finally {
+                this.confirmingVaultDocId = null;
+            }
+        },
+
+        async requestVaultDoc(doc) {
+            const code = doc?.canonical_code;
+            if (!code) return;
+            try {
+                const r = await fetch('/api/documents/requests', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        document_type_code: code,
+                        title: doc.document_name || code,
+                        linked_portal_id: Number(this.portalId),
+                    }),
+                });
+                if (!r.ok) {
+                    const err = await r.json().catch(() => ({}));
+                    Alpine.store('app')?.showToast?.(err.detail || 'Impossible de créer la demande.', 'error');
+                    return;
+                }
+                Alpine.store('app')?.showToast?.('Demande créée et liée à ce marché dans le Coffre.', 'success');
+            } catch {
+                Alpine.store('app')?.showToast?.('Erreur réseau lors de la demande.', 'error');
+            }
+        },
+
+        async refreshReportOnly() {
+            try {
+                const reportUrl = this.selectedMode
+                    ? `/api/tenders/${this.portalId}/ai-v3/report?mode=${encodeURIComponent(this.selectedMode)}`
+                    : `/api/tenders/${this.portalId}/ai-v3/report`;
+                const reportRes = await window.BergagAPI.get(reportUrl);
+                if (reportRes?.report) this.report = reportRes.report;
+            } catch {}
+        },
+
         get allDocCount() {
             return this.docGroups.reduce((acc, g) => acc + g.items.length, 0);
         },
 
         get canEditEvidence() {
-            const role = Alpine.store('app')?.user?.role;
+            const u = Alpine.store('app')?.currentUser;
+            const role = u?.role;
             return role === 'admin' || role === 'analyst';
+        },
+
+        get canVerifyVaultDocs() {
+            const app = Alpine.store('app');
+            return Boolean(app?.currentUser?.role === 'admin' || app?.hasPermission?.('documents:verify') || app?.hasPermission?.('documents:verify_finance') || app?.hasPermission?.('documents:verify_hr') || app?.hasPermission?.('documents:verify_tech'));
         },
 
         verdictLabel(v) {
@@ -3152,6 +3300,9 @@ function offerAnalysisPage(portalId) {
                 this.timelineOpen = true;
             } else if (this.activeLens === 'presales') {
                 this.activeTab = 'pricing';
+            } else if (this.activeLens === 'compliance') {
+                this.activeTab = 'eligibility';
+                this.docPriorityOnly = true;
             }
         },
 

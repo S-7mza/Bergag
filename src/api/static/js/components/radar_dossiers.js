@@ -177,7 +177,7 @@ window.BergagDossierMixin = function () {
             const portalId = this.tender?.portal_id || this.portalId;
             if (!portalId || this.devisDownloading) return;
             // Auto-save unsaved pricing edits seamlessly before exporting
-            if (this.isPricingDirty && Alpine.store('app')?.user?.role !== 'viewer') {
+            if (this.isPricingDirty && Alpine.store('app')?.currentUser?.role !== 'viewer') {
                 const saved = await this.saveCustomPricing();
                 if (!saved) return;
             }
@@ -2518,14 +2518,14 @@ window.BergagDossierMixin = function () {
                         this.aiAutoStatus = { ...this.aiAutoStatus, available: false, reason: data.reason };
                     }
                 }
-                const isAdmin = Alpine.store('app')?.user?.role === 'admin';
+                const isAdmin = Alpine.store('app')?.currentUser?.role === 'admin';
                 if (isAdmin && !this.aoPromptText) {
                     await this.generateAoPrompt();
                 }
                 return false;
             } catch (e) {
                 Alpine.store('app')?.showToast?.('Erreur réseau — analyse interrompue (quota non débité).', 'error');
-                const isAdmin = Alpine.store('app')?.user?.role === 'admin';
+                const isAdmin = Alpine.store('app')?.currentUser?.role === 'admin';
                 if (isAdmin && !this.aoPromptText) {
                     await this.generateAoPrompt();
                 }

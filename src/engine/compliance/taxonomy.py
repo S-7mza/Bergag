@@ -172,10 +172,10 @@ DOC_TYPE_META: Dict[str, Dict[str, str]] = {
     "public_est_auth_text": {"folder": "legal_corporate", "sensitivity": "standard", "label": "Texte légal d'habilitation établissement public"},
     "foreign_origin_equiv": {"folder": "legal_corporate", "sensitivity": "financial_legal", "label": "Attestations équivalentes pays d'origine"},
     "esign_certificate_meta": {"folder": "legal_corporate", "sensitivity": "standard", "label": "Métadonnées certificat signature électronique"},
-    "bds_cnss": {"folder": "tax_social", "sensitivity": "sensitive_hr", "label": "Bordereau de déclaration des salaires (BDS)"},
+    "bds_cnss": {"folder": "tax_social", "sensitivity": "strict_hr_payroll", "label": "Bordereau de déclaration des salaires (BDS)"},
     "paiement_cnss": {"folder": "tax_social", "sensitivity": "financial_legal", "label": "Bordereau de paiement cotisations CNSS"},
-    "liste_nominative_salaries": {"folder": "hr_qualifications", "sensitivity": "sensitive_hr", "label": "Liste nominative des salariés déclarés"},
-    "bulletins_paie_virements": {"folder": "hr_qualifications", "sensitivity": "sensitive_hr", "label": "Bulletins de paie / virements salaires"},
+    "liste_nominative_salaries": {"folder": "hr_qualifications", "sensitivity": "strict_hr_payroll", "label": "Liste nominative des salariés déclarés"},
+    "bulletins_paie_virements": {"folder": "hr_qualifications", "sensitivity": "strict_hr_payroll", "label": "Bulletins de paie / virements salaires"},
     "btp_qualification": {"folder": "btp_qualification", "sensitivity": "standard", "label": "Certificat qualification & classification BTP"},
     "btp_provisional_qual": {"folder": "btp_qualification", "sensitivity": "standard", "label": "Qualification BTP provisoire (1 an)"},
     "assurance_accidents_travail": {"folder": "insurance_finance", "sensitivity": "standard", "label": "Assurance accidents du travail"},
@@ -188,9 +188,9 @@ DOC_TYPE_META: Dict[str, Dict[str, str]] = {
     "bet_agrement": {"folder": "bet_agrement", "sensitivity": "standard", "label": "Agrément BET"},
     "architect_order_attestation": {"folder": "architect_order", "sensitivity": "standard", "label": "Attestation Ordre des Architectes"},
     "gardiennage_autorisation": {"folder": "security_wali_permit", "sensitivity": "standard", "label": "Autorisation Wali — gardiennage"},
-    "agent_carte_pro": {"folder": "agent_cards_records", "sensitivity": "sensitive_hr", "label": "Carte professionnelle d'agent"},
+    "agent_carte_pro": {"folder": "agent_cards_records", "sensitivity": "bid_technical_hr", "label": "Carte professionnelle d'agent"},
     "onssa_approval": {"folder": "food_onssa", "sensitivity": "standard", "label": "Agrément / autorisation sanitaire ONSSA"},
-    "food_handler_medical": {"folder": "food_handler_medical", "sensitivity": "sensitive_hr", "label": "Certificat médical manipulateur d'aliments (6 mois)"},
+    "food_handler_medical": {"folder": "food_handler_medical", "sensitivity": "bid_technical_hr", "label": "Certificat médical manipulateur d'aliments (6 mois)"},
     "food_vehicle_sanitary": {"folder": "food_vehicles_hygiene", "sensitivity": "standard", "label": "Agrément sanitaire véhicule alimentaire"},
     "temp_logger_calibration": {"folder": "food_hygiene_logs", "sensitivity": "standard", "label": "Étalonnage enregistreur température"},
     "medical_establishment_decl": {"folder": "medical_establishment_decl", "sensitivity": "standard", "label": "Déclaration établissement dispositifs médicaux"},
@@ -200,16 +200,16 @@ DOC_TYPE_META: Dict[str, Dict[str, str]] = {
     "waste_medical_auth": {"folder": "waste_collection_auth", "sensitivity": "standard", "label": "Autorisation collecte/transport déchets médicaux"},
     "waste_tracking_slip": {"folder": "waste_tracking_registers", "sensitivity": "standard", "label": "Bordereau de suivi des déchets"},
     "passi_provider": {"folder": "it_passi_dgssi", "sensitivity": "standard", "label": "Qualification prestataire PASSI (DGSSI)"},
-    "passi_auditor": {"folder": "it_passi_dgssi", "sensitivity": "sensitive_hr", "label": "Qualification auditeur individuel PASSI"},
+    "passi_auditor": {"folder": "it_passi_dgssi", "sensitivity": "bid_technical_hr", "label": "Qualification auditeur individuel PASSI"},
     "anrt_equipment_approval": {"folder": "it_anrt_approvals", "sensitivity": "standard", "label": "Agrément équipement ANRT"},
     "oem_authorization": {"folder": "it_oem_letters", "sensitivity": "standard", "label": "Lettre d'autorisation constructeur (OEM)"},
     "reseller_certificate": {"folder": "it_oem_letters", "sensitivity": "standard", "label": "Certificat revendeur / partenaire officiel"},
     "transport_vehicle_auth": {"folder": "transport_vehicle_auth", "sensitivity": "standard", "label": "Carte d'autorisation véhicule de transport"},
     "visite_technique": {"folder": "transport_vehicle_auth", "sensitivity": "standard", "label": "Certificat de visite technique"},
     "assurance_vehicule": {"folder": "transport_insurance", "sensitivity": "standard", "label": "Attestation d'assurance véhicule"},
-    "driver_license_hazmat": {"folder": "transport_drivers", "sensitivity": "sensitive_hr", "label": "Permis / qualification chauffeur"},
+    "driver_license_hazmat": {"folder": "transport_drivers", "sensitivity": "bid_technical_hr", "label": "Permis / qualification chauffeur"},
     "technical_reference": {"folder": "technical_references", "sensitivity": "standard", "label": "Attestation de référence technique"},
-    "cv_diploma": {"folder": "hr_qualifications", "sensitivity": "sensitive_hr", "label": "CV / diplôme personnel clé"},
+    "cv_diploma": {"folder": "hr_qualifications", "sensitivity": "bid_technical_hr", "label": "CV / diplôme personnel clé"},
     "calibration_certificate": {"folder": "lab_calibration", "sensitivity": "standard", "label": "Certificat d'étalonnage"},
     "iso_certificate": {"folder": "qualifications_approvals", "sensitivity": "standard", "label": "Certificat ISO"},
     "financial_statements": {"folder": "insurance_finance", "sensitivity": "financial_legal", "label": "États de synthèse / capacité financière"},
@@ -238,9 +238,22 @@ def get_folder_code_for_doc_type(document_type_code: str) -> str:
     return meta.get("folder") or "tender_working_docs"
 
 
+SENSITIVITY_TIERS = ("standard", "bid_technical_hr", "financial_legal", "strict_hr_payroll")
+
+
+def normalize_sensitivity(level: Optional[str]) -> str:
+    """Normalize legacy or free-form sensitivity tags to the 4 canonical tiers."""
+    raw = (level or "standard").strip().lower()
+    if raw == "sensitive_hr":
+        return "strict_hr_payroll"
+    if raw in SENSITIVITY_TIERS:
+        return raw
+    return "standard"
+
+
 def get_sensitivity_for_doc_type(document_type_code: str) -> str:
     meta = DOC_TYPE_META.get(document_type_code) or {}
-    return meta.get("sensitivity") or "standard"
+    return normalize_sensitivity(meta.get("sensitivity") or "standard")
 
 
 def get_label_for_doc_type(document_type_code: str) -> str:

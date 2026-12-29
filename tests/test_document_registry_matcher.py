@@ -135,6 +135,7 @@ def test_enrich_register_reflects_live_vault_status_and_summary():
     assert enriched["tier_summary"] == {
         "vault_total": 2,
         "vault_present": 1,
+        "vault_pending": 0,
         "vault_missing": 1,
         "vault_expired": 0,
         "tender_gen_total": 1,

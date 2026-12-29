@@ -70,6 +70,8 @@ class UpdateUserRoleRequest(BaseModel):
     is_active: Optional[bool] = None
     default_profile: Optional[str] = None
     allowed_profiles: Optional[List[str]] = None
+    functional_role: Optional[str] = None
+    custom_permissions: Optional[List[str]] = None
 
 
 class UpdateDefaultProfileRequest(BaseModel):
@@ -240,6 +242,8 @@ async def list_team_users(
                         token_version=int(getattr(u, "token_version", 1) or 1),
                         default_profile=getattr(u, "default_profile", None) or scope["default_profile"],
                         allowed_profiles=getattr(u, "allowed_profiles", None) or scope["allowed_profiles"],
+                        functional_role=getattr(u, "functional_role", None),
+                        custom_permissions=getattr(u, "custom_permissions", None),
                     )
                 )
             return result_users
@@ -455,6 +459,10 @@ async def update_user_access(
                 db_user.default_profile = scope["default_profile"]
             if hasattr(db_user, "allowed_profiles"):
                 db_user.allowed_profiles = scope["allowed_profiles"]
+            if hasattr(db_user, "functional_role"):
+                db_user.functional_role = (req.functional_role or None)
+            if hasattr(db_user, "custom_permissions"):
+                db_user.custom_permissions = req.custom_permissions
             if hasattr(db_user, "token_version"):
                 db_user.token_version = int(getattr(db_user, "token_version", 1) or 1) + 1
             await session.commit()
@@ -475,6 +483,8 @@ async def update_user_access(
                 token_version=int(getattr(db_user, "token_version", 1) or 1),
                 default_profile=scope["default_profile"],
                 allowed_profiles=scope["allowed_profiles"],
+                functional_role=getattr(db_user, "functional_role", None),
+                custom_permissions=getattr(db_user, "custom_permissions", None),
             )
     except HTTPException:
         raise

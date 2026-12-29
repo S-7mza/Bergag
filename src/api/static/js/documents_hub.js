@@ -318,7 +318,23 @@ window.documentsHubApp = function (initialTab = "readiness") {
       if (this.selectedFolderId) params.set("folder_id", this.selectedFolderId);
       if (this.filterSector) params.set("sector_code", this.filterSector);
       if (this.searchQuery) params.set("q", this.searchQuery);
-      this.documents = (await this._fetchJson(`/api/documents/items?${params.toString()}`)).documents || [];
+      const data = await this._fetchJson(`/api/documents/items?${params.toString()}`);
+      this.documents = data.documents || [];
+      this.restrictedHiddenCount = Number(data.restricted_hidden_count || 0);
+      this.restrictedBySensitivity = data.restricted_by_sensitivity || {};
+    },
+    restrictedHiddenCount: 0,
+    restrictedBySensitivity: {},
+    canVerifySelectedDoc() {
+      const app = Alpine.store("app");
+      const u = app?.currentUser;
+      if (!u) return false;
+      if (u.role === "admin" || app?.hasPermission?.("documents:verify")) return true;
+      const sens = String(this.selectedDoc?.sensitivity_level || "standard").toLowerCase();
+      if (sens === "financial_legal") return Boolean(app?.hasPermission?.("documents:verify_finance"));
+      if (sens === "strict_hr_payroll" || sens === "sensitive_hr") return Boolean(app?.hasPermission?.("documents:verify_hr"));
+      if (sens === "bid_technical_hr") return Boolean(app?.hasPermission?.("documents:verify_hr") || app?.hasPermission?.("documents:verify_tech"));
+      return Boolean(app?.hasPermission?.("documents:verify_tech") || app?.hasPermission?.("documents:verify_finance") || app?.hasPermission?.("documents:verify_hr"));
     },
     async loadRequests() { this.requests = (await this._fetchJson("/api/documents/requests")).requests || []; },
     async loadEntities() { this.entitiesData = await this._fetchJson("/api/documents/entities"); },

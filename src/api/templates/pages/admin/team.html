@@ -3,7 +3,7 @@
 {% block title %}Équipe &amp; RBAC &bull; Administration Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_team.js"></script>
+<script src="/static/js/pages/admin_team.js?v=20261229p8"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -184,6 +184,29 @@
                                 <span x-text="(prof.icon || '🏷️') + ' ' + prof.id"></span>
                             </label>
                         </template>
+                    </div>
+                    <!-- Profil Métier & Permissions Granulaires Coffre Documentaire -->
+                    <div class="pt-2 border-t border-white/[0.06] space-y-2">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <span class="font-semibold text-slate-300">🏛 Profil Coffre &amp; Analyse :</span>
+                            <select x-model="u.functional_role" @change="onFunctionalRoleChange(u)" :disabled="u.role === 'admin'"
+                                    class="bg-[#11141b] border border-white/10 text-slate-200 text-[11px] rounded-lg px-2 py-1 outline-none disabled:opacity-50">
+                                <template x-for="opt in functionalRoleOptions" :key="opt.id">
+                                    <option :value="opt.id" x-text="opt.label"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div x-show="u.role !== 'admin'" class="flex flex-wrap gap-1.5">
+                            <template x-for="perm in granularDocPermOptions" :key="perm.id">
+                                <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#11141b] border border-white/[0.08] cursor-pointer text-[10px]">
+                                    <input type="checkbox"
+                                           :checked="userHasDocPerm(u, perm.id)"
+                                           @change="toggleUserDocPerm(u, perm.id)"
+                                           class="rounded border-slate-700 bg-slate-900 text-cyan-500" />
+                                    <span x-text="perm.label"></span>
+                                </label>
+                            </template>
+                        </div>
                     </div>
                     <div class="flex items-center justify-between pt-1">
                         <a href="/admin/profils" class="text-cyan-400 hover:text-cyan-300 font-semibold">⚙️ Studio YAML &rarr;</a>

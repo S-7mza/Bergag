@@ -82,6 +82,10 @@ function dossierPrepPage(portalId) {
         newCvRole: '',
         newCvDiploma: '',
         newCvYears: 3,
+        hubPersonnel: [],
+        hubPersonnelLoaded: false,
+        loadingHubPersonnel: false,
+        showHubPersonnelPicker: false,
 
         newEqName: '',
         newEqSpecs: '',
@@ -378,6 +382,61 @@ function dossierPrepPage(portalId) {
         async removeProfileCv(idx) {
             this.prep.profiles_needed.splice(idx, 1);
             await this.savePreparation(true);
+        },
+
+        async toggleHubPersonnelPicker() {
+            this.showHubPersonnelPicker = !this.showHubPersonnelPicker;
+            if (this.showHubPersonnelPicker && !this.hubPersonnelLoaded) {
+                await this.loadHubPersonnel();
+            }
+        },
+
+        async loadHubPersonnel() {
+            if (this.loadingHubPersonnel) return;
+            this.loadingHubPersonnel = true;
+            try {
+                const res = await fetch('/api/documents/entities', { credentials: 'same-origin' });
+                if (res.ok) {
+                    const data = await res.json();
+                    this.hubPersonnel = Array.isArray(data.personnel) ? data.personnel : [];
+                    this.hubPersonnelLoaded = true;
+                }
+            } catch {
+                this.hubPersonnel = [];
+            } finally {
+                this.loadingHubPersonnel = false;
+            }
+        },
+
+        async importHubPersonToCv(person) {
+            if (!person) return;
+            if (!Array.isArray(this.prep.profiles_needed)) this.prep.profiles_needed = [];
+            // If an unassigned slot exists, fill it; otherwise append a new internal expert entry
+            const emptySlot = this.prep.profiles_needed.find((c) => !c.candidate_name);
+            if (emptySlot) {
+                emptySlot.candidate_name = person.name || '';
+                emptySlot.source_mode = 'internal';
+                emptySlot.cv_ready = true;
+                emptySlot.hub_person_id = person.id;
+            } else {
+                const role = person.role_title || person.kind || 'Expert interne';
+                this.prep.profiles_needed.push({
+                    id: 'cv_' + Math.random().toString(36).slice(2, 10),
+                    role,
+                    requirement: 'Importé depuis le Coffre RH (Personnel clé)',
+                    min_years: 3,
+                    diploma: '',
+                    source_mode: 'internal',
+                    candidate_name: person.name || '',
+                    candidate_rate_mad: 0,
+                    linkedin_query: this.linkedinUrl(role, ''),
+                    cv_ready: true,
+                    hub_person_id: person.id,
+                    notes: '',
+                });
+            }
+            await this.savePreparation(true);
+            Alpine.store('app')?.showToast?.(`${person.name} ajouté(e) depuis le Coffre RH.`, 'success');
         },
 
         async addEquipment() {

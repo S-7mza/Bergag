@@ -3,7 +3,7 @@
 {% block title %}Préparation Dossier #{{ portal_id }} &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/dossier_prep.js?v=20261227a"></script>
+<script src="/static/js/pages/dossier_prep.js?v=20261229p8"></script>
 {% endblock %}
 
 {% block content %}
@@ -471,9 +471,41 @@
 
             <!-- PHASE 4A — TAB 3: PROFILES & FREELANCER CVs -->
             <div x-show="activeTab === 'cvs'" class="bg-[#11141b] rounded-2xl sm:rounded-3xl border border-white/[0.07] p-3.5 sm:p-5 space-y-3.5 text-xs">
-                <p class="text-slate-400 text-[11px]">
-                    Identifiez les profils exigés par le CPS/RC (équipe interne ou freelance à sourcer sur LinkedIn).
-                </p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="text-slate-400 text-[11px]">
+                        Identifiez les profils exigés par le CPS/RC (équipe interne ou freelance à sourcer sur LinkedIn).
+                    </p>
+                    <button type="button" @click="toggleHubPersonnelPicker()"
+                            class="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold">
+                        <span x-text="showHubPersonnelPicker ? '▾ Masquer le Coffre RH' : '🏛 Importer depuis le Coffre RH'"></span>
+                    </button>
+                </div>
+
+                <!-- Hub CompanyPersonnel Picker -->
+                <div x-show="showHubPersonnelPicker" x-cloak class="rounded-2xl bg-slate-950 border border-indigo-500/30 p-3 space-y-2">
+                    <div class="flex items-center justify-between text-[11px]">
+                        <span class="font-semibold text-indigo-200">Personnel clé enregistré au Coffre Entreprise</span>
+                        <a href="/documents/entities" target="_blank" rel="noopener" class="text-indigo-300 hover:underline">Gérer le personnel →</a>
+                    </div>
+                    <div x-show="loadingHubPersonnel" class="text-slate-400 text-[11px]">Chargement du Coffre RH…</div>
+                    <div x-show="!loadingHubPersonnel && !hubPersonnel.length" class="text-slate-400 text-[11px]">
+                        Aucun personnel enregistré dans le Coffre. Ajoutez vos experts dans <a href="/documents/entities" class="text-emerald-400 underline">Entités &amp; Personnel</a>.
+                    </div>
+                    <div x-show="!loadingHubPersonnel && hubPersonnel.length" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <template x-for="p in hubPersonnel" :key="p.id">
+                            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800">
+                                <div class="min-w-0">
+                                    <div class="font-semibold text-white truncate" x-text="p.name"></div>
+                                    <div class="text-[10px] text-slate-400 truncate" x-text="(p.role_title || p.kind || 'Collaborateur')"></div>
+                                </div>
+                                <button type="button" @click="importHubPersonToCv(p)"
+                                        class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold shrink-0">
+                                    + Affecter
+                                </button>
+                            </div>
+                        </template>
+                    </div>
+                </div>
 
                 <div x-show="(prep.profiles_needed || []).length === 0" class="bg-slate-950 border border-slate-800 rounded-2xl p-5 text-center text-slate-400">
                     Aucun profil spécifique exigé pour l'instant.

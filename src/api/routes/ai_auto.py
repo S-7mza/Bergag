@@ -177,26 +177,47 @@ def _resolve_engine_version(
 async def _load_vault_docs_summary(
     session: AsyncSession,
     tenant_id: uuid.UUID,
+    portal_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Load tenant's permanent Vault documents (CompanyDocument) for 3-tier register matching."""
+    """Load tenant's active Vault documents (permanent + scoped to this tender) for 3-tier matching."""
     try:
+        from sqlalchemy import or_
         from src.models.documents_hub import CompanyDocument
+
+        filters = [
+            CompanyDocument.tenant_id == tenant_id,
+            CompanyDocument.archived_at.is_(None),
+        ]
+        if portal_id is not None:
+            filters.append(
+                or_(
+                    CompanyDocument.is_tender_specific.is_(False),
+                    CompanyDocument.source_portal_id == int(portal_id),
+                )
+            )
+        else:
+            filters.append(CompanyDocument.is_tender_specific.is_(False))
+
         rows = (
             await session.execute(
                 select(
+                    CompanyDocument.id,
                     CompanyDocument.document_type_code,
                     CompanyDocument.title,
                     CompanyDocument.expiry_date,
                     CompanyDocument.verification_status,
-                ).where(CompanyDocument.tenant_id == tenant_id)
+                    CompanyDocument.sensitivity_level,
+                ).where(*filters)
             )
         ).all()
         return [
             {
-                "document_type_code": r[0],
-                "title": r[1],
-                "expiry_date": r[2],
-                "verification_status": r[3],
+                "id": str(r[0]),
+                "document_type_code": r[1],
+                "title": r[2],
+                "expiry_date": r[3],
+                "verification_status": r[4],
+                "sensitivity_level": r[5],
             }
             for r in rows
         ]
@@ -2089,12 +2110,14 @@ async def get_ai_v3_report(
     _report_out = dict(run_row.result_json) if isinstance(run_row.result_json, dict) else run_row.result_json
     if isinstance(_report_out, dict) and isinstance(_report_out.get("documentation"), dict):
         try:
+            from src.api.routes.documents_hub import allowed_sensitivities_for_user
             from src.engine.compliance.registry_matcher import enrich_documentation_register_with_tiers
-            _vault_rows = await _load_vault_docs_summary(session, tenant_id)
+            _vault_rows = await _load_vault_docs_summary(session, tenant_id, portal_id=int(portal_id))
             _report_out["documentation"] = enrich_documentation_register_with_tiers(
                 _report_out.get("documentation"),
                 portal_id=int(portal_id),
                 vault_docs=_vault_rows,
+                allowed_sensitivities=allowed_sensitivities_for_user(user),
             )
         except Exception as _rm_exc:
             logger.debug("Documentation tier enrichment skipped for #%s: %s", portal_id, _rm_exc)
@@ -2308,7 +2331,53 @@ async def patch_ai_v3_document_evidence(
                 )
             reassessed = True
 
+    # Bidirectional sync: mirror evidence status into TenderPreparation.checklist when a prep record exists
+    try:
+        from src.models.preparation import TenderPreparation
+        prep_row = (
+            await session.execute(
+                select(TenderPreparation).where(
+                    TenderPreparation.tenant_id == tenant_id,
+                    TenderPreparation.portal_id == int(portal_id),
+                )
+            )
+        ).scalar_one_or_none()
+        if prep_row is not None:
+            cl = list(prep_row.checklist or [])
+            is_done = doc_row.evidence_status == "PROVIDED_AND_VALID"
+            updated_cl = False
+            doc_name_low = (doc_row.document_name or "").strip().lower()
+            for item in cl:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("document_id") == clean_doc_id or (
+                    doc_name_low and str(item.get("label") or "").strip().lower() == doc_name_low
+                ):
+                    item["done"] = is_done
+                    item["status"] = "ready" if is_done else "todo"
+                    item["evidence_status"] = doc_row.evidence_status
+                    updated_cl = True
+            if updated_cl:
+                prep_row.checklist = cl
+                flag_modified(prep_row, "checklist")
+    except Exception as _sync_exc:
+        logger.debug("Checklist bidirectional sync skipped for #%s: %s", portal_id, _sync_exc)
+
     await session.commit()
+    if isinstance(new_report, dict) and isinstance(new_report.get("documentation"), dict):
+        try:
+            from src.api.routes.documents_hub import allowed_sensitivities_for_user
+            from src.engine.compliance.registry_matcher import enrich_documentation_register_with_tiers
+            _v_ra = await _load_vault_docs_summary(session, tenant_id, portal_id=int(portal_id))
+            new_report = dict(new_report)
+            new_report["documentation"] = enrich_documentation_register_with_tiers(
+                new_report.get("documentation"),
+                portal_id=int(portal_id),
+                vault_docs=_v_ra,
+                allowed_sensitivities=allowed_sensitivities_for_user(user),
+            )
+        except Exception:
+            pass
     return {
         "success": True,
         "portal_id": portal_id,
@@ -4129,10 +4198,14 @@ async def verify_documentation_with_pdfs_endpoint(
 
     # Return dynamically enriched 3-tier + live Vault view
     try:
+        from src.api.routes.documents_hub import allowed_sensitivities_for_user
         from src.engine.compliance.registry_matcher import enrich_documentation_register_with_tiers
-        _v_rows = await _load_vault_docs_summary(session, tenant_id)
+        _v_rows = await _load_vault_docs_summary(session, tenant_id, portal_id=int(portal_id))
         merged_doc_out = enrich_documentation_register_with_tiers(
-            merged_doc, portal_id=int(portal_id), vault_docs=_v_rows
+            merged_doc,
+            portal_id=int(portal_id),
+            vault_docs=_v_rows,
+            allowed_sensitivities=allowed_sensitivities_for_user(user),
         )
     except Exception:
         merged_doc_out = merged_doc

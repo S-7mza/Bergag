@@ -560,6 +560,31 @@ async def execute_server_ai_run(
                     _existing_lp_srv = {}
 
                 _srv_tables = extract_structured_tables_from_archive(raw_archive_result, dce_bundle)
+                hub_matrix_srv = None
+                try:
+                    from src.engine.compliance.tender_matcher import match_tender_against_hub
+                    _caution_srv = (
+                        float(ao_detail.caution_provisoire_mad)
+                        if (ao_detail and getattr(ao_detail, "caution_provisoire_mad", None))
+                        else None
+                    )
+                    _dce_txt_srv = str((dce_bundle or {}).get("combined_text") or "")[:24000]
+                    hub_matrix_srv = await match_tender_against_hub(
+                        session,
+                        tenant_id=tenant_id,
+                        portal_id=int(portal_id),
+                        source_type=source_type,
+                        title=str(getattr(t, "title", None) or ""),
+                        deadline_at=getattr(t, "deadline_at", None),
+                        dce_text=_dce_txt_srv,
+                        caution_required_mad=_caution_srv,
+                        persist=True,
+                    )
+                    for k, v in (hub_matrix_srv.get("v3_evidence_overrides") or {}).items():
+                        evidence_overrides.setdefault(k, v)
+                except Exception as _hm_exc:
+                    logger.debug("Hub compliance match skipped in server_run for #%s: %s", portal_id, _hm_exc)
+
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
                     source_type=source_type,
@@ -571,6 +596,7 @@ async def execute_server_ai_run(
                     target_margin_pct=target_margin_pct,
                     config=cfg,
                     evidence_overrides=evidence_overrides,
+                    hub_compliance_matrix=hub_matrix_srv,
                     bpde_overrides=_bpde_overrides_srv or None,
                     structured_tables=_srv_tables or None,
                     defer_bpde_reprice=True,

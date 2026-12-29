@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import io
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 import uuid
 import zipfile
 
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.compliance.acquisition_service import generate_acquisition_draft_docx
 from src.engine.compliance.bootstrap import ensure_primary_company_entity
+from src.engine.compliance.taxonomy import normalize_sensitivity
 from src.engine.compliance.tender_matcher import match_tender_against_hub
 from src.models.documents_hub import (
     CompanyDocument,
@@ -66,6 +67,7 @@ async def build_ao_admin_pack_zip(
     caution_required_mad: Optional[float] = None,
     award_delivery_offset_days: int = 30,
     allow_incomplete: bool = False,
+    allowed_sensitivities: Optional[Set[str]] = None,
     storage: Optional[VaultStorageService] = None,
 ) -> Dict[str, Any]:
     """Builds a portal-slot-ordered administrative ZIP pack with manifest & pre-flight gate."""
@@ -106,6 +108,8 @@ async def build_ao_admin_pack_zip(
     }
     slot_files: List[Dict[str, Any]] = []
     included_log: List[Dict[str, Any]] = []
+    restricted_log: List[Dict[str, Any]] = []
+    norm_allowed = {normalize_sensitivity(s) for s in allowed_sensitivities} if allowed_sensitivities is not None else None
 
     if matched_doc_ids:
         docs = (
@@ -130,6 +134,14 @@ async def build_ao_admin_pack_zip(
         } if ver_ids else {}
 
         for d in docs:
+            doc_sens = normalize_sensitivity(d.sensitivity_level)
+            if norm_allowed is not None and doc_sens not in norm_allowed:
+                restricted_log.append({
+                    "document_type_code": d.document_type_code,
+                    "sensitivity_level": doc_sens,
+                    "status": "RESTRICTED_OWNER_ACTION_REQUIRED",
+                })
+                continue
             ver = versions.get(d.current_version_id) if d.current_version_id else None
             if not ver:
                 continue
@@ -195,6 +207,7 @@ async def build_ao_admin_pack_zip(
             "blockers": blockers,
             "summary": matrix["summary"],
             "included_documents": included_log,
+            "restricted_documents": restricted_log,
             "generated_drafts": [name for name, _ in extra_drafts],
             "warning": "Pack préparatoire indicatif. Vérifiez et signez électroniquement chaque pièce sur marchespublics.gov.ma.",
         }
@@ -211,6 +224,12 @@ async def build_ao_admin_pack_zip(
         ]
         for inc in included_log:
             md_lines.append(f"- `{inc['document_type_code']}` — {inc['title']} (v{inc['version']}, sha256 `{inc['sha256'][:10]}`)")
+        if restricted_log:
+            md_lines.extend(["", "## Pièces confidentielles non extraites (action propriétaire requise)"])
+            for rdoc in restricted_log:
+                md_lines.append(
+                    f"- `{rdoc['document_type_code']}` — **{rdoc['status']}** (niveau `{rdoc['sensitivity_level']}` : demander l'export au profil autorisé Finance / RH / DG)"
+                )
         if extra_drafts:
             md_lines.extend(["", "## Brouillons générés (à relire et signer)"])
             for name, _ in extra_drafts:
@@ -228,6 +247,7 @@ async def build_ao_admin_pack_zip(
         "filename": filename,
         "zip_bytes": out_buf.getvalue(),
         "included_count": len(included_log),
+        "restricted_count": len(restricted_log),
         "drafts_count": len(extra_drafts),
         "blockers_count": len(blockers),
         "incomplete": bool(blockers),

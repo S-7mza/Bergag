@@ -13,12 +13,22 @@ document.addEventListener('alpine:init', () => {
             notification_email: '',
             needs_notification_email: false,
             role: 'viewer',
+            functional_role: '',
             title: '',
             tenant_id: 'default',
             is_platform_admin: false,
             default_profile: '',
             allowed_profiles: ['*'],
             permissions: [],
+        },
+        get user() {
+            return this.currentUser;
+        },
+        hasPermission(perm) {
+            const u = this.currentUser || {};
+            if (u.role === 'admin') return true;
+            const perms = Array.isArray(u.permissions) ? u.permissions : [];
+            return perms.includes('*') || perms.includes(perm);
         },
         notifEmailBannerDismissed: false,
         authModalOpen: false,

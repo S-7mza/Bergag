@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261229p7"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p8"></script>
 {% endblock %}
 
 {% block content %}
@@ -1010,6 +1010,7 @@
                             <button type="button" @click="setLens('gm')" :class="activeLens === 'gm' ? 'bg-emerald-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">GM</button>
                             <button type="button" @click="setLens('cfo')" :class="activeLens === 'cfo' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">CFO</button>
                             <button type="button" @click="setLens('presales')" :class="activeLens === 'presales' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">Avant-Vente</button>
+                            <button type="button" @click="setLens('compliance')" :class="activeLens === 'compliance' ? 'bg-amber-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-lg">Juridique/RH</button>
                         </div>
                     </nav>
 
@@ -1231,7 +1232,8 @@
                                     <span x-show="canEditEvidence" class="text-[11px] text-emerald-300">
                                         ✓ Modifier un statut recalcule instantanément le verdict (0 coût IA)
                                     </span>
-                                    <a :href="'/api/dossier/' + portalId + '/preparer/download/pack_enveloppes_zip'"
+                                    <a x-show="canEditEvidence"
+                                       :href="'/api/dossier/' + portalId + '/preparer/download/pack_enveloppes_zip'"
                                        class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold whitespace-nowrap">
                                         ⬇ Pack ZIP par Enveloppes (1692-23)
                                     </a>
@@ -1264,7 +1266,14 @@
                                         class="px-2.5 py-1 rounded-lg border font-semibold transition"
                                         :class="docTierFilter === 'EXTERNAL' ? 'bg-amber-500/30 text-amber-100 border-amber-400' : 'bg-slate-950 border-slate-800 text-amber-300 hover:border-amber-500/40'"
                                         x-text="'🏦 Externe · Portail / Tiers (' + (documentation.tier_summary?.external_total || 0) + ')'"></button>
-                                <a href="/documents" target="_blank" rel="noopener"
+                                <button type="button"
+                                        x-show="activeLens && activeLens !== 'all' && activeLens !== 'gm'"
+                                        @click="docPriorityOnly = !docPriorityOnly"
+                                        class="px-2.5 py-1 rounded-lg border font-semibold transition"
+                                        :class="docPriorityOnly ? 'bg-cyan-500/30 text-cyan-100 border-cyan-400' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-cyan-500/40'">
+                                    <span x-text="docPriorityOnly ? '★ Mes pièces prioritaires (actif)' : '☆ Mes pièces prioritaires'"></span>
+                                </button>
+                                <a :href="'/documents?return_to=' + encodeURIComponent(window.location.pathname)"
                                    class="ml-auto text-[10px] font-semibold text-indigo-300 hover:underline whitespace-nowrap">
                                     Gérer mon Coffre →
                                 </a>
@@ -1319,6 +1328,35 @@
                                                                       class="px-1.5 py-0.5 rounded border text-[9px] font-semibold"
                                                                       :class="vaultBadgeClass(doc.vault_status)"
                                                                       x-text="vaultBadgeLabel(doc.vault_status)"></span>
+                                                                <span x-show="doc.access_restricted"
+                                                                      class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[9px] font-semibold">
+                                                                    🔒 Accès restreint
+                                                                </span>
+                                                                <a x-show="doc.matched_vault_doc_id && !doc.access_restricted"
+                                                                   :href="'/api/documents/items/' + doc.matched_vault_doc_id + '/download'"
+                                                                   target="_blank" rel="noopener"
+                                                                   class="px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[10px] font-semibold whitespace-nowrap">
+                                                                    👁️ Voir PDF
+                                                                </a>
+                                                                <button type="button"
+                                                                        x-show="doc.vault_status === 'AWAITING_VERIFICATION' && canVerifyVaultDocs && doc.matched_vault_doc_id && !doc.access_restricted"
+                                                                        :disabled="confirmingVaultDocId === doc.matched_vault_doc_id"
+                                                                        @click="confirmVaultDoc(doc)"
+                                                                        class="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold whitespace-nowrap disabled:opacity-50">
+                                                                    ✓ Confirmer
+                                                                </button>
+                                                                <button type="button"
+                                                                        x-show="canEditEvidence && !doc.access_restricted && ['MISSING_IN_VAULT', 'EXPIRED', 'EXPIRING_SOON'].includes(doc.vault_status)"
+                                                                        @click="openInlineVaultUpload(doc)"
+                                                                        class="px-1.5 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[10px] font-semibold whitespace-nowrap">
+                                                                    ⬆ Déposer
+                                                                </button>
+                                                                <button type="button"
+                                                                        x-show="canEditEvidence && (doc.access_restricted || ['MISSING_IN_VAULT', 'EXPIRED'].includes(doc.vault_status))"
+                                                                        @click="requestVaultDoc(doc)"
+                                                                        class="px-1.5 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[10px] font-semibold whitespace-nowrap"
+                                                                        x-text="doc.access_restricted ? '📩 Demander accès' : '📝 Demander'">
+                                                                </button>
                                                                 <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[9px] font-bold">PDF</span>
                                                                 <button type="button"
                                                                         @click="toggleDocGuide(grp.key + '-' + dIdx)"
@@ -2604,6 +2642,40 @@
                             class="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-slate-500 text-slate-300 text-xs font-semibold disabled:opacity-50">
                         Continuer sans DCE (métadonnées seules)
                     </button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- Inline Vault Upload Modal (Tab 2 <-> Hub bridge) -->
+    <template x-if="inlineVaultDoc">
+        <div class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" @click.self="inlineVaultDoc = null">
+            <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-3 text-xs shadow-2xl">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <h3 class="text-sm font-bold text-white">Déposer dans le Coffre</h3>
+                        <p class="text-[11px] text-slate-400 mt-0.5" x-text="inlineVaultDoc?.document_name || inlineVaultDoc?.canonical_code"></p>
+                    </div>
+                    <button type="button" @click="inlineVaultDoc = null" class="text-slate-400 hover:text-white text-sm">✕</button>
+                </div>
+                <div class="space-y-1.5 text-[11px]">
+                    <label class="flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer"
+                           :class="inlineVaultScope === 'vault' ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
+                        <input type="radio" value="vault" x-model="inlineVaultScope" class="mt-0.5">
+                        <span><strong>🏛 Coffre permanent (réutilisable)</strong><br>Partagé automatiquement sur tous vos futurs AO et BDC.</span>
+                    </label>
+                    <label class="flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer"
+                           :class="inlineVaultScope === 'tender' ? 'border-cyan-500/60 bg-cyan-500/10 text-cyan-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
+                        <input type="radio" value="tender" x-model="inlineVaultScope" class="mt-0.5">
+                        <span><strong>📄 Spécifique à ce marché #<span x-text="portalId"></span></strong><br>Isolé à cette consultation (caution, acte d'engagement, BPDE).</span>
+                    </label>
+                </div>
+                <input type="file" @change="inlineVaultFile = $event.target.files[0]" class="w-full text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-2">
+                <div class="flex justify-end gap-2 pt-1">
+                    <button type="button" @click="inlineVaultDoc = null" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold">Annuler</button>
+                    <button type="button" @click="submitInlineVaultUpload()" :disabled="!inlineVaultFile || inlineVaultUploading"
+                            class="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold disabled:opacity-50"
+                            x-text="inlineVaultUploading ? 'Envoi…' : 'Téléverser &amp; lier'"></button>
                 </div>
             </div>
         </div>

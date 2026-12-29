@@ -512,13 +512,17 @@ def enrich_documentation_register_with_tiers(
     *,
     portal_id: int,
     vault_docs: Optional[List[Dict[str, Any]]] = None,
+    allowed_sensitivities: Optional[set] = None,
     today: Optional[date] = None,
 ) -> Dict[str, Any]:
     """Enrich every document entry in the 4+1 register with tier, envelope, guide, templates, and live Vault status."""
+    from src.engine.compliance.taxonomy import get_sensitivity_for_doc_type, normalize_sensitivity
+
     reg = dict(documentation or {})
     if not reg:
         return reg
     ref_today = today or date.today()
+    norm_allowed = {normalize_sensitivity(s) for s in allowed_sensitivities} if allowed_sensitivities is not None else None
 
     # Build Vault lookup by canonical document_type_code (keep best status if multiple versions)
     vault_by_code: Dict[str, Dict[str, Any]] = {}
@@ -540,23 +544,33 @@ def enrich_documentation_register_with_tiers(
             st = "EXPIRED"
         elif v_status in ("rejected", "invalid"):
             st = "EXPIRED"
+        elif v_status not in ("confirmed", "verified"):
+            st = "AWAITING_VERIFICATION"
         elif exp_date and (exp_date - ref_today).days <= 30:
             st = "EXPIRING_SOON"
         else:
             st = "PRESENT_VALID"
 
+        doc_sens = normalize_sensitivity(vd.get("sensitivity_level") or get_sensitivity_for_doc_type(code))
+        is_restricted = norm_allowed is not None and doc_sens not in norm_allowed
+
         prev = vault_by_code.get(code)
-        rank = {"PRESENT_VALID": 3, "EXPIRING_SOON": 2, "EXPIRED": 1}
+        rank = {"PRESENT_VALID": 4, "EXPIRING_SOON": 3, "AWAITING_VERIFICATION": 2, "EXPIRED": 1}
         if prev is None or rank.get(st, 0) > rank.get(prev["status"], 0):
             vault_by_code[code] = {
+                "id": None if is_restricted else (str(vd.get("id")) if vd.get("id") else None),
                 "status": st,
-                "title": vd.get("title"),
+                "verification_status": v_status,
+                "sensitivity_level": doc_sens,
+                "access_restricted": is_restricted,
+                "title": None if is_restricted else vd.get("title"),
                 "expiry_date": exp_date.isoformat() if exp_date else None,
             }
 
     summary = {
         "vault_total": 0,
         "vault_present": 0,
+        "vault_pending": 0,
         "vault_missing": 0,
         "vault_expired": 0,
         "tender_gen_total": 0,
@@ -587,6 +601,7 @@ def enrich_documentation_register_with_tiers(
             out["guide"] = m["guide"]
             out["templates"] = m["templates"]
 
+            default_sens = get_sensitivity_for_doc_type(m["canonical_code"])
             vinfo = vault_by_code.get(m["canonical_code"])
             # Check vault status for VAULT items AND external reusable docs (fiscale, cnss, modele 9, assurances)
             checks_vault = m["tier"] == "VAULT" or m["canonical_code"] in (
@@ -602,17 +617,30 @@ def enrich_documentation_register_with_tiers(
                     out["vault_status"] = vinfo["status"]
                     out["vault_expiry_date"] = vinfo["expiry_date"]
                     out["vault_doc_title"] = vinfo["title"]
+                    out["matched_vault_doc_id"] = vinfo["id"]
+                    out["vault_verification_status"] = vinfo["verification_status"]
+                    out["vault_sensitivity_level"] = vinfo["sensitivity_level"]
+                    out["access_restricted"] = vinfo["access_restricted"]
                 else:
                     out["vault_status"] = "MISSING_IN_VAULT"
                     out["vault_expiry_date"] = None
                     out["vault_doc_title"] = None
+                    out["matched_vault_doc_id"] = None
+                    out["vault_verification_status"] = None
+                    out["vault_sensitivity_level"] = default_sens
+                    out["access_restricted"] = bool(norm_allowed is not None and default_sens not in norm_allowed)
             else:
                 out["vault_status"] = "NOT_APPLICABLE"
+                out["matched_vault_doc_id"] = None
+                out["vault_sensitivity_level"] = default_sens
+                out["access_restricted"] = False
 
             if m["tier"] == "VAULT":
                 summary["vault_total"] += 1
                 if out["vault_status"] == "PRESENT_VALID":
                     summary["vault_present"] += 1
+                elif out["vault_status"] == "AWAITING_VERIFICATION":
+                    summary["vault_pending"] += 1
                 elif out["vault_status"] in ("EXPIRED", "EXPIRING_SOON"):
                     summary["vault_expired"] += 1
                 else:

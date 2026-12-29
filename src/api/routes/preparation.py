@@ -1078,7 +1078,102 @@ async def download_preparation_document(
             elif doc_type == "pv_reception_docx":
                 fname, content, media_type = f"PV_Reception_{portal_id}.docx", et.generate_pv_reception_docx(tender, state, company, final=final), docx_mime
             else:
-                fname, content = et.generate_envelope_pack_zip(tender, state, company, final=final)
+                # Unified 1692-23 Pack: merge verified, sensitivity-permitted Vault PDFs with generated templates
+                vault_files_pack: List[Dict[str, Any]] = []
+                manifest_md_pack: Optional[str] = None
+                try:
+                    import re as _re_pack
+                    import uuid as _uuid_pack
+                    from src.api.routes.documents_hub import allowed_sensitivities_for_user
+                    from src.engine.compliance.taxonomy import normalize_sensitivity
+                    from src.engine.compliance.tender_matcher import match_tender_against_hub
+                    from src.models.documents_hub import CompanyDocument, CompanyDocumentVersion
+                    from src.services.vault_storage import VaultStorageService
+
+                    _allowed_s = allowed_sensitivities_for_user(current_user)
+                    _mx = await match_tender_against_hub(
+                        session,
+                        tenant_id=current_user.tenant_id,
+                        portal_id=portal_id,
+                        source_type=getattr(tender, "source_type", None) or "ao",
+                        title=getattr(tender, "title", None) or "",
+                        deadline_at=getattr(tender, "deadline_at", None),
+                        persist=False,
+                    )
+                    _matched_ids = {
+                        _uuid_pack.UUID(r["matched_document_id"])
+                        for r in (_mx.get("rows") or [])
+                        if r.get("matched_document_id") and r.get("compliance_status") == "compliant"
+                    }
+                    _manifest_lines = [
+                        f"# Manifeste Coffre Entreprise — Consultation #{portal_id}",
+                        f"- **Conformes :** {_mx.get('summary', {}).get('compliant', 0)} | **Absents :** {_mx.get('summary', {}).get('missing_from_hub', 0)} | **À risque :** {_mx.get('summary', {}).get('expired_or_at_risk', 0)}",
+                        "",
+                        "## Pièces vérifiées incluses dans ce pack",
+                    ]
+                    _restricted_lines: List[str] = []
+                    if _matched_ids:
+                        _vstorage = VaultStorageService()
+                        _vdocs = (
+                            await session.execute(
+                                select(CompanyDocument).where(
+                                    CompanyDocument.tenant_id == current_user.tenant_id,
+                                    CompanyDocument.id.in_(_matched_ids),
+                                )
+                            )
+                        ).scalars().all()
+                        _ver_ids = [d.current_version_id for d in _vdocs if d.current_version_id]
+                        _vmap = {
+                            v.id: v
+                            for v in (
+                                await session.execute(
+                                    select(CompanyDocumentVersion).where(
+                                        CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                                        CompanyDocumentVersion.id.in_(_ver_ids),
+                                    )
+                                )
+                            ).scalars().all()
+                        } if _ver_ids else {}
+                        for _d in _vdocs:
+                            _ns = normalize_sensitivity(_d.sensitivity_level)
+                            if _ns not in _allowed_s:
+                                _restricted_lines.append(
+                                    f"- `{_d.document_type_code}` — **RESTRICTED_OWNER_ACTION_REQUIRED** (niveau `{_ns}`)"
+                                )
+                                continue
+                            _v = _vmap.get(_d.current_version_id) if _d.current_version_id else None
+                            if not _v:
+                                continue
+                            try:
+                                _blob = _vstorage.read_bytes(current_user.tenant_id, _v.storage_rel_path)
+                            except FileNotFoundError:
+                                continue
+                            _safe_fn = _re_pack.sub(r"[^A-Za-z0-9._-]+", "_", f"{_d.document_type_code}_{_v.file_name}").strip("_")[:90]
+                            if _d.document_type_code in ("cv_diploma", "technical_reference", "iso_certificate", "passi_auditor", "oem_authorization", "reseller_certificate"):
+                                _slot = "env2"
+                            elif _d.document_type_code in ("attestation_fiscale", "attestation_cnss", "rc_modele_9", "assurance_rc_pro", "assurance_accidents_travail", "rib"):
+                                _slot = "post_award"
+                            else:
+                                _slot = "env1"
+                            vault_files_pack.append({"name": _safe_fn, "content": _blob, "folder_slot": _slot})
+                            _manifest_lines.append(f"- `{_d.document_type_code}` — {_d.title} (v{_v.version_number}) → `{_slot}`")
+                    if not vault_files_pack:
+                        _manifest_lines.append("- *(Aucune pièce vérifiée correspondante dans le Coffre pour votre profil)*")
+                    if _restricted_lines:
+                        _manifest_lines.extend(["", "## Pièces confidentielles non extraites (action propriétaire requise)"])
+                        _manifest_lines.extend(_restricted_lines)
+                    manifest_md_pack = "\n".join(_manifest_lines)
+                except Exception as _vp_exc:
+                    logger.debug("Unified pack Vault merge skipped for #%s: %s", portal_id, _vp_exc)
+
+                fname, content = et.generate_envelope_pack_zip(
+                    tender,
+                    state,
+                    company,
+                    final=final,
+                    vault_files=vault_files_pack,
+                    compliance_manifest_md=manifest_md_pack,
+                )
                 media_type = "application/zip"
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
