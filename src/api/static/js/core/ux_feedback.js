@@ -56,21 +56,44 @@
     window.bergagStartNavFeedback = startNavBar;
     window.bergagResetNavUI = resetNavUI;
 
+    const LIST_PATHS = ['/', '/pipeline', '/radar'];
+    function rememberListUrlIfApplicable() {
+        try {
+            const p = window.location.pathname || '/';
+            if (LIST_PATHS.includes(p)) {
+                sessionStorage.setItem('bergag_last_list_url', p + (window.location.search || ''));
+            }
+        } catch (e) {}
+    }
+    rememberListUrlIfApplicable();
+
+    window.bergagGetLastListUrl = function (fallback) {
+        try {
+            const saved = sessionStorage.getItem('bergag_last_list_url');
+            if (saved && saved.startsWith('/') && !saved.startsWith('//')) return saved;
+        } catch (e) {}
+        return fallback || '/';
+    };
+
     window.bergagGoBack = function (fallbackUrl, triggerEl) {
-        const target = fallbackUrl || '/';
+        const target = window.bergagGetLastListUrl(fallbackUrl || '/');
         if (triggerEl) {
             triggerEl.classList.add('is-navigating');
         }
         startNavBar();
 
         let sameOriginRef = false;
+        let refIsTenderStep = false;
         try {
             if (document.referrer) {
-                sameOriginRef = new URL(document.referrer).origin === window.location.origin;
+                const refUrl = new URL(document.referrer);
+                sameOriginRef = refUrl.origin === window.location.origin;
+                refIsTenderStep = /^\/(ao|avis|dossier)\/\d+/.test(refUrl.pathname || '');
             }
         } catch (e) {}
 
-        if (sameOriginRef && window.history.length > 1) {
+        // Avoid ping-ponging between Detail <-> Analysis <-> Prep of the same tender
+        if (sameOriginRef && !refIsTenderStep && window.history.length > 1) {
             let leftPage = false;
             const onLeave = () => {
                 leftPage = true;
@@ -102,6 +125,17 @@
             return;
         }
         if (anchor.hasAttribute('download') || anchor.hasAttribute('data-spa-nav') || (anchor.target && anchor.target !== '_self')) {
+            return;
+        }
+
+        rememberListUrlIfApplicable();
+
+        if (anchor.hasAttribute('data-return-list')) {
+            e.preventDefault();
+            const listTarget = window.bergagGetLastListUrl(href || '/');
+            anchor.classList.add('is-navigating');
+            startNavBar();
+            window.location.assign(listTarget);
             return;
         }
 

@@ -584,6 +584,7 @@ async def list_documents(
     entity_id: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
     include_tender_specific: bool = Query(default=False),
+    portal_id: Optional[int] = Query(default=None),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -591,7 +592,12 @@ async def list_documents(
         CompanyDocument.tenant_id == current_user.tenant_id,
         CompanyDocument.archived_at.is_(None),
     )
-    if not include_tender_specific:
+    if portal_id is not None:
+        stmt = stmt.where(
+            CompanyDocument.is_tender_specific.is_(True),
+            CompanyDocument.source_portal_id == int(portal_id),
+        )
+    elif not include_tender_specific:
         stmt = stmt.where(CompanyDocument.is_tender_specific.is_(False))
     if sector_code:
         stmt = stmt.where(CompanyDocument.sector_code == sector_code)

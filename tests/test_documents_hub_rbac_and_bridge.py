@@ -166,3 +166,34 @@ def test_unified_envelope_pack_merges_vault_files_and_manifest():
         assert "00_MANIFESTE_CONFORMITE_COFFRE.md" in names
         assert "01_Enveloppe_Admin_Tech/Coffre/statuts_societe_statuts.pdf" in names
         assert "02_Enveloppe_Offre_Technique/Coffre/cv_diploma_expert.pdf" in names
+
+
+def test_unified_envelope_pack_prioritizes_uploaded_signed_deliverable_over_raw_template():
+    tender = SimpleNamespace(
+        portal_id=437825,
+        reference="AO-12/2026",
+        title="Plateforme IA",
+        buyer="Ministère Test",
+        source_type="ao",
+        deadline_at=None,
+    )
+    prep = {"items": [], "checklist": [], "profiles_needed": []}
+    company = {"legal_name": "Bergag SARL", "ice": "001234567000012"}
+    _, zbytes = generate_envelope_pack_zip(
+        tender,
+        prep,
+        company,
+        uploaded_overrides={
+            "acte_engagement": {
+                "filename": "Acte_Engagement_Signe.pdf",
+                "content": b"%PDF-1.4 signed AE",
+                "version": 2,
+            }
+        },
+    )
+    with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+        names = set(zf.namelist())
+        assert "03_Enveloppe_Offre_Financiere/v2_Acte_Engagement_Signe.pdf" in names
+        # Raw auto-generated Acte_Engagement_*.docx must NOT coexist with the user's signed v2 PDF
+        assert not any(n.startswith("03_Enveloppe_Offre_Financiere/Acte_Engagement_") for n in names)
+        assert zf.read("03_Enveloppe_Offre_Financiere/v2_Acte_Engagement_Signe.pdf") == b"%PDF-1.4 signed AE"

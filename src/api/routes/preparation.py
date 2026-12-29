@@ -1078,8 +1078,9 @@ async def download_preparation_document(
             elif doc_type == "pv_reception_docx":
                 fname, content, media_type = f"PV_Reception_{portal_id}.docx", et.generate_pv_reception_docx(tender, state, company, final=final), docx_mime
             else:
-                # Unified 1692-23 Pack: merge verified, sensitivity-permitted Vault PDFs with generated templates
+                # Unified 1692-23 Pack: merge user's re-uploaded tender deliverables (priority over raw templates) + verified Vault PDFs
                 vault_files_pack: List[Dict[str, Any]] = []
+                uploaded_overrides_pack: Dict[str, Dict[str, Any]] = {}
                 manifest_md_pack: Optional[str] = None
                 try:
                     import re as _re_pack
@@ -1091,6 +1092,59 @@ async def download_preparation_document(
                     from src.services.vault_storage import VaultStorageService
 
                     _allowed_s = allowed_sensitivities_for_user(current_user)
+                    _vstorage = VaultStorageService()
+
+                    # 1. Load tender-specific re-uploaded/signed deliverables (highest priority in Pack Final)
+                    _override_codes = {"declaration_honneur", "technical_offer", "acte_engagement", "bpde", "devis_bdc"}
+                    _tdocs = (
+                        await session.execute(
+                            select(CompanyDocument)
+                            .where(
+                                CompanyDocument.tenant_id == current_user.tenant_id,
+                                CompanyDocument.archived_at.is_(None),
+                                CompanyDocument.is_tender_specific.is_(True),
+                                CompanyDocument.source_portal_id == int(portal_id),
+                                CompanyDocument.document_type_code.in_(_override_codes),
+                            )
+                            .order_by(CompanyDocument.updated_at.desc())
+                        )
+                    ).scalars().all()
+                    _tver_ids = [d.current_version_id for d in _tdocs if d.current_version_id]
+                    _tvmap = {
+                        v.id: v
+                        for v in (
+                            await session.execute(
+                                select(CompanyDocumentVersion).where(
+                                    CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                                    CompanyDocumentVersion.id.in_(_tver_ids),
+                                )
+                            )
+                        ).scalars().all()
+                    } if _tver_ids else {}
+                    _override_lines: List[str] = []
+                    for _td in _tdocs:
+                        if _td.document_type_code in uploaded_overrides_pack:
+                            continue
+                        if normalize_sensitivity(_td.sensitivity_level) not in _allowed_s:
+                            continue
+                        _tv = _tvmap.get(_td.current_version_id) if _td.current_version_id else None
+                        if not _tv:
+                            continue
+                        try:
+                            _tblob = _vstorage.read_bytes(current_user.tenant_id, _tv.storage_rel_path)
+                        except FileNotFoundError:
+                            continue
+                        _tsafe = _re_pack.sub(r"[^A-Za-z0-9._-]+", "_", _tv.file_name or f"{_td.document_type_code}.pdf").strip("_")[:90]
+                        uploaded_overrides_pack[_td.document_type_code] = {
+                            "filename": _tsafe,
+                            "content": _tblob,
+                            "version": _tv.version_number,
+                        }
+                        _override_lines.append(
+                            f"- `{_td.document_type_code}` — **VERSION MODIFIÉE/SIGNÉE v{_tv.version_number}** (`{_tsafe}`, remplace le modèle vierge)"
+                        )
+
+                    # 2. Match verified permanent Vault PDFs
                     _mx = await match_tender_against_hub(
                         session,
                         tenant_id=current_user.tenant_id,
@@ -1109,11 +1163,14 @@ async def download_preparation_document(
                         f"# Manifeste Coffre Entreprise — Consultation #{portal_id}",
                         f"- **Conformes :** {_mx.get('summary', {}).get('compliant', 0)} | **Absents :** {_mx.get('summary', {}).get('missing_from_hub', 0)} | **À risque :** {_mx.get('summary', {}).get('expired_or_at_risk', 0)}",
                         "",
-                        "## Pièces vérifiées incluses dans ce pack",
                     ]
+                    if _override_lines:
+                        _manifest_lines.append("## Livrables modifiés / signés inclus en priorité")
+                        _manifest_lines.extend(_override_lines)
+                        _manifest_lines.append("")
+                    _manifest_lines.append("## Pièces vérifiées du Coffre incluses dans ce pack")
                     _restricted_lines: List[str] = []
                     if _matched_ids:
-                        _vstorage = VaultStorageService()
                         _vdocs = (
                             await session.execute(
                                 select(CompanyDocument).where(
@@ -1135,6 +1192,8 @@ async def download_preparation_document(
                             ).scalars().all()
                         } if _ver_ids else {}
                         for _d in _vdocs:
+                            if _d.document_type_code in uploaded_overrides_pack:
+                                continue
                             _ns = normalize_sensitivity(_d.sensitivity_level)
                             if _ns not in _allowed_s:
                                 _restricted_lines.append(
@@ -1172,6 +1231,7 @@ async def download_preparation_document(
                     company,
                     final=final,
                     vault_files=vault_files_pack,
+                    uploaded_overrides=uploaded_overrides_pack,
                     compliance_manifest_md=manifest_md_pack,
                 )
                 media_type = "application/zip"

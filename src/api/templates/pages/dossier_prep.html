@@ -3,7 +3,7 @@
 {% block title %}Préparation Dossier #{{ portal_id }} &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/dossier_prep.js?v=20261229p8"></script>
+<script src="/static/js/pages/dossier_prep.js?v=20261229p9"></script>
 {% endblock %}
 
 {% block content %}
@@ -19,6 +19,7 @@
 
     <template x-if="!loading && tender">
         <div class="space-y-3">
+            {% with ws_step='preparer', ws_source='' %}{% include "partials/tender_workspace_bar.html" %}{% endwith %}
             <!-- PHASE 1A: Slim Sticky Command Bar (Always visible, 1 line) -->
             <div class="sticky top-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-2xl px-3 py-2 shadow-xl flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
@@ -59,9 +60,9 @@
                             <span>&rarr;</span>
                         </a>
                         <div class="border-t border-white/10 my-1"></div>
-                        <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_submission_zip', `Dossier_Soumission_Portail_${portalId}.zip`)" :disabled="!!downloading"
+                        <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_enveloppes_zip', `Pack_Soumission_1692-23_${portalId}.zip`)" :disabled="!!downloading"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-500/15 text-emerald-300 text-xs font-semibold flex items-center gap-2">
-                            <span>Pack Soumission Portail (.ZIP)</span>
+                            <span>Pack Soumission Final (1692-23 .ZIP)</span>
                         </button>
                         <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_internal_zip', `Dossier_Interne_Confidentiel_${portalId}.zip`)" :disabled="!!downloading"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-500/15 text-amber-200 text-xs font-semibold flex items-center gap-2">
@@ -652,7 +653,7 @@
                     <a href="/admin/profil-entreprise" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-[11px]">Profil Entreprise →</a>
                 </div>
 
-                <!-- Hero Actions First (External submission ZIP strictly separated from internal costing/RFQ!) -->
+                <!-- Hero Actions First (Canonical 1692-23 Submission Pack strictly separated from Internal Confidential Pack) -->
                 <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-950 border border-emerald-500/30">
                     <div class="sm:order-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                         <button type="button" @click="downloadDoc('pack_internal_zip', `Dossier_Interne_Confidentiel_${portalId}.zip`)" :disabled="!!downloading"
@@ -660,10 +661,10 @@
                                 title="Confidentiel : calcul interne, marges, preuves de prix & demandes de devis fournisseurs">
                             <span x-text="downloading === 'pack_internal_zip' ? '⏳ Interne...' : '🔒 Pack Interne (.ZIP)'"></span>
                         </button>
-                        <button type="button" @click="downloadDoc('pack_submission_zip', `Dossier_Soumission_Portail_${portalId}.zip`)" :disabled="!!downloading"
+                        <button type="button" @click="downloadDoc('pack_enveloppes_zip', `Pack_Soumission_1692-23_${portalId}.zip`)" :disabled="!!downloading"
                                 class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm"
-                                title="Pièces externes uniquement (aucun coût interne, marge ou RFQ)">
-                            <span x-text="downloading === 'pack_submission_zip' ? '⏳ Génération ZIP...' : '📦 Pack Soumission Portail (.ZIP)'"></span>
+                                title="Pack Soumission Final Arrêté 1692-23 : priorise vos versions modifiées/signées + pièces vérifiées du Coffre">
+                            <span x-text="downloading === 'pack_enveloppes_zip' ? '⏳ Génération Pack...' : '📦 Pack Soumission Final (1692-23 .ZIP)'"></span>
                         </button>
                     </div>
                     <button type="button" @click="markBiddedInPipeline()"
@@ -672,62 +673,95 @@
                     </button>
                 </div>
 
-                <!-- Individual Documents: Compact 1-Row List on Mobile + 3-Col Grid on Desktop -->
+                <!-- Round-Trip Explanation Banner -->
+                <div class="px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                    <span>💡 <strong class="text-slate-200">Cycle complet :</strong> Téléchargez le modèle, modifiez/signez hors-ligne, puis <strong class="text-emerald-300">ré-importez (v+1)</strong> sur la même carte — votre version signée remplacera automatiquement le brouillon dans le Pack Final.</span>
+                </div>
+
+                <!-- Individual Documents with Full Round-Trip (Download Template -> Edit Offline -> Re-upload / Replace v+1 -> Versions) -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
-                    <!-- 1. Devis XLSX -->
-                    <div class="bg-slate-950 border border-emerald-500/30 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">📊 Devis / Bordereau (.XLSX)</div>
-                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Excel formules auto (achat, marge %, P.U HT, TVA, TTC).</p>
-                        </div>
-                        <button type="button" @click="downloadDoc('devis_xlsx', `Devis_Bordereau_${portalId}.xlsx`)" :disabled="!!downloading"
-                                class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold whitespace-nowrap"
-                                x-text="downloading === 'devis_xlsx' ? '⏳...' : '⬇ .XLSX'"></button>
-                    </div>
+                    <template x-for="card in deliverableCards" :key="card.code">
+                        <div class="bg-slate-950 rounded-2xl p-3.5 flex flex-col justify-between gap-3 border transition-colors"
+                             :class="tenderDocsByType[card.code] ? 'border-emerald-500/45' : (card.primary ? 'border-emerald-500/30' : 'border-slate-800')">
+                            <div class="space-y-1.5 min-w-0">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="text-xs sm:text-sm font-bold text-white" x-text="card.icon + ' ' + card.title"></div>
+                                    <span x-show="tenderDocsByType[card.code]" x-cloak
+                                          class="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold shrink-0"
+                                          x-text="'✓ v' + (tenderDocsByType[card.code]?.current_version?.version_number || 1)"></span>
+                                    <span x-show="!tenderDocsByType[card.code]"
+                                          class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-400 font-mono text-[10px] shrink-0">
+                                        Modèle auto
+                                    </span>
+                                </div>
+                                <p class="text-[11px] text-slate-400" x-text="card.desc"></p>
+                                <div x-show="tenderDocsByType[card.code]" x-cloak class="text-[10px] text-emerald-300/90 font-mono truncate"
+                                     x-text="'Fichier actif : ' + (tenderDocsByType[card.code]?.current_version?.file_name || tenderDocsByType[card.code]?.title || '')"></div>
+                            </div>
 
-                    <!-- 2. Devis DOCX -->
-                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">📝 Devis Officiel (.DOCX)</div>
-                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Word en-tête société, montant TTC en chiffres et lettres.</p>
-                        </div>
-                        <button type="button" @click="downloadDoc('devis_docx', `Devis_Officiel_${portalId}.docx`)" :disabled="!!downloading"
-                                class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white font-bold whitespace-nowrap"
-                                x-text="downloading === 'devis_docx' ? '⏳...' : '⬇ .DOCX'"></button>
-                    </div>
+                            <div class="space-y-1.5">
+                                <!-- Row 1: View active uploaded version OR Download generated template -->
+                                <div class="flex items-center gap-1.5">
+                                    <template x-if="tenderDocsByType[card.code]">
+                                        <a :href="'/api/documents/items/' + tenderDocsByType[card.code].id + '/download'" target="_blank" rel="noopener"
+                                           class="flex-1 text-center px-2.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] whitespace-nowrap">
+                                            👁️ Voir / Télécharger v<span x-text="tenderDocsByType[card.code]?.current_version?.version_number || 1"></span>
+                                        </a>
+                                    </template>
+                                    <button type="button"
+                                            @click="downloadDoc(card.docType, card.fname + '_' + portalId + card.ext.toLowerCase())"
+                                            :disabled="!!downloading"
+                                            class="px-2.5 py-2 rounded-xl font-bold text-[11px] whitespace-nowrap disabled:opacity-60 transition-colors"
+                                            :class="tenderDocsByType[card.code] ? 'bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300' : (card.primary ? 'flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950' : 'flex-1 bg-slate-800 hover:bg-slate-700 text-white')"
+                                            x-text="downloading === card.docType ? '⏳...' : (tenderDocsByType[card.code] ? 'Modèle vierge' : '⬇ Modèle ' + card.ext)"></button>
+                                </div>
 
-                    <!-- 3. Déclaration sur l'Honneur -->
-                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">🛡️ Déclaration sur l'Honneur</div>
-                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Décret 2-22-431, pré-remplie (RC, ICE, CNSS, Patente).</p>
+                                <!-- Row 2: Re-upload modified/signed OR Replace (v+1) + Version history -->
+                                <div class="flex items-center gap-1.5">
+                                    <label class="flex-1 text-center px-2.5 py-1.5 rounded-xl border cursor-pointer text-[11px] font-semibold transition-colors"
+                                           :class="tenderDocsByType[card.code] ? 'bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-500/40 text-indigo-200' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-200'">
+                                        <span x-text="uploadingSlotType === card.code ? '⏳ Envoi…' : (tenderDocsByType[card.code] ? '↻ Remplacer (v+1)' : '⬆ Ré-importer modifié / signé')"></span>
+                                        <input type="file" accept=".pdf,.docx,.xlsx,.doc,.xls,.png,.jpg" class="hidden"
+                                               :disabled="uploadingSlotType === card.code"
+                                               @change="uploadModifiedDeliverable(card.code, card.title, $event)">
+                                    </label>
+                                    <button type="button" x-show="tenderDocsByType[card.code]" x-cloak
+                                            @click="openSlotVersions(card.code, card.title)"
+                                            title="Voir l'historique des versions (v1, v2…)"
+                                            class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-semibold shrink-0">
+                                        📜
+                                    </button>
+                                </div>
+                            </div>
                         </div>
-                        <button type="button" @click="downloadDoc('declaration_docx', `Declaration_Honneur_${portalId}.docx`)" :disabled="!!downloading"
-                                class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white font-bold whitespace-nowrap"
-                                x-text="downloading === 'declaration_docx' ? '⏳...' : '⬇ .DOCX'"></button>
-                    </div>
+                    </template>
+                </div>
 
-                    <!-- 4. Acte d'Engagement -->
-                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">✍️ Acte d'Engagement (AE)</div>
-                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Montant TTC concordant, RIB bancaire et mention légale.</p>
+                <!-- Version History Modal -->
+                <template x-if="slotVersionsModal">
+                    <div class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" @click.self="slotVersionsModal = null">
+                        <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-4 space-y-3 text-xs shadow-2xl">
+                            <div class="flex items-center justify-between gap-2">
+                                <h3 class="text-sm font-bold text-white" x-text="'Historique · ' + (slotVersionsModal?.title || '')"></h3>
+                                <button type="button" @click="slotVersionsModal = null" class="text-slate-400 hover:text-white">✕</button>
+                            </div>
+                            <div class="space-y-1.5 max-h-64 overflow-y-auto">
+                                <template x-for="v in (slotVersionsModal?.versions || [])" :key="v.id">
+                                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
+                                        <div class="min-w-0">
+                                            <div class="font-semibold text-slate-100 truncate" x-text="'v' + v.version_number + ' · ' + v.file_name"></div>
+                                            <div class="text-[10px] text-slate-400 font-mono" x-text="(v.is_current ? 'Version active · ' : '') + (v.uploaded_by || '')"></div>
+                                        </div>
+                                        <a :href="'/api/documents/items/' + slotVersionsModal.docId + '/download?version_id=' + v.id" target="_blank" rel="noopener"
+                                           class="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-semibold text-[10px] shrink-0">
+                                            Ouvrir
+                                        </a>
+                                    </div>
+                                </template>
+                            </div>
                         </div>
-                        <button type="button" @click="downloadDoc('acte_docx', `Acte_Engagement_${portalId}.docx`)" :disabled="!!downloading"
-                                class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white font-bold whitespace-nowrap"
-                                x-text="downloading === 'acte_docx' ? '⏳...' : '⬇ .DOCX'"></button>
                     </div>
-
-                    <!-- 5. Dossier Technique & CVs -->
-                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">📘 Dossier Technique &amp; CVs</div>
-                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Alignement profils/CVs, moyens matériels et conformité.</p>
-                        </div>
-                        <button type="button" @click="downloadDoc('technique_docx', `Dossier_Technique_CVs_${portalId}.docx`)" :disabled="!!downloading"
-                                class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white font-bold whitespace-nowrap"
-                                x-text="downloading === 'technique_docx' ? '⏳...' : '⬇ .DOCX'"></button>
-                    </div>
+                </template>
 
                     <!-- 6. Demande Prix Fournisseurs -->
                     <div class="bg-slate-950 border border-indigo-500/30 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">

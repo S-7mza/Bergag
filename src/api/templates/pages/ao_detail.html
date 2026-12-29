@@ -22,6 +22,7 @@
 
     <template x-if="!loading && tender">
         <div class="space-y-3">
+            {% with ws_step='detail', ws_source='ao' %}{% include "partials/tender_workspace_bar.html" %}{% endwith %}
             {% include "partials/offer_top_toolbar.html" %}
 
             <!-- 3-STAGE DECISION FUNNEL + XL STICKY RAIL (Print unifies seamlessly via .doc-sheet print rules) -->

@@ -150,6 +150,7 @@ function offerAnalysisPage(portalId) {
         docPriorityOnly: false,
         // Inline Vault upload / confirm modal state (Tab 2 <-> Hub bridge)
         inlineVaultDoc: null,
+        inlineVaultReplaceId: null,
         inlineVaultFile: null,
         inlineVaultScope: 'vault',
         inlineVaultUploading: false,
@@ -1941,8 +1942,9 @@ function offerAnalysisPage(portalId) {
             ].filter((g) => g.items.length > 0);
         },
 
-        openInlineVaultUpload(doc) {
+        openInlineVaultUpload(doc, replaceDocId = null) {
             this.inlineVaultDoc = doc;
+            this.inlineVaultReplaceId = replaceDocId || null;
             this.inlineVaultFile = null;
             const tenderOnlyCodes = ['cautionnement_provisoire', 'declaration_honneur', 'acte_engagement', 'bpde', 'cps_rc_signed', 'devis_bdc', 'technical_offer', 'assurance_trc'];
             this.inlineVaultScope = tenderOnlyCodes.includes(doc?.canonical_code) ? 'tender' : 'vault';
@@ -1956,18 +1958,24 @@ function offerAnalysisPage(portalId) {
                 fd.append('file', this.inlineVaultFile);
                 fd.append('document_type_code', this.inlineVaultDoc.canonical_code || '');
                 fd.append('title', this.inlineVaultDoc.document_name || this.inlineVaultFile.name);
-                const isTender = this.inlineVaultScope === 'tender';
-                fd.append('is_tender_specific', isTender ? 'true' : 'false');
-                if (isTender) fd.append('source_portal_id', String(this.portalId));
+                if (this.inlineVaultReplaceId) {
+                    fd.append('replace_document_id', this.inlineVaultReplaceId);
+                } else {
+                    const isTender = this.inlineVaultScope === 'tender';
+                    fd.append('is_tender_specific', isTender ? 'true' : 'false');
+                    if (isTender) fd.append('source_portal_id', String(this.portalId));
+                }
                 const r = await fetch('/api/documents/upload', { method: 'POST', credentials: 'same-origin', body: fd });
                 if (!r.ok) {
                     const err = await r.json().catch(() => ({}));
                     Alpine.store('app')?.showToast?.(err.detail || 'Erreur lors du dépôt dans le Coffre.', 'error');
                     return;
                 }
+                const wasReplace = Boolean(this.inlineVaultReplaceId);
                 this.inlineVaultDoc = null;
+                this.inlineVaultReplaceId = null;
                 this.inlineVaultFile = null;
-                Alpine.store('app')?.showToast?.('Pièce déposée dans le Coffre. Statut mis à jour.', 'success');
+                Alpine.store('app')?.showToast?.(wasReplace ? 'Nouvelle version (v+1) enregistrée dans le Coffre.' : 'Pièce déposée dans le Coffre. Statut mis à jour.', 'success');
                 window.dispatchEvent(new CustomEvent('hub-vault-updated', { detail: { portalId: this.portalId } }));
                 await this.refreshReportOnly();
             } catch {

@@ -515,30 +515,71 @@ def generate_envelope_pack_zip(
     *,
     final: bool = False,
     vault_files: Optional[List[Dict[str, Any]]] = None,
+    uploaded_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
     compliance_manifest_md: Optional[str] = None,
 ) -> Tuple[str, bytes]:
     """Generate a clean ZIP organized into Enveloppe 1 / Enveloppe 2 / Enveloppe 3 / Post-Attribution folders,
-    optionally merging verified, sensitivity-permitted Vault PDFs directly into their Arrêté 1692-23 envelopes."""
+    prioritizing user-uploaded modified/signed deliverables over raw generated templates and merging verified Vault PDFs."""
     slug = _ref_slug(tender)
     pid = getattr(tender, "portal_id", "AO")
+    ov = uploaded_overrides or {}
     buf = io.BytesIO()
+
+    def _write_or_override(zf_obj: zipfile.ZipFile, slot_code: str, folder: str, default_name: str, generator_fn) -> None:
+        item = ov.get(slot_code)
+        if item and isinstance(item.get("content"), (bytes, bytearray)) and item.get("filename"):
+            ver = item.get("version") or 1
+            zf_obj.writestr(f"{folder}/v{ver}_{item['filename']}", item["content"])
+        else:
+            zf_obj.writestr(f"{folder}/{default_name}", generator_fn())
+
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"00_Etat_des_Pieces_{slug}.docx", generate_etat_pieces_docx(tender, prep, company, final=final))
         if compliance_manifest_md:
             zf.writestr("00_MANIFESTE_CONFORMITE_COFFRE.md", compliance_manifest_md)
         # Enveloppe 1 : Admin & Technique
-        zf.writestr(f"01_Enveloppe_Admin_Tech/01_Declaration_Honneur_{slug}.docx", generate_declaration_honneur_docx(tender, prep, company, final=final))
+        _write_or_override(
+            zf,
+            "declaration_honneur",
+            "01_Enveloppe_Admin_Tech",
+            f"01_Declaration_Honneur_{slug}.docx",
+            lambda: generate_declaration_honneur_docx(tender, prep, company, final=final),
+        )
         zf.writestr(f"01_Enveloppe_Admin_Tech/02_Demande_Eclaircissements_Art5_{slug}.docx", generate_demande_eclaircissements_docx(tender, prep, company, final=final))
         # Enveloppe 2 : Offre Technique (1 file per piece!)
-        zf.writestr(f"02_Enveloppe_Offre_Technique/Piece1_Methodologie_{slug}.docx", generate_tech_methodologie_docx(tender, prep, company, final=final))
+        _write_or_override(
+            zf,
+            "technical_offer",
+            "02_Enveloppe_Offre_Technique",
+            f"Piece1_Methodologie_{slug}.docx",
+            lambda: generate_tech_methodologie_docx(tender, prep, company, final=final),
+        )
         zf.writestr(f"02_Enveloppe_Offre_Technique/Piece2_Planning_{slug}.xlsx", generate_tech_planning_xlsx(tender, prep, company))
         zf.writestr(f"02_Enveloppe_Offre_Technique/Piece3_Note_References_{slug}.docx", generate_tech_references_docx(tender, prep, company, final=final))
         zf.writestr(f"02_Enveloppe_Offre_Technique/Piece5_Liste_CVs_{slug}.docx", generate_tech_cvs_docx(tender, prep, company, final=final))
         zf.writestr(f"02_Enveloppe_Offre_Technique/Piece6_Matrice_Certifications_{slug}.xlsx", generate_tech_certifs_xlsx(tender, prep, company))
         # Enveloppe 3 : Financière
-        zf.writestr(f"03_Enveloppe_Offre_Financiere/Acte_Engagement_{slug}.docx", generate_acte_engagement_docx(tender, prep, company, final=final))
-        zf.writestr(f"03_Enveloppe_Offre_Financiere/BPDE_Devis_{slug}.xlsx", generate_devis_xlsx(tender, prep, company, final=final))
-        zf.writestr(f"03_Enveloppe_Offre_Financiere/Devis_Officiel_{slug}.docx", generate_devis_docx(tender, prep, company, final=final))
+        _write_or_override(
+            zf,
+            "acte_engagement",
+            "03_Enveloppe_Offre_Financiere",
+            f"Acte_Engagement_{slug}.docx",
+            lambda: generate_acte_engagement_docx(tender, prep, company, final=final),
+        )
+        _write_or_override(
+            zf,
+            "bpde",
+            "03_Enveloppe_Offre_Financiere",
+            f"BPDE_Devis_{slug}.xlsx",
+            lambda: generate_devis_xlsx(tender, prep, company, final=final),
+        )
+        _write_or_override(
+            zf,
+            "devis_bdc",
+            "03_Enveloppe_Offre_Financiere",
+            f"Devis_Officiel_{slug}.docx",
+            lambda: generate_devis_docx(tender, prep, company, final=final),
+        )
         # Post-attribution & Exécution
         zf.writestr(f"04_Apres_Attribution_Execution/Engagement_Confidentialite_{slug}.docx", generate_engagement_confidentialite_docx(tender, prep, company, final=final))
         zf.writestr(f"04_Apres_Attribution_Execution/Demande_Caution_Definitive_{slug}.docx", generate_caution_definitive_docx(tender, prep, company, final=final))

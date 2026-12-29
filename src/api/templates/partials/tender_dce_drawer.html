@@ -1,0 +1,145 @@
+<!-- Global Slide-Over DCE / CPS / RC PDF & OCR Drawer (usable from Detail, Analysis, and Dossier Prep) -->
+<div x-data="{
+        open: false,
+        portalId: null,
+        loading: false,
+        files: [],
+        available: false,
+        selectedFile: null,
+        viewMode: 'pdf',
+        ocrText: '',
+        ocrLoading: false,
+        async openDrawer(pid) {
+            this.open = true;
+            if (this.portalId === pid && this.files.length) return;
+            this.portalId = pid;
+            this.loading = true;
+            this.selectedFile = null;
+            this.ocrText = '';
+            try {
+                const res = await fetch(`/api/tenders/${pid}/attachment/files`, { credentials: 'same-origin' });
+                if (res.ok) {
+                    const data = await res.json();
+                    this.files = Array.isArray(data.files) ? data.files : [];
+                    this.available = Boolean(data.available || this.files.length);
+                    if (this.files.length) {
+                        const cps = this.files.find(f => f.is_cps) || this.files[0];
+                        this.selectFile(cps);
+                    }
+                }
+            } finally {
+                this.loading = false;
+            }
+        },
+        selectFile(f) {
+            this.selectedFile = f;
+            this.ocrText = '';
+            this.viewMode = f && f.is_browser_renderable ? 'pdf' : 'ocr';
+            if (this.viewMode === 'ocr' && f?.raw_path) this.loadOcr(f.raw_path);
+        },
+        async loadOcr(rawPath) {
+            if (!this.portalId || !rawPath) return;
+            this.ocrLoading = true;
+            try {
+                const res = await fetch(`/api/tenders/${this.portalId}/attachment/text-preview?path=${encodeURIComponent(rawPath)}`, { credentials: 'same-origin' });
+                if (res.ok) {
+                    const data = await res.json();
+                    this.ocrText = data.text || data.content || '(Texte extrait vide)';
+                } else {
+                    this.ocrText = 'Aperçu texte / OCR indisponible pour ce fichier.';
+                }
+            } catch {
+                this.ocrText = 'Erreur réseau lors du chargement OCR.';
+            } finally {
+                this.ocrLoading = false;
+            }
+        }
+     }"
+     @bergag:open-dce-drawer.window="openDrawer($event.detail?.portalId)"
+     @keydown.escape.window="open = false">
+    <template x-teleport="body">
+        <div x-show="open" x-cloak
+             class="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex justify-end"
+             @click.self="open = false">
+            <div class="w-full max-w-5xl h-full bg-slate-950 border-l border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+                <!-- Header -->
+                <div class="shrink-0 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-900">
+                    <div class="min-w-0 flex items-center gap-2">
+                        <span class="text-sm font-bold text-white">📎 Pièces Officielles DCE / CPS / RC</span>
+                        <span class="px-2 py-0.5 rounded-md bg-slate-800 font-mono text-[11px] text-emerald-300" x-text="'#' + (portalId || '')"></span>
+                        <span class="text-[11px] text-slate-400" x-text="files.length + ' fichier(s)'"></span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <a x-show="available && portalId"
+                           :href="'/api/tenders/' + portalId + '/attachment/download'" download
+                           class="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold">
+                            ⬇ Tout (.ZIP)
+                        </a>
+                        <button type="button" @click="open = false"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">
+                            Fermer ✕
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Body: File List Sidebar + Live Preview Pane -->
+                <div class="flex-1 min-h-0 flex flex-col md:flex-row">
+                    <aside class="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-slate-800 overflow-y-auto p-2.5 space-y-1.5 bg-slate-900/50 max-h-44 md:max-h-none">
+                        <div x-show="loading" class="p-4 text-xs text-slate-400">Chargement des pièces…</div>
+                        <div x-show="!loading && !files.length" class="p-4 text-xs text-slate-400 space-y-2">
+                            <p>Aucune pièce locale extraite pour ce dossier.</p>
+                            <p class="text-[11px] text-slate-500">Importez le ZIP DCE ou lancez « Charger PJ » depuis la Fiche.</p>
+                        </div>
+                        <template x-for="f in files" :key="f.raw_path">
+                            <button type="button" @click="selectFile(f)"
+                                    class="w-full text-left px-2.5 py-2 rounded-xl border transition-colors text-xs space-y-0.5"
+                                    :class="selectedFile?.raw_path === f.raw_path ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-100' : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'">
+                                <div class="font-semibold truncate" x-text="f.filename"></div>
+                                <div class="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono">
+                                    <span x-text="f.size_formatted || ''"></span>
+                                    <span x-show="f.is_cps" class="px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">CPS/Clé</span>
+                                </div>
+                            </button>
+                        </template>
+                    </aside>
+
+                    <main class="flex-1 min-h-0 flex flex-col bg-slate-950">
+                        <div x-show="selectedFile" class="shrink-0 px-3 py-2 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-900/40 text-xs">
+                            <span class="font-semibold text-slate-100 truncate" x-text="selectedFile?.filename"></span>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button type="button" x-show="selectedFile?.is_browser_renderable"
+                                        @click="viewMode = 'pdf'"
+                                        class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border"
+                                        :class="viewMode === 'pdf' ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-200' : 'bg-slate-900 border-slate-700 text-slate-300'">
+                                    PDF
+                                </button>
+                                <button type="button"
+                                        @click="viewMode = 'ocr'; if (!ocrText && selectedFile?.raw_path) loadOcr(selectedFile.raw_path)"
+                                        class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border"
+                                        :class="viewMode === 'ocr' ? 'bg-cyan-500/20 border-cyan-500/45 text-cyan-200' : 'bg-slate-900 border-slate-700 text-slate-300'">
+                                    Texte / OCR
+                                </button>
+                                <a :href="selectedFile?.click_url || '#'" target="_blank" rel="noopener noreferrer"
+                                   class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">
+                                    Nouvel onglet ↗
+                                </a>
+                            </div>
+                        </div>
+                        <div class="flex-1 min-h-0 relative">
+                            <iframe x-show="selectedFile && viewMode === 'pdf' && selectedFile.is_browser_renderable"
+                                    :src="(selectedFile && viewMode === 'pdf') ? selectedFile.click_url : ''"
+                                    class="w-full h-full border-0 bg-white" title="Aperçu PDF DCE"></iframe>
+                            <div x-show="selectedFile && viewMode === 'ocr'" class="h-full overflow-y-auto p-4 text-xs text-slate-200 font-mono whitespace-pre-wrap leading-relaxed">
+                                <div x-show="ocrLoading" class="text-slate-400">Extraction du texte / OCR…</div>
+                                <div x-show="!ocrLoading" x-text="ocrText"></div>
+                            </div>
+                            <div x-show="!selectedFile && !loading" class="h-full flex items-center justify-center text-xs text-slate-500 p-6">
+                                Sélectionnez une pièce officielle à gauche pour l'afficher ici.
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            </div>
+        </div>
+    </template>
+</div>

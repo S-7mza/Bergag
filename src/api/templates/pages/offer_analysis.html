@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261229p8"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p9"></script>
 {% endblock %}
 
 {% block content %}
@@ -24,6 +24,7 @@
 
     <template x-if="!loading && !error">
         <div class="space-y-3">
+            {% with ws_step='analyse', ws_source='' %}{% include "partials/tender_workspace_bar.html" %}{% endwith %}
             <!-- LEVEL A: Compact Contextual Toolbar (single primary verdict, history, decision-aware CTA) -->
             <div class="no-print sticky top-2 z-30 bg-analysis-card backdrop-blur-md border rounded-2xl px-3 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
@@ -1339,6 +1340,13 @@
                                                                     👁️ Voir PDF
                                                                 </a>
                                                                 <button type="button"
+                                                                        x-show="canEditEvidence && doc.matched_vault_doc_id && !doc.access_restricted"
+                                                                        @click="openInlineVaultUpload(doc, doc.matched_vault_doc_id)"
+                                                                        title="Remplacer par une nouvelle version (v+1) en conservant l'historique"
+                                                                        class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold whitespace-nowrap">
+                                                                    ↻ Remplacer (v+1)
+                                                                </button>
+                                                                <button type="button"
                                                                         x-show="doc.vault_status === 'AWAITING_VERIFICATION' && canVerifyVaultDocs && doc.matched_vault_doc_id && !doc.access_restricted"
                                                                         :disabled="confirmingVaultDocId === doc.matched_vault_doc_id"
                                                                         @click="confirmVaultDoc(doc)"
@@ -2653,12 +2661,15 @@
             <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-3 text-xs shadow-2xl">
                 <div class="flex items-start justify-between gap-2">
                     <div>
-                        <h3 class="text-sm font-bold text-white">Déposer dans le Coffre</h3>
+                        <h3 class="text-sm font-bold text-white" x-text="inlineVaultReplaceId ? 'Remplacer par une nouvelle version (v+1)' : 'Déposer dans le Coffre'"></h3>
                         <p class="text-[11px] text-slate-400 mt-0.5" x-text="inlineVaultDoc?.document_name || inlineVaultDoc?.canonical_code"></p>
                     </div>
-                    <button type="button" @click="inlineVaultDoc = null" class="text-slate-400 hover:text-white text-sm">✕</button>
+                    <button type="button" @click="inlineVaultDoc = null; inlineVaultReplaceId = null" class="text-slate-400 hover:text-white text-sm">✕</button>
                 </div>
-                <div class="space-y-1.5 text-[11px]">
+                <div x-show="inlineVaultReplaceId" class="p-2.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 text-indigo-200 text-[11px]">
+                    L'ancienne version reste archivée dans l'historique (aucun doublon créé).
+                </div>
+                <div x-show="!inlineVaultReplaceId" class="space-y-1.5 text-[11px]">
                     <label class="flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer"
                            :class="inlineVaultScope === 'vault' ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
                         <input type="radio" value="vault" x-model="inlineVaultScope" class="mt-0.5">

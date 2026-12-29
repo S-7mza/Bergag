@@ -3797,6 +3797,12 @@
                     </div>
 
                     <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <a x-show="activeTender?.portal_id"
+                           :href="'/dossier/' + activeTender?.portal_id + '/analyse'"
+                           title="Ouvrir l'Analyse Avant-Vente IA (Décision, Prix, Docs, Risques)"
+                           class="px-2.5 py-1.5 sm:py-1 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1 tap-scale">
+                            <span>⚡</span> <span class="hidden sm:inline">Analyser IA</span>
+                        </a>
                         <a x-show="activeTender?.portal_id && !window.BergagLabels?.isClosedTender(activeTender)"
                            :href="'/dossier/' + activeTender?.portal_id + '/preparer'"
                            title="Ouvrir l'Assistant de Préparation (Pièces, Fournisseurs, CVs, Devis)"

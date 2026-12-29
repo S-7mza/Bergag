@@ -86,6 +86,17 @@ function dossierPrepPage(portalId) {
         hubPersonnelLoaded: false,
         loadingHubPersonnel: false,
         showHubPersonnelPicker: false,
+        // Document Round-Trip (Uploaded modified/signed deliverables & v+1 replace)
+        tenderDocsByType: {},
+        uploadingSlotType: null,
+        slotVersionsModal: null,
+        deliverableCards: [
+            { docType: 'devis_xlsx', code: 'bpde', icon: '📊', title: 'Devis / Bordereau (.XLSX)', desc: 'Excel formules auto (achat, marge %, P.U HT, TVA, TTC).', ext: '.XLSX', fname: 'Devis_Bordereau', primary: true },
+            { docType: 'devis_docx', code: 'devis_bdc', icon: '📝', title: 'Devis Officiel (.DOCX)', desc: 'Word en-tête société, montant TTC en chiffres et lettres.', ext: '.DOCX', fname: 'Devis_Officiel', primary: false },
+            { docType: 'declaration_docx', code: 'declaration_honneur', icon: '🛡️', title: "Déclaration sur l'Honneur", desc: 'Décret 2-22-431, pré-remplie (RC, ICE, CNSS, Patente).', ext: '.DOCX', fname: 'Declaration_Honneur', primary: false },
+            { docType: 'acte_docx', code: 'acte_engagement', icon: '✍️', title: "Acte d'Engagement (AE)", desc: 'Montant TTC concordant, RIB bancaire et mention légale.', ext: '.DOCX', fname: 'Acte_Engagement', primary: false },
+            { docType: 'technique_docx', code: 'technical_offer', icon: '📘', title: 'Dossier Technique & CVs', desc: 'Alignement profils/CVs, moyens matériels et conformité.', ext: '.DOCX', fname: 'Dossier_Technique_CVs', primary: false },
+        ],
 
         newEqName: '',
         newEqSpecs: '',
@@ -99,7 +110,7 @@ function dossierPrepPage(portalId) {
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (ok) {
-                await this.fetchPreparation();
+                await Promise.all([this.fetchPreparation(), this.loadTenderUploadedDocs()]);
             }
         },
 
@@ -437,6 +448,69 @@ function dossierPrepPage(portalId) {
             }
             await this.savePreparation(true);
             Alpine.store('app')?.showToast?.(`${person.name} ajouté(e) depuis le Coffre RH.`, 'success');
+        },
+
+        async loadTenderUploadedDocs() {
+            try {
+                const res = await fetch(`/api/documents/items?portal_id=${this.portalId}`, { credentials: 'same-origin' });
+                if (!res.ok) return;
+                const data = await res.json();
+                const map = {};
+                for (const d of (data.documents || [])) {
+                    if (d.document_type_code && !map[d.document_type_code]) {
+                        map[d.document_type_code] = d;
+                    }
+                }
+                this.tenderDocsByType = map;
+            } catch {}
+        },
+
+        async uploadModifiedDeliverable(code, title, ev) {
+            const file = ev?.target?.files?.[0];
+            if (!file) return;
+            this.uploadingSlotType = code;
+            try {
+                const existing = this.tenderDocsByType[code];
+                const fd = new FormData();
+                fd.append('file', file);
+                fd.append('document_type_code', code);
+                fd.append('title', `${title} — #${this.portalId}`);
+                fd.append('is_tender_specific', 'true');
+                fd.append('source_portal_id', String(this.portalId));
+                if (existing?.id) {
+                    fd.append('replace_document_id', existing.id);
+                }
+                const res = await fetch('/api/documents/upload', { method: 'POST', credentials: 'same-origin', body: fd });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app')?.showToast?.(err.detail || 'Erreur lors du téléversement.', 'error');
+                    return;
+                }
+                await this.loadTenderUploadedDocs();
+                window.dispatchEvent(new CustomEvent('hub-vault-updated', { detail: { portalId: this.portalId } }));
+                const vnum = this.tenderDocsByType[code]?.current_version?.version_number || 1;
+                Alpine.store('app')?.showToast?.(`${title} enregistré (v${vnum}) et prioritaire dans le Pack Final.`, 'success');
+            } catch {
+                Alpine.store('app')?.showToast?.('Erreur réseau pendant le téléversement.', 'error');
+            } finally {
+                this.uploadingSlotType = null;
+                if (ev?.target) ev.target.value = '';
+            }
+        },
+
+        async openSlotVersions(code, title) {
+            const doc = this.tenderDocsByType[code];
+            if (!doc?.id) return;
+            try {
+                const res = await fetch(`/api/documents/items/${doc.id}/versions`, { credentials: 'same-origin' });
+                if (!res.ok) return;
+                const data = await res.json();
+                this.slotVersionsModal = {
+                    docId: doc.id,
+                    title,
+                    versions: Array.isArray(data.versions) ? data.versions : [],
+                };
+            } catch {}
         },
 
         async addEquipment() {

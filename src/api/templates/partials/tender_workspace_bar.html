@@ -1,0 +1,39 @@
+<!-- Unified 4-Step Tender Workspace Strip (Detail <-> Analysis <-> Prep <-> Hub + Global DCE Drawer) -->
+<nav aria-label="Parcours du dossier"
+     class="no-print bg-slate-950/90 border border-slate-800/90 rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
+        <a href="/" data-return-list
+           class="px-2.5 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
+           title="Retourner à la liste filtrée">
+            &larr; Liste
+        </a>
+        <span class="text-slate-700 shrink-0">/</span>
+        {% set _ws_detail_expr = "'/ao/' + " ~ portal_id if ws_source == 'ao' else ("'/avis/' + " ~ portal_id if ws_source == 'bdc' else "((tender?.source_type === 'ao' || isAo) ? '/ao/' : '/avis/') + " ~ portal_id) %}
+        <a :href="{{ _ws_detail_expr }}"
+           class="px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap shrink-0 transition-colors border {{ 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200 font-bold' if ws_step == 'detail' else 'bg-slate-900/60 border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/70' }}">
+            1 · Fiche &amp; DCE
+        </a>
+        <a href="/dossier/{{ portal_id }}/analyse"
+           class="px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap shrink-0 transition-colors border {{ 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200 font-bold' if ws_step == 'analyse' else 'bg-slate-900/60 border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/70' }}">
+            2 · Analyse IA
+        </a>
+        <a href="/dossier/{{ portal_id }}/preparer"
+           class="px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap shrink-0 transition-colors border {{ 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200 font-bold' if ws_step == 'preparer' else 'bg-slate-900/60 border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/70' }}">
+            3 · Préparation
+        </a>
+        <a :href="'/documents?return_to=' + encodeURIComponent(window.location.pathname)"
+           class="px-2.5 py-1 rounded-xl font-semibold whitespace-nowrap shrink-0 transition-colors border bg-slate-900/60 border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/70">
+            4 · Coffre
+        </a>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button"
+                @click="window.dispatchEvent(new CustomEvent('bergag:open-dce-drawer', { detail: { portalId: {{ portal_id }} } }))"
+                class="px-2.5 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/35 text-emerald-300 font-semibold whitespace-nowrap inline-flex items-center gap-1 transition-colors"
+                title="Consulter les PDF officiels (CPS, RC, Avis, BPDE) sans quitter cette page">
+            <span>📎 Pièces DCE</span>
+        </button>
+    </div>
+</nav>
+{% include "partials/tender_dce_drawer.html" %}

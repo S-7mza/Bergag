@@ -5,11 +5,13 @@
             stageFilter: 'all',
             awardOffset: 30,
             uploadingFor: null,
+            replaceDocId: null,
             uploadFile: null,
             uploadScope: 'vault',
             _tenderOnlyCodes: ['cautionnement_provisoire', 'declaration_honneur', 'acte_engagement', 'bpde', 'cps_rc_signed', 'devis_bdc', 'technical_offer', 'assurance_trc'],
-            openUploadModal(row) {
+            openUploadModal(row, replaceId = null) {
                 this.uploadingFor = row;
+                this.replaceDocId = replaceId || null;
                 this.uploadFile = null;
                 this.uploadScope = this._tenderOnlyCodes.includes(row.document_type_code) ? 'tender' : 'vault';
             },
@@ -35,11 +37,15 @@
                 const fd = new FormData();
                 fd.append('file', this.uploadFile);
                 fd.append('document_type_code', this.uploadingFor.document_type_code || '');
-                const isTenderOnly = this.uploadScope === 'tender';
-                fd.append('is_tender_specific', isTenderOnly ? 'true' : 'false');
-                if (isTenderOnly) fd.append('source_portal_id', '{{ portal_id }}');
+                if (this.replaceDocId) {
+                    fd.append('replace_document_id', this.replaceDocId);
+                } else {
+                    const isTenderOnly = this.uploadScope === 'tender';
+                    fd.append('is_tender_specific', isTenderOnly ? 'true' : 'false');
+                    if (isTenderOnly) fd.append('source_portal_id', '{{ portal_id }}');
+                }
                 const r = await fetch('/api/documents/upload', { method: 'POST', credentials: 'same-origin', body: fd });
-                this.uploadingFor = null; this.uploadFile = null;
+                this.uploadingFor = null; this.replaceDocId = null; this.uploadFile = null;
                 if (r.ok) {
                     await this.loadMatrix();
                     window.dispatchEvent(new CustomEvent('hub-vault-updated', { detail: { portalId: {{ portal_id }} } }));
@@ -171,6 +177,12 @@
                                class="px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-500/40">
                                 Voir
                             </a>
+                            <button type="button" x-show="row.matched_document_id && !row.access_restricted && $store.app?.currentUser?.role !== 'viewer'"
+                                    @click="openUploadModal(row, row.matched_document_id)"
+                                    title="Remplacer par une nouvelle version (v+1)"
+                                    class="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/40">
+                                ↻ v+1
+                            </button>
                             <button type="button" x-show="!row.access_restricted && row.document_type_code && row.compliance_status !== 'compliant' && $store.app?.currentUser?.role !== 'viewer'"
                                     @click="openUploadModal(row)"
                                     class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">
