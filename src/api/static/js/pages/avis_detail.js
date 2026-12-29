@@ -70,6 +70,7 @@ function avisDetailPage(portalId) {
                 const encProf = encodeURIComponent(profile);
 
                 // Kick off secondary enrichment in parallel immediately (no waterfall behind fast=1)
+                this.attachmentChecking = true;
                 const pricingPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encProf}`).catch(() => null);
                 const awardsPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`).catch(() => null);
                 const historyPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/history`).catch(() => null);
@@ -177,12 +178,14 @@ function avisDetailPage(portalId) {
                         );
                         if (shouldAutoFetch && this.fetchSingleTenderOnServer) {
                             this._autoFetchedPj = true;
+                            this.attachmentChecking = false;
                             await this.fetchSingleTenderOnServer({ silent: true });
                             return;
                         }
                         if (this.pollOcrStatus) this.pollOcrStatus(this.portalId);
                     })
-                    .catch(() => {});
+                    .catch(() => {})
+                    .finally(() => { this.attachmentChecking = false; });
 
                 if (this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
                     this.fetchBuyerArt91Hint(this.tender.buyer_name);

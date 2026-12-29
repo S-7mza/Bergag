@@ -1173,6 +1173,8 @@ window.BergagDossierMixin = function () {
         agStudyEditorOpen: false,
         agStudyJsonInput: '',
         attachmentFetchingServer: false,
+        attachmentChecking: false,
+        attachmentFetchError: '',
 
         cleanLines(txt, singleLine = false) {
             if (!txt) return '';
@@ -2720,6 +2722,7 @@ window.BergagDossierMixin = function () {
         async fetchSingleTenderOnServer({ silent = false } = {}) {
             if (!this.tender?.portal_id) return false;
             this.attachmentFetchingServer = true;
+            this.attachmentFetchError = '';
             try {
                 const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch-server`, {});
                 if (res.ok) {
@@ -2732,18 +2735,78 @@ window.BergagDossierMixin = function () {
                     this.pollOcrStatus(this.tender.portal_id);
                     return true;
                 } else {
+                    const err = await res.json().catch(() => ({}));
+                    this.attachmentFetchError = err.detail || `Serveur TGR indisponible (HTTP ${res.status}).`;
                     if (!silent) {
-                        const err = await res.json().catch(() => ({}));
-                        Alpine.store('app').showToast(err.detail || 'Récupération serveur indisponible.', 'warning');
+                        Alpine.store('app').showToast(this.attachmentFetchError, 'warning');
                     }
                     return false;
                 }
             } catch (e) {
+                this.attachmentFetchError = 'Erreur réseau lors de la récupération TGR.';
                 if (!silent) Alpine.store('app').showToast('Erreur réseau.', 'error');
                 return false;
             } finally {
                 this.attachmentFetchingServer = false;
             }
+        },
+
+        getPjLoadState() {
+            const hasFiles = Boolean(this.attachmentFiles?.files?.length);
+            const st = this.ocrStatus;
+            const fReady = Number(st?.files_ready || 0);
+            const fTotal = Number(st?.files_total || this.attachmentFiles?.file_count || 0);
+            const pRead = Number(st?.pages_read || 0);
+            const pTotal = Number(st?.pages_total || 0);
+            const chars = Number(st?.chars_extracted || 0);
+            const charsLbl = chars >= 1000 ? `${Math.round(chars / 100) / 10}k car.` : `${chars} car.`;
+
+            if (this.attachmentUploading) {
+                return { active: true, pct: 38, step: 1, tone: 'indigo', label: 'Import du DCE (.ZIP) en cours…', sub: 'Extraction de l’archive', indeterminate: true };
+            }
+            if (this.attachmentFetchingServer) {
+                return { active: true, pct: 32, step: 1, tone: 'emerald', label: 'Téléchargement des pièces officielles…', sub: 'Récupération automatique depuis TGR', indeterminate: true };
+            }
+            if (this.attachmentChecking && !hasFiles) {
+                return { active: true, pct: 16, step: 1, tone: 'slate', label: 'Vérification du dossier officiel…', sub: 'Lecture du cache serveur', indeterminate: true };
+            }
+            if (this.attachmentFetchError && !hasFiles) {
+                return { active: true, pct: 100, step: 0, tone: 'rose', label: 'Récupération automatique impossible', sub: this.attachmentFetchError, indeterminate: false, isError: true };
+            }
+            if (st && st.status === 'running') {
+                const docFrac = fTotal > 0 ? (fReady / fTotal) : 0;
+                const pageFrac = pTotal > 0 ? (pRead / pTotal) : docFrac;
+                const frac = Math.max(docFrac, pageFrac);
+                const pct = Math.min(96, Math.max(48, Math.round(45 + 50 * frac)));
+                const countPart = fTotal > 0 ? `${fReady}/${fTotal} doc` : 'lecture…';
+                const pagePart = pTotal > 0 ? ` · ${pRead}/${pTotal} p.` : (pRead > 0 ? ` · ${pRead} p.` : '');
+                const charPart = chars > 0 ? ` · ${charsLbl}` : '';
+                return {
+                    active: true,
+                    pct,
+                    step: 3,
+                    tone: 'amber',
+                    label: st.ocr_applied ? 'Analyse OCR en cours…' : 'Extraction du texte en cours…',
+                    sub: `${countPart}${pagePart}${charPart}`,
+                    indeterminate: fTotal === 0 && pTotal === 0,
+                };
+            }
+            if (hasFiles && (!st || st.status === 'idle' || st.status === 'unknown')) {
+                return { active: true, pct: 60, step: 2, tone: 'sky', label: 'Fichiers prêts — lecture du texte…', sub: `${fTotal} ${fTotal > 1 ? 'pièces' : 'pièce'}`, indeterminate: true };
+            }
+            if (hasFiles && st && st.status === 'ready') {
+                const pagePart = pTotal > 0 ? ` · ${pRead}/${pTotal} p.` : (pRead > 0 ? ` · ${pRead} p.` : '');
+                return {
+                    active: false,
+                    pct: 100,
+                    step: 4,
+                    tone: 'emerald',
+                    label: st.ocr_applied ? 'OCR prêt' : 'Texte extrait',
+                    sub: `${fReady}/${fTotal || fReady}${pagePart}${chars > 0 ? ' · ' + charsLbl : ''}`,
+                    indeterminate: false,
+                };
+            }
+            return { active: false, pct: 0, step: 0, tone: 'slate', label: '', sub: '', indeterminate: false };
         },
 
         formatOcrBadge() {

@@ -101,6 +101,7 @@ function aoDetailPage(portalId) {
                     .then(async (r) => { if (r.ok) this.tenderHistory = await r.json(); })
                     .catch(() => {});
 
+                this.attachmentChecking = true;
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`)
                     .then(async (r) => {
                         if (r.ok) {
@@ -109,7 +110,8 @@ function aoDetailPage(portalId) {
                         }
                         if (this.pollOcrStatus) this.pollOcrStatus(this.portalId);
                     })
-                    .catch(() => {});
+                    .catch(() => {})
+                    .finally(() => { this.attachmentChecking = false; });
 
                 if (this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
                     this.fetchBuyerArt91Hint(this.tender.buyer_name);
