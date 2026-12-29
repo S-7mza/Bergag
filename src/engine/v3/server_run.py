@@ -213,8 +213,12 @@ def _short_doc_label(filename: str, doc_type: Optional[str] = None) -> str:
     return Path(filename or "DCE").stem[:18]
 
 
-def extract_early_findings(dce_bundle: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Extract verifiable early facts with `(file, page)` from `--- Page N ---` markers."""
+def extract_early_findings(
+    dce_bundle: Optional[Dict[str, Any]],
+    *,
+    tender: Any = None,
+) -> List[Dict[str, Any]]:
+    """Extract verifiable early facts with `(file, page)` from `--- Page N ---` markers, plus BDC notice facts."""
     findings: List[Dict[str, Any]] = []
     seen: set[str] = set()
     files = list((dce_bundle or {}).get("files_included") or [])
@@ -256,6 +260,16 @@ def extract_early_findings(dce_bundle: Optional[Dict[str, Any]]) -> List[Dict[st
                         "page": p_num,
                     })
                     seen.add(fact_label)
+    if tender is not None and len(findings) < 2:
+        ref = str(getattr(tender, "reference", None) or "").strip()
+        loc = str(getattr(tender, "normalized_city", None) or getattr(tender, "execution_location", None) or "").strip()
+        line_cnt = len(getattr(tender, "line_items", None) or [])
+        if ref and "Référence" not in seen:
+            findings.append({"label": "Référence", "value": ref[:80], "file": "Avis", "page": None})
+        if line_cnt > 0 and "Lignes BPDE" not in seen:
+            findings.append({"label": "Lignes BPDE", "value": f"{line_cnt} ligne(s)", "file": "Avis", "page": None})
+        if loc and "Lieu d'exécution" not in seen:
+            findings.append({"label": "Lieu d'exécution", "value": loc[:80], "file": "Avis", "page": None})
     return findings
 
 
@@ -475,7 +489,7 @@ async def execute_server_ai_run(
                 else:
                     dce_bundle = {"has_zip": False, "files_included": [], "files_skipped": [], "files_manifest": [], "sections": []}
 
-                early = extract_early_findings(dce_bundle)
+                early = extract_early_findings(dce_bundle, tender=t)
                 # Phase 4: Verify public DCE matches the notice before treating text as reusable cross-user
                 try:
                     from src.engine.v3.public_dce_cache import verify_public_dce_matches_notice

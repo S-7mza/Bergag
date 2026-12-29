@@ -189,3 +189,87 @@ def test_fix5_put_preparer_rejects_unknown_cost_key():
     assert "_SUSPICIOUS_COST_KEYS" in prep_src
     assert "status_code=422" in prep_src
     assert "buy_price_ht" in prep_src
+
+
+def test_followups_dockerignore_and_trgm_migration():
+    di = Path(".dockerignore").read_text(encoding="utf-8")
+    assert "data/" in di and "!src/engine/agent/data/" in di
+    mig = Path("alembic/versions/056_feed_search_trgm_indexes.py").read_text(encoding="utf-8")
+    assert 'revision = "056_feed_search_trgm_indexes"' in mig
+    assert 'down_revision = "055_tender_bdc_caution_cols"' in mig
+    assert "CREATE EXTENSION IF NOT EXISTS pg_trgm" in mig
+    assert "ix_tenders_title_trgm" in mig
+    assert "ix_line_items_designation_trgm" in mig
+
+
+def test_s2_feed_triage_fields_and_cctv_noise_removed():
+    from src.api.schemas import TenderFeedItem
+
+    for col in ("priority_tier", "attachment_available", "estimated_amount"):
+        assert col in TenderFeedItem.model_fields
+
+    cctv_yaml = Path("src/profiles/configs/cctv_security.yaml").read_text(encoding="utf-8")
+    assert "Achat de matériel technique, de logiciels et de matériel informatique" not in cctv_yaml
+    assert '"disque dur interne"' not in cctv_yaml
+    assert '"pc portable"' in cctv_yaml
+
+
+def test_s2_benchmark_dispersion_attachment_error_bdc_findings_and_quotes():
+    from src.engine.v3.server_run import extract_early_findings
+    from src.engine.v3.economics import compute_v3_economics_and_decision
+
+    # BDC early findings fallback
+    bdc_tender = SimpleNamespace(
+        reference="205FCT-FSAC/2026",
+        normalized_city="Casablanca",
+        execution_location="Casablanca",
+        line_items=[SimpleNamespace(designation="Switch")] * 16,
+    )
+    findings = extract_early_findings({"files_included": []}, tender=bdc_tender)
+    labels = {f["label"] for f in findings}
+    assert {"Référence", "Lignes BPDE", "Lieu d'exécution"}.issubset(labels)
+
+    # Attachment error never empty after colon
+    att_src = Path("src/api/routes/attachments.py").read_text(encoding="utf-8")
+    assert "type(e).__name__" in att_src
+    assert "Délai dépassé" in att_src
+
+    # Award similarity extreme spread label
+    sim_src = Path("src/engine/award_similarity.py").read_text(encoding="utf-8")
+    assert "elif spread_ratio >= 5.0:" in sim_src
+    assert "med_raw / 6.0" in sim_src
+
+    # needs_quote consistency + same-city transport cap
+    s1 = {"lines": [{"n": 1, "description": "Switch", "quantity": 4, "pack_unit": "U"}]}
+    s2 = {
+        "lines": [
+            {
+                "n": 1,
+                "pu_ht_min": 3800,
+                "pu_ht_likely": 4000,
+                "pu_ht_max": 4200,
+                "source": "ai_estimate",
+                "confidence": "moyenne",
+                "needs_quote": False,
+            }
+        ]
+    }
+    econ_local = compute_v3_economics_and_decision(
+        tender=SimpleNamespace(
+            title="Fourniture switch reseau",
+            normalized_city="Casablanca",
+            execution_location="Casablanca",
+            line_items=[SimpleNamespace(designation="Switch", quantity=4, unit="U")],
+        ),
+        stage1=s1,
+        stage2=s2,
+        documentation={},
+        procurement_compliance={},
+        config={"company_city": "Casablanca", "transport_pct": 0.03, "transport_min_mad": 250.0},
+    )
+    # Must NOT claim needs_quote=False while listing it in critical_quotes_required!
+    assert econ_local["line_costs"][0]["needs_quote"] is True
+    assert len(econ_local["critical_quotes_required"]) == 1
+    tr = next(c for c in econ_local["external_charges"] if c["category"] == "transport")
+    assert tr["amount_ht"] <= 1200.0 and "locale" in tr["rationale"].lower()
+

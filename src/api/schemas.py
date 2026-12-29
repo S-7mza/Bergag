@@ -27,6 +27,9 @@ class TenderFeedItem(BaseModel):
     status: str
     match_score: float = 0.0
     decision_verdict: str = "PENDING"
+    priority_tier: Optional[str] = None
+    attachment_available: Optional[bool] = None
+    estimated_amount: Optional[float] = None
     line_item_count: int = 0
     portal_url: str
     alignment_feedback: Optional[str] = None # 'aligned', 'misaligned', or None

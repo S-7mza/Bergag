@@ -1,0 +1,42 @@
+# Git & IDE
+.git/
+.github/
+.agents/
+.vscode/
+.idea/
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+ENV/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Large runtime data & downloads (bind-mounted at runtime in docker-compose.yml)
+data/
+!src/engine/agent/data/
+!src/engine/agent/data/**
+!src/engine/compliance/data/
+!src/engine/compliance/data/**
+logs/
+downloads/
+*.zip
+*.tar
+*.tar.gz
+*.log
+
+# Docs & local eval outputs
+docs/archive/
+tests/evals/results/
+
+# Secrets & local state
+.env
+.env.*
+*.pem
+cookies.txt

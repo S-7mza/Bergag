@@ -634,9 +634,14 @@ class AwardSimilarityEngine:
             raw_amts = sorted(s["amount_ttc"] for s in priced)
             q1 = _percentile(raw_amts, 25)
             q3 = _percentile(raw_amts, 75)
+            med_raw = _percentile(raw_amts, 50)
             iqr = max(0.0, q3 - q1)
             lo_fence = max(0.0, q1 - 1.5 * iqr)
             hi_fence = q3 + 1.5 * iqr
+            raw_spread = (raw_amts[-1] / raw_amts[0]) if raw_amts[0] > 0 else 0.0
+            if raw_spread >= 8.0 and med_raw > 0:
+                lo_fence = max(lo_fence, med_raw / 6.0)
+                hi_fence = min(hi_fence, med_raw * 6.0)
             inliers = [s for s in priced if lo_fence <= s["amount_ttc"] <= hi_fence]
             if len(inliers) >= 3 and len(inliers) < len(priced):
                 outliers_excluded_count = len(priced) - len(inliers)
@@ -683,6 +688,8 @@ class AwardSimilarityEngine:
                     reliability_label = "Comparable faible (1 seul, non fiable)"
                 else:
                     reliability_label = "Insuffisant (1 seul comparable chiffré)"
+            elif spread_ratio >= 5.0:
+                reliability_label = f"Dispersion très élevée (×{spread_ratio:g}) — indicatif seulement"
             elif is_high_dispersion and len(priced) < 4:
                 reliability_label = f"Dispersion élevée (×{spread_ratio:g}) — indicatif seulement"
             elif len(priced) >= 4 and spread_ratio <= 2.2:

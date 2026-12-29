@@ -1096,6 +1096,7 @@ async def _try_precomputed_profile_feed(
             ProfileMatch.xyz_evaluation,
             Tender.normalized_region,
             Tender.normalized_city,
+            Tender.attachment_available,
         ]
         page_stmt = (
             select(*cols)
@@ -1147,6 +1148,16 @@ async def _try_precomputed_profile_feed(
             xyz_raw = r[14]
             if slim and isinstance(xyz_raw, dict):
                 xyz_raw = {k: v for k, v in xyz_raw.items() if k not in ("cps_findings", "attention_drivers")}
+            prio_tier = (
+                xyz_raw.get("priority_tier")
+                if isinstance(xyz_raw, dict) and xyz_raw.get("priority_tier")
+                else ("P1" if float(r[11] or 0.0) >= 80.0 else ("P2" if float(r[11] or 0.0) >= 60.0 else "P3"))
+            )
+            est_amt = (
+                float(ao_info["estimation_mad"])
+                if (ao_info and ao_info.get("estimation_mad") is not None)
+                else None
+            )
             items.append(
                 TenderFeedItem(
                     portal_id=pid,
@@ -1162,6 +1173,9 @@ async def _try_precomputed_profile_feed(
                     status=r[9],
                     match_score=float(r[11] or 0.0),
                     decision_verdict=r[12] or "CONSIDER",
+                    priority_tier=prio_tier,
+                    attachment_available=bool(r[17]),
+                    estimated_amount=est_amt,
                     line_item_count=int(r[10] or 0),
                     portal_url=p_url,
                     alignment_feedback=align_fb,
@@ -1842,6 +1856,20 @@ async def get_tender_feed(
                         if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
                         else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
                     )
+                    prio_tier_s = (
+                        ag_study_dict.get("priority_tier")
+                        if isinstance(ag_study_dict, dict) and ag_study_dict.get("priority_tier")
+                        else (
+                            xyz_eval.get("priority_tier")
+                            if isinstance(xyz_eval, dict) and xyz_eval.get("priority_tier")
+                            else ("P1" if float(overall_score or 0.0) >= 80.0 else ("P2" if float(overall_score or 0.0) >= 60.0 else "P3"))
+                        )
+                    )
+                    est_amt_s = (
+                        float(ao_info["estimation_mad"])
+                        if (ao_info and ao_info.get("estimation_mad") is not None)
+                        else None
+                    )
                     scored_items.append(
                         TenderFeedItem(
                             portal_id=t.portal_id,
@@ -1857,6 +1885,9 @@ async def get_tender_feed(
                             status=t.status,
                             match_score=overall_score,
                             decision_verdict=decision_verdict,
+                            priority_tier=prio_tier_s,
+                            attachment_available=bool(getattr(t, "attachment_available", False)),
+                            estimated_amount=est_amt_s,
                             line_item_count=len(t.line_items),
                             portal_url=p_url,
                             alignment_feedback=alignment_feedback,

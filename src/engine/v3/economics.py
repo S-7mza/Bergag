@@ -152,6 +152,9 @@ def compute_v3_economics_and_decision(
             cost_max += (px or pl) * q
             line_costs_ht_map[str(n_idx)] = round(pl, 2)
 
+        line_src = str(row.get("source") or "aucune").strip().lower()
+        is_user_quoted = line_src in ("manual_quote", "devis_fournisseur", "user_verified")
+        needs_q = False if is_user_quoted else bool(row.get("needs_quote") or exposure >= 500.0)
         item_obj = {
             "line_id": n_idx,
             "description": des_map.get(n_idx, f"Ligne {n_idx}"),
@@ -165,10 +168,10 @@ def compute_v3_economics_and_decision(
             "source": row.get("source") or "aucune",
             "confidence": row.get("confidence") or "faible",
             "basis": row.get("basis") or "",
-            "needs_quote": bool(row.get("needs_quote")),
+            "needs_quote": needs_q,
         }
         line_costs.append(item_obj)
-        if item_obj["needs_quote"] or exposure >= 500.0:
+        if needs_q:
             critical_quotes.append(item_obj)
 
     critical_quotes.sort(key=lambda r: -float(r.get("cost_exposure_mad") or 0.0))
@@ -187,8 +190,19 @@ def compute_v3_economics_and_decision(
     title_str = str(getattr(tender, "title", None) or "") if tender is not None else ""
     is_pure_service = bool(_PURE_SERVICE_RE.search(title_str)) and not bool(_GOODS_RE.search(title_str))
     net_fin_days = max(0, int(payment_days) - int(supplier_payment_days))
+    is_local_city = False
     if cost_likely > 0 and not is_pure_service:
-        transport = float(q2(max(to_dec(t_min), to_dec(t_pct) * to_dec(cost_likely))))
+        raw_transport = max(to_dec(t_min), to_dec(t_pct) * to_dec(cost_likely))
+        comp_city = str((config.get("company_city") or "")).strip().lower()
+        exec_city = str(
+            (getattr(tender, "normalized_city", None) or getattr(tender, "execution_location", None) or "")
+            if tender is not None else ""
+        ).strip().lower()
+        if comp_city and exec_city and comp_city in exec_city:
+            is_local_city = True
+            # Local same-city delivery: cap at modest urban logistics instead of 3% inter-city freight
+            raw_transport = min(raw_transport, max(to_dec(t_min), min(Decimal("1200.00"), Decimal("0.01") * to_dec(cost_likely))))
+        transport = float(q2(raw_transport))
     else:
         transport = 0.0
     financing = float(q2(to_dec(cost_likely) * to_dec(ann_rate) * (to_dec(net_fin_days) / Decimal("365")))) if cost_likely > 0 else 0.0
@@ -331,7 +345,8 @@ def compute_v3_economics_and_decision(
 
     external_charges = []
     if transport > 0:
-        external_charges.append({"category": "transport", "label": "Transport & Livraison", "amount_ht": transport, "status": "ESTIMATED", "rationale": f"max({int(t_min)} DH, {round(t_pct*100,1)}%)"})
+        t_rationale = "Livraison locale (même ville)" if is_local_city else f"max({int(t_min)} DH, {round(t_pct*100,1)}%)"
+        external_charges.append({"category": "transport", "label": "Transport & Livraison", "amount_ht": transport, "status": "ESTIMATED", "rationale": t_rationale})
     if financing > 0:
         external_charges.append({"category": "finance", "label": f"Financement (écart {net_fin_days}j)", "amount_ht": financing, "status": "ESTIMATED", "rationale": f"{round(ann_rate*100,1)}%/an × {net_fin_days}/365"})
     if risk_buffer > 0:

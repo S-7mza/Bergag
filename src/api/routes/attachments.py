@@ -735,11 +735,15 @@ async def get_tender_attachment_files(
 
             await asyncio.wait_for(_fetch_bdc_archive(), timeout=12.0)
         except Exception as e:
-            logger.warning(f"Could not fetch attachment archive for #{portal_id}: {e}")
+            if isinstance(e, (asyncio.TimeoutError, TimeoutError)):
+                err_detail = "Délai dépassé (> 12 s) lors de la récupération sur marchespublics.gov.ma."
+            else:
+                err_detail = str(e).strip() or type(e).__name__
+            logger.warning(f"Could not fetch attachment archive for #{portal_id}: {err_detail}")
             return {
                 "portal_id": portal_id,
                 "available": False,
-                "message": f"Dossier non téléchargeable: {e}",
+                "message": f"Dossier non téléchargeable : {err_detail}",
                 "files": []
             }
         finally:

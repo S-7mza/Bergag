@@ -12,7 +12,7 @@ macro_filters:
   prestation_types:
     - "Travaux d'installation de matériels divers"
     - "Systèmes vidéo surveillance (ONDA)"
-    - "Achat de matériel technique, de logiciels et de matériel informatique"
+    - "Sécurité électronique et contrôle d'accès"
   geographic_coverage:
     mode: "national"
     preferred_regions:
@@ -69,22 +69,19 @@ catalog:
       - "SATA"
 
   - id: "storage-cabling"
-    label: "Surveillance Hard Drives & Network Cabling"
+    label: "Surveillance Hard Drives & Video Cabling"
     weight: 0.90
     synonyms_fr:
-      - "disque dur"
-      - "disque dur interne"
       - "disque dur surveillance"
+      - "disque dur NVR"
       - "câble coaxial"
       - "cable coaxial"
-      - "câble réseau"
-      - "armoire de brassage"
-      - "coffret"
-      - "accessoire"
-      - "goulotte"
+      - "câble KX6"
+      - "câble caméra"
+      - "balun vidéo"
     synonyms_ar:
-      - "قرص صلب"
-      - "كابل الشبكة"
+      - "قرص صلب للمراقبة"
+      - "كابل الكاميرات"
     technical_keywords:
       - "WD Purple"
       - "SkyHawk"
@@ -92,14 +89,13 @@ catalog:
       - "KX6"
 
   - id: "monitors-screens"
-    label: "Monitoring Screens & Displays"
+    label: "Surveillance Monitoring Displays"
     weight: 0.80
     synonyms_fr:
-      - "écran"
-      - "ecran"
-      - "moniteur"
-      - "ecran lead" # Handles commune typo 'ecran lead' for 'ecran led'
-      - "ecran led"
+      - "écran de vidéosurveillance"
+      - "moniteur de contrôle vidéo"
+      - "écran de contrôle sécurité"
+      - "mur d'images"
     synonyms_ar:
       - "شاشة العرض"
     technical_keywords:
@@ -115,6 +111,11 @@ negative_constraints:
     - "clôture métallique"
     - "patrouille"
     - "uniformes"
+    - "pc portable"
+    - "ordinateur portable"
+    - "microscope"
+    - "spectromètre"
+    - "réactif de laboratoire"
   disallowed_buyer_types: []
 
 scoring_weights:
