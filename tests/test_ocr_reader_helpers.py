@@ -58,8 +58,12 @@ def test_detect_ocr_verification_alerts_sorted_by_impact():
 
 def test_shared_ocr_reader_modal_wired_in_avis_and_ao():
     modal = (REPO_ROOT / "src/api/templates/partials/offer_ocr_reader_modal.html").read_text(encoding="utf-8")
-    for token in ("Structuré", "Tableaux", "OCR brut", "Original", 'dir="auto"', "docPreviewData"):
+    for token in ("Structuré", "Tableaux", "OCR brut", "Original", "ocr-reader-workspace", "ocr-reader-bidi", "docPreviewData"):
         assert token in modal
+    app_css = (REPO_ROOT / "src/api/static/css/app.css").read_text(encoding="utf-8")
+    assert "grid-template-columns: 44% 56%;" in app_css
+    base_html = (REPO_ROOT / "src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert "app.css?v=20261229b" in base_html
     for tpl in ("src/api/templates/pages/avis_detail.html", "src/api/templates/pages/ao_detail.html"):
         html = (REPO_ROOT / tpl).read_text(encoding="utf-8")
         assert 'partials/offer_ocr_reader_modal.html' in html
