@@ -66,7 +66,15 @@ function avisDetailPage(portalId) {
             try {
                 const userDefault = Alpine.store('app').currentUser?.default_profile || Alpine.store('app').user?.default_profile || '';
                 const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDefault) : (localStorage.getItem('bergag_selected_profile') || userDefault)) || 'all';
-                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}&fast=1`);
+                const encProf = encodeURIComponent(profile);
+
+                // Kick off secondary enrichment in parallel immediately (no waterfall behind fast=1)
+                const pricingPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encProf}`).catch(() => null);
+                const awardsPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`).catch(() => null);
+                const historyPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/history`).catch(() => null);
+                const filesPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`).catch(() => null);
+
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encProf}&fast=1`);
                 if (!res.ok) {
                     this.error = `Consultation #${this.portalId} introuvable ou accès restreint.`;
                     this.loading = false;
@@ -90,34 +98,63 @@ function avisDetailPage(portalId) {
                     this.targetMarginPct = pDef.default_margin_pct;
                 }
 
-                // Render main Fiche 60s immediately; load secondary enrichment in background
+                // Render main Fiche 60s immediately; attach secondary & deep context as they land
                 this.recalculatePricing();
                 this.loading = false;
                 this._stopLoadTimer();
 
-                window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encodeURIComponent(profile)}`)
+                // Background full-enrichment pass (unlinked award, relaunch chain, episode, CPS ZIP, Art.91/XYZ)
+                window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encProf}&fast=0`)
                     .then(async (r) => {
-                        if (r.ok) {
+                        if (!r || !r.ok || !this.tender) return;
+                        const full = await r.json();
+                        if (!full || Number(full.portal_id) !== Number(this.portalId)) return;
+                        this.tender = {
+                            ...this.tender,
+                            match_score: full.match_score,
+                            decision_verdict: full.decision_verdict,
+                            coverage_score: full.coverage_score,
+                            red_flags: full.red_flags,
+                            llm_reasoning: full.llm_reasoning,
+                            line_item_evaluations: (full.line_item_evaluations && full.line_item_evaluations.length) ? full.line_item_evaluations : this.tender.line_item_evaluations,
+                            alignment_feedback: full.alignment_feedback,
+                            ai_matching: full.ai_matching || this.tender.ai_matching,
+                            xyz_evaluation: full.xyz_evaluation || this.tender.xyz_evaluation,
+                            antigravity_study: full.antigravity_study || this.tender.antigravity_study,
+                            ao_detail: full.ao_detail || this.tender.ao_detail,
+                            dedicated_risk: full.dedicated_risk !== undefined ? full.dedicated_risk : this.tender.dedicated_risk,
+                            outcome: full.outcome || this.tender.outcome,
+                        };
+                        if (full.outcome?.status === 'attribue') {
+                            this.accPricing = false;
+                            this.accConcurrence = false;
+                        }
+                    })
+                    .catch(() => {});
+
+                pricingPromise
+                    .then(async (r) => {
+                        if (r && r.ok) {
                             this.applyPricingPayload(await r.json());
                         }
                     })
                     .catch(() => {});
 
-                window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`)
+                awardsPromise
                     .then(async (r) => {
-                        if (r.ok) this.similarAwards = await r.json();
+                        if (r && r.ok) this.similarAwards = await r.json();
                     })
                     .catch(() => {});
 
-                window.BergagAPI.get(`/api/tenders/${this.portalId}/history`)
+                historyPromise
                     .then(async (r) => {
-                        if (r.ok) this.tenderHistory = await r.json();
+                        if (r && r.ok) this.tenderHistory = await r.json();
                     })
                     .catch(() => {});
 
-                window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`)
+                filesPromise
                     .then(async (r) => {
-                        if (r.ok) {
+                        if (r && r.ok) {
                             const f = await r.json();
                             if (f && f.available) this.attachmentFiles = f;
                         }

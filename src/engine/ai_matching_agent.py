@@ -129,23 +129,36 @@ class AIAvisMatchingAgent:
                 self._diagnoses_cache.pop(k, None)
                 self._parsed_models_cache.pop(k, None)
 
-    def get_cached_diagnosis(self, portal_id: int, profile_id: Optional[str] = None) -> Optional[AIMatchingDiagnosis]:
-        """Returns cached diagnosis for (profile_id, portal_id) if available."""
-        if not hasattr(self, "_parsed_models_cache"):
-            self._parsed_models_cache: Dict[str, AIMatchingDiagnosis] = {}
-        key = self._cache_key(portal_id, profile_id)
-        if key in self._parsed_models_cache:
-            return self._parsed_models_cache[key]
+    def get_cached_diagnosis(
+        self,
+        portal_id: int,
+        profile_id: Optional[str] = None,
+        load_ledger: bool = True,
+    ) -> Optional[AIMatchingDiagnosis]:
+        """Returns cached diagnosis for (profile_id, portal_id) if available.
 
-        cached = self._diagnoses_cache.get(key)
+        When load_ledger=False, inspects only already-loaded in-memory caches so
+        latency-sensitive fast-path reads never block on the large JSON ledger.
+        """
+        tid_str = self._resolve_tid_str()
+        parsed_cache = self._tenant_parsed_caches.setdefault(tid_str, {})
+        key = self._cache_key(portal_id, profile_id)
+        if key in parsed_cache:
+            return parsed_cache[key]
+
+        if not load_ledger and tid_str not in self._loaded_tenants:
+            raw_cache = self._tenant_caches.get(tid_str) or {}
+        else:
+            raw_cache = self._diagnoses_cache
+        cached = raw_cache.get(key)
         # Backward compatibility: legacy integer-keyed diagnoses apply only to Web/Data/AI profiles
         if cached is None and (profile_id is None or profile_id in ("special_ai_hybrid", "software_data")):
             legacy_key = str(int(portal_id))
-            cached = self._diagnoses_cache.get(legacy_key)
+            cached = raw_cache.get(legacy_key)
         if cached:
             try:
                 model = AIMatchingDiagnosis(**cached)
-                self._parsed_models_cache[key] = model
+                parsed_cache[key] = model
                 return model
             except Exception:
                 return None

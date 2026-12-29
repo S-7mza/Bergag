@@ -2270,6 +2270,30 @@ async def _build_tender_detail(
                     profile = load_all_profiles(tenant_id=current_user.tenant_id)[0]
 
         scoring_engine = ScoringCascadeEngine()
+        stored_pm = None
+        if fast and not is_all_sectors:
+            try:
+                prof_slug_cand = (getattr(profile, "profile_id", None) or profile_name or "").strip()
+                prof_name_cand = (getattr(profile, "profile_name", None) or profile_name or "").strip()
+                pm_stmt = (
+                    select(ProfileMatch)
+                    .join(CompanyProfile, CompanyProfile.id == ProfileMatch.profile_id)
+                    .where(
+                        ProfileMatch.tender_id == t.portal_id,
+                        CompanyProfile.tenant_id == current_user.tenant_id,
+                        CompanyProfile.is_active == True,  # noqa: E712
+                        or_(
+                            CompanyProfile.profile_slug == prof_slug_cand,
+                            CompanyProfile.profile_name == prof_name_cand,
+                            CompanyProfile.profile_name == profile_name,
+                        ),
+                    )
+                    .limit(1)
+                )
+                stored_pm = (await session.execute(pm_stmt)).scalar_one_or_none()
+            except Exception:
+                stored_pm = None
+
         if is_all_sectors:
             aligned_ids = set()
             misaligned_ids = set()
@@ -2319,21 +2343,46 @@ async def _build_tender_detail(
                 alignment_feedback=user_feedback,
                 learned_exemplar_bonus=0.0
             )
+        elif stored_pm is not None:
+            cascade_res = CascadeEvaluationResult(
+                overall_score=float(stored_pm.overall_score or 0.0),
+                decision_recommendation=stored_pm.decision_recommendation or "CONSIDER",
+                coverage_score=float(stored_pm.coverage_score or 0.0),
+                lexical_score=float(stored_pm.semantic_score or 0.0),
+                feasibility_score=float(stored_pm.feasibility_score or 0.0),
+                line_item_matches=(stored_pm.line_item_matches if isinstance(stored_pm.line_item_matches, list) else []),
+                red_flags=list(stored_pm.red_flags or []) if isinstance(stored_pm.red_flags, list) else [],
+                llm_reasoning=stored_pm.llm_reasoning or "",
+                xyz_evaluation=(stored_pm.xyz_evaluation if isinstance(stored_pm.xyz_evaluation, dict) else None),
+            )
         else:
             cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
 
-        # Deep AI Diagnosis calibrated per active sector profile + feedback
-        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
+        # Deep AI Diagnosis calibrated per active sector profile + feedback.
+        # On fast=1, prefer DB ProfileMatch.ai_diagnosis and never block on the 107k JSON ledger load.
+        ai_diag = None
+        if stored_pm is not None and isinstance(stored_pm.ai_diagnosis, dict):
+            try:
+                ai_diag = AIMatchingDiagnosis(**stored_pm.ai_diagnosis)
+            except Exception:
+                ai_diag = None
+        if ai_diag is None:
+            ai_diag = ai_matching_agent.get_cached_diagnosis(
+                t.portal_id,
+                profile_id=profile_name,
+                load_ledger=(not fast),
+            )
         if ai_diag is None:
             ai_diag = ai_matching_agent.diagnose_tender_dict(
                 tender_dict,
+                persist=(not fast),
                 profile=None if is_all_sectors else profile,
                 profile_id=profile_name,
             )
 
         # Enrich X/Y/Z with live Buyer Art.91 & AwardSimilarity market context when DB is available
         from src.engine.antigravity_study import antigravity_study_manager
-        from src.engine.cps_extractor import CPSDeterministicExtractor
+        from src.engine.cps_extractor import CPSDeterministicExtractor, CPSFindings
         from src.engine.opportunity_xyz import OpportunityXYZEngine, OpportunityXYZResult, AttentionDriver, fetch_market_context_for_tender
 
         market_ctx = (
@@ -2345,19 +2394,22 @@ async def _build_tender_detail(
         import asyncio as _asyncio
         from pathlib import Path as _Path
 
-        cps_findings = await _asyncio.to_thread(
-            CPSDeterministicExtractor.extract_multi_file_findings,
-            tender_dict,
-            allow_ocr=False,
-        )
-        if cps_findings.unreadable_files:
-            try:
-                from src.api.routes.attachments import schedule_background_attachment_extraction
-                z_p = _Path("data/attachments") / f"tender_{t.portal_id}.zip"
-                if z_p.exists() and z_p.stat().st_size > 0:
-                    schedule_background_attachment_extraction(int(t.portal_id), z_p, is_ao=(t_source == "ao"))
-            except Exception:
-                pass
+        if fast:
+            cps_findings = CPSFindings()
+        else:
+            cps_findings = await _asyncio.to_thread(
+                CPSDeterministicExtractor.extract_multi_file_findings,
+                tender_dict,
+                allow_ocr=False,
+            )
+            if cps_findings.unreadable_files:
+                try:
+                    from src.api.routes.attachments import schedule_background_attachment_extraction
+                    z_p = _Path("data/attachments") / f"tender_{t.portal_id}.zip"
+                    if z_p.exists() and z_p.stat().st_size > 0:
+                        schedule_background_attachment_extraction(int(t.portal_id), z_p, is_ao=(t_source == "ao"))
+                except Exception:
+                    pass
         if (
             t_source == "ao"
             and isinstance(ao_info_detail, dict)
@@ -2443,8 +2495,8 @@ async def _build_tender_detail(
         }
 
         buyer_name_str = t.buyer.official_name if t.buyer else "Acheteur Inconnu"
-        buyer_stats_map = await fetch_buyer_single_devis_stats(session, [buyer_name_str])
-        burst_map = await fetch_same_day_burst_counts(session, [t.portal_id])
+        buyer_stats_map = {} if fast else await fetch_buyer_single_devis_stats(session, [buyer_name_str])
+        burst_map = {} if fast else await fetch_same_day_burst_counts(session, [t.portal_id])
         items_blob = " ".join(
             f"{li.designation or ''} {li.technical_specs or ''}"
             for li in (t.line_items or [])
@@ -2495,7 +2547,7 @@ async def _build_tender_detail(
                 tender_published_at_verified=bool(getattr(t, "published_at_verified", False)),
             ):
                 aw_row = None
-            if aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
+            if not fast and aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
                 aw_row = await DossierFollowupService._find_unlinked_award_for_tender(session, t)
 
             mem_entry = (
@@ -2682,7 +2734,7 @@ async def _build_tender_detail(
                     pass
                 attribution_outcome = serialized_out
 
-            if t_source == "bdc" and getattr(t, "buyer_id", None):
+            if not fast and t_source == "bdc" and getattr(t, "buyer_id", None):
                 try:
                     relaunch_chain = await DossierFollowupService.find_bdc_relaunch_chain(session, t)
                     if relaunch_chain.get("previous") or relaunch_chain.get("next"):

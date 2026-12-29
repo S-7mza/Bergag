@@ -453,8 +453,6 @@ def _get_public_base_url(request: Request) -> str:
 
 async def _resolve_tender_og_info(portal_id: int, session: AsyncSession) -> Optional[Dict[str, Any]]:
     """Fetches tender metadata + AI match info for Open Graph link previews."""
-    from src.engine.ai_matching_agent import ai_matching_agent
-
     tender = None
     try:
         stmt = (
@@ -705,6 +703,7 @@ async def serve_avis_deep_link(
             "portal_id": portal_id,
             "og_tags": og_tags,
             "ssr_user": ssr_user,
+            "ssr_tender": tender_info,
             "bdc_caution_intel": bdc_caution_intel,
             "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
         },

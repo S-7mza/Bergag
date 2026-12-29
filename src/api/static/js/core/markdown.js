@@ -440,13 +440,30 @@
         return `<div class="bergag-md">${out.join('')}</div>`;
     }
 
+    let _mermaidLoading = null;
+    function _ensureMermaid() {
+        if (typeof global.mermaid !== 'undefined') return Promise.resolve(global.mermaid);
+        if (_mermaidLoading) return _mermaidLoading;
+        _mermaidLoading = new Promise((resolve) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js';
+            s.async = true;
+            s.onload = () => resolve(global.mermaid || null);
+            s.onerror = () => resolve(null);
+            document.head.appendChild(s);
+        });
+        return _mermaidLoading;
+    }
+
     async function renderChartsIn(container) {
-        if (!container || typeof global.mermaid === 'undefined') return;
+        if (!container) return;
         const nodes = container.querySelectorAll('.mermaid');
         if (!nodes || !nodes.length) return;
+        const mm = await _ensureMermaid();
+        if (!mm) return;
         const isDark = !document.documentElement.classList.contains('light');
         try {
-            global.mermaid.initialize({
+            mm.initialize({
                 startOnLoad: false,
                 securityLevel: 'strict',
                 theme: isDark ? 'dark' : 'default',
@@ -460,10 +477,10 @@
                     node.textContent = node.dataset.mermaidSrc;
                 }
             }
-            if (typeof global.mermaid.run === 'function') {
-                await global.mermaid.run({ nodes: Array.from(nodes) });
-            } else if (typeof global.mermaid.init === 'function') {
-                global.mermaid.init(undefined, nodes);
+            if (typeof mm.run === 'function') {
+                await mm.run({ nodes: Array.from(nodes) });
+            } else if (typeof mm.init === 'function') {
+                mm.init(undefined, nodes);
             }
         } catch (err) {
             // Keep clean code text fallback if diagram syntax fails or mermaid is unavailable

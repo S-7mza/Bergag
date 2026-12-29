@@ -57,7 +57,37 @@
     <!-- Mirrors Real 2-Column Dossier Layout -->
     <div class="detail-grid">
         <div class="detail-main space-y-4 min-w-0">
-            <!-- Stage 1 Qualification Skeleton -->
+            <!-- Stage 1 Qualification Card (Instant SSR when available, pulse fallback otherwise) -->
+            {% if ssr_tender %}
+            <div class="doc-sheet rounded-2xl overflow-hidden border-t-2 {{ 'border-t-cyan-500/70' if is_ao_page else 'border-t-emerald-500/70' }}">
+                <div class="px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-mono font-bold uppercase tracking-wider {{ 'text-cyan-400' if is_ao_page else 'text-emerald-400' }}">01 · Qualification</span>
+                    <span class="text-[10px] font-mono text-slate-500 inline-flex items-center gap-1.5">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        Chargement des lignes &amp; chiffrage…
+                    </span>
+                </div>
+                <div class="doc-letterhead px-4 sm:px-8 py-4 sm:py-5 space-y-3">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200">N° {{ ssr_tender.reference or 'N/A' }}</span>
+                        {% if ssr_tender.primary_domain %}
+                        <span class="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-[10px] font-medium text-slate-300">{{ ssr_tender.primary_domain }}</span>
+                        {% endif %}
+                    </div>
+                    <h1 class="text-base sm:text-xl font-bold text-white leading-snug tracking-tight">{{ ssr_tender.title }}</h1>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5 text-xs">
+                        <span class="font-bold text-indigo-300">{{ ssr_tender.buyer_name }}</span>
+                        <span class="text-slate-300 text-[11px]">📍 {{ ssr_tender.execution_location or 'Maroc' }}</span>
+                        <span class="px-2 py-0.5 rounded doc-inset font-mono text-[11px] text-slate-200">Limite : <strong>{{ ssr_tender.deadline_display }}</strong></span>
+                    </div>
+                    {% if bdc_caution_intel %}
+                    <div class="rounded-xl border border-slate-700/70 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-200">
+                        <strong class="font-mono">Caution BDC{% if bdc_caution_intel.amount_label %} · {{ bdc_caution_intel.amount_label }}{% endif %}</strong> — {{ bdc_caution_intel.label }}
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% else %}
             <div class="doc-sheet rounded-2xl p-5 space-y-4 border-t-2 {{ 'border-t-cyan-500/40' if is_ao_page else 'border-t-emerald-500/40' }} animate-pulse">
                 <div class="flex items-center justify-between gap-2">
                     <div class="h-3 w-28 rounded bg-slate-800"></div>
@@ -74,6 +104,7 @@
                     <div class="h-12 rounded-xl bg-slate-800/60"></div>
                 </div>
             </div>
+            {% endif %}
 
             <!-- Bordereau Skeleton Rows -->
             <div class="doc-sheet rounded-2xl p-5 space-y-3 animate-pulse">
