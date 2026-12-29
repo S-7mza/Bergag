@@ -563,7 +563,7 @@ async def resume_ai_auto_run(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Resume a stopped/failed run from its last completed checkpoint without double-charging."""
-    from src.core.redis_bus import QUEUE_FAST, enqueue_job
+    from src.core.redis_bus import QUEUE_AI, enqueue_job
     from src.engine.v3.server_run import build_run_snapshot, is_run_stale
 
     tenant_id = _resolve_tenant_uuid(user)
@@ -583,7 +583,7 @@ async def resume_ai_auto_run(
 
     enqueued = False
     try:
-        enqueued = bool(await enqueue_job("task_run_ai_auto_server", queue_name=QUEUE_FAST, run_id=str(row.id), tenant_id=str(tenant_id)))
+        enqueued = bool(await enqueue_job("task_run_ai_auto_server", queue_name=QUEUE_AI, run_id=str(row.id), tenant_id=str(tenant_id)))
     except Exception as exc:
         logger.warning("Could not enqueue resumed run %s: %s", row.id, exc)
     return JSONResponse(
@@ -736,7 +736,7 @@ async def run_ai_auto_analysis(
     # Phase 2: Server-owned async run (returns 202 {run_id, status} immediately).
     # Deduplicates same (tenant_id, portal_id, file_hashes_sha256) so double taps never double-charge.
     if payload.async_mode:
-        from src.core.redis_bus import QUEUE_FAST, enqueue_job
+        from src.core.redis_bus import QUEUE_AI, enqueue_job
         from src.engine.v3.server_run import (
             build_initial_stages,
             build_run_snapshot,
@@ -833,7 +833,7 @@ async def run_ai_auto_analysis(
             enqueued = bool(
                 await enqueue_job(
                     "task_run_ai_auto_server",
-                    queue_name=QUEUE_FAST,
+                    queue_name=QUEUE_AI,
                     run_id=str(run_row.id),
                     tenant_id=str(tenant_id),
                 )

@@ -140,8 +140,11 @@ def compute_financials(
     distribute_logistics: bool = True,
 ) -> Dict[str, Any]:
     """Computes Decimal HT/TVA/TTC, per-rate VAT bases, and pro-rata logistics unit prices."""
+    from src.engine.pricing_math import compute_sell_from_cost, normalize_margin_basis
+
     items = list(sourcing_items or [])
     ov = (analysis_meta or {}).get("pricing_override") or {}
+    default_basis = normalize_margin_basis(ov.get("margin_basis") or "markup")
     # Verified BPDE unit prices (bpde_overrides) are already final all-in bid PU HT — never inflate them
     # with a stale single-row pricing_override.logistics_cost_mad.
     all_bpde_verified = bool(items) and all(
@@ -150,7 +153,7 @@ def compute_financials(
     )
     logistics_cost = Decimal("0.00") if all_bpde_verified else max(Decimal("0.00"), to_decimal(ov.get("logistics_cost_mad")))
 
-    # Pass 1: base selling prices per item
+    # Pass 1: base selling prices per item (canonical Decimal pricing_math)
     line_records: List[Dict[str, Any]] = []
     total_cost_ht = Decimal("0.00")
     base_sell_total = Decimal("0.00")
@@ -160,11 +163,12 @@ def compute_financials(
         qty = max(Decimal("0"), to_decimal(item.get("quantity")))
         buy = max(Decimal("0"), to_decimal(item.get("buy_price_ht")))
         margin_pct = to_decimal(item.get("margin_pct") if item.get("margin_pct") is not None else "25")
+        item_basis = normalize_margin_basis(item.get("margin_basis") or default_basis)
         tva = to_decimal(item.get("tva_rate") if item.get("tva_rate") is not None else "20")
         explicit_sell = max(Decimal("0"), to_decimal(item.get("sell_price_ht")))
 
         if buy > 0:
-            unit_sell_ht = round2(buy * (Decimal("1") + margin_pct / HUNDRED))
+            unit_sell_ht = compute_sell_from_cost(buy, margin_pct, basis=item_basis)["sell_ht"]
             item["sell_price_ht"] = float(unit_sell_ht)
         else:
             unit_sell_ht = round2(explicit_sell)
@@ -250,11 +254,17 @@ def compute_financials(
     total_sell_ttc = round2(total_sell_ht + total_tva_mad)
     total_cost_with_logistics = round2(total_cost_ht + logistics_cost)
     margin_mad = round2(total_sell_ht - total_cost_with_logistics)
-    margin_pct_weighted = (
+    markup_pct_weighted = (
         round2((margin_mad / total_cost_with_logistics) * HUNDRED)
         if total_cost_with_logistics > 0
         else Decimal("0.00")
     )
+    gross_margin_pct_weighted = (
+        round2((margin_mad / total_sell_ht) * HUNDRED)
+        if total_sell_ht > 0
+        else Decimal("0.00")
+    )
+    legacy_margin_pct = gross_margin_pct_weighted if default_basis == "margin" else markup_pct_weighted
 
     return {
         "total_cost_ht": float(round2(total_cost_ht)),
@@ -264,7 +274,10 @@ def compute_financials(
         "total_tva_mad": float(round2(total_tva_mad)),
         "total_sell_ttc": float(total_sell_ttc),
         "margin_mad": float(margin_mad),
-        "margin_pct": float(round(float(margin_pct_weighted), 1)),
+        "margin_basis": default_basis,
+        "markup_pct": float(round(float(markup_pct_weighted), 1)),
+        "gross_margin_pct": float(round(float(gross_margin_pct_weighted), 1)),
+        "margin_pct": float(round(float(legacy_margin_pct), 1)),
         "tva_breakdown": tva_breakdown,
         "computed_lines": computed_lines,
         "sourcing_ready_count": ready_count,

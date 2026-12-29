@@ -715,18 +715,16 @@ async def execute_server_ai_run(
             if zip_path.exists():
                 asyncio.create_task(_deferred_embed(sf, portal_id, tenant_id))
 
-            # Phase 4: Notify user (in-app Notification + email fallback; best-effort)
-            asyncio.create_task(
-                _notify_run_finished(
-                    sf,
-                    tenant_id=tenant_id,
-                    user_email=user_email,
-                    portal_id=portal_id,
-                    run_id=run_id,
-                    status=final_status,
-                    source_type=source_type,
-                    title=str(getattr(t, "title", None) or f"Dossier #{portal_id}"),
-                )
+            # Phase 4: Notify user (await directly so commit completes before worker returns)
+            await _notify_run_finished(
+                sf,
+                tenant_id=tenant_id,
+                user_email=user_email,
+                portal_id=portal_id,
+                run_id=run_id,
+                status=final_status,
+                source_type=source_type,
+                title=str(getattr(t, "title", None) or f"Dossier #{portal_id}"),
             )
 
             return {"run_id": str(run_id), "status": final_status, "publication_status": final_pub, "counted": charged_now}
@@ -744,6 +742,16 @@ async def execute_server_ai_run(
                 setattr(r, "latency_ms", int((time.monotonic() - t_wall_start) * 1000)),
                 setattr(r, "completed_at", _utcnow()),
             ),
+        )
+        await _notify_run_finished(
+            sf,
+            tenant_id=tenant_id,
+            user_email=user_email,
+            portal_id=portal_id,
+            run_id=run_id,
+            status="error",
+            source_type=source_type,
+            title=f"Dossier #{portal_id}",
         )
         return {"run_id": str(run_id), "status": "error", "error": str(exc)[:240]}
     finally:

@@ -625,6 +625,24 @@ async def save_tender_preparation(
 ) -> Dict[str, Any]:
     """Persists updated checklist, sourcing BOM, CV alignment & material readiness."""
     tender, _ = await _load_tender_and_ao(portal_id, session)
+    warnings: List[str] = []
+    _SUSPICIOUS_COST_KEYS = ("unit_cost_ht", "cost_ht", "prix_achat_ht", "purchase_price_ht", "unit_buy_ht")
+    for idx, si in enumerate(payload.sourcing_items or [], start=1):
+        if not isinstance(si, dict):
+            continue
+        found_aliases = [k for k in _SUSPICIOUS_COST_KEYS if k in si and si.get(k) not in (None, "", 0, 0.0)]
+        if found_aliases and float(si.get("buy_price_ht") or 0) <= 0:
+            warnings.append(
+                f"Ligne {si.get('item_order') or idx}: clé ignorée {found_aliases[0]!r} — utilisez 'buy_price_ht'."
+            )
+    if warnings:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "Clé de coût non reconnue dans sourcing_items (utilisez 'buy_price_ht').",
+                "warnings": warnings,
+            },
+        )
     synced_meta = sync_sourcing_to_pricing_override(
         payload.sourcing_items,
         payload.analysis_meta,

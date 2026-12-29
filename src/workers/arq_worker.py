@@ -2,7 +2,7 @@ from arq import cron
 from arq.connections import RedisSettings
 
 from src.config.settings import settings
-from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST
+from src.core.redis_bus import QUEUE_AI, QUEUE_CRAWL, QUEUE_FAST
 from src.workers.tasks import (
     crawl_worker_on_shutdown,
     crawl_worker_on_startup,
@@ -56,7 +56,6 @@ class FastWorkerSettings:
         task_evaluate_document_readiness,
         task_dispatch_due_reminders,
         task_sync_embeddings,
-        task_run_ai_auto_server,
     ]
     cron_jobs = [
         cron(task_sync_embeddings, minute={0, 10, 20, 30, 40, 50}, run_at_startup=True, unique=True),
@@ -65,6 +64,19 @@ class FastWorkerSettings:
     queue_name = QUEUE_FAST
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_jobs = 8
+    job_timeout = 600
+
+
+class AiWorkerSettings:
+    """Dedicated low-latency worker lane for interactive server-owned AI analysis runs."""
+
+    functions = [
+        task_run_ai_auto_server,
+    ]
+    on_startup = fast_worker_on_startup
+    queue_name = QUEUE_AI
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    max_jobs = 4
     job_timeout = 600
 
 

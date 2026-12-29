@@ -26,6 +26,7 @@ _LOCAL_TUNER_EPOCH: str = "init"
 _LOCAL_TUNER_EPOCH_CHECKED_AT: float = 0.0
 
 QUEUE_FAST = "arq:queue:fast"
+QUEUE_AI = "arq:queue:ai"
 QUEUE_CRAWL = "arq:queue:crawl"
 
 

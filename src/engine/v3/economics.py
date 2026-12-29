@@ -208,6 +208,9 @@ def compute_v3_economics_and_decision(
                 "selling_price_ht": 0.0,
                 "selling_price_ttc": 0.0,
                 "margin_amount": 0.0,
+                "margin_basis": "margin" if "PRICE" in margin_basis or "MARGIN" in margin_basis else "markup",
+                "markup_pct": 0.0,
+                "gross_margin_pct": 0.0,
                 "margin_pct": 0.0,
             }
         basis_norm = "margin" if "PRICE" in margin_basis or "MARGIN" in margin_basis else "markup"
@@ -216,6 +219,7 @@ def compute_v3_economics_and_decision(
         p_ttc_d = ht_to_ttc(p_ht_d, tva_rate=vat_pct)["ttc"]
         m_amt_d = q2(p_ht_d - c_full_d)
         m_pct_f = float(q2((m_amt_d / p_ht_d) * Decimal("100"))) if p_ht_d > Decimal("0") else 0.0
+        markup_pct_f = float(q2((m_amt_d / c_full_d) * Decimal("100"))) if c_full_d > Decimal("0") else 0.0
         return {
             "purchase_cost_ht": float(q2(to_dec(c_base))),
             "external_charges_ht": charges,
@@ -223,6 +227,9 @@ def compute_v3_economics_and_decision(
             "selling_price_ht": float(p_ht_d),
             "selling_price_ttc": float(p_ttc_d),
             "margin_amount": float(m_amt_d),
+            "margin_basis": basis_norm,
+            "markup_pct": markup_pct_f,
+            "gross_margin_pct": m_pct_f,
             "margin_pct": m_pct_f,
         }
 

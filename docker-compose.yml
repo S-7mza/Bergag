@@ -140,6 +140,29 @@ services:
       - app_logs:/app/logs
     command: ["arq", "src.workers.arq_worker.FastWorkerSettings"]
 
+  # 5b. Dedicated Low-Latency Interactive AI Analysis Worker (never blocked by bulk syncs)
+  worker-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: mp_worker_ai
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-hamza}:${POSTGRES_PASSWORD:-rootpassword}@db:5432/${POSTGRES_DB:-marchespublics}
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - .:/app
+      - app_logs:/app/logs
+    command: ["arq", "src.workers.arq_worker.AiWorkerSettings"]
+
   # 6. Heavy Crawl & OCR Worker (Playwright Chromium + Tesseract OCR)
   worker-crawl:
     build:

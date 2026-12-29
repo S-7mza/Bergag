@@ -258,10 +258,14 @@ def generate_devis_xlsx(
         qty = float(comp.get("quantity") if comp else (it.get("quantity") or 1))
         sell_ht = float(comp.get("unit_sell_ht") if comp else (it.get("sell_price_ht") or 0))
         tva = float(comp.get("tva_rate") if comp else (it.get("tva_rate") if it.get("tva_rate") is not None else 20.0)) / 100.0
-        client_spec = it.get("client_spec") or it.get("specs") or "Conforme CPS"
+        designation_str = str(it.get("designation") or f"Article {idx}").strip()
+        raw_spec = str(it.get("client_spec") or it.get("specs") or "").strip()
+        norm_des = " ".join(designation_str.lower().split())
+        norm_spec = " ".join(raw_spec.lower().split())
+        client_spec = "Conforme CPS" if (not raw_spec or norm_spec == norm_des) else raw_spec
 
         ws.cell(row=row_idx, column=1, value=it.get("item_order") or idx)
-        ws.cell(row=row_idx, column=2, value=it.get("designation") or f"Article {idx}")
+        ws.cell(row=row_idx, column=2, value=designation_str)
         ws.cell(row=row_idx, column=3, value=client_spec)
         ws.cell(row=row_idx, column=4, value=it.get("unit") or "U")
         ws.cell(row=row_idx, column=5, value=qty)
@@ -272,19 +276,22 @@ def generate_devis_xlsx(
         row_idx += 1
 
     last_data_row = max(first_data_row, row_idx - 1)
-    ws.cell(row=row_idx + 1, column=7, value="TOTAL HT (DH)").font = bold
-    ws.cell(row=row_idx + 1, column=8, value=f"=SUM(H{first_data_row}:H{last_data_row})").number_format = "#,##0.00"
-    ws.cell(row=row_idx + 1, column=8).fill = sub_fill
-    ws.cell(row=row_idx + 1, column=8).font = bold
+    ht_row = row_idx + 1
+    tva_row = row_idx + 2
+    ttc_row = row_idx + 3
+    ws.cell(row=ht_row, column=7, value="TOTAL HT (DH)").font = bold
+    ws.cell(row=ht_row, column=8, value=f"=SUM(H{first_data_row}:H{last_data_row})").number_format = "#,##0.00"
+    ws.cell(row=ht_row, column=8).fill = sub_fill
+    ws.cell(row=ht_row, column=8).font = bold
 
-    ws.cell(row=row_idx + 2, column=7, value="TOTAL TVA (DH)").font = bold
-    ws.cell(row=row_idx + 2, column=8, value=fin["total_tva_mad"]).number_format = "#,##0.00"
-    ws.cell(row=row_idx + 2, column=8).font = bold
+    ws.cell(row=tva_row, column=7, value="TOTAL TVA (DH)").font = bold
+    ws.cell(row=tva_row, column=8, value=f"=ROUND(SUMPRODUCT(H{first_data_row}:H{last_data_row},G{first_data_row}:G{last_data_row}),2)").number_format = "#,##0.00"
+    ws.cell(row=tva_row, column=8).font = bold
 
-    ws.cell(row=row_idx + 3, column=7, value="TOTAL TTC (DH)").font = bold
-    ws.cell(row=row_idx + 3, column=9, value=fin["total_sell_ttc"]).number_format = "#,##0.00"
-    ws.cell(row=row_idx + 3, column=9).fill = total_fill
-    ws.cell(row=row_idx + 3, column=9).font = bold
+    ws.cell(row=ttc_row, column=7, value="TOTAL TTC (DH)").font = bold
+    ws.cell(row=ttc_row, column=9, value=f"=H{ht_row}+H{tva_row}").number_format = "#,##0.00"
+    ws.cell(row=ttc_row, column=9).fill = total_fill
+    ws.cell(row=ttc_row, column=9).font = bold
 
     widths = [6, 38, 34, 10, 10, 20, 10, 18, 18]
     for i, w in enumerate(widths, start=1):
@@ -360,17 +367,20 @@ def generate_internal_pricing_xlsx(
         row_idx += 1
 
     last_data_row = max(first_data_row, row_idx - 1)
-    ws.cell(row=row_idx + 1, column=9, value="COÛT ACHAT HT").font = bold
-    ws.cell(row=row_idx + 1, column=10, value=f"=SUM(J{first_data_row}:J{last_data_row})").number_format = "#,##0.00"
-    ws.cell(row=row_idx + 1, column=10).fill = sub_fill
+    cost_row = row_idx + 1
+    log_row = row_idx + 2
+    margin_row = row_idx + 3
+    ws.cell(row=cost_row, column=9, value="COÛT ACHAT HT").font = bold
+    ws.cell(row=cost_row, column=10, value=f"=SUM(J{first_data_row}:J{last_data_row})").number_format = "#,##0.00"
+    ws.cell(row=cost_row, column=10).fill = sub_fill
 
-    ws.cell(row=row_idx + 2, column=9, value="LOGISTIQUE HT").font = bold
-    ws.cell(row=row_idx + 2, column=10, value=fin.get("logistics_cost_mad", 0.0)).number_format = "#,##0.00"
+    ws.cell(row=log_row, column=9, value="LOGISTIQUE HT").font = bold
+    ws.cell(row=log_row, column=10, value=fin.get("logistics_cost_mad", 0.0)).number_format = "#,##0.00"
 
-    ws.cell(row=row_idx + 3, column=9, value="MARGE NETTE HT").font = bold
-    ws.cell(row=row_idx + 3, column=11, value=fin.get("gross_margin_mad", 0.0)).number_format = "#,##0.00"
-    ws.cell(row=row_idx + 3, column=11).fill = total_fill
-    ws.cell(row=row_idx + 3, column=11).font = bold
+    ws.cell(row=margin_row, column=9, value="MARGE NETTE HT").font = bold
+    ws.cell(row=margin_row, column=11, value=f"=SUM(K{first_data_row}:K{last_data_row})-J{cost_row}-J{log_row}").number_format = "#,##0.00"
+    ws.cell(row=margin_row, column=11).fill = total_fill
+    ws.cell(row=margin_row, column=11).font = bold
 
     widths = [6, 36, 22, 10, 10, 16, 12, 16, 10, 16, 16, 16]
     for i, w in enumerate(widths, start=1):
@@ -462,8 +472,14 @@ def generate_devis_docx(
         line_ht = float(comp.get("line_sell_ht") if comp else round(qty * sell_ht, 2))
         row = tbl.add_row().cells
         row[0].text = str(it.get("item_order") or idx)
-        specs = f"\n{it.get('specs')}" if it.get("specs") else ""
-        row[1].text = f"{it.get('designation') or ''}{specs}"
+        des_txt = str(it.get("designation") or "").strip()
+        spec_txt = str(it.get("specs") or "").strip()
+        norm_des = " ".join(des_txt.lower().split())
+        norm_spec = " ".join(spec_txt.lower().split())
+        if spec_txt and norm_spec != norm_des and norm_spec not in norm_des:
+            row[1].text = f"{des_txt}\n{spec_txt}" if des_txt else spec_txt
+        else:
+            row[1].text = des_txt
         row[2].text = str(it.get("unit") or "U")
         row[3].text = f"{qty:g}"
         row[4].text = format_mad(sell_ht, include_currency=False)
@@ -1032,11 +1048,34 @@ def _docx_bytes_to_pdf(docx_bytes: bytes, title: str = "Document") -> bytes:
     st_h1 = ParagraphStyle("H1", fontName=font_bold, fontSize=13, leading=16, textColor=colors.HexColor("#0f4c81"), spaceBefore=6, spaceAfter=6)
     st_h2 = ParagraphStyle("H2", fontName=font_bold, fontSize=10.5, leading=14, textColor=colors.HexColor("#0f4c81"), spaceBefore=6, spaceAfter=4)
     st_warn = ParagraphStyle("Warn", fontName=font_bold, fontSize=9.5, leading=12, textColor=colors.HexColor("#b42318"), spaceAfter=4)
-    st_tbl = ParagraphStyle("Tbl", fontName=font_reg, fontSize=8.5, leading=11, textColor=colors.HexColor("#0f172a"))
-    st_tbl_hdr = ParagraphStyle("TblH", fontName=font_bold, fontSize=8.5, leading=11, textColor=colors.white)
+    st_tbl = ParagraphStyle("Tbl", fontName=font_reg, fontSize=8.0, leading=10.5, textColor=colors.HexColor("#0f172a"), wordWrap="CJK")
+    st_tbl_hdr = ParagraphStyle("TblH", fontName=font_bold, fontSize=8.0, leading=10.5, textColor=colors.white)
 
     story: List[Any] = []
     avail_w = A4[0] - 32 * mm
+
+    def _smart_col_widths(rows: List[List[str]], ncols: int) -> List[float]:
+        if ncols <= 1:
+            return [avail_w]
+        if ncols == 7:
+            # Official Devis layout: N°, Désignation, Unité, Qté, P.U HT, TVA, Total HT
+            hdr0 = (rows[0][0] or "").strip().lower() if rows else ""
+            if hdr0 in ("n°", "no", "n"):
+                weights = [0.06, 0.44, 0.07, 0.07, 0.13, 0.07, 0.16]
+                return [avail_w * w for w in weights]
+        max_lens = [1] * ncols
+        for r in rows:
+            for ci in range(min(ncols, len(r))):
+                ln = max((len(part) for part in (r[ci] or "").splitlines()), default=0)
+                if ln > max_lens[ci]:
+                    max_lens[ci] = ln
+        # Square-root damping prevents one huge column from starving compact columns
+        damp = [max(4.0, min(60.0, float(l) ** 0.65)) for l in max_lens]
+        total_d = sum(damp) or 1.0
+        raw_w = [max(avail_w * 0.06, avail_w * (d / total_d)) for d in damp]
+        scale = avail_w / (sum(raw_w) or 1.0)
+        return [w * scale for w in raw_w]
+
     for child in d.element.body:
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
@@ -1060,25 +1099,34 @@ def _docx_bytes_to_pdf(docx_bytes: bytes, title: str = "Document") -> bytes:
             story.append(RlParagraph(safe, style))
         elif tag == "tbl":
             tbl = DocxTable(child, d)
+            raw_rows: List[List[str]] = []
             rows_data: List[List[Any]] = []
             ncols = max((len(r.cells) for r in tbl.rows), default=1)
             for r_idx, row in enumerate(tbl.rows):
                 cst = st_tbl_hdr if r_idx == 0 else st_tbl
+                cell_texts = [c.text or "" for c in row.cells]
+                raw_rows.append(cell_texts)
                 rows_data.append([
-                    RlParagraph(escape(_pdf_helpers._clean_text(c.text or "")).replace("\n", "<br/>"), cst)
-                    for c in row.cells
+                    RlParagraph(escape(_pdf_helpers._clean_text(ct)).replace("\n", "<br/>"), cst)
+                    for ct in cell_texts
                 ])
             if rows_data:
-                col_w = [avail_w / ncols] * ncols
-                rl_t = RlTable(rows_data, colWidths=col_w, repeatRows=1)
+                col_w = _smart_col_widths(raw_rows, ncols)
+                rl_t = RlTable(
+                    rows_data,
+                    colWidths=col_w,
+                    repeatRows=1,
+                    splitByRow=1,
+                    splitInRow=1,
+                )
                 rl_t.setStyle(TableStyle([
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f4c81")),
                     ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3),
                 ]))
                 story.append(rl_t)
                 story.append(Spacer(1, 3 * mm))

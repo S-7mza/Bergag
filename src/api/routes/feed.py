@@ -1198,6 +1198,7 @@ async def get_tender_feed(
     urgency: Optional[str] = Query(None, description="Urgency / Deadline filter ('1d', '2d', '3d', '4d', '1w', '2w', '1m', 'urgent_24h', 'urgent_48h')"),
     published_within: Optional[str] = Query("all", description="Launch recency filter ('all', '24h', '48h', '7d')"),
     status_filter: Optional[str] = Query("all", description="Status filter: 'all', 'open' (eliminate closed), 'closed'"),
+    status: Optional[str] = Query(None, description="Alias for status_filter ('active'/'open', 'closed', 'cancelled', 'all')"),
     alignment_filter: Optional[str] = Query("all", description="Filter by expert alignment: 'all', 'aligned' (confirmés alignés), 'misaligned', 'unreviewed')"),
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
     integrity_filter: Optional[str] = Query("all", description="Forensic integrity filter: 'all', 'hide_arranged', 'suspects_only'"),
@@ -1233,6 +1234,16 @@ async def get_tender_feed(
     urgency = _q(urgency)
     published_within = _q(published_within)
     status_filter = _q(status_filter)
+    status_alias = (_q(status) or "").strip().lower()
+    if status_alias and (not status_filter or str(status_filter).strip().lower() == "all"):
+        if status_alias in ("active", "open", "en_cours", "ouvert"):
+            status_filter = "open"
+        elif status_alias in ("closed", "cloture", "expired", "expire"):
+            status_filter = "closed"
+        elif status_alias in ("cancelled", "annule", "withdrawn"):
+            status_filter = "cancelled"
+        elif status_alias == "all":
+            status_filter = "all"
     alignment_filter = _q(alignment_filter)
     studio_filter = _q(studio_filter)
     integrity_filter = (_q(integrity_filter) or "all").lower()
@@ -1505,7 +1516,6 @@ async def get_tender_feed(
 
                             word_clauses = []
                             for w in search_words:
-                                variant_ors = []
                                 expanded = set(_expand_search_word_variants(w))
                                 # Unify straight and curly apostrophes
                                 for v in list(expanded):
@@ -1513,20 +1523,30 @@ async def get_tender_feed(
                                         expanded.add(v.replace("'", "’"))
                                     if "’" in v:
                                         expanded.add(v.replace("’", "'"))
-                                for variant in expanded:
-                                    w_pattern = f"%{_esc_like(variant)}%"
+                                w_patterns = [f"%{_esc_like(variant)}%" for variant in expanded]
+                                variant_ors = []
+                                for w_pattern in w_patterns:
                                     variant_ors.extend([
                                         Tender.title.ilike(w_pattern, escape="\\"),
                                         Tender.reference.ilike(w_pattern, escape="\\"),
                                         Tender.execution_location.ilike(w_pattern, escape="\\"),
-                                        Tender.buyer.has(Buyer.official_name.ilike(w_pattern, escape="\\")),
-                                        Tender.line_items.any(
-                                            or_(
-                                                LineItem.designation.ilike(w_pattern, escape="\\"),
-                                                LineItem.technical_specs.ilike(w_pattern, escape="\\")
-                                            )
-                                        )
                                     ])
+                                # Collapse all word variants into 1 Buyer subquery & 1 LineItem subquery
+                                # instead of N correlated EXISTS scans (prevents >25s timeout on 'reseau').
+                                buyer_match_subq = select(Buyer.id).where(
+                                    or_(*[Buyer.official_name.ilike(p, escape="\\") for p in w_patterns])
+                                )
+                                line_match_subq = select(LineItem.tender_id).where(
+                                    or_(*[
+                                        or_(
+                                            LineItem.designation.ilike(p, escape="\\"),
+                                            LineItem.technical_specs.ilike(p, escape="\\"),
+                                        )
+                                        for p in w_patterns
+                                    ])
+                                )
+                                variant_ors.append(Tender.buyer_id.in_(buyer_match_subq))
+                                variant_ors.append(Tender.portal_id.in_(line_match_subq))
                                 word_clauses.append(or_(*variant_ors))
                             stmt = stmt.where(and_(*word_clauses))
                 elif not is_all_sectors:
@@ -1638,9 +1658,12 @@ async def get_tender_feed(
                             if interval_conditions:
                                 stmt = stmt.where(or_(*interval_conditions))
 
-                # Always exclude ancient expired tenders from the active prewarm pool so
-                # historical BDCs (status='active' in DB) never crowd out the 3,500-row LIMIT.
-                if status_filter != "closed" and status_filter != "cancelled" and not has_search:
+                # Always exclude expired tenders when open-only is requested (even with search),
+                # and exclude ancient expired tenders from the active prewarm pool so historical
+                # BDCs (status='active' in DB) never crowd out the 3,500-row LIMIT.
+                if is_open_only_q:
+                    stmt = stmt.where(Tender.deadline_at > now)
+                elif status_filter != "closed" and status_filter != "cancelled" and not has_search:
                     cutoff_dt = now if (fast_preview or is_open_only) else (now - timedelta(days=14))
                     stmt = stmt.where(Tender.deadline_at >= cutoff_dt)
 

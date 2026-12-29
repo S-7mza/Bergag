@@ -49,9 +49,10 @@ async def task_sync_all_profiles(
 
         reports: Dict[str, Any] = {}
         total = max(1, len(profile_ids))
-        async with async_session_factory() as session:
-            for idx, pid in enumerate(profile_ids, start=1):
-                try:
+        for idx, pid in enumerate(profile_ids, start=1):
+            try:
+                # Fresh session per profile prevents asyncpg "connection is closed" after long commits/rollbacks
+                async with async_session_factory() as session:
                     rep = await ai_matching_agent.sync_avis_diagnoses_to_db(
                         session=session,
                         profile_name=pid,
@@ -59,16 +60,12 @@ async def task_sync_all_profiles(
                         force_refresh=force_refresh,
                     )
                     reports[pid] = rep
-                except Exception as e:
-                    try:
-                        await session.rollback()
-                    except Exception:
-                        pass
-                    logger.warning(f"Profile sync failed for {pid}: {e}")
-                    reports[pid] = {"error": str(e)}
-                if job_id:
-                    pct = 15 + int((idx / total) * 75)
-                    await update_job_state(job_id, progress=pct, message=f"Synchronisation profil {pid} ({idx}/{total})", tenant_id=eff_tid)
+            except Exception as e:
+                logger.warning(f"Profile sync failed for {pid}: {e}")
+                reports[pid] = {"error": str(e)}
+            if job_id:
+                pct = 15 + int((idx / total) * 75)
+                await update_job_state(job_id, progress=pct, message=f"Synchronisation profil {pid} ({idx}/{total})", tenant_id=eff_tid)
 
         await bump_feed_cache_epoch(profile_name, tenant_id=eff_tid)
         # Deduplicate notification evaluation so concurrent profile syncs don't flood arq:queue:fast.
