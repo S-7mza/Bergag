@@ -84,19 +84,19 @@ _PHYSICAL_CHANNEL_RE = re.compile(
 )
 
 # Real caution enforcement sub-type classifier (precedence: POST_OPENING > PRE_OPENING > CHANNEL_ONLY > AMBIGUOUS_VAGUE).
-# Includes OCR/buyer typo tolerance ("appres" seen in real PMP notices e.g. #421539).
+# Includes OCR/buyer typo tolerance ("apprès"/"appres" seen in real PMP notices e.g. #421539).
 _POST_OPENING_RE = re.compile(
-    r"concurrent\s+retenu|attributaire|adjudicataire|(?:apr[èe]s|appres)\s+la\s+confirmation|"
-    r"(?:apr[èe]s|appres)\s+notification|(?:apr[èe]s|appres)\s+ouverture|en\s+cas\s+d['’]attribution|"
-    r"une\s+fois\s+retenu|si\s+(?:votre\s+offre|il)\s+est\s+retenu|(?:apr[èe]s|appres)\s+le\s+choix|"
-    r"(?:apr[èe]s|appres)\s+l['’]avis\s+de\s+la\s+commission|"
-    r"dans\s+(?:un\s+)?d[ée]lai\s+de\s+\d+\s*(?:h|heures?|j|jours?)\s*(?:apr[èe]s|appres)",
+    r"concurrent\s+retenu|attributaire|adjudicataire|app?r[èe]s\s+la\s+confirmation|"
+    r"app?r[èe]s\s+notification|app?r[èe]s\s+ouverture|en\s+cas\s+d['’]attribution|"
+    r"une\s+fois\s+retenu|si\s+(?:votre\s+offre|il)\s+est\s+retenu|app?r[èe]s\s+le\s+choix|"
+    r"app?r[èe]s\s+l['’]avis\s+de\s+la\s+commission|"
+    r"dans\s+(?:un\s+)?d[ée]lai\s+de\s+\d+\s*(?:h|heures?|j|jours?)\s*app?r[èe]s",
     re.IGNORECASE,
 )
 _PRE_OPENING_EXPLICIT_TIME_RE = re.compile(
     r"avant\s+(?:l['’]ouverture|la\s+date\s+limite|l['’]heure\s+limite|le\s+d[ée]p[ôo]t\s+des\s+plis|"
     r"la\s+s[ée]ance|1\s*h|une\s+heure|l['’]expiration)|"
-    r"au\s+plus\s+tard\s+(?:la\s+veille|le\s+jour|\d+\s*h?\s+avant)",
+    r"au\s+plus\s+tard\s+(?:le\b|la\s+veille|\d+\s*h?\s+avant)",
     re.IGNORECASE,
 )
 _PRE_OPENING_PENALTY_RE = re.compile(

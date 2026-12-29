@@ -945,7 +945,7 @@ async def get_bdc_timing_analytics(
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     tid = str(user.tenant_id)
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:bdc-timing:v5:{tid}:"
+        f"bergag:radar:e:{radar_epoch}:bdc-timing:v6:{tid}:"
         f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
         f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}:"
         f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}:{_norm_key_token(deposit_filter)}:"

@@ -198,17 +198,19 @@ def test_caution_enforcement_classifier_and_breakdown():
         )
         == "POST_OPENING_SOFT"
     )
-    # #421539 regression: typo tolerance "appres la confirmation"
+    # #421539 regression (exact live PMP text): typo tolerance "apprès la confirmation"
     assert (
         classify_caution_enforcement_type(
-            "Caution provisoire à déposer dans le délai de 24h appres la confirmation."
+            "Garanties exigées ( échantillons exigés)+une caution de 1000 dhs "
+            "dans le délai de 24h apprès la confirmation de son offre."
         )
         == "POST_OPENING_SOFT"
     )
-    # #419086: explicit pre-opening + physical channel -> PRE_OPENING_HARD_CHANNEL
+    # #419086 regression (exact live PMP text): "au plus tard le <date>" + bureau d'ordre
     assert (
         classify_caution_enforcement_type(
-            "Caution provisoire de 2 000 DH à déposer au bureau d'ordre avant l'ouverture des plis."
+            "Caution provisoire d'un montant de 5 000.00 dhs déposée au bureau d’ordre "
+            "du Conseil Provincial de Guelmim au plus tard le 09/12/2026 à 12H00."
         )
         == "PRE_OPENING_HARD_CHANNEL"
     )
