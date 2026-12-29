@@ -179,6 +179,10 @@ negative_constraints:
     - "pneus"
     - "vidange"
     - "pièces de rechange"
+    - "textes d'application"
+    - "cartographie des risques"
+    - "suivi des travaux"
+    - "contrôle des travaux"
 
 scoring_weights:
   line_item_coverage: 0.45

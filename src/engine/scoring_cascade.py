@@ -114,6 +114,8 @@ class ScoringCascadeEngine:
         cache_key = (portal_id, profile.profile_name) if portal_id else None
 
         cached_stage23 = _STAGE23_CACHE.get(cache_key) if cache_key else None
+        is_ao = (tender_data.get("source_type") or "bdc").lower() in ("ao", "marche_public")
+
         if cached_stage23 is not None:
             passed_lexical, veto_reason, lexical_score, coverage_score, item_evals, unmatched_items = cached_stage23
         else:
@@ -124,6 +126,22 @@ class ScoringCascadeEngine:
 
             # --- Stage 2: Lexical Match & Negative Keyword Veto ---
             passed_lexical, veto_reason, lexical_score = LexicalMatcher.evaluate(full_text, profile)
+
+            # AO multi-lot fallback: surface the highest-matching lot when structured lots exist
+            ao_lots = (tender_data.get("ao_detail") or {}).get("lots") or []
+            if passed_lexical and is_ao and isinstance(ao_lots, list) and ao_lots:
+                base_title = tender_data.get("title") or ""
+                best_lot_lexical = lexical_score
+                for lot in ao_lots:
+                    if not isinstance(lot, dict):
+                        continue
+                    lot_title = (lot.get("title") or "").strip()
+                    if not lot_title:
+                        continue
+                    lot_passed, _, lot_lex = LexicalMatcher.evaluate(f"{base_title} {lot_title}".strip(), profile)
+                    if lot_passed and lot_lex > best_lot_lexical:
+                        best_lot_lexical = lot_lex
+                lexical_score = best_lot_lexical
 
             coverage_score, item_evals, unmatched_items = 0.0, [], []
             if passed_lexical:
@@ -155,24 +173,23 @@ class ScoringCascadeEngine:
         has_geo_issue = any("région" in r.lower() or "territoire" in r.lower() for r in hard_reasons)
         feasibility_score = 40.0 if has_geo_issue else 100.0
 
-        # Technical Alignment Score (based on actual products, specifications, and keywords)
-        is_ao = (tender_data.get("source_type") or "bdc").lower() == "ao"
-        if line_items and not is_ao:
-            tech_alignment_score = (
-                (coverage_score * weights.line_item_coverage) +
-                (lexical_score * weights.semantic_similarity) +
-                (feasibility_score * weights.feasibility_proximity)
-            )
-        else:
-            # Graceful fallback when BOM line_items are empty or tender is an AO (lot-level / title-level scope)
-            non_bom_w = weights.semantic_similarity + weights.feasibility_proximity
-            if non_bom_w > 0:
-                tech_alignment_score = (
-                    (lexical_score * (weights.semantic_similarity / non_bom_w)) +
-                    (feasibility_score * (weights.feasibility_proximity / non_bom_w))
-                )
+        # Technical Alignment Score (X): pure coverage + lexical fit ONLY
+        # (no flat feasibility=100 inflation and no dead commercial_attractiveness weight).
+        # Use BOM coverage for BDCs with line items and for AOs with >= 2 real line items.
+        use_bom_coverage = bool(line_items) and not (is_ao and len(line_items) <= 1)
+        if use_bom_coverage:
+            cov_lex_w = weights.line_item_coverage + weights.semantic_similarity
+            if cov_lex_w > 0:
+                w_cov = weights.line_item_coverage / cov_lex_w
+                w_lex = weights.semantic_similarity / cov_lex_w
+                tech_alignment_score = (coverage_score * w_cov) + (lexical_score * w_lex)
             else:
-                tech_alignment_score = lexical_score
+                tech_alignment_score = (coverage_score + lexical_score) / 2.0
+        else:
+            tech_alignment_score = lexical_score
+
+        if has_geo_issue:
+            tech_alignment_score *= 0.85
         tech_alignment_score = min(100.0, max(0.0, tech_alignment_score))
 
         # Check if profile enables Unified Hybrid AI mode
@@ -194,19 +211,14 @@ class ScoringCascadeEngine:
             w_ai = ai_weight / total_w
             w_cas = cas_weight / total_w
 
-            # Blended Technical Score
+            # Blended Technical Score (AIAvisDiagnostician already applies hardware damping
+            # to ai_diag.matching_rate, so do NOT damp blended_score a second time here.)
             blended_score = (tech_alignment_score * w_cas) + (ai_diag.matching_rate * w_ai)
 
-            # Hardware Dilution Damping (if enabled)
             if getattr(weights, "enable_hardware_damping", True):
                 if ai_diag.hardware_dependency == "HIGH":
-                    if blended_score <= 40.0:
-                        blended_score = min(15.0, blended_score * 0.25)
-                    else:
-                        blended_score = blended_score * 0.50
                     hard_reasons.append("Marché à forte dominance de matériel physique.")
                 elif ai_diag.hardware_dependency == "MEDIUM":
-                    blended_score = blended_score * 0.80
                     hard_reasons.append("Mixte matériel & services : partenariat grossiste suggéré.")
 
             tech_alignment_score = min(100.0, max(0.0, blended_score))
@@ -218,6 +230,16 @@ class ScoringCascadeEngine:
         is_cancelled = any("annulée" in r.lower() for r in hard_reasons)
         is_expired = is_expired_early or any("dépassée" in r.lower() or "clôturé" in r.lower() for r in hard_reasons)
         is_urgent = any("court" in r.lower() or "urgent" in r.lower() for r in hard_reasons)
+        hw_blocks_go = bool(
+            is_hybrid and ai_diag and ai_diag.hardware_dependency not in ("NONE", "LOW")
+        )
+
+        def _canonical_verdict(score: float) -> str:
+            if score >= 70.0 and not is_urgent and not hw_blocks_go:
+                return "GO"
+            if score >= 45.0:
+                return "CONSIDER"
+            return "NO-GO"
 
         if is_cancelled:
             overall_score = round(tech_alignment_score, 1)
@@ -233,12 +255,7 @@ class ScoringCascadeEngine:
             )
         elif is_hybrid and ai_diag:
             overall_score = round(tech_alignment_score, 1)
-            if overall_score >= 75.0 and ai_diag.hardware_dependency in ("NONE", "LOW"):
-                verdict = "GO"
-            elif overall_score >= 45.0:
-                verdict = "CONSIDER"
-            else:
-                verdict = "NO-GO"
+            verdict = _canonical_verdict(overall_score)
 
             techs_detected = ", ".join(ai_diag.detected_technologies[:4]) or "Standard"
             reasoning = (
@@ -246,35 +263,35 @@ class ScoringCascadeEngine:
                 f"Domaine : {ai_diag.primary_domain}. Technologies : {techs_detected}. "
                 f"{ai_diag.strategic_recommendation}"
             )
-            if is_urgent and verdict == "GO":
-                verdict = "CONSIDER"
+            if is_urgent and overall_score >= 70.0 and not hw_blocks_go:
                 red_flags.append("Délai de soumission très court (< 24h)")
-        elif tech_alignment_score >= 65.0:
-            # High-confidence candidate: Evaluate with LLM judge or structured heuristics
+        elif use_bom_coverage and tech_alignment_score >= 65.0:
+            # High-confidence candidate with real BOM line items: Evaluate with LLM judge or structured heuristics
             judge_res = await self.llm_judge.evaluate_candidate(
                 tender_data, profile, coverage_score, unmatched_items
             )
-            final_score = round((tech_alignment_score * 0.7) + (judge_res["fit_score"] * 0.3), 1)
-            verdict = judge_res["match_verdict"]
+            overall_score = round((tech_alignment_score * 0.7) + (judge_res["fit_score"] * 0.3), 1)
+            verdict = _canonical_verdict(overall_score)
             reasoning = judge_res["deliverability_analysis"]
             red_flags.extend(judge_res.get("red_flags", []))
-            overall_score = final_score
-            
-            if is_urgent and verdict == "GO":
-                verdict = "CONSIDER"
+
+            if is_urgent and overall_score >= 70.0 and not hw_blocks_go:
                 red_flags.append("Délai de soumission très court (< 24h)")
         else:
             overall_score = round(tech_alignment_score, 1)
-            verdict = "CONSIDER" if overall_score >= 45.0 else "NO-GO"
+            verdict = _canonical_verdict(overall_score)
             reasoning = f"Évaluation catalogue : {coverage_score:.0f}% d'articles couverts, score lexical {lexical_score:.0f}%."
             if unmatched_items:
                 red_flags.append(f"Articles non couverts : {', '.join(unmatched_items[:3])}")
+            if is_urgent and overall_score >= 70.0 and not hw_blocks_go:
+                red_flags.append("Délai de soumission très court (< 24h)")
 
         # --- Stage 5: Domain Expert Reinforcement (RLHF) & Active Learning Adjustment ---
         feedback_profile_key = getattr(profile, "profile_id", None) or profile.profile_name
         feedback = feedback_manager.get_feedback(portal_id, feedback_profile_key) if portal_id else None
         feedback_status = None
         learned_bonus = 0.0
+        raw_fit_x_before_cap: Optional[float] = None
 
         if feedback is not None:
             if feedback.get("is_aligned"):
@@ -285,6 +302,8 @@ class ScoringCascadeEngine:
                     reasoning = f"✅ Alignement confirmé par l'expert ({feedback.get('user_name', 'Analyste')}) : score bonifié (+15%)."
             else:
                 feedback_status = "misaligned"
+                if overall_score > 20.0:
+                    raw_fit_x_before_cap = overall_score
                 overall_score = min(20.0, overall_score)
                 if not is_cancelled and not is_expired:
                     verdict = "NO-GO"
@@ -297,10 +316,7 @@ class ScoringCascadeEngine:
             if learned_delta != 0.0 and not is_cancelled and not is_expired:
                 overall_score = min(100.0, max(0.0, round(overall_score + learned_delta, 1)))
                 learned_bonus = learned_delta
-                if overall_score >= 80.0 and verdict not in ("CLÔTURÉ", "ANNULÉ") and not is_urgent:
-                    verdict = "GO"
-                elif overall_score >= 50.0 and verdict == "NO-GO":
-                    verdict = "CONSIDER"
+                verdict = _canonical_verdict(overall_score)
                 if matched_terms:
                     reasoning += f" • 🧠 Modèle calibré par retours d'expérience (+{learned_delta}% sur: {', '.join(matched_terms[:3])})"
 
@@ -322,12 +338,12 @@ class ScoringCascadeEngine:
                         reasoning += f" • 🎯 Préférence Swipe ({main_cat}: {'+' if cat_delta > 0 else ''}{cat_delta:.0f}%)"
                 except Exception:
                     pass
-                if overall_score >= 80.0 and verdict not in ("CLÔTURÉ", "ANNULÉ") and not is_urgent:
-                    verdict = "GO"
-                elif overall_score >= 50.0 and verdict == "NO-GO":
-                    verdict = "CONSIDER"
-                elif overall_score < 50.0 and verdict in ("GO", "CONSIDER"):
-                    verdict = "NO-GO"
+                verdict = _canonical_verdict(overall_score)
+
+        # Strict invariant: NO-GO tenders must never carry a score above 44.0
+        if not is_cancelled and not is_expired and verdict == "NO-GO" and overall_score > 44.0:
+            raw_fit_x_before_cap = overall_score
+            overall_score = 44.0
 
         # --- Stage 6: CPS Extraction, X/Y/Z Opportunity Drivers & Antigravity Manual Study ---
         cps_findings = CPSDeterministicExtractor.extract(tender_data)
@@ -344,10 +360,13 @@ class ScoringCascadeEngine:
             show_hardware_dependency=bool(show_hw),
         )
 
+        raw_engine_x = overall_score
+        raw_engine_verdict = verdict
         ag_study: Optional[AntigravityStudyRecord] = (
             antigravity_study_manager.get_study(portal_id) if portal_id else None
         )
-        if ag_study is not None and not is_cancelled and not is_expired:
+        has_ag_override = ag_study is not None and not is_cancelled and not is_expired
+        if has_ag_override:
             overall_score = round(ag_study.opportunity_score, 1)
             verdict = ag_study.verdict
             if ag_study.why_reasons:
@@ -366,6 +385,13 @@ class ScoringCascadeEngine:
                 source="expert_study",
             )
 
+        xyz_dict = xyz_res.model_dump()
+        if raw_fit_x_before_cap is not None:
+            xyz_dict["raw_fit_x"] = raw_fit_x_before_cap
+        if has_ag_override:
+            xyz_dict["raw_engine_x"] = raw_engine_x
+            xyz_dict["raw_engine_verdict"] = raw_engine_verdict
+
         return CascadeEvaluationResult(
             overall_score=overall_score,
             decision_recommendation=verdict,
@@ -381,6 +407,6 @@ class ScoringCascadeEngine:
             primary_domain=ai_diag.primary_domain if ai_diag else None,
             detected_technologies=ai_diag.detected_technologies if ai_diag else None,
             hardware_dependency=ai_diag.hardware_dependency if ai_diag else None,
-            xyz_evaluation=xyz_res.model_dump(),
+            xyz_evaluation=xyz_dict,
             antigravity_study=ag_study.model_dump() if ag_study else None,
         )

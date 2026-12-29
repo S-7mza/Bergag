@@ -4,6 +4,16 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from src.engine.cps_extractor import CPSFindings
+from src.engine.scoring_priors import (
+    BDC_CROWDED_BAND_AVG_DEVIS,
+    BDC_SWEET_SPOT_AVG_DEVIS,
+    GLOBAL_DEFAULT_AVG_DEVIS,
+    get_competition_adjustment_z,
+    get_expected_bidders,
+    get_sector_prior,
+    is_bdc_sweet_spot,
+    resolve_sector_slug,
+)
 
 
 class AttentionDriver(BaseModel):
@@ -27,9 +37,9 @@ class OpportunityXYZResult(BaseModel):
 class OpportunityXYZEngine:
     """
     Explains WHY an offer deserves attention via the 3-axis Bid/No-Bid framework:
-      - X (45%): Technical & Scope Fit (pillars, custom vs COTS, hardware dilution, CPS deliverables)
-      - Y (30%): Commercial & Budget Potential (Art. 91 headroom, historical award price corridor, AO scale)
-      - Z (25%): Win Probability & Execution Risk (deadline buffer, incumbent concentration, CPS hurdles)
+      - X (50%): Technical & Scope Fit (pillars, custom vs COTS, single hardware damping, CPS deliverables)
+      - Y (25%): Commercial & Budget Potential (Art. 91 headroom, BDC 200k–500k sweet spot, award corridor, AO scale)
+      - Z (25%): Win Probability & Execution Risk (deadline buffer, DB-calibrated competition priors, infructueux risk, incumbent HHI, CPS hurdles)
     """
 
     @staticmethod
@@ -45,9 +55,13 @@ class OpportunityXYZEngine:
         incumbent_share_pct: Optional[float] = None,
         profile_name: Optional[str] = None,
         show_hardware_dependency: bool = False,
+        buyer_avg_devis: Optional[float] = None,
     ) -> OpportunityXYZResult:
         drivers: List[AttentionDriver] = []
         x_score = round(max(0.0, min(100.0, technical_fit_x)), 1)
+        sector_slug = resolve_sector_slug(profile_name) or resolve_sector_slug(primary_domain)
+        # Keep missing normalized_region strictly neutral (0 bonus, 0 penalty)
+        _ = tender_data.get("normalized_region")
 
         # --- Axis X Drivers ---
         if x_score >= 75.0 and (not show_hardware_dependency or hardware_dependency in ("NONE", "LOW")):
@@ -144,6 +158,18 @@ class OpportunityXYZEngine:
                     detail=f"Médiane historique modeste ({similar_awards_median_mad:,.0f} MAD TTC).",
                 ))
 
+        if not is_ao and is_bdc_sweet_spot(similar_awards_median_mad):
+            y_score += 10.0
+            drivers.append(AttentionDriver(
+                axis="Y",
+                impact="+10 pts",
+                label="Zone Optimale BDC (200k–500k DH)",
+                detail=(
+                    f"Concurrence réduite ({BDC_SWEET_SPOT_AVG_DEVIS:.1f} soumissionnaires en moyenne vs "
+                    f"{BDC_CROWDED_BAND_AVG_DEVIS:.1f} sur la tranche 50k–100k DH) avec marge unitaire supérieure."
+                ),
+            ))
+
         if buyer_spent_ytd_mad is not None and not is_ao:
             headroom = max(0.0, 500000.0 - buyer_spent_ytd_mad)
             if headroom >= 200000.0:
@@ -176,6 +202,7 @@ class OpportunityXYZEngine:
 
         # --- Axis Z: Win Probability & Execution Risk ---
         z_score = 70.0
+        is_expired = False
         dl_str = tender_data.get("deadline_at")
         if dl_str:
             try:
@@ -185,6 +212,7 @@ class OpportunityXYZEngine:
                 hours_left = (dl_dt - datetime.now(timezone.utc)).total_seconds() / 3600.0
                 if hours_left <= 0:
                     z_score = 0.0
+                    is_expired = True
                 elif hours_left < 24.0:
                     z_score -= 35.0
                     drivers.append(AttentionDriver(
@@ -301,16 +329,71 @@ class OpportunityXYZEngine:
                         detail="Compétitivité prix déterminante sur le bordereau des prix.",
                     ))
 
-        z_score = round(max(0.0, min(100.0, z_score)), 1)
+        if not is_expired:
+            amount_hint_mad: Optional[float] = None
+            if is_ao and ao_detail.get("estimation_mad"):
+                try:
+                    est_candidate = float(ao_detail["estimation_mad"])
+                    if est_candidate > 0:
+                        amount_hint_mad = est_candidate
+                except (TypeError, ValueError):
+                    pass
+            if amount_hint_mad is None and similar_awards_median_mad and similar_awards_median_mad > 0:
+                amount_hint_mad = float(similar_awards_median_mad)
 
-        # Composite Opportunity Score
-        opp_score = round(max(0.0, min(100.0, (x_score * 0.45) + (y_score * 0.30) + (z_score * 0.25))), 1)
+            expected_bidders = get_expected_bidders(
+                sector_slug=sector_slug,
+                amount_ttc=amount_hint_mad,
+                buyer_avg_devis=buyer_avg_devis,
+            )
+            comp_adj = get_competition_adjustment_z(expected_bidders)
+            z_score += comp_adj
+            if comp_adj >= 2.0:
+                drivers.append(AttentionDriver(
+                    axis="Z",
+                    impact=f"+{comp_adj:.1f} pts",
+                    label="Concurrence Modérée (Prior DB)",
+                    detail=(
+                        f"Environ {expected_bidders:.1f} soumissionnaires attendus "
+                        f"(moyenne nationale : {GLOBAL_DEFAULT_AVG_DEVIS:.1f})."
+                    ),
+                ))
+            elif comp_adj <= -2.0:
+                drivers.append(AttentionDriver(
+                    axis="RISK",
+                    impact=f"{comp_adj:.1f} pts",
+                    label="Forte Concurrence Sectorielle",
+                    detail=(
+                        f"Environ {expected_bidders:.1f} soumissionnaires attendus "
+                        f"(moyenne nationale : {GLOBAL_DEFAULT_AVG_DEVIS:.1f})."
+                    ),
+                ))
 
-        if opp_score >= 76.0 and x_score >= 65.0 and hardware_dependency in ("NONE", "LOW"):
+            if sector_slug and sector_slug != "autre":
+                sector_prior = get_sector_prior(sector_slug)
+                infruct_pct = float(sector_prior.get("infruct_pct", 0.0))
+                if infruct_pct >= 20.0:
+                    z_score -= 6.0
+                    drivers.append(AttentionDriver(
+                        axis="RISK",
+                        impact="-6 pts",
+                        label="Risque Infructueux Élevé",
+                        detail=(
+                            f"Taux historique sectoriel d'infructuosité : {infruct_pct:.1f}% "
+                            "(calibré sur 378k attributions)."
+                        ),
+                    ))
+
+        z_score = 0.0 if is_expired else round(max(0.0, min(100.0, z_score)), 1)
+
+        # Unified Composite Opportunity Score: 0.50*X + 0.25*Y + 0.25*Z
+        opp_score = round(max(0.0, min(100.0, (x_score * 0.50) + (y_score * 0.25) + (z_score * 0.25))), 1)
+
+        if x_score >= 70.0 and opp_score >= 68.0:
             tier = "P1"
-        elif opp_score >= 55.0 and x_score >= 40.0:
+        elif x_score >= 45.0 and opp_score >= 45.0:
             tier = "P2"
-        elif opp_score >= 35.0:
+        elif x_score >= 45.0:
             tier = "P3"
         else:
             tier = "ARCHIVE"

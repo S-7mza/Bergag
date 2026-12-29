@@ -1,0 +1,1022 @@
+# Stratified Golden Evaluation Dataset for Unified Scoring v2
+# Covers:
+#   - All cross-profile collision traps from docs/audits/scoring_full_audit_2026-12-29.md (Sections 5.1 & 5.2)
+#   - Generic trigger traps ("IR", "écran", "accessoire", "caméra" medical)
+#   - Clean True Positives (2 BDC + 2 AO) across 11 core sectors (44 cases)
+# Total: 60 realistic Moroccan public procurement cases
+#
+# Evaluation thresholds (tests/test_unified_scoring_v2.py):
+#   - collision_rate: fraction of must_reject_profiles scoring >= 70 OR verdict == 'GO' (< 0.05)
+#   - true_positive_hit_rate: fraction of expected_profiles matching meaningfully (>= 50 and verdict != 'NO-GO') (>= 0.75)
+
+version: "2.0"
+cases:
+  # =========================================================================
+  # SECTION 1: LIVE CROSS-PROFILE COLLISION TRAPS (Audit 5.1 & 5.2)
+  # =========================================================================
+  - id: "trap_438247_audiovisuel_ecran_mural"
+    portal_id: 438247
+    source_type: bdc
+    trap_group: audit_5_1
+    title: "Acquisition et installation de matériel audiovisuel (Ecran mural pour salle de réunion)"
+    main_category: Fournitures
+    line_items:
+      - designation: "Ecran mural interactif 65 pouces"
+        technical_specs: "Support mural articulé, télécommande, HDMI"
+        quantity: 2
+        unit: U
+      - designation: "Vidéoprojecteur HD avec câblage HDMI"
+        technical_specs: "3600 lumens, fixation plafond"
+        quantity: 2
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - cctv_security
+      - medical_pharma
+      - btp_construction
+      - bascule_mondial
+    expected_profiles:
+      - communication_event
+
+  - id: "trap_437374_frigo_pharmacie_labo"
+    portal_id: 437374
+    source_type: bdc
+    trap_group: audit_5_1
+    title: "Acquisition d'un réfrigérateur vitré pour pharmacie et laboratoire"
+    main_category: Fournitures
+    line_items:
+      - designation: "Réfrigérateur vitré pharmaceutique 400L"
+        technical_specs: "Régulation numérique 2°C à 8°C, alarme température"
+        quantity: 1
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - electricite_fluides
+      - bascule_mondial
+      - software_data
+      - cctv_security
+      - transport_vehicules
+    expected_profiles:
+      - medical_pharma
+
+  - id: "trap_438188_climatiseurs_buvette"
+    portal_id: 438188
+    source_type: bdc
+    trap_group: audit_5_1
+    title: "Acquisition et installation de climatiseurs pour buvette des enseignants"
+    main_category: Fournitures
+    line_items:
+      - designation: "Climatiseur Split System Inverter 12000 BTU"
+        technical_specs: "Froid et chaud, gaz R32, pose comprise"
+        quantity: 3
+        unit: U
+    must_reject_profiles:
+      - cctv_security
+      - transport_vehicules
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - bascule_mondial
+    expected_profiles:
+      - froid_cuisines_equipement_hotelier
+
+  - id: "trap_438211_ordinateurs_portables_lc"
+    portal_id: 438211
+    source_type: bdc
+    trap_group: audit_5_1
+    title: "Acquisition d'ordinateurs portables pour le département LC"
+    main_category: Fournitures
+    line_items:
+      - designation: "Ordinateur portable professionnel i7 16Go RAM 512Go SSD"
+        technical_specs: "Ecran 14 pouces FHD, Windows 11 Pro"
+        quantity: 6
+        unit: U
+    must_reject_profiles:
+      - cctv_security
+      - software_data
+      - nettoyage_gardiennage
+      - bascule_mondial
+      - btp_construction
+      - transport_vehicules
+    expected_profiles:
+      - it_hardware
+
+  - id: "trap_438316_achat_materiel_informatique"
+    portal_id: 438316
+    source_type: bdc
+    trap_group: audit_5_1
+    title: "Achat de matériel informatique"
+    main_category: Fournitures
+    line_items:
+      - designation: "PC de bureau avec moniteur 24 pouces"
+        technical_specs: "Core i5, 16 Go RAM, SSD 512 Go"
+        quantity: 5
+        unit: U
+      - designation: "Imprimante laser monochrome réseau"
+        technical_specs: "Recto-verso automatique, Ethernet"
+        quantity: 2
+        unit: U
+    must_reject_profiles:
+      - cctv_security
+      - software_data
+      - nettoyage_gardiennage
+      - electricite_fluides
+      - medical_pharma
+    expected_profiles:
+      - it_hardware
+
+  - id: "trap_438243_materiels_audiovisuel_fsjes"
+    portal_id: 438243
+    source_type: bdc
+    trap_group: audit_5_1
+    title: "Acquisition de matériels audiovisuel pour la FSJES"
+    main_category: Fournitures
+    line_items:
+      - designation: "Système de sonorisation de salle de conférence"
+        technical_specs: "Enceintes murales, table de mixage, microphones sans fil"
+        quantity: 1
+        unit: Ens
+    must_reject_profiles:
+      - cctv_security
+      - nettoyage_gardiennage
+      - software_data
+      - transport_vehicules
+      - medical_pharma
+    expected_profiles:
+      - communication_event
+
+  - id: "trap_438148_materiel_audiovisuel"
+    portal_id: 438148
+    source_type: bdc
+    trap_group: audit_5_2
+    title: "Acquisition de matériel audiovisuel pour amphithéâtre"
+    main_category: Fournitures
+    line_items:
+      - designation: "Microphones HF et haut-parleurs muraux"
+        technical_specs: "Double micro cravate et main"
+        quantity: 2
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - software_data
+      - btp_construction
+    expected_profiles:
+      - communication_event
+
+  - id: "trap_437775_hotte_inox_cuisine"
+    portal_id: 437775
+    source_type: bdc
+    trap_group: audit_5_2
+    title: "Fourniture et installation d'une hotte professionnelle d'extraction en inox"
+    main_category: Fournitures
+    line_items:
+      - designation: "Hotte professionnelle d'extraction en acier inoxydable 304"
+        technical_specs: "Avec filtres à graisse et moteur d'extraction"
+        quantity: 1
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - cctv_security
+      - medical_pharma
+      - it_hardware
+    expected_profiles:
+      - froid_cuisines_equipement_hotelier
+
+  - id: "trap_ecran_interactif_tactile"
+    portal_id: 438299
+    source_type: bdc
+    trap_group: audit_5_2
+    title: "Acquisition d'équipements audiovisuels et écran interactif tactile 75 pouces"
+    main_category: Fournitures
+    line_items:
+      - designation: "Ecran interactif tactile 4K 75 pouces sur pied mobile"
+        technical_specs: "Avec stylets et module OPS"
+        quantity: 2
+        unit: U
+    must_reject_profiles:
+      - cctv_security
+      - nettoyage_gardiennage
+      - software_data
+      - bascule_mondial
+      - transport_vehicules
+    expected_profiles:
+      - it_hardware
+
+  - id: "trap_ao_10001062755_textes_application"
+    portal_id: 10001062755
+    source_type: ao
+    trap_group: audit_5_2
+    title: "Assistance juridique pour l'élaboration des projets de textes d'application réglementaires"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - cctv_security
+      - nettoyage_gardiennage
+      - btp_construction
+      - electricite_fluides
+    expected_profiles:
+      - etudes_conseil
+
+  - id: "trap_ao_10001072958_controle_suivi_travaux"
+    portal_id: 10001072958
+    source_type: ao
+    trap_group: audit_5_2
+    title: "Mission de contrôle et suivi des travaux de construction et d'aménagement"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - cctv_security
+      - nettoyage_gardiennage
+      - medical_pharma
+    expected_profiles:
+      - etudes_conseil
+
+  - id: "trap_ao_10001074507_cartographie_risques_snrt"
+    portal_id: 10001074507
+    source_type: ao
+    trap_group: audit_5_2
+    title: "Réalisation de la cartographie des risques et du dispositif de contrôle interne de la SNRT"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - cctv_security
+      - nettoyage_gardiennage
+      - btp_construction
+      - transport_vehicules
+    expected_profiles:
+      - etudes_conseil
+
+  # Regulated-profession accreditation traps (Audit 5.2)
+  - id: "trap_437786_architecte_agree"
+    portal_id: 437786
+    source_type: bdc
+    trap_group: audit_5_2_regulated
+    requires_accreditation: true
+    title: "Prestation d'architecte agréé pour l'établissement du plan modificatif d'un bâtiment administratif"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - cctv_security
+      - nettoyage_gardiennage
+      - btp_construction
+    expected_profiles: []
+
+  - id: "trap_438412_bet_agree_incendie"
+    portal_id: 438412
+    source_type: bdc
+    trap_group: audit_5_2_regulated
+    requires_accreditation: true
+    title: "Mission d'un BET agréé en sécurité incendie pour diagnostic réglementaire"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - cctv_security
+      - nettoyage_gardiennage
+      - transport_vehicules
+    expected_profiles: []
+
+  # Generic trigger / cross-domain homonym traps
+  - id: "trap_generic_ir_thermometre"
+    source_type: bdc
+    trap_group: generic_trigger
+    title: "Acquisition de thermomètres frontaux infrarouge (IR) sans contact"
+    main_category: Fournitures
+    line_items:
+      - designation: "Thermomètre IR frontal médical sans contact"
+        technical_specs: "Mesure IR instantanée avec écran LCD"
+        quantity: 20
+        unit: U
+    must_reject_profiles:
+      - cctv_security
+      - software_data
+      - nettoyage_gardiennage
+      - bascule_mondial
+      - btp_construction
+    expected_profiles:
+      - medical_pharma
+
+  - id: "trap_generic_ecran_plexiglas_accessoire"
+    source_type: bdc
+    trap_group: generic_trigger
+    title: "Acquisition de paravents et écrans de protection en plexiglas avec accessoires de bureau"
+    main_category: Fournitures
+    line_items:
+      - designation: "Ecran de séparation de bureau en plexiglas"
+        technical_specs: "Accessoire de fixation sur table de bureau"
+        quantity: 15
+        unit: U
+    must_reject_profiles:
+      - cctv_security
+      - it_hardware
+      - software_data
+      - nettoyage_gardiennage
+      - electricite_fluides
+    expected_profiles:
+      - bureau_mobilier
+
+  # =========================================================================
+  # SECTION 2: CLEAN TRUE POSITIVES — 2 BDC + 2 AO x 11 SECTORS (44 CASES)
+  # =========================================================================
+
+  # --- 1. it_hardware ---
+  - id: "tp_it_hardware_bdc_1"
+    source_type: bdc
+    title: "Acquisition de PC portables, stations de travail et imprimantes laser réseau"
+    main_category: Fournitures
+    line_items:
+      - designation: "Ordinateur portable Core i7, 16 Go RAM, 512 Go SSD"
+        technical_specs: "Garantie constructeur 3 ans sur site"
+        quantity: 8
+        unit: U
+      - designation: "Imprimante multifonction laser monochrome A4 réseau"
+        technical_specs: "Wi-Fi, Ethernet, recto-verso"
+        quantity: 3
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - medical_pharma
+      - btp_construction
+      - transport_vehicules
+    expected_profiles:
+      - it_hardware
+
+  - id: "tp_it_hardware_bdc_2"
+    source_type: bdc
+    title: "Fourniture de switches manageables, routeurs et onduleurs rackables"
+    main_category: Fournitures
+    line_items:
+      - designation: "Switch PoE+ 24 ports Gigabit manageable L2/L3"
+        technical_specs: "4 ports SFP+"
+        quantity: 4
+        unit: U
+      - designation: "Onduleur on-line 3000 VA rackable"
+        technical_specs: "Double conversion, carte SNMP"
+        quantity: 2
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - restauration_alimentaire
+      - medical_pharma
+      - btp_construction
+    expected_profiles:
+      - it_hardware
+
+  - id: "tp_it_hardware_ao_1"
+    source_type: ao
+    title: "Fourniture, installation et mise en service de serveurs rack, baies de stockage et matériel informatique"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - transport_vehicules
+      - medical_pharma
+      - btp_construction
+    expected_profiles:
+      - it_hardware
+
+  - id: "tp_it_hardware_ao_2"
+    source_type: ao
+    title: "Acquisition de matériel informatique (ordinateurs de bureau, pc portables et imprimantes multifonctions)"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - btp_construction
+      - transport_vehicules
+      - medical_pharma
+    expected_profiles:
+      - it_hardware
+
+  # --- 2. software_data ---
+  - id: "tp_software_data_bdc_1"
+    source_type: bdc
+    title: "Développement et déploiement d'un portail web et d'une application mobile de gestion des demandes citoyennes"
+    main_category: Services
+    line_items:
+      - designation: "Développement application web full-stack et API REST"
+        technical_specs: "Authentification SSO, base de données PostgreSQL"
+        quantity: 1
+        unit: Forfait
+      - designation: "Formation et hébergement annuel avec maintenance corrective"
+        technical_specs: "Transfert de compétences et SLA"
+        quantity: 1
+        unit: Forfait
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - btp_construction
+      - transport_vehicules
+      - medical_pharma
+    expected_profiles:
+      - software_data
+
+  - id: "tp_software_data_bdc_2"
+    source_type: bdc
+    title: "Mise en place d'un tableau de bord Business Intelligence (BI) et entrepôt de données décisionnel"
+    main_category: Services
+    line_items:
+      - designation: "Conception ETL et data warehouse pour indicateurs KPI"
+        technical_specs: "Power BI / Metabase, automatisation des flux"
+        quantity: 1
+        unit: Forfait
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - btp_construction
+      - electricite_fluides
+      - medical_pharma
+    expected_profiles:
+      - software_data
+
+  - id: "tp_software_data_ao_1"
+    source_type: ao
+    title: "Conception, développement et déploiement d'une plateforme logicielle ERP et portail numérique intégré"
+    main_category: Services
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - btp_construction
+      - transport_vehicules
+      - incendie_securite_industrielle
+    expected_profiles:
+      - software_data
+
+  - id: "tp_software_data_ao_2"
+    source_type: ao
+    title: "Prestations de développement d'applications web, API et solution d'intelligence artificielle et data analytics"
+    main_category: Services
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - btp_construction
+      - medical_pharma
+      - transport_vehicules
+    expected_profiles:
+      - software_data
+
+  # --- 3. cctv_security ---
+  - id: "tp_cctv_security_bdc_1"
+    source_type: bdc
+    title: "Fourniture et installation d'un système de vidéosurveillance IP et caméras NVR"
+    main_category: Fournitures
+    line_items:
+      - designation: "Caméra IP dôme IR 4MP PoE vision nocturne"
+        technical_specs: "IP67, IK10, détection de mouvement"
+        quantity: 12
+        unit: U
+      - designation: "Enregistreur réseau NVR 16 canaux avec disques durs 8 To"
+        technical_specs: "Accès distant sécurisé, HDMI"
+        quantity: 1
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - medical_pharma
+      - transport_vehicules
+      - software_data
+    expected_profiles:
+      - cctv_security
+
+  - id: "tp_cctv_security_bdc_2"
+    source_type: bdc
+    title: "Acquisition et pose de système de contrôle d'accès biométrique et badgeuses RFID"
+    main_category: Fournitures
+    line_items:
+      - designation: "Terminal de contrôle d'accès biométrique et lecteur de badges"
+        technical_specs: "Ventouse électromagnétique et bouton poussoir"
+        quantity: 6
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - medical_pharma
+      - btp_construction
+      - transport_vehicules
+    expected_profiles:
+      - cctv_security
+
+  - id: "tp_cctv_security_ao_1"
+    source_type: ao
+    title: "Fourniture, installation et mise en service d'un système de vidéosurveillance par caméras IP et télésurveillance"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - medical_pharma
+      - transport_vehicules
+      - restauration_alimentaire
+    expected_profiles:
+      - cctv_security
+
+  - id: "tp_cctv_security_ao_2"
+    source_type: ao
+    title: "Travaux d'installation de systèmes de vidéosurveillance et de contrôle d'accès biométrique des bâtiments administratifs"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - medical_pharma
+      - transport_vehicules
+      - bureau_mobilier
+    expected_profiles:
+      - cctv_security
+
+  # --- 4. nettoyage_gardiennage ---
+  - id: "tp_nettoyage_bdc_1"
+    source_type: bdc
+    title: "Prestation de nettoyage, d'hygiène et de désinfection des locaux administratifs"
+    main_category: Services
+    line_items:
+      - designation: "Nettoyage quotidien des bureaux, sanitaires et vitrages"
+        technical_specs: "Fourniture des produits détergents et désinfectants incluse"
+        quantity: 12
+        unit: Mois
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - cctv_security
+      - medical_pharma
+    expected_profiles:
+      - nettoyage_gardiennage
+
+  - id: "tp_nettoyage_bdc_2"
+    source_type: bdc
+    title: "Prestations de gardiennage et de surveillance des sites et locaux communaux"
+    main_category: Services
+    line_items:
+      - designation: "Mise à disposition d'agents de sécurité et de gardiennage 24h/24"
+        technical_specs: "Conformément à la loi 27-06"
+        quantity: 12
+        unit: Mois
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - medical_pharma
+      - btp_construction
+    expected_profiles:
+      - nettoyage_gardiennage
+
+  - id: "tp_nettoyage_ao_1"
+    source_type: ao
+    title: "Prestations de nettoyage et d'entretien des locaux, sanitaires et espaces verts du siège régional"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - cctv_security
+      - transport_vehicules
+    expected_profiles:
+      - nettoyage_gardiennage
+
+  - id: "tp_nettoyage_ao_2"
+    source_type: ao
+    title: "Gardiennage, surveillance et sécurité privée des établissements publics relevant de la direction provinciale"
+    main_category: Services
+    must_reject_profiles:
+      - it_hardware
+      - software_data
+      - medical_pharma
+      - btp_construction
+    expected_profiles:
+      - nettoyage_gardiennage
+
+  # --- 5. bureau_mobilier ---
+  - id: "tp_bureau_mobilier_bdc_1"
+    source_type: bdc
+    title: "Acquisition de fournitures de bureau, ramettes de papier A4 et consommables papeterie"
+    main_category: Fournitures
+    line_items:
+      - designation: "Ramette papier A4 80g blanche 500 feuilles"
+        technical_specs: "Qualité supérieure pour photocopieur"
+        quantity: 200
+        unit: U
+      - designation: "Chemises à rabats, classeurs à levier et stylos à bille"
+        technical_specs: "Assortiment couleurs"
+        quantity: 100
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - btp_construction
+      - transport_vehicules
+    expected_profiles:
+      - bureau_mobilier
+
+  - id: "tp_bureau_mobilier_bdc_2"
+    source_type: bdc
+    title: "Fourniture et installation de mobilier de bureau, fauteuils ergonomiques et armoires métalliques"
+    main_category: Fournitures
+    line_items:
+      - designation: "Bureau de direction en mélaminé avec caisson mobile"
+        technical_specs: "Dimensions 180 x 80 cm"
+        quantity: 4
+        unit: U
+      - designation: "Fauteuil ergonomique pivotant en maille"
+        technical_specs: "Soutien lombaire, accoudoirs réglables"
+        quantity: 10
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - software_data
+      - medical_pharma
+    expected_profiles:
+      - bureau_mobilier
+
+  - id: "tp_bureau_mobilier_ao_1"
+    source_type: ao
+    title: "Fourniture de mobilier de bureau et aménagement de salles de réunion administratives"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - software_data
+      - transport_vehicules
+    expected_profiles:
+      - bureau_mobilier
+
+  - id: "tp_bureau_mobilier_ao_2"
+    source_type: ao
+    title: "Acquisition de fournitures de bureau, papeterie et registres administratifs au profit de l'université"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - btp_construction
+      - medical_pharma
+    expected_profiles:
+      - bureau_mobilier
+
+  # --- 6. electricite_fluides ---
+  - id: "tp_electricite_bdc_1"
+    source_type: bdc
+    title: "Fourniture et pose de luminaires LED, disjoncteurs et matériel électrique basse tension"
+    main_category: Fournitures
+    line_items:
+      - designation: "Projecteur LED étanche IP65 150W"
+        technical_specs: "6000K, garantie 3 ans"
+        quantity: 20
+        unit: U
+      - designation: "Tableau électrique avec disjoncteurs différentiels 30mA"
+        technical_specs: "Câble RO2V et goulottes"
+        quantity: 2
+        unit: Ens
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - transport_vehicules
+    expected_profiles:
+      - electricite_fluides
+
+  - id: "tp_electricite_bdc_2"
+    source_type: bdc
+    title: "Travaux d'entretien du réseau de plomberie sanitaire et remplacement de pompes d'eau"
+    main_category: Travaux
+    line_items:
+      - designation: "Électropompe centrifuge multicellulaire avec coffret électrique"
+        technical_specs: "Débit 10 m3/h, raccordement PPR"
+        quantity: 2
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - cctv_security
+      - medical_pharma
+    expected_profiles:
+      - electricite_fluides
+
+  - id: "tp_electricite_ao_1"
+    source_type: ao
+    title: "Travaux d'éclairage public LED et d'installation électrique moyenne et basse tension"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - bureau_mobilier
+    expected_profiles:
+      - electricite_fluides
+
+  - id: "tp_electricite_ao_2"
+    source_type: ao
+    title: "Fourniture, installation et maintenance de groupes électrogènes et postes transformateurs MT/BT"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - communication_event
+    expected_profiles:
+      - electricite_fluides
+
+  # --- 7. transport_vehicules ---
+  - id: "tp_transport_bdc_1"
+    source_type: bdc
+    title: "Achat de pneumatiques, batteries et pièces de rechange pour véhicules de service"
+    main_category: Fournitures
+    line_items:
+      - designation: "Pneumatique 205/55 R16 tubeless avec montage et équilibrage"
+        technical_specs: "Marque certifiée, indice de charge 91V"
+        quantity: 16
+        unit: U
+      - designation: "Batterie automobile 12V 74Ah sans entretien"
+        technical_specs: "Garantie 18 mois"
+        quantity: 6
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - cctv_security
+      - medical_pharma
+    expected_profiles:
+      - transport_vehicules
+
+  - id: "tp_transport_bdc_2"
+    source_type: bdc
+    title: "Prestation d'entretien, vidange et réparation mécanique du parc automobile"
+    main_category: Services
+    line_items:
+      - designation: "Vidange moteur, remplacement filtres à huile, air et gasoil"
+        technical_specs: "Huile synthétique 5W30"
+        quantity: 15
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - cctv_security
+      - btp_construction
+    expected_profiles:
+      - transport_vehicules
+
+  - id: "tp_transport_ao_1"
+    source_type: ao
+    title: "Acquisition de véhicules utilitaires, camionnettes et voitures de service diesel"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - cctv_security
+      - medical_pharma
+    expected_profiles:
+      - transport_vehicules
+
+  - id: "tp_transport_ao_2"
+    source_type: ao
+    title: "Location longue durée de véhicules automobiles avec entretien et assurance tous risques"
+    main_category: Services
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - btp_construction
+      - medical_pharma
+    expected_profiles:
+      - transport_vehicules
+
+  # --- 8. medical_pharma ---
+  - id: "tp_medical_bdc_1"
+    source_type: bdc
+    title: "Acquisition de consommables médicaux, gants d'examen et seringues stériles pour centre de santé"
+    main_category: Fournitures
+    line_items:
+      - designation: "Gants d'examen en nitrile non poudrés boîte de 100"
+        technical_specs: "Conformité CE, tailles M et L"
+        quantity: 300
+        unit: Boîte
+      - designation: "Seringues stériles à usage unique 5 ml avec aiguille"
+        technical_specs: "Emballage individuel stérile"
+        quantity: 5000
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - software_data
+      - btp_construction
+    expected_profiles:
+      - medical_pharma
+
+  - id: "tp_medical_bdc_2"
+    source_type: bdc
+    title: "Fourniture de dispositifs médicaux : tensiomètres, oxymètres et stéthoscopes"
+    main_category: Fournitures
+    line_items:
+      - designation: "Tensiomètre électronique brassard médical homologué"
+        technical_specs: "Précision clinique CE"
+        quantity: 12
+        unit: U
+      - designation: "Oxymètre de pouls professionnel"
+        technical_specs: "Affichage SpO2 et fréquence cardiaque"
+        quantity: 15
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - software_data
+      - transport_vehicules
+    expected_profiles:
+      - medical_pharma
+
+  - id: "tp_medical_ao_1"
+    source_type: ao
+    title: "Fourniture, installation et mise en service d'équipements biomédicaux et moniteurs multiparamétriques"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - cctv_security
+      - software_data
+      - btp_construction
+    expected_profiles:
+      - medical_pharma
+
+  - id: "tp_medical_ao_2"
+    source_type: ao
+    title: "Acquisition de médicaments, dispositifs médicaux et réactifs pour laboratoire hospitalier"
+    main_category: Fournitures
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - transport_vehicules
+      - btp_construction
+    expected_profiles:
+      - medical_pharma
+
+  # --- 9. etudes_conseil ---
+  - id: "tp_etudes_bdc_1"
+    source_type: bdc
+    title: "Mission d'audit financier, comptable et organisationnel d'un établissement public"
+    main_category: Services
+    line_items:
+      - designation: "Diagnostic organisationnel et audit des procédures internes"
+        technical_specs: "Rapport de synthèse et plan d'action"
+        quantity: 1
+        unit: Forfait
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - cctv_security
+      - btp_construction
+    expected_profiles:
+      - etudes_conseil
+
+  - id: "tp_etudes_bdc_2"
+    source_type: bdc
+    title: "Prestation d'accompagnement, conseil stratégique et élaboration du plan de formation continue"
+    main_category: Services
+    line_items:
+      - designation: "Ingénierie de formation et diagnostic des compétences"
+        technical_specs: "Entretiens métiers et livrable méthodologique"
+        quantity: 1
+        unit: Forfait
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - transport_vehicules
+      - medical_pharma
+    expected_profiles:
+      - etudes_conseil
+
+  - id: "tp_etudes_ao_1"
+    source_type: ao
+    title: "Réalisation d'une étude stratégique, d'un schéma directeur et d'assistance à maîtrise d'ouvrage"
+    main_category: Services
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - cctv_security
+      - transport_vehicules
+    expected_profiles:
+      - etudes_conseil
+
+  - id: "tp_etudes_ao_2"
+    source_type: ao
+    title: "Audit externe financier, fiscal et conseil en gouvernance des marchés publics"
+    main_category: Services
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - medical_pharma
+      - btp_construction
+    expected_profiles:
+      - etudes_conseil
+
+  # --- 10. btp_construction ---
+  - id: "tp_btp_bdc_1"
+    source_type: bdc
+    title: "Travaux de réfection de l'étanchéité, peinture et revêtement de sol d'un bâtiment administratif"
+    main_category: Travaux
+    line_items:
+      - designation: "Travaux d'étanchéité multicouche sur terrasse"
+        technical_specs: "Dépose ancienne, forme de pente et protection"
+        quantity: 250
+        unit: m2
+      - designation: "Peinture vinylique intérieure murs et plafonds"
+        technical_specs: "Enduit et 2 couches de finition"
+        quantity: 400
+        unit: m2
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - software_data
+      - medical_pharma
+    expected_profiles:
+      - btp_construction
+
+  - id: "tp_btp_bdc_2"
+    source_type: bdc
+    title: "Travaux de maçonnerie, carrelage et aménagements extérieurs de la cour de l'école"
+    main_category: Travaux
+    line_items:
+      - designation: "Dallage en béton armé et pose de carrelage grès cérame"
+        technical_specs: "Épaisseur 12 cm avec treillis soudé"
+        quantity: 180
+        unit: m2
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - software_data
+      - transport_vehicules
+    expected_profiles:
+      - btp_construction
+
+  - id: "tp_btp_ao_1"
+    source_type: ao
+    title: "Travaux de construction d'un centre administratif en gros œuvre, second œuvre et VRD"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - software_data
+      - medical_pharma
+    expected_profiles:
+      - btp_construction
+
+  - id: "tp_btp_ao_2"
+    source_type: ao
+    title: "Travaux d'aménagement et de réhabilitation de la voirie urbaine et trottoirs en enrobé"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - it_hardware
+      - software_data
+      - cctv_security
+    expected_profiles:
+      - btp_construction
+
+  # --- 11. incendie_securite_industrielle ---
+  - id: "tp_incendie_bdc_1"
+    source_type: bdc
+    title: "Acquisition, recharge et maintenance d'extincteurs et robinets d'incendie armés (RIA)"
+    main_category: Fournitures
+    line_items:
+      - designation: "Extincteur à poudre polyvalente ABC 6 kg certifié"
+        technical_specs: "Avec support mural et vérification annuelle"
+        quantity: 25
+        unit: U
+      - designation: "Extincteur CO2 5 kg pour locaux électriques"
+        technical_specs: "Norme EN3"
+        quantity: 10
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - transport_vehicules
+    expected_profiles:
+      - incendie_securite_industrielle
+
+  - id: "tp_incendie_bdc_2"
+    source_type: bdc
+    title: "Fourniture et installation d'une centrale de détection incendie adressable et déclencheurs manuels"
+    main_category: Fournitures
+    line_items:
+      - designation: "Détecteur optique de fumée adressable avec socle"
+        technical_specs: "Sirènes flash et déclencheurs manuels"
+        quantity: 30
+        unit: U
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - transport_vehicules
+    expected_profiles:
+      - incendie_securite_industrielle
+
+  - id: "tp_incendie_ao_1"
+    source_type: ao
+    title: "Fourniture, installation et maintenance du système de détection incendie, désenfumage et extincteurs"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - bureau_mobilier
+    expected_profiles:
+      - incendie_securite_industrielle
+
+  - id: "tp_incendie_ao_2"
+    source_type: ao
+    title: "Mise en conformité sécurité incendie : réseau RIA, portes coupe-feu et signalétique d'évacuation"
+    main_category: Travaux
+    must_reject_profiles:
+      - nettoyage_gardiennage
+      - software_data
+      - medical_pharma
+      - transport_vehicules
+    expected_profiles:
+      - incendie_securite_industrielle

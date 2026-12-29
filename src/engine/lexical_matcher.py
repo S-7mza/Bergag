@@ -1,3 +1,4 @@
+import math
 import re
 import unicodedata
 from typing import Tuple, List, Optional
@@ -141,8 +142,10 @@ class LexicalMatcher:
             if matched:
                 matched_weight += item_weight
 
-        if total_weight == 0.0:
+        if total_weight == 0.0 or matched_weight <= 0.0:
             return True, None, 0.0
 
-        lexical_score = min(100.0, (matched_weight / total_weight) * 100.0)
+        # Saturation curve avoids punishing broad profiles (a single tender rarely spans all SKUs)
+        # while keeping zero-match tenders strictly at 0.0 and reducing quantized score ties.
+        lexical_score = min(100.0, 100.0 * (1.0 - math.exp(-1.15 * matched_weight)))
         return True, None, round(lexical_score, 2)

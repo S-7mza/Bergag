@@ -1,42 +1,68 @@
 from typing import Any, Dict, List, Optional
 from src.engine.ai_diagnostician import AIAvisDiagnostician
+from src.engine.lexical_matcher import LexicalMatcher
 
 
 def evaluate_ao_lots(
     tender_dict: Dict[str, Any],
     ao_detail: Optional[Dict[str, Any]] = None,
+    profile: Any = None,
 ) -> Dict[str, Any]:
     """
     Lot-level X/Y/Z evaluation for formal Appels d'Offres (AO).
-    Scores each lot individually so a high-fit IT/BI lot is surfaced even in multi-lot tenders.
+    Scores each lot individually so a high-fit lot is surfaced even in multi-lot tenders.
+    Uses profile-aware LexicalMatcher for non-hybrid profiles so the Software/AI-hardcoded
+    AIAvisDiagnostician is only invoked when profile is None or scoring_mode == 'hybrid'.
     """
     ao_info = ao_detail or {}
     lots = ao_info.get("lots") or []
+    use_lexical = profile is not None and getattr(profile, "scoring_mode", "cascade_only") != "hybrid"
+    base_title = tender_dict.get("title") or ""
+    profile_domain = (
+        getattr(profile, "profile_name", None) or getattr(profile, "profile_id", None) or ""
+        if profile is not None
+        else ""
+    )
+
     scored_lots: List[Dict[str, Any]] = []
     best_lot_score = 0.0
     best_lot_title = None
 
     for idx, lot in enumerate(lots, start=1):
         lot_title = lot.get("title") or f"Lot {idx}"
-        lot_td = {
-            **tender_dict,
-            "title": f"{tender_dict.get('title', '')} — {lot_title}",
-            "line_items": [{"designation": lot_title, "technical_specs": lot_title}],
-        }
-        diag = AIAvisDiagnostician.diagnose_tender(lot_td)
-        lot_score = float(diag.matching_rate or 0.0)
+        combined_title = f"{base_title} — {lot_title}" if base_title else lot_title
+
+        if use_lexical:
+            passed, _, lex_score = LexicalMatcher.evaluate(f"{base_title} {lot_title}".strip(), profile)
+            lot_score = float(lex_score) if passed else 0.0
+            lot_domain = profile_domain
+        else:
+            lot_td = {
+                **tender_dict,
+                "title": combined_title,
+                "line_items": [{"designation": lot_title, "technical_specs": lot_title}],
+            }
+            diag = AIAvisDiagnostician.diagnose_tender(lot_td, profile=profile)
+            lot_score = float(diag.matching_rate or 0.0)
+            lot_domain = diag.primary_domain
+
         scored_lots.append({
             **lot,
             "lot_num": lot.get("lot_num") or idx,
             "ai_fit_score": round(lot_score, 1),
-            "ai_domain": diag.primary_domain,
+            "ai_domain": lot_domain,
         })
         if lot_score > best_lot_score:
             best_lot_score = lot_score
             best_lot_title = lot_title
 
-    base_diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
-    base_score = float(base_diag.matching_rate or 0.0)
+    if use_lexical:
+        base_text = f"{base_title} {tender_dict.get('prestation_type', '')}".strip()
+        base_passed, _, base_lex = LexicalMatcher.evaluate(base_text, profile)
+        base_score = float(base_lex) if base_passed else 0.0
+    else:
+        base_diag = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile)
+        base_score = float(base_diag.matching_rate or 0.0)
     x_score = max(base_score, best_lot_score)
 
     # Y: Commercial value based on estimation_mad & Mieux-disant mode (outside Art. 91)

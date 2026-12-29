@@ -619,7 +619,9 @@ def compute_deterministic_economics(
         "equilibre": _sell_ht(full_cost, m_target),
         "confort": _sell_ht(full_cost, min(0.45, m_target + 0.10)),
     }
-    p0 = min(0.5, 1.0 / max(1.0, float(avg_bidders or 6.0)))
+    from src.engine.scoring_priors import GLOBAL_DEFAULT_AVG_DEVIS
+
+    p0 = min(0.5, 1.0 / max(1.0, float(avg_bidders or GLOBAL_DEFAULT_AVG_DEVIS)))
     margin_mad = max(0.0, scenarios["equilibre"] - full_cost)
     prep_cost = round(prep_days * tjm, 2)
     ev = round(p0 * margin_mad - prep_cost, 2)

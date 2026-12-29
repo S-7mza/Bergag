@@ -245,6 +245,10 @@ negative_constraints:
     - "carburant"
     - "papeterie"
     - "mobilier scolaire"
+    - "réfrigérateur"
+    - "pharmacie"
+    - "audiovisuel"
+    - "écran mural"
   disallowed_buyer_types: []
 
 scoring_weights:
