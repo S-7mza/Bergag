@@ -54,7 +54,7 @@
                                   x-text="bpdeSimCurrentLine?.designation"></span>
                         </div>
                         <div class="text-[11px] text-slate-600 dark:text-slate-300 font-mono"
-                             x-text="'Qté : ' + (bpdeSimCurrentLine?.qty ?? '—') + ' ' + (bpdeSimCurrentLine?.unit || '') + (bpdeSimCurrentLine?.page ? ' · BPDE p.' + bpdeSimCurrentLine.page : '') + (bpdeSimCurrentLine?.pu_ht_min != null && bpdeSimCurrentLine?.pu_ht_max != null ? ' · Est. initiale : ' + formatMad(bpdeSimCurrentLine.pu_ht_min) + ' – ' + formatMad(bpdeSimCurrentLine.pu_ht_max) + ' HT' : '')"></div>
+                             x-text="'Qté : ' + (bpdeSimCurrentLine?.qty ?? '—') + ' ' + (bpdeSimCurrentLine?.unit || '') + (bpdeSimCurrentLine?.page ? ' · BPDE p.' + bpdeSimCurrentLine.page : '') + (bpdeSimCurrentLine?.pu_ht != null ? ' · PU BPDE actuel : ' + formatMad(bpdeSimCurrentLine.pu_ht) + ' HT' : (bpdeSimCurrentLine?.pu_ht_min != null && bpdeSimCurrentLine?.pu_ht_max != null ? ' · Est. initiale : ' + formatMad(bpdeSimCurrentLine.pu_ht_min) + ' – ' + formatMad(bpdeSimCurrentLine.pu_ht_max) + ' HT' : ''))"></div>
                     </div>
                     <button type="button" @click="analyzeCurrentBpdeLine(!!bpdeSimCurrentPlan)"
                             :disabled="!!bpdeSimAnalyzingRef"
@@ -336,12 +336,20 @@
                             </div>
                         </template>
 
-                        <!-- Non-WBS unit estimate rationale -->
+                        <!-- Non-WBS unit estimate rationale (suggestion pill — never silently overwrites canonical BPDE PU) -->
                         <div x-show="!bpdeSimCurrentPlan.wbs_tasks?.length && bpdeSimCurrentPlan.unit_estimate_ht?.base > 0"
                              class="rounded-lg bg-analysis-inset border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
                             <span class="text-slate-700 dark:text-slate-200" x-text="bpdeSimCurrentPlan.unit_estimate_ht?.rationale || 'Estimation unitaire basée sur les PDF.'"></span>
-                            <span class="font-mono font-bold text-emerald-700 dark:text-emerald-300"
-                                  x-text="'Base PDF : ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.base) + ' HT / ' + (bpdeSimCurrentLine?.unit || 'unité')"></span>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span class="font-mono font-bold text-slate-700 dark:text-slate-200"
+                                      x-text="'Suggestion IA : ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.base) + ' HT / ' + (bpdeSimCurrentLine?.unit || 'unité')"></span>
+                                <button type="button"
+                                        x-show="Math.round(Number(bpdeSimDraftPuHt || 0)) !== Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base || 0))"
+                                        @click="bpdeSimDraftPuHt = Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base))"
+                                        class="px-2 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-700 dark:text-indigo-200 text-[10px] font-bold">
+                                    Appliquer
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </template>
@@ -380,8 +388,8 @@
         </div>
     </template>
 
-    <!-- 1-Click Plain-French Business Mode Cards -->
-    <div x-show="simPresets.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+    <!-- 1-Click Plain-French Business Mode Cards (ONLY in Post-Mortem or non-BPDE fallback — hidden when BPDE table is the SSOT!) -->
+    <div x-show="(!bpdeSimMode || isPostMortemReport) && simPresets.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         <template x-for="pr in simPresets" :key="pr.code">
             <button type="button" @click="applySimPreset(pr)"
                     class="text-left rounded-xl border p-3 transition-all space-y-0.5"
@@ -395,8 +403,8 @@
         </template>
     </div>
 
-    <!-- 1 Big Clear Human Verdict Box -->
-    <div x-show="simCurrentEval" class="rounded-xl border-2 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+    <!-- 1 Big Clear Human Verdict Box (ONLY in Post-Mortem or non-BPDE fallback — avoids duplicate conflicting cost total!) -->
+    <div x-show="(!bpdeSimMode || isPostMortemReport) && simCurrentEval" class="rounded-xl border-2 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
          :class="!simOpts.awarded_amount_ht
              ? 'bg-slate-100/80 dark:bg-slate-900/60 border-slate-300 dark:border-slate-700'
              : ((simCurrentEval?.gross_margin_pct ?? 0) >= 0 ? 'bg-emerald-500/10 border-emerald-500/45' : 'bg-amber-500/10 border-amber-500/45')">

@@ -45,7 +45,7 @@
                  :style="`width: ${Math.max(4, Math.min(100, Number(simGroundedCost?.price_confidence_score || 0)))}%;`"></div>
         </div>
 
-        <p class="text-xs text-slate-700 dark:text-slate-200" x-text="simGroundedCost?.price_confidence_reason || 'Ajoutez un devis fournisseur pour atteindre une confiance maximale.'"></p>
+        <p class="text-xs text-slate-700 dark:text-slate-200" x-text="typeof harmonizedConfidenceReason !== 'undefined' ? harmonizedConfidenceReason : (simGroundedCost?.price_confidence_reason || 'Ajoutez un devis fournisseur pour atteindre une confiance maximale.')"></p>
 
         <!-- International Fallback Disclosure -->
         <div x-show="pmInternationalFallbackNote" x-cloak

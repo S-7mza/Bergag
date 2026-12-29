@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261229p9"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p10"></script>
 {% endblock %}
 
 {% block content %}
@@ -1811,6 +1811,18 @@
                                 <h2 class="text-sm font-bold text-white">💰 Scénarios de Prix &amp; Marges</h2>
                                 <span class="text-[11px] text-slate-400"
                                       x-text="'Cliquez un scénario pour le devis · Base marge : ' + (commercial.margin_basis || 'SELLING_PRICE')"></span>
+                            </div>
+                            <!-- Single-Source-of-Truth 1-Line Cost Waterfall (Achat -> +Frais = Complet -> Vente) -->
+                            <div x-show="costWaterfallSummary.hasData" x-cloak
+                                 class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono">
+                                <span class="text-slate-400">① Achat BPDE : <strong class="text-slate-100" x-text="formatMad(costWaterfallSummary.directHt) + ' HT'"></strong></span>
+                                <span class="text-slate-600" x-show="costWaterfallSummary.overheadHt > 0">+</span>
+                                <span class="text-slate-400" x-show="costWaterfallSummary.overheadHt > 0">Frais/Risques : <strong class="text-amber-300" x-text="'+' + formatMad(costWaterfallSummary.overheadHt)"></strong></span>
+                                <span class="text-slate-600">→</span>
+                                <span class="text-slate-400">② Coût complet : <strong class="text-white" x-text="formatMad(costWaterfallSummary.fullHt) + ' HT'"></strong> <span class="text-slate-500" x-text="'(' + formatMad(costWaterfallSummary.fullTtc) + ' TTC)'"></span></span>
+                                <span class="text-slate-600" x-show="costWaterfallSummary.sellTtc > 0">→</span>
+                                <span class="text-emerald-300 font-bold" x-show="costWaterfallSummary.sellTtc > 0"
+                                      x-text="'③ Offre retenue : ' + formatMad(costWaterfallSummary.sellHt) + ' HT (' + formatMad(costWaterfallSummary.sellTtc) + ' TTC)'"></span>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                                 <template x-for="(sc, sIdx) in (commercial.pricing_scenarios || [])" :key="'sc-' + sIdx">

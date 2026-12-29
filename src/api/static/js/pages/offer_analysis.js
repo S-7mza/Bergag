@@ -1474,8 +1474,8 @@ function offerAnalysisPage(portalId) {
             if (!target || !target.ref) return;
             const ref = String(target.ref).trim();
             if (!forceReload && this.bpdeSimEvidenceByRef[ref]) {
-                // Ensure saved plan populates draft if current draft wasn't manually quoted yet
-                if (target.pu_source !== 'manual_quote' && this.bpdeSimPlansByRef[ref]?.pu_ht_base != null) {
+                // Only seed draft from saved AI plan if the canonical BPDE line has no PU yet
+                if ((target.pu_ht == null || Number(target.pu_ht) <= 0) && this.bpdeSimPlansByRef[ref]?.pu_ht_base != null) {
                     this.bpdeSimDraftPuHt = Math.round(Number(this.bpdeSimPlansByRef[ref].pu_ht_base));
                 }
                 return;
@@ -1495,7 +1495,7 @@ function offerAnalysisPage(portalId) {
                     this.bpdeSimEvidenceByRef = { ...this.bpdeSimEvidenceByRef, [ref]: data };
                     if (data.saved_plan) {
                         this.bpdeSimPlansByRef = { ...this.bpdeSimPlansByRef, [ref]: data.saved_plan };
-                        if (target.pu_source !== 'manual_quote' && data.saved_plan.pu_ht_base != null) {
+                        if ((target.pu_ht == null || Number(target.pu_ht) <= 0) && data.saved_plan.pu_ht_base != null) {
                             this.bpdeSimDraftPuHt = Math.round(Number(data.saved_plan.pu_ht_base));
                         }
                     }
@@ -2047,6 +2047,42 @@ function offerAnalysisPage(portalId) {
 
         get allDocCount() {
             return this.docGroups.reduce((acc, g) => acc + g.items.length, 0);
+        },
+
+        get harmonizedConfidenceReason() {
+            const raw = String(this.simGroundedCost?.price_confidence_reason || '').trim();
+            if (!raw) return 'Ajoutez un devis fournisseur pour atteindre une confiance maximale.';
+            const wf = this.costWaterfallSummary;
+            const liveTtc = wf.fullTtc || 0;
+            if (liveTtc > 0 && /notre co[ûu]t de base \([^)]+DH TTC\)/i.test(raw)) {
+                const fmt = `${Math.round(liveTtc).toLocaleString('fr-FR')} DH TTC`;
+                return raw.replace(/notre co[ûu]t de base \([^)]+DH TTC\)/i, `notre coût complet actuel (${fmt})`);
+            }
+            return raw;
+        },
+
+        get costWaterfallSummary() {
+            const sc = this.selectedCommercialScenario || (this.commercial?.pricing_scenarios || [])[1] || (this.commercial?.pricing_scenarios || [])[0] || null;
+            const bpdeLines = Array.isArray(this.pricingLimits?.bpde_lines) ? this.pricingLimits.bpde_lines : [];
+            const bpdeSumHt = bpdeLines.reduce((acc, ln) => {
+                const t = ln?.total_ht != null ? Number(ln.total_ht) : (Number(ln?.qty || 0) * Number(ln?.pu_ht || 0));
+                return acc + (Number.isFinite(t) ? t : 0);
+            }, 0);
+            const fullHt = Number(sc?.full_cost_ht ?? this.commercial?.full_cost_ht ?? this.pricingLimits?.bpde_full_cost_ht ?? 0);
+            const tvaRate = Number(this.simGroundedCost?.tva_rate_used ?? 20) / 100;
+            const fullTtc = fullHt > 0 ? Math.round(fullHt * (1 + tvaRate)) : 0;
+            const directHt = bpdeSumHt > 0 ? Math.round(bpdeSumHt) : Math.round(fullHt);
+            const overheadHt = fullHt > 0 && directHt > 0 && fullHt > directHt ? Math.round(fullHt - directHt) : 0;
+            return {
+                hasData: fullHt > 0,
+                directHt,
+                overheadHt,
+                fullHt: Math.round(fullHt),
+                fullTtc,
+                sellHt: sc ? Math.round(Number(sc.selling_price_ht || 0)) : 0,
+                sellTtc: sc ? Math.round(Number(sc.selling_price_ttc || 0)) : 0,
+                marginPct: sc ? sc.margin_pct : null,
+            };
         },
 
         get canEditEvidence() {
