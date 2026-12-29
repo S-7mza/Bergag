@@ -386,7 +386,7 @@ def test_pertinence_4line_layout_and_screenshot_scoring_fixes() -> None:
     assert "block max-w-full truncate px-1.5 py-0.5 rounded font-medium border border-indigo-500/25" in idx_html
     assert "col.col-score { width: 196px; }" in app_css
     assert "col.col-score { width: 212px; }" in app_css
-    assert "app.css?v=20261229a" in idx_html
+    assert "app.css?v=20261229b" in idx_html
 
     agent_src = (REPO_ROOT / "src/engine/ai_matching_agent.py").read_text(encoding="utf-8")
     assert "verdict_val = cascade_res.decision_recommendation" in agent_src
