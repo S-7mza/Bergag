@@ -1,6 +1,6 @@
 """Add functional_role and custom_permissions to users for multi-profile document RBAC.
 
-Revision ID: 058_user_functional_role_and_permissions
+Revision ID: 058_user_func_role_perms
 Revises: 057_price_evidence_tier_moq
 Create Date: 2026-12-29
 """
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "058_user_functional_role_and_permissions"
+revision = "058_user_func_role_perms"
 down_revision = "057_price_evidence_tier_moq"
 branch_labels = None
 depends_on = None
