@@ -5,7 +5,7 @@ import mimetypes
 import os
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
@@ -915,6 +915,171 @@ async def stream_tender_jal_pdf(
     raise HTTPException(status_code=404, detail="Aucun avis PDF archivé pour cette consultation.")
 
 
+def _build_page_blocks(page_text: str) -> List[Dict[str, str]]:
+    """Faithfully groups raw OCR/native lines into heading, bullet, and paragraph blocks without mutating words."""
+    import re
+
+    blocks: List[Dict[str, str]] = []
+    para_lines: List[str] = []
+
+    def _flush_para() -> None:
+        if para_lines:
+            joined = " ".join(ln.strip() for ln in para_lines if ln.strip())
+            if joined:
+                blocks.append({"type": "paragraph", "text": joined})
+            para_lines.clear()
+
+    heading_re = re.compile(
+        r"^(?:[A-Z]\.|ARTICLE\s+\d+|CHAPITRE\s+\d+|PHASE\s+\d+|LOT\s+\d+|N°\s*\d|AVIS\s+D['’]|OBJET\s*:)",
+        re.IGNORECASE,
+    )
+    bullet_re = re.compile(r"^(?:[-•▪*●]\s+|\d{1,2}[.)]\s+)")
+
+    for raw_line in (page_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            _flush_para()
+            continue
+        is_short_caps = (
+            4 <= len(line) <= 95
+            and any(c.isalpha() for c in line)
+            and line.upper() == line
+            and not bullet_re.match(line)
+        )
+        if heading_re.match(line) or is_short_caps:
+            _flush_para()
+            blocks.append({"type": "heading", "text": line})
+        elif bullet_re.match(line):
+            _flush_para()
+            blocks.append({"type": "bullet", "text": line})
+        else:
+            para_lines.append(line)
+    _flush_para()
+    return blocks
+
+
+def _split_text_into_pages(text: str) -> List[Dict[str, Any]]:
+    """Splits AttachmentWorker output on '--- Page N ---' markers while preserving exact page text."""
+    import re
+
+    raw = text or ""
+    marker_re = re.compile(r"(?:^|\n)---\s*Page\s+(\d+)\s*---\s*\n?", re.IGNORECASE)
+    matches = list(marker_re.finditer(raw))
+    if not matches:
+        clean = raw.strip()
+        if not clean:
+            return []
+        return [{
+            "page_no": 1,
+            "text": clean,
+            "char_count": len(clean),
+            "blocks": _build_page_blocks(clean),
+        }]
+
+    pages: List[Dict[str, Any]] = []
+    for idx, m in enumerate(matches):
+        page_no = int(m.group(1))
+        start = m.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(raw)
+        body = raw[start:end].strip()
+        pages.append({
+            "page_no": page_no,
+            "text": body,
+            "char_count": len(body),
+            "blocks": _build_page_blocks(body),
+        })
+    return pages
+
+
+def _detect_ocr_verification_alerts(
+    pages: List[Dict[str, Any]],
+    *,
+    is_scanned: bool,
+    has_tables: bool,
+) -> List[Dict[str, Any]]:
+    """Returns impact-sorted deterministic verification flags with page pointers (no hallucinated fixes)."""
+    import re
+
+    alerts: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(priority: str, code: str, label: str, detail: str, page_no: Optional[int]) -> None:
+        if code in seen:
+            return
+        seen.add(code)
+        alerts.append({
+            "priority": priority,
+            "code": code,
+            "label": label,
+            "detail": detail,
+            "page_no": page_no,
+        })
+
+    for pg in pages:
+        pno = int(pg.get("page_no") or 1)
+        txt = pg.get("text") or ""
+
+        m_date = re.search(r"\b(\d{1,2}\s*/\s*\d{1,2}\s*/\s*\d{1,3})(?!\d)", txt)
+        if m_date:
+            _add(
+                "critical",
+                "ambiguous_date",
+                "Date incomplète à vérifier",
+                f"Extrait lu : « {m_date.group(1)} » — vérifiez l'année/date exacte sur le scan.",
+                pno,
+            )
+
+        m_ref = re.search(r"\b(\d{1,4}\s*//\s*\d{2,4})\b", txt)
+        if m_ref:
+            _add(
+                "critical",
+                "double_slash_ref",
+                "Référence incertaine (//)",
+                f"Référence lue : « {m_ref.group(1)} » — vérifiez le séparateur sur l'original.",
+                pno,
+            )
+
+        if re.search(r"(bureau\s+d['’]ordre|dépôt\s+physique|caution\s+(?:provisoire|définitive))", txt, re.IGNORECASE):
+            _add(
+                "high",
+                "caution_procedure",
+                "Caution / dépôt physique mentionné",
+                "Séparez la soumission électronique du dépôt de la caution et vérifiez le libellé exact sur le scan.",
+                pno,
+            )
+
+        if re.search(r"(travaux.{0,120}(?:estim[ée]|indicati)|(?:estim[ée]|indicati).{0,120}travaux)", txt, re.IGNORECASE) and re.search(r"\b\d[\d\s.,]{5,}\s*(?:dh|dhs|mad)", txt, re.IGNORECASE):
+            _add(
+                "high",
+                "works_estimate",
+                "Estimation indicative des travaux",
+                "Ne pas confondre un montant estimatif de travaux avec le prix/honoraires de la prestation.",
+                pno,
+            )
+
+        if is_scanned and not has_tables and re.search(r"\b(forfait|qt[ée]|quantit[ée]|désignation|prix\s+unitaire|bordereau)\b", txt, re.IGNORECASE):
+            _add(
+                "high",
+                "flattened_table",
+                "Tableau détecté à plat",
+                "Vérifiez l'alignement des lignes, unités et quantités directement sur l'image originale.",
+                pno,
+            )
+
+        if is_scanned and re.search(r"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|www\.[a-zA-Z0-9.-]+|\+?\d{2,3}[\s.-]?\d{2}[\s.-]?\d{2}[\s.-]?\d{2})", txt):
+            _add(
+                "medium",
+                "ocr_contacts",
+                "Coordonnées extraites par OCR",
+                "Vérifiez emails, URL et téléphones visuellement avant de les contacter.",
+                pno,
+            )
+
+    order = {"critical": 0, "high": 1, "medium": 2}
+    alerts.sort(key=lambda a: order.get(a["priority"], 9))
+    return alerts
+
+
 @router.get("/tenders/{portal_id}/attachment/text-preview")
 async def get_attachment_document_text_preview(
     portal_id: int,
@@ -945,8 +1110,10 @@ async def get_attachment_document_text_preview(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur d'extraction: {e}")
 
-    filename = path.split('/')[-1]
+    filename = target_name.split('/')[-1]
     ext = filename.split('.')[-1].lower() if '.' in filename else ""
+    dot_ext = f".{ext}"
+    is_browser = dot_ext in BROWSER_RENDERABLE_EXTS
 
     import asyncio
     in_flight = _OCR_PREWARM_TASKS.get(portal_id)
@@ -964,15 +1131,35 @@ async def get_attachment_document_text_preview(
     if ef is None:
         raise HTTPException(status_code=400, detail=f"Format .{ext} non prévisualisable en mode texte.")
 
+    clipped_text = ef.text[:35000]  # Up to 35k chars for instant reading
+    pages = _split_text_into_pages(clipped_text)
+    tables_out = ef.tables[:15] if ef.tables else []
+    alerts = _detect_ocr_verification_alerts(
+        pages,
+        is_scanned=bool(ef.is_scanned),
+        has_tables=bool(tables_out),
+    )
+    ft = create_file_access_token(user.email, user.role, portal_id)
+    file_url = f"/api/tenders/{portal_id}/attachment/file?path={quote(target_name)}&inline={'true' if is_browser else 'false'}&ft={quote(ft)}"
+
     return {
         "portal_id": portal_id,
         "filename": filename,
+        "raw_path": target_name,
         "extension": ext,
         "is_scanned": ef.is_scanned,
         "ocr_applied": ef.ocr_applied,
-        "text": ef.text[:35000], # Up to 35k chars for instant reading
+        "reader": getattr(ef, "reader", None) or ("tesseract" if ef.ocr_applied else "native"),
+        "parse_status": getattr(ef, "parse_status", "PARSED"),
+        "pages_total": int(getattr(ef, "pages_total", 0) or len(pages)),
+        "pages_read": int(getattr(ef, "pages_read", 0) or len(pages)),
+        "is_browser_renderable": is_browser,
+        "file_url": file_url,
+        "text": clipped_text,
         "text_length": len(ef.text),
-        "tables": ef.tables[:15] if ef.tables else []
+        "pages": pages,
+        "tables": tables_out,
+        "alerts": alerts,
     }
 
 
