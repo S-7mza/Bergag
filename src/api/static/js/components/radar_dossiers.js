@@ -1300,7 +1300,8 @@ window.BergagDossierMixin = function () {
             const aiRec = String(tender.ai_matching?.strategic_recommendation || '').trim();
             const matchScoreNum = Number(tender.match_score ?? 0);
             const covNum = Number(covRate ?? 0);
-            const iaNum = Number(iaRate ?? 0);
+            const iaRate = tender.ai_matching?.matching_rate ?? (raw.match(/IA:\s*(\d+)%/i)?.[1]);
+            const iaNum = Number(iaRate ?? matchScoreNum);
             const isCascadePositive = !isHybrid && Boolean(raw) && (
                 matchScoreNum >= 50 || tender.decision_verdict === 'GO' || covNum >= 50
             );
