@@ -58,10 +58,21 @@
         </div>
     </div>
 
-    <div x-show="!attachmentFiles?.files?.length" class="text-[11px] text-slate-400 py-0.5"
-         x-text="tender.source_type === 'ao'
-             ? 'Aucun DCE local — téléchargez le .ZIP depuis Atexo puis importez-le ici.'
-             : ('Aucune pièce locale — cliquez sur « ' + (attachmentFiles?.available ? 'Actualiser PJ' : 'Charger PJ') + ' » pour récupérer le dossier TGR.')"></div>
+    <div x-show="!attachmentFiles?.files?.length" class="text-[11px] text-slate-400 py-0.5">
+        <template x-if="attachmentFetchingServer">
+            <span class="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
+                <svg class="w-3 h-3 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-loader"></use></svg>
+                Récupération automatique des pièces officielles en cours…
+            </span>
+        </template>
+        <template x-if="!attachmentFetchingServer">
+            <span x-text="tender.source_type === 'ao'
+                ? 'Aucun DCE local — téléchargez le .ZIP depuis Atexo puis importez-le ici.'
+                : (tender.attachment_available
+                    ? 'Aucune pièce locale — cliquez sur « Charger PJ » pour relancer la récupération TGR.'
+                    : 'Aucune pièce jointe publiée par l\'acheteur pour ce BDC.')"></span>
+        </template>
+    </div>
 
     <div x-show="attachmentFiles?.files?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
         <template x-for="f in (attachmentFiles?.files || [])" :key="f.raw_path">

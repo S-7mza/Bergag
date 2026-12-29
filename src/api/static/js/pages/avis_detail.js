@@ -10,6 +10,7 @@ function avisDetailPage(portalId) {
         similarAwards: null,
         tenderHistory: null,
         attachmentFiles: null,
+        _autoFetchedPj: false,
         docPreviewOpen: false,
         docPreviewLoading: false,
         docPreviewData: null,
@@ -154,9 +155,30 @@ function avisDetailPage(portalId) {
 
                 filesPromise
                     .then(async (r) => {
+                        let hasFiles = false;
                         if (r && r.ok) {
                             const f = await r.json();
-                            if (f && f.available) this.attachmentFiles = f;
+                            if (f && f.available) {
+                                this.attachmentFiles = f;
+                                hasFiles = true;
+                            }
+                        }
+                        const role = Alpine.store('app').user?.role
+                            || Alpine.store('app').currentUser?.role
+                            || window.__BERGAG_SSR_USER__?.role
+                            || '';
+                        const canFetch = ['admin', 'analyst'].includes(role);
+                        const shouldAutoFetch = (
+                            !hasFiles
+                            && !this._autoFetchedPj
+                            && canFetch
+                            && (this.tender?.source_type || 'bdc') !== 'ao'
+                            && Boolean(this.tender?.attachment_available || this.tender?.attachment_url)
+                        );
+                        if (shouldAutoFetch && this.fetchSingleTenderOnServer) {
+                            this._autoFetchedPj = true;
+                            await this.fetchSingleTenderOnServer({ silent: true });
+                            return;
                         }
                         if (this.pollOcrStatus) this.pollOcrStatus(this.portalId);
                     })
