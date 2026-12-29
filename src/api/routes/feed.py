@@ -2101,6 +2101,27 @@ async def get_tender_feed(
         except Exception:
             return datetime.max
 
+    # Unified single-score invariant across ALL paths (incl. warm Redis/disk caches):
+    # guarantee priority_score/tier are populated and ai_matching.matching_rate == match_score.
+    for _it in feed_items:
+        _xyz = _it.xyz_evaluation if isinstance(_it.xyz_evaluation, dict) else {}
+        if _it.priority_score is None:
+            _ps = _xyz.get("opportunity_score")
+            _it.priority_score = round(float(_ps if _ps is not None else _it.match_score), 1)
+        if not _it.priority_tier:
+            _it.priority_tier = (
+                _xyz.get("priority_tier")
+                or ("P1" if float(_it.match_score or 0.0) >= 70.0 else ("P2" if float(_it.match_score or 0.0) >= 45.0 else "P3"))
+            )
+        if _it.ai_matching is not None:
+            if isinstance(_it.ai_matching, dict):
+                _it.ai_matching["matching_rate"] = float(_it.match_score)
+            else:
+                try:
+                    _it.ai_matching.matching_rate = float(_it.match_score)
+                except Exception:
+                    pass
+
     # Sorting (unified single score semantics: ai_score_* aliases canonical match_score)
     if sort_by == "priority_desc":
         feed_items.sort(key=lambda x: (float(x.priority_score if x.priority_score is not None else x.match_score), x.match_score, x.portal_id), reverse=True)
