@@ -2824,7 +2824,7 @@ function offerAnalysisPage(portalId) {
                 // Harmonize: immediately propagate the retained supplier quote's HT price into the matching BPDE line,
                 // Cost Waterfall, Selling Price Scenarios, Line Grounder, and Top KPIs!
                 const item = data?.item || (this.priceEvidence || []).find((e) => e.id === id);
-                const unitHt = Number(item?.unit_ht_mad);
+                const unitHt = Number(item?.price_ht_normalized ?? item?.unit_ht_mad ?? item?.price_raw);
                 const bpdeLines = Array.isArray(this.pricingLimits?.bpde_lines) ? this.pricingLimits.bpde_lines : [];
                 if (Number.isFinite(unitHt) && unitHt > 0 && bpdeLines.length > 0) {
                     let targetIdx = 0;
