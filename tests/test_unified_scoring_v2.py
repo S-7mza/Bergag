@@ -364,6 +364,8 @@ def test_single_score_merge_ui_and_schema_invariant() -> None:
     assert "priority_score" in TenderFeedItem.model_fields
     idx_html = (REPO_ROOT / "src/api/templates/index.html").read_text(encoding="utf-8")
     assert "'Métier ' + item.ai_matching.matching_rate" not in idx_html
+    assert "'Métier : ' + item.ai_matching.matching_rate" not in idx_html
+    assert "'IA ' + item.ai_matching.matching_rate" not in idx_html
     assert "item.match_score >= 70" in idx_html
     assert "item.match_score >= 45 && item.match_score < 70" in idx_html
     assert "priority_desc" in idx_html

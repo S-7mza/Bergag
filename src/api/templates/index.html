@@ -2886,9 +2886,14 @@
                                         </div>
                                     </template>
 
-                                    <template x-if="item.ai_matching">
-                                        <span class="px-1.5 py-0.5 rounded-md font-mono font-semibold border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 text-[10px] tabular-nums"
-                                              x-text="'IA ' + item.ai_matching.matching_rate.toFixed(0) + '%'"></span>
+                                    <template x-if="item.priority_tier && !item.antigravity_study">
+                                        <span :class="{
+                                            'bg-emerald-500/15 text-emerald-300 border-emerald-500/35': item.priority_tier === 'P1',
+                                            'bg-sky-500/10 text-sky-300 border-sky-500/30': item.priority_tier === 'P2',
+                                            'bg-slate-800/80 text-slate-400 border-slate-700/80': item.priority_tier !== 'P1' && item.priority_tier !== 'P2'
+                                        }" class="px-1.5 py-0.5 rounded-md font-mono font-semibold border text-[10px]"
+                                              :title="item.priority_score != null ? ('Priorité globale : ' + Math.round(item.priority_score)) : 'Priorité globale'"
+                                              x-text="item.priority_tier"></span>
                                     </template>
 
                                     <template x-if="item.antigravity_study">
@@ -3024,16 +3029,11 @@
                                             </div>
                                         </template>
 
-                                        <!-- Special Field: AI Matching Rate -->
-                                        <template x-if="item.ai_matching">
-                                            <span :class="{
-                                                'bg-indigo-500/15 text-indigo-300 border-indigo-500/40': item.ai_matching.matching_rate >= 70,
-                                                'bg-sky-500/10 text-sky-300 border-sky-500/30': item.ai_matching.matching_rate >= 45 && item.ai_matching.matching_rate < 70,
-                                                'bg-slate-800/80 text-slate-400 border-slate-700': item.ai_matching.matching_rate < 45
-                                            }" class="px-2 py-0.5 rounded-full font-mono font-bold border inline-flex items-center gap-1 text-[10px]" :title="'Analyse Technique Métier : ' + item.ai_matching.primary_domain">
-                                                <span>⚙️</span>
-                                                <span x-text="'Métier : ' + item.ai_matching.matching_rate.toFixed(0) + '% ' + (window.BergagLabels ? BergagLabels.shortRatingTag(item.ai_matching.rating_label) : '')"></span>
-                                            </span>
+                                        <!-- Primary Domain (no duplicate numeric score) -->
+                                        <template x-if="item.ai_matching?.primary_domain">
+                                            <span class="px-2 py-0.5 rounded-full font-medium border border-indigo-500/25 bg-indigo-500/10 text-indigo-300/90 text-[10px] truncate max-w-[180px]"
+                                                  :title="item.ai_matching.primary_domain"
+                                                  x-text="item.ai_matching.primary_domain"></span>
                                         </template>
 
                                         <!-- Alignment badge / Quick vote in cards -->
