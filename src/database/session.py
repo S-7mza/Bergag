@@ -40,17 +40,20 @@ def _apply_pg_rls_after_begin(session, transaction, connection) -> None:
         return
     ctx = get_current_tenant_context()
     if ctx is None:
-        connection.execute(text("SET LOCAL app.is_platform_admin = 'false'"))
-        connection.execute(text("SET LOCAL app.current_tenant_id = ''"))
+        connection.execute(
+            text(
+                "SELECT set_config('app.is_platform_admin', 'false', true), "
+                "set_config('app.current_tenant_id', '', true)"
+            )
+        )
         return
 
     connection.execute(
-        text("SELECT set_config('app.is_platform_admin', :flag, true)"),
-        {"flag": "true" if ctx.is_platform_admin else "false"},
-    )
-    connection.execute(
-        text("SELECT set_config('app.current_tenant_id', :tid, true)"),
-        {"tid": str(ctx.tenant_id)},
+        text(
+            "SELECT set_config('app.is_platform_admin', :flag, true), "
+            "set_config('app.current_tenant_id', :tid, true)"
+        ),
+        {"flag": "true" if ctx.is_platform_admin else "false", "tid": str(ctx.tenant_id)},
     )
 
 
@@ -66,8 +69,13 @@ async def apply_rls_context(
     ctx = get_current_tenant_context()
     eff_pa = bool(is_platform_admin) if is_platform_admin is not None else bool(ctx.is_platform_admin if ctx else False)
     eff_tid = str(tenant_id) if tenant_id is not None else (str(ctx.tenant_id) if ctx else "")
-    await session.execute(text("SELECT set_config('app.is_platform_admin', :flag, true)"), {"flag": "true" if eff_pa else "false"})
-    await session.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": eff_tid})
+    await session.execute(
+        text(
+            "SELECT set_config('app.is_platform_admin', :flag, true), "
+            "set_config('app.current_tenant_id', :tid, true)"
+        ),
+        {"flag": "true" if eff_pa else "false", "tid": eff_tid},
+    )
 
 
 @asynccontextmanager

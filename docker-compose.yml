@@ -10,13 +10,23 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rootpassword}
       PGDATA: /var/lib/postgresql/data/pgdata
     command: >
-      postgres 
-      -c shared_buffers=512MB 
-      -c effective_cache_size=1536MB
-      -c work_mem=32MB 
-      -c maintenance_work_mem=128MB 
+      postgres
+      -c max_connections=200
+      -c shared_buffers=8GB
+      -c effective_cache_size=32GB
+      -c work_mem=64MB
+      -c maintenance_work_mem=1GB
+      -c wal_buffers=64MB
+      -c max_wal_size=4GB
+      -c checkpoint_timeout=15min
       -c random_page_cost=1.1
       -c effective_io_concurrency=200
+      -c jit=off
+      -c autovacuum_vacuum_scale_factor=0.05
+      -c autovacuum_analyze_scale_factor=0.02
+      -c idle_in_transaction_session_timeout=30000
+      -c shared_preload_libraries=pg_stat_statements
+      -c track_io_timing=on
       -c timezone=Africa/Casablanca
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -33,7 +43,7 @@ services:
     image: redis:7-alpine
     container_name: mp_redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "1gb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--appendonly", "no", "--save", "300 100", "--maxmemory", "1gb", "--maxmemory-policy", "allkeys-lru"]
     volumes:
       - redisdata:/data
     ports:

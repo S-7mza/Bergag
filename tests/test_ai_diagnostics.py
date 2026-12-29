@@ -345,7 +345,7 @@ async def test_direct_db_sync_method():
     mock_tenders_res.scalars.return_value.all.return_value = [t_web]
 
     mock_session = AsyncMock()
-    mock_session.execute.side_effect = [mock_prof_res, mock_match_res, mock_tenders_res]
+    mock_session.execute.side_effect = [mock_prof_res, mock_tenders_res, mock_match_res]
 
     agent = AIAvisMatchingAgent()
     result = await agent.sync_avis_diagnoses_to_db(
@@ -357,10 +357,78 @@ async def test_direct_db_sync_method():
 
     assert result["total_scanned"] == 1
     assert result["matches_created"] == 1
+    assert result["matches_unchanged"] == 0
     assert mock_session.add.called
     assert mock_session.commit.called
     assert len(result["top_opportunities"]) == 1
     assert result["top_opportunities"][0]["matching_rate"] >= 70.0
+
+
+@pytest.mark.asyncio
+async def test_direct_db_sync_skips_unchanged_rows_and_ledger():
+    from decimal import Decimal
+    from unittest.mock import patch
+    from src.models.profile import ProfileMatch
+    from src.engine.scoring_cascade import ScoringCascadeEngine
+
+    now = datetime.now(timezone.utc)
+    t_web = Tender(
+        portal_id=888003,
+        source_type="bdc",
+        reference="BC/UNCHANGED/2026",
+        compound_natural_key="buyer-u:BC/UNCHANGED/2026:2026",
+        buyer_id=uuid.uuid4(),
+        title="Plateforme Data et Décisionnel PowerBI",
+        main_category="Services",
+        prestation_type="Entretien et maintenance de logiciels",
+        published_at=now,
+        deadline_at=now + timedelta(days=7),
+        status="active",
+    )
+    t_web.buyer = Buyer(slug="buyer-u", official_name="Ministère U", buyer_type="ministère")
+    t_web.line_items = [
+        LineItem(
+            id=uuid.uuid4(),
+            tender_id=888003,
+            item_order=1,
+            designation="Tableaux de bord Power BI et pipelines ETL",
+            technical_specs="Données SQL et modélisation Data Warehouse",
+            quantity=1.0,
+            unit="U",
+        )
+    ]
+
+    agent = AIAvisMatchingAgent()
+    # Build the exact same match row that the first pass would have persisted
+    prof_id = uuid.uuid4()
+    prof_mock = MagicMock(id=prof_id, profile_slug="software_data", profile_name="software_data", config_yaml="")
+    p_res1 = MagicMock(); p_res1.scalars.return_value.first.return_value = prof_mock
+    t_res1 = MagicMock(); t_res1.scalars.return_value.all.return_value = [t_web]
+    m_res1 = MagicMock(); m_res1.scalars.return_value.all.return_value = []
+    sess1 = AsyncMock()
+    sess1.execute.side_effect = [p_res1, t_res1, m_res1]
+    with patch.object(agent, "_persist_ledger") as mock_persist1:
+        r1 = await agent.sync_avis_diagnoses_to_db(sess1, profile_name="software_data", limit=10, force_refresh=False)
+        assert r1["matches_created"] == 1
+        assert mock_persist1.called
+    created_row = sess1.add.call_args[0][0]
+    assert isinstance(created_row, ProfileMatch)
+    orig_eval_at = created_row.evaluated_at
+
+    # Second pass with identical tender/profile: MUST skip UPDATE, commit, and JSON ledger rewrite!
+    p_res2 = MagicMock(); p_res2.scalars.return_value.first.return_value = prof_mock
+    t_res2 = MagicMock(); t_res2.scalars.return_value.all.return_value = [t_web]
+    m_res2 = MagicMock(); m_res2.scalars.return_value.all.return_value = [created_row]
+    sess2 = AsyncMock()
+    sess2.execute.side_effect = [p_res2, t_res2, m_res2]
+    with patch.object(agent, "_persist_ledger") as mock_persist2:
+        r2 = await agent.sync_avis_diagnoses_to_db(sess2, profile_name="software_data", limit=10, force_refresh=False)
+        assert r2["matches_created"] == 0
+        assert r2["matches_updated"] == 0
+        assert r2["matches_unchanged"] == 1
+        assert created_row.evaluated_at == orig_eval_at
+        assert not sess2.commit.called
+        assert not mock_persist2.called
 
 
 def test_diagnose_false_positive_regressions():

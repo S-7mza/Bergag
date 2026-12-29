@@ -86,14 +86,20 @@ class AIAvisMatchingAgent:
         target_tid = tid_str or self._resolve_tid_str()
         path = self._ledger_path(target_tid)
         cache = self._tenant_caches.get(target_tid, {})
+        temp_file = None
         try:
             snapshot = dict(cache)
             path.parent.mkdir(parents=True, exist_ok=True)
             temp_file = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
             with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, ensure_ascii=False, indent=2)
+                json.dump(snapshot, f, ensure_ascii=False, separators=(",", ":"))
             temp_file.replace(path)
         except Exception as e:
+            if temp_file is not None:
+                try:
+                    temp_file.unlink(missing_ok=True)
+                except Exception:
+                    pass
             logger.error(f"Failed to persist AI diagnoses ledger: {e}")
 
     @staticmethod
@@ -352,16 +358,7 @@ class AIAvisMatchingAgent:
                 company_profile.profile_name = target_name
                 await session.flush()
 
-        # 2. Pre-fetch existing matches for this profile
-        matches_stmt = select(ProfileMatch).where(ProfileMatch.profile_id == company_profile.id)
-        matches_res = await session.execute(matches_stmt)
-        existing_matches = {
-            getattr(m, "tender_id", getattr(m, "portal_id", None)): m 
-            for m in matches_res.scalars().all()
-            if getattr(m, "tender_id", getattr(m, "portal_id", None)) is not None
-        }
-
-        # 3. Fetch active/open tenders first (ordered by newest/closest open deadline), then recent
+        # 2. Fetch active/open tenders first (ordered by newest/closest open deadline), then recent
         now_utc = datetime.now(timezone.utc)
         tenders_stmt = (
             select(Tender)
@@ -373,9 +370,25 @@ class AIAvisMatchingAgent:
         tenders_res = await session.execute(tenders_stmt)
         tenders = tenders_res.scalars().all()
 
+        # 3. Pre-fetch ONLY existing matches for this tender window (avoids pulling entire profile TOAST history)
+        tender_ids = [t.portal_id for t in tenders]
+        existing_matches: Dict[int, ProfileMatch] = {}
+        if tender_ids:
+            matches_stmt = select(ProfileMatch).where(
+                ProfileMatch.profile_id == company_profile.id,
+                ProfileMatch.tender_id.in_(tender_ids),
+            )
+            matches_res = await session.execute(matches_stmt)
+            existing_matches = {
+                getattr(m, "tender_id", getattr(m, "portal_id", None)): m
+                for m in matches_res.scalars().all()
+                if getattr(m, "tender_id", getattr(m, "portal_id", None)) is not None
+            }
+
         total_scanned = len(tenders)
         matches_created = 0
         matches_updated = 0
+        matches_unchanged = 0
         rating_distribution: Dict[str, int] = {}
         top_matches: List[Dict[str, Any]] = []
 
@@ -446,19 +459,46 @@ class AIAvisMatchingAgent:
                 session.add(match_row)
                 matches_created += 1
             else:
-                match_row.overall_score = overall_val
-                match_row.coverage_score = overall_val
-                match_row.semantic_score = sem_val
-                match_row.feasibility_score = feas_val
-                match_row.commercial_score = comm_val
-                match_row.decision_recommendation = diag.verdict
-                match_row.ai_matching_rate = ai_rate_val
-                match_row.line_item_matches = line_item_data
-                match_row.red_flags = diag.red_flags_and_gaps
-                match_row.ai_diagnosis = diag_dump
-                match_row.llm_reasoning = llm_text
-                match_row.evaluated_at = now_utc
-                matches_updated += 1
+                def _norm_diag(d: Any) -> Any:
+                    if not isinstance(d, dict):
+                        return d
+                    return {k: v for k, v in d.items() if k not in ("evaluated_at", "diagnosed_at")}
+
+                def _dec_eq(a: Any, b: Any) -> bool:
+                    if a is None or b is None:
+                        return a is b
+                    return Decimal(str(a)).quantize(Decimal("0.01")) == Decimal(str(b)).quantize(Decimal("0.01"))
+
+                changed = (
+                    force_refresh
+                    or not _dec_eq(match_row.overall_score, overall_val)
+                    or not _dec_eq(match_row.coverage_score, overall_val)
+                    or not _dec_eq(match_row.semantic_score, sem_val)
+                    or not _dec_eq(match_row.feasibility_score, feas_val)
+                    or not _dec_eq(match_row.commercial_score, comm_val)
+                    or match_row.decision_recommendation != diag.verdict
+                    or not _dec_eq(match_row.ai_matching_rate, ai_rate_val)
+                    or match_row.line_item_matches != line_item_data
+                    or match_row.red_flags != diag.red_flags_and_gaps
+                    or _norm_diag(match_row.ai_diagnosis) != _norm_diag(diag_dump)
+                    or match_row.llm_reasoning != llm_text
+                )
+                if changed:
+                    match_row.overall_score = overall_val
+                    match_row.coverage_score = overall_val
+                    match_row.semantic_score = sem_val
+                    match_row.feasibility_score = feas_val
+                    match_row.commercial_score = comm_val
+                    match_row.decision_recommendation = diag.verdict
+                    match_row.ai_matching_rate = ai_rate_val
+                    match_row.line_item_matches = line_item_data
+                    match_row.red_flags = diag.red_flags_and_gaps
+                    match_row.ai_diagnosis = diag_dump
+                    match_row.llm_reasoning = llm_text
+                    match_row.evaluated_at = now_utc
+                    matches_updated += 1
+                else:
+                    matches_unchanged += 1
 
             top_matches.append({
                 "portal_id": t.portal_id,
@@ -477,20 +517,23 @@ class AIAvisMatchingAgent:
                 if progress_callback is not None:
                     await progress_callback(idx, total_scanned, matches_created, matches_updated)
 
-        await session.commit()
-        self._persist_ledger()
+        if matches_created or matches_updated or force_refresh:
+            await session.commit()
+            if os.getenv("DISABLE_AI_LEDGER_FILE", "").strip().lower() not in ("1", "true", "yes"):
+                self._persist_ledger()
 
         top_matches.sort(key=lambda x: x["matching_rate"], reverse=True)
 
         logger.info(
             f"AI Matching DB Sync complete: {total_scanned} avis scanned, "
-            f"{matches_created} matches created, {matches_updated} updated."
+            f"{matches_created} matches created, {matches_updated} updated, {matches_unchanged} unchanged."
         )
 
         return {
             "total_scanned": total_scanned,
             "matches_created": matches_created,
             "matches_updated": matches_updated,
+            "matches_unchanged": matches_unchanged,
             "profile_id": str(company_profile.id),
             "profile_name": company_profile.profile_name,
             "rating_distribution": rating_distribution,
