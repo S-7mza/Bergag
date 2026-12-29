@@ -63,6 +63,14 @@ class Tender(Base, TimestampMixin):
     canonical_tender_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
     record_role: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
 
+    # Precomputed BDC-only caution & enforcement metadata (avoids scanning raw_ingestion_log TOAST)
+    bdc_deposit_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    bdc_deposit_amount: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    bdc_delivery_channel: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    bdc_basis_hint: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    bdc_enforcement_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    bdc_garantie_excerpt: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+
     buyer: Mapped["Buyer"] = relationship("Buyer", back_populates="tenders")
     line_items: Mapped[List["LineItem"]] = relationship(
         "LineItem", 

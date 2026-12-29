@@ -19,6 +19,7 @@ _LOCAL_LOCKS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_LIVE_STATES: Dict[str, Dict[str, Any]] = {}
 _LOCAL_CONTROLS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_PENDING_JOBS: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_LOCAL_DEDUPE: Dict[str, tuple[float, str]] = {}
 _LOCAL_RADAR_EPOCH: str = "init"
 _LOCAL_RADAR_EPOCH_CHECKED_AT: float = 0.0
 _LOCAL_TUNER_EPOCH: str = "init"
@@ -471,21 +472,76 @@ async def list_active_jobs(
     return [dict(x) for x in result]
 
 
+async def release_job_dedupe(
+    dedupe_key: Optional[str],
+    tenant_id: Optional[object] = None,
+) -> None:
+    """Releases a singleton ARQ dedupe key when a coalesced job finishes."""
+    if not dedupe_key:
+        return
+    eff_tid = _resolve_redis_tid(tenant_id)
+    rkey = f"bergag:t:{eff_tid}:job_dedupe:{dedupe_key}"
+    _LOCAL_DEDUPE.pop(rkey, None)
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            await r.delete(rkey)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+
 async def enqueue_job(
     task_name: str,
     *args: Any,
     queue_name: str = QUEUE_FAST,
     local_coro_factory: Optional[Callable[[str], Awaitable[Any]]] = None,
     _defer_by: Optional[Any] = None,
+    _dedupe_key: Optional[str] = None,
+    _dedupe_ttl_s: int = 300,
     tenant_id: Optional[object] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
     """
-    Enqueues an async job onto Redis/ARQ (optionally deferred by timedelta) with tenant attribution.
-    If Redis/ARQ is unavailable (e.g., pytest or single-process dev), executes cleanly in local background asyncio.
+    Enqueues an async job onto Redis/ARQ (optionally deferred by timedelta or coalesced via `_dedupe_key`)
+    with tenant attribution. If Redis/ARQ is unavailable, executes cleanly in local background asyncio.
     """
     eff_tid = _resolve_redis_tid(tenant_id)
     job_id = uuid.uuid4().hex
+    if _dedupe_key:
+        rkey = f"bergag:t:{eff_tid}:job_dedupe:{_dedupe_key}"
+        r_dedupe = await get_redis_client()
+        if r_dedupe is not None:
+            try:
+                claimed = await r_dedupe.set(rkey, job_id, nx=True, ex=max(10, int(_dedupe_ttl_s)))
+                if not claimed:
+                    existing_jid = await r_dedupe.get(rkey)
+                    return {
+                        "job_id": str(existing_jid or job_id),
+                        "task_name": task_name,
+                        "queue_name": queue_name,
+                        "status": "queued",
+                        "deduplicated": True,
+                        "backend": "arq",
+                    }
+            except Exception as e:
+                logger.debug(f"Redis dedupe skipped for {task_name}: {e}")
+            finally:
+                await r_dedupe.aclose()
+        else:
+            now_m = time.monotonic()
+            prev = _LOCAL_DEDUPE.get(rkey)
+            if prev and prev[0] > now_m:
+                return {
+                    "job_id": prev[1],
+                    "task_name": task_name,
+                    "queue_name": queue_name,
+                    "status": "queued",
+                    "deduplicated": True,
+                    "backend": "local_asyncio",
+                }
+            _LOCAL_DEDUPE[rkey] = (now_m + max(10, int(_dedupe_ttl_s)), job_id)
     meta = await update_job_state(
         job_id,
         status="queued",

@@ -1519,7 +1519,7 @@ async def dispatch_unified_arq_tick(
         ao_done = ao_wm in (today_str, f"{today_str}-am")
         if (bdc_done and ao_done) or hhmm >= (9, 15):
             if wm.get("daily_digest") != today_str:
-                await enq("task_sync_all_profiles", queue_name=QUEUE_FAST)
+                await enq("task_sync_all_profiles", queue_name=QUEUE_FAST, _dedupe_key="sync_profiles:all", _dedupe_ttl_s=300)
                 if settings.alert_enable_email:
                     await enq("task_send_daily_digest", queue_name=QUEUE_FAST)
                 dispatched_now.append(dig_slot)
@@ -1637,7 +1637,7 @@ async def dispatch_unified_arq_tick(
     # 10. Hourly :20 (08:20-23:20): Evaluate notification rules, entity watches & dossier outcomes
     notif_slot = f"notify_eval:{today_str}-{now_local.hour:02d}"
     if 8 <= now_local.hour <= 23 and now_local.minute >= 20 and notif_slot not in dispatched_slots:
-        await enq("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
+        await enq("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24, _dedupe_key="notif_eval", _dedupe_ttl_s=240)
         dispatched_slots.add(notif_slot)
         dispatched_now.append(notif_slot)
 

@@ -258,6 +258,45 @@ def extract_garanties_text(raw_slice: Optional[str]) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def extract_bdc_caution_fields(html_or_slice: Optional[str]) -> Dict[str, Optional[str]]:
+    """Extract compact precomputed BDC caution columns from raw detail HTML or snippet."""
+    if not html_or_slice:
+        return {
+            "bdc_deposit_status": "none_or_other",
+            "bdc_deposit_amount": None,
+            "bdc_delivery_channel": "PORTAL_OR_UNSPECIFIED",
+            "bdc_basis_hint": "UNSPECIFIED",
+            "bdc_enforcement_type": None,
+            "bdc_garantie_excerpt": "",
+        }
+    pos = html_or_slice.find("Garanties exig")
+    snippet = html_or_slice[pos : pos + 1100] if pos >= 0 else ""
+    if not snippet:
+        return {
+            "bdc_deposit_status": "none_or_other",
+            "bdc_deposit_amount": None,
+            "bdc_delivery_channel": "PORTAL_OR_UNSPECIFIED",
+            "bdc_basis_hint": "UNSPECIFIED",
+            "bdc_enforcement_type": None,
+            "bdc_garantie_excerpt": "",
+        }
+    gtxt = extract_garanties_text(snippet)
+    d_stat, d_amt = classify_deposit_requirement(gtxt)
+    if d_stat == "bank_deposit":
+        d_ch, d_basis = detect_guarantee_channel_and_basis(gtxt)
+        d_enf = classify_caution_enforcement_type(gtxt, d_ch)
+    else:
+        d_ch, d_basis, d_enf = "PORTAL_OR_UNSPECIFIED", "UNSPECIFIED", None
+    return {
+        "bdc_deposit_status": d_stat[:24],
+        "bdc_deposit_amount": d_amt[:64] if d_amt else None,
+        "bdc_delivery_channel": d_ch[:32],
+        "bdc_basis_hint": d_basis[:32],
+        "bdc_enforcement_type": d_enf[:32] if d_enf else None,
+        "bdc_garantie_excerpt": gtxt[:240],
+    }
+
+
 def classify_deposit_requirement(text_val: Optional[str]) -> Tuple[str, Optional[str]]:
     """Classify upfront bank deposit requirement (strictly excludes post-award retenue de garantie).
 
@@ -1050,6 +1089,8 @@ async def compute_bdc_timing_analytics(
         cohort_sql = f"""
             SELECT DISTINCT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer,
                    COALESCE(t.attachment_available, false) AS has_att,
+                   t.bdc_deposit_status, t.bdc_deposit_amount, t.bdc_delivery_channel,
+                   t.bdc_basis_hint, t.bdc_enforcement_type, t.bdc_garantie_excerpt,
                    a.devis_received_count, a.award_status
             FROM profile_matches pm
             JOIN company_profiles cp ON cp.id = pm.profile_id
@@ -1063,6 +1104,8 @@ async def compute_bdc_timing_analytics(
         cohort_sql = f"""
             SELECT t.portal_id, t.published_at, t.deadline_at, b.official_name AS buyer,
                    COALESCE(t.attachment_available, false) AS has_att,
+                   t.bdc_deposit_status, t.bdc_deposit_amount, t.bdc_delivery_channel,
+                   t.bdc_basis_hint, t.bdc_enforcement_type, t.bdc_garantie_excerpt,
                    a.devis_received_count, a.award_status
             FROM tenders t
             LEFT JOIN buyers b ON b.id = t.buyer_id
@@ -1070,10 +1113,11 @@ async def compute_bdc_timing_analytics(
             WHERE {" AND ".join(where_clauses)}
         """
     cohort_rows = (await session.execute(text(cohort_sql), params)).mappings().all()
-    cohort_pids = [int(r["portal_id"]) for r in cohort_rows]
+    # Only touch raw_ingestion_log TOAST for BDCs that don't yet have precomputed columns!
+    missing_pids = [int(r["portal_id"]) for r in cohort_rows if not r.get("bdc_deposit_status")]
 
     gar_by_pid: Dict[int, str] = {}
-    if cohort_pids:
+    if missing_pids:
         html_res = await conn.exec_driver_sql(
             """
             SELECT DISTINCT ON (portal_id) portal_id,
@@ -1084,7 +1128,7 @@ async def compute_bdc_timing_analytics(
             WHERE page_type = 'detail' AND portal_id = ANY($1)
             ORDER BY portal_id, fetched_at DESC
             """,
-            (cohort_pids,),
+            (missing_pids,),
         )
         for pid_h, g_raw in html_res.fetchall():
             gar_by_pid[int(pid_h)] = g_raw or ""
@@ -1109,7 +1153,15 @@ async def compute_bdc_timing_analytics(
         p_ma = pub_dt.astimezone(_CASABLANCA_TZ)
         d_ma = dl_dt.astimezone(_CASABLANCA_TZ)
         bh = bank_hours_between(pub_dt, dl_dt, open_hhmm=open_hm, close_hhmm=close_hm)
-        if pid_i in gar_by_pid:
+        pre_stat = cr.get("bdc_deposit_status")
+        if pre_stat:
+            d_stat = str(pre_stat)
+            d_amt = cr.get("bdc_deposit_amount")
+            d_ch = str(cr.get("bdc_delivery_channel") or "PORTAL_OR_UNSPECIFIED")
+            d_basis = str(cr.get("bdc_basis_hint") or "UNSPECIFIED")
+            d_enf = cr.get("bdc_enforcement_type")
+            gtxt = str(cr.get("bdc_garantie_excerpt") or "")
+        elif pid_i in gar_by_pid:
             gtxt = extract_garanties_text(gar_by_pid[pid_i])
             d_stat, d_amt = classify_deposit_requirement(gtxt)
             if d_stat == "bank_deposit":
@@ -1279,7 +1331,9 @@ async def get_bdc_caution_badge_for_portal(
     t_row = (
         await session.execute(
             text(
-                "SELECT source_type, published_at, deadline_at, COALESCE(attachment_available, false) AS has_att "
+                "SELECT source_type, published_at, deadline_at, COALESCE(attachment_available, false) AS has_att, "
+                "bdc_deposit_status, bdc_deposit_amount, bdc_delivery_channel, bdc_basis_hint, "
+                "bdc_enforcement_type, bdc_garantie_excerpt "
                 "FROM tenders WHERE portal_id = :pid"
             ),
             {"pid": int(portal_id)},
@@ -1290,30 +1344,41 @@ async def get_bdc_caution_badge_for_portal(
     if str(t_row.get("source_type") or "bdc").lower() != "bdc":
         return None
 
-    conn = await session.connection()
-    raw_res = await conn.exec_driver_sql(
-        """
-        SELECT CASE WHEN POSITION('Garanties exig' IN html_content) > 0
-                    THEN SUBSTR(html_content, POSITION('Garanties exig' IN html_content), 1100)
-                    ELSE '' END AS g_raw
-        FROM raw_ingestion_log
-        WHERE page_type = 'detail' AND portal_id = $1
-        ORDER BY fetched_at DESC
-        LIMIT 1
-        """,
-        (int(portal_id),),
-    )
-    row_raw = raw_res.fetchone()
-    if not row_raw or not row_raw[0]:
-        return None
+    # Fast path: use precomputed columns on `tenders` (avoids raw_ingestion_log TOAST read!)
+    pre_stat = t_row.get("bdc_deposit_status")
+    if pre_stat:
+        if str(pre_stat) != "bank_deposit":
+            return None
+        d_amt = t_row.get("bdc_deposit_amount")
+        ch = str(t_row.get("bdc_delivery_channel") or "PORTAL_OR_UNSPECIFIED")
+        basis = str(t_row.get("bdc_basis_hint") or "UNSPECIFIED")
+        enf = str(t_row.get("bdc_enforcement_type") or "AMBIGUOUS_VAGUE")
+        gtxt = str(t_row.get("bdc_garantie_excerpt") or "")
+    else:
+        conn = await session.connection()
+        raw_res = await conn.exec_driver_sql(
+            """
+            SELECT CASE WHEN POSITION('Garanties exig' IN html_content) > 0
+                        THEN SUBSTR(html_content, POSITION('Garanties exig' IN html_content), 1100)
+                        ELSE '' END AS g_raw
+            FROM raw_ingestion_log
+            WHERE page_type = 'detail' AND portal_id = $1
+            ORDER BY fetched_at DESC
+            LIMIT 1
+            """,
+            (int(portal_id),),
+        )
+        row_raw = raw_res.fetchone()
+        if not row_raw or not row_raw[0]:
+            return None
 
-    gtxt = extract_garanties_text(row_raw[0])
-    d_stat, d_amt = classify_deposit_requirement(gtxt)
-    if d_stat != "bank_deposit":
-        return None
+        gtxt = extract_garanties_text(row_raw[0])
+        d_stat, d_amt = classify_deposit_requirement(gtxt)
+        if d_stat != "bank_deposit":
+            return None
 
-    ch, basis = detect_guarantee_channel_and_basis(gtxt)
-    enf = classify_caution_enforcement_type(gtxt, ch)
+        ch, basis = detect_guarantee_channel_and_basis(gtxt)
+        enf = classify_caution_enforcement_type(gtxt, ch)
     meta = ENFORCEMENT_TYPE_META.get(enf, ENFORCEMENT_TYPE_META["AMBIGUOUS_VAGUE"])
     bh = bank_hours_between(t_row.get("published_at"), t_row.get("deadline_at"), open_hhmm=open_hhmm, close_hhmm=close_hhmm)
     rk = classify_banking_risk(bh)

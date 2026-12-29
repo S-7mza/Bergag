@@ -84,9 +84,18 @@ async def task_sync_all_profiles(
         except Exception:
             should_notify = True
         if should_notify:
-            await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24, tenant_id=eff_tid)
+            await enqueue_job(
+                "task_evaluate_notifications",
+                queue_name=QUEUE_FAST,
+                hours_lookback=24,
+                tenant_id=eff_tid,
+                _dedupe_key="notif_eval",
+                _dedupe_ttl_s=240,
+            )
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Synchronisation terminée", result=reports, tenant_id=eff_tid)
+        from src.core.redis_bus import release_job_dedupe
+        await release_job_dedupe(f"sync_profiles:{profile_name or 'all'}", tenant_id=eff_tid)
         return {"profiles_synced": len(reports), "reports": reports}
 
 
@@ -426,6 +435,8 @@ async def _post_ingestion_sync_and_cache(profile_name: Optional[str] = None) -> 
         limit=1500,
         force_refresh=False,
         queue_name=QUEUE_FAST,
+        _dedupe_key=f"sync_profiles:{profile_name or 'all'}",
+        _dedupe_ttl_s=300,
     )
     await trigger_background_cache_refresh(
         reason="post_ingestion",
@@ -1756,6 +1767,11 @@ async def task_evaluate_notifications(
     except Exception as e:
         logger.debug(f"Pending notification delivery flush skipped: {e}")
 
+    try:
+        from src.core.redis_bus import release_job_dedupe
+        await release_job_dedupe("notif_eval", tenant_id=tenant_id)
+    except Exception:
+        pass
     return {
         "dossiers": dossier_res,
         "matches": match_res,
@@ -1816,23 +1832,36 @@ async def task_sync_sector_catalog(ctx: Dict[str, Any], force: bool = False) -> 
         await release_ingestion_lock("sector_sync", owner=lock_owner)
 
 
-async def _refresh_mv_awards_global_stats(session: Any) -> None:
-    """Refreshes PostgreSQL materialized views (`mv_awards_global_stats`, `mv_entity_search_index`) cleanly when present."""
+async def _refresh_mv_awards_global_stats(session: Any, *, force: bool = False, cooldown_s: int = 600) -> None:
+    """Refreshes PostgreSQL materialized views (`mv_awards_global_stats`, `mv_entity_search_index`) with cooldown."""
     try:
         bind = session.get_bind() if hasattr(session, "get_bind") else None
-        if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
-            from sqlalchemy import text
-            for mv_name in ("mv_awards_global_stats", "mv_entity_search_index"):
+        if bind is None or getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+            return
+        if not force and cooldown_s > 0:
+            from src.core.redis_bus import get_redis_client
+            r = await get_redis_client()
+            if r is not None:
                 try:
-                    await session.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {mv_name}"))
+                    claimed = await r.set("bergag:mv_refresh_cooldown", "1", nx=True, ex=int(cooldown_s))
+                    if not claimed:
+                        return
+                except Exception:
+                    pass
+                finally:
+                    await r.aclose()
+        from sqlalchemy import text
+        for mv_name in ("mv_awards_global_stats", "mv_entity_search_index"):
+            try:
+                await session.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {mv_name}"))
+            except Exception:
+                await session.rollback()
+                try:
+                    await session.execute(text(f"REFRESH MATERIALIZED VIEW {mv_name}"))
                 except Exception:
                     await session.rollback()
-                    try:
-                        await session.execute(text(f"REFRESH MATERIALIZED VIEW {mv_name}"))
-                    except Exception:
-                        await session.rollback()
-                else:
-                    await session.commit()
+            else:
+                await session.commit()
     except Exception:
         pass
 
@@ -1985,8 +2014,15 @@ async def task_prewarm_platform_caches(
                 recompute_niche_stats=recompute_niche_stats,
                 queue_name=QUEUE_FAST,
                 _defer_by=timedelta(seconds=2),
+                _dedupe_key=f"prewarm_sec:{norm_scope}:{profile_id or 'all'}",
+                _dedupe_ttl_s=300,
             )
 
+        try:
+            from src.core.redis_bus import release_job_dedupe
+            await release_job_dedupe(f"prewarm:{norm_scope}:{profile_id or 'all'}", tenant_id=tenant_id)
+        except Exception:
+            pass
         return {
             "status": "ok",
             "scope": norm_scope,
@@ -2145,6 +2181,8 @@ async def trigger_background_cache_refresh(
             tenant_id=tenant_id,
             queue_name=QUEUE_FAST,
             _defer_by=timedelta(seconds=2),
+            _dedupe_key=f"sync_profiles:{profile_id or 'all'}",
+            _dedupe_ttl_s=300,
         )
 
     prewarm_job = await enqueue_job(
@@ -2156,6 +2194,8 @@ async def trigger_background_cache_refresh(
         split_secondary=True,
         queue_name=QUEUE_FAST,
         _defer_by=timedelta(seconds=3 if sync_profiles_db else 1),
+        _dedupe_key=f"prewarm:{scope}:{profile_id or 'all'}",
+        _dedupe_ttl_s=300,
     )
     return {
         "scheduled": True,

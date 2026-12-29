@@ -135,6 +135,15 @@ class BdcIngestionService:
         main_category = (detail_data.get("main_category") or "Fournitures")[:32]
 
         raw_line_items = detail_data.get("line_items", [])
+        caution_fields: Optional[dict] = None
+        if (detail_data.get("source_type") or (tender.source_type if tender else "bdc")).lower() == "bdc":
+            raw_html = getattr(raw_log, "html_content", None) if raw_log is not None else None
+            if raw_html:
+                try:
+                    from src.engine.bdc_timing_analytics import extract_bdc_caution_fields
+                    caution_fields = extract_bdc_caution_fields(raw_html)
+                except Exception:
+                    caution_fields = None
         if tender:
             # Explicit update requested (skip_if_exists=False): record field diffs (G7) + E7 reopen
             new_status = (detail_data.get("status") or tender.status or "active")[:32]
@@ -188,6 +197,9 @@ class BdcIngestionService:
             tender.line_item_count = len(raw_line_items)
             tender.last_seen_on_portal_at = now_utc
             tender.missing_scan_strikes = 0
+            if caution_fields:
+                for ck, cv in caution_fields.items():
+                    setattr(tender, ck, cv)
 
             # Clear old line items and replace
             stmt_delete = select(LineItem).where(LineItem.tender_id == portal_id)
@@ -215,6 +227,7 @@ class BdcIngestionService:
                 last_seen_on_portal_at=now_utc,
                 missing_scan_strikes=0,
                 published_at_verified=bool(detail_data.get("published_at")),
+                **(caution_fields or {}),
             )
             self.session.add(tender)
 

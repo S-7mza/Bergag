@@ -944,18 +944,65 @@ async def get_bdc_timing_analytics(
     radar_epoch = await get_radar_cache_epoch() if use_cache else "test"
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     tid = str(user.tenant_id)
-    cache_key = (
-        f"bergag:radar:e:{radar_epoch}:bdc-timing:v6:{tid}:"
+    suffix = (
+        f"v6:{tid}:"
         f"{_norm_key_token(profile_slug)}:{int(bool(verified_only))}:{wom or ''}:"
         f"{_norm_key_token(category)}:{_norm_key_token(size_bucket)}:"
         f"{_norm_key_token(date_from)}:{_norm_key_token(date_to)}:{_norm_key_token(deposit_filter)}:"
         f"{_norm_key_token(bank_open)}:{_norm_key_token(bank_close)}"
     )
+    cache_key = f"bergag:radar:e:{radar_epoch}:bdc-timing:{suffix}"
+    swr_key = f"bergag:radar:bdc-timing-swr:{suffix}"
     if use_cache:
         cached = await get_cached_json(cache_key)
         fta = cached.get("friday_trap_audit") if isinstance(cached, dict) else None
         if isinstance(fta, dict) and fta.get("scope") == "BDC_ONLY" and "enforcement_breakdown" in fta:
+            response.headers["X-Bergag-Cache"] = "hit"
             return cached
+        # Stale-While-Revalidate: serve last snapshot instantly on epoch bump & refresh asynchronously
+        stale = await get_cached_json(swr_key)
+        sfta = stale.get("friday_trap_audit") if isinstance(stale, dict) else None
+        if isinstance(sfta, dict) and sfta.get("scope") == "BDC_ONLY" and "enforcement_breakdown" in sfta:
+            import asyncio
+            from src.core.redis_bus import get_redis_client
+            from src.database.session import async_session_factory
+
+            should_refresh = True
+            r_swr = await get_redis_client()
+            if r_swr is not None:
+                try:
+                    should_refresh = bool(await r_swr.set(f"{swr_key}:lock", "1", nx=True, ex=60))
+                except Exception:
+                    should_refresh = True
+                finally:
+                    await r_swr.aclose()
+
+            if should_refresh:
+                async def _bg_refresh() -> None:
+                    try:
+                        async with async_session_factory() as bg_sess:
+                            fresh = await compute_bdc_timing_analytics(
+                                bg_sess,
+                                tenant_id=tid,
+                                profile_slug=profile_slug,
+                                verified_only=verified_only,
+                                wom=wom,
+                                category=category,
+                                size_bucket=size_bucket,
+                                date_from=date_from,
+                                date_to=date_to,
+                                deposit_filter=deposit_filter,
+                                bank_open=bank_open,
+                                bank_close=bank_close,
+                            )
+                        await set_cached_json(cache_key, fresh, ttl_seconds=900)
+                        await set_cached_json(swr_key, fresh, ttl_seconds=86400)
+                    except Exception:
+                        pass
+
+                asyncio.create_task(_bg_refresh())
+            response.headers["X-Bergag-Cache"] = "stale-revalidate"
+            return stale
 
     res = await compute_bdc_timing_analytics(
         session,
@@ -973,6 +1020,8 @@ async def get_bdc_timing_analytics(
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=900)
+        await set_cached_json(swr_key, res, ttl_seconds=86400)
+    response.headers["X-Bergag-Cache"] = "miss"
     return res
 
 
