@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261229p4"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p5"></script>
 {% endblock %}
 
 {% block content %}
@@ -1523,7 +1523,7 @@
                                                     :disabled="bpdeRestoring"
                                                     title="Récupérer toutes les lignes et quantités initiales du BPDE depuis la base / les documents (0 IA)"
                                                     class="px-2.5 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 disabled:opacity-50 text-[10px] font-bold text-amber-800 dark:text-amber-200 whitespace-nowrap">
-                                                <span x-text="bpdeRestoring ? 'Restauration…' : '↺ Restaurer BPDE initial'"></span>
+                                                <span x-text="bpdeRestoring ? 'Restauration…' : '↺ Restaurer BPDE initial'">↺ Restaurer BPDE initial</span>
                                             </button>
                                         </div>
                                     </div>
