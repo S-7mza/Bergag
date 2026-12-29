@@ -475,10 +475,11 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
     )
     if prefer_bpde:
         ov_meta = meta.get("pricing_override") if isinstance(meta.get("pricing_override"), dict) else {}
-        apply_margin = bool(ov_meta.get("apply_margin_to_bpde") and ov_meta.get("target_margin_pct") is not None)
-        ov_m_pct = float(ov_meta.get("target_margin_pct") or 0.0) if apply_margin else 0.0
-        ov_m_basis = str(ov_meta.get("margin_basis") or "selling_price") if apply_margin else None
+        explicit_apply_margin = bool(ov_meta.get("apply_margin_to_bpde") and ov_meta.get("target_margin_pct") is not None)
+        default_m_pct = float(ov_meta.get("target_margin_pct") or 25.0)
+        ov_m_basis = str(ov_meta.get("margin_basis") or "selling_price")
         out: List[Dict[str, Any]] = []
+        any_margin_applied = False
         for idx, b in enumerate(bpde_ovr, start=1):
             qty = b.get("qty") if b.get("qty") is not None else b.get("quantity")
             try:
@@ -495,6 +496,16 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
                 tva_f = float(tva) if tva is not None else 20.0
             except (TypeError, ValueError):
                 tva_f = 20.0
+            p_kind = str(b.get("price_kind") or "").strip().lower()
+            pu_src = str(b.get("pu_source") or "").strip().lower()
+            # Apply margin when explicitly requested, when row is marked purchase_cost_ht, or when AI purchase estimate
+            row_apply_margin = bool(
+                explicit_apply_margin
+                or p_kind == "purchase_cost_ht"
+                or (pu_src == "ai_estimate" and p_kind != "selling_unit_ht")
+            )
+            if row_apply_margin:
+                any_margin_applied = True
             row_d: Dict[str, Any] = {
                 "id": str(b.get("ref") or f"bpde-{idx}"),
                 "ref": str(b.get("ref") or f"P{idx}"),
@@ -503,19 +514,24 @@ def resolve_authoritative_bpde_items(prep: Optional[Dict[str, Any]]) -> List[Dic
                 "specs": str(b.get("specs") or ""),
                 "unit": str(b.get("unit") or "U"),
                 "quantity": qty_f if qty_f > 0 else 1.0,
-                "buy_price_ht": round(pu_f, 2) if apply_margin else 0.0,
+                "buy_price_ht": round(pu_f, 2) if row_apply_margin else 0.0,
                 "sell_price_ht": round(pu_f, 2),
-                "margin_pct": ov_m_pct if apply_margin else 0.0,
+                "margin_pct": default_m_pct if row_apply_margin else 0.0,
                 "tva_rate": tva_f,
                 "source_mode": "bpde_verified",
+                "price_kind": "purchase_cost_ht" if row_apply_margin else (p_kind or "selling_unit_ht"),
                 "lot_num": b.get("lot_num"),
                 "proof_doc": "Conforme au CPS / BPDE",
             }
-            if apply_margin and ov_m_basis:
+            if row_apply_margin and ov_m_basis:
                 row_d["margin_basis"] = ov_m_basis
             out.append(row_d)
-        if apply_margin:
-            normalize_financials(out, analysis_meta={"pricing_override": ov_meta})
+        if any_margin_applied:
+            fin = normalize_financials(out, analysis_meta={"pricing_override": ov_meta})
+            comp_lines = fin.get("computed_lines") or []
+            for idx_c, row_d in enumerate(out):
+                if idx_c < len(comp_lines) and row_d.get("price_kind") == "purchase_cost_ht":
+                    row_d["sell_price_ht"] = float(comp_lines[idx_c].get("unit_sell_ht") or row_d["sell_price_ht"])
         return out
     return s_items
 

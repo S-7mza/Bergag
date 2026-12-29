@@ -228,3 +228,139 @@ def reverse_from_budget_ttc(
         "max_total_cost_ht": max_total_cost_ht,
         "max_direct_cost_ht": max_direct_cost_ht,
     }
+
+
+def compute_per_line_tva(
+    lines: list[Dict[str, Any]],
+    *,
+    default_tva_rate: Any = 20,
+    amount_key: str = "line_sell_ht",
+) -> Dict[str, Any]:
+    """Compute exact Decimal HT, per-rate TVA, and TTC across mixed-TVA Moroccan schedules (0/7/10/14/20%)."""
+    def_tva = q2(max(Decimal("0"), to_dec(default_tva_rate, "20")))
+    by_rate: Dict[Decimal, Decimal] = {}
+    total_ht = Decimal("0.00")
+    for ln in lines or []:
+        if not isinstance(ln, dict):
+            continue
+        amt_raw = ln.get(amount_key)
+        if amt_raw is None:
+            continue
+        amt = q2(max(Decimal("0"), to_dec(amt_raw)))
+        r_raw = ln.get("tva_rate")
+        rate = q2(max(Decimal("0"), to_dec(r_raw))) if r_raw is not None else def_tva
+        by_rate[rate] = by_rate.get(rate, Decimal("0.00")) + amt
+        total_ht += amt
+
+    total_ht = q2(total_ht)
+    total_tva = Decimal("0.00")
+    breakdown: Dict[str, Dict[str, Decimal]] = {}
+    for rate, base_ht in sorted(by_rate.items()):
+        base_q = q2(base_ht)
+        tva_q = q2(base_q * rate / HUNDRED)
+        total_tva += tva_q
+        breakdown[str(rate)] = {"base_ht": base_q, "tva_mad": tva_q}
+    total_tva = q2(total_tva)
+    eff_rate = q2((total_tva / total_ht) * HUNDRED) if total_ht > Decimal("0") else def_tva
+    return {
+        "total_ht": total_ht,
+        "total_tva_mad": total_tva,
+        "total_ttc": q2(total_ht + total_tva),
+        "effective_tva_rate": eff_rate,
+        "has_mixed_tva": len(by_rate) > 1,
+        "by_rate": breakdown,
+    }
+
+
+_CANONICAL_FREIGHT_ZONES: Dict[str, tuple[Decimal, Decimal, Decimal]] = {
+    "hub": (Decimal("0.02"), Decimal("500.00"), Decimal("6000.00")),
+    "regional": (Decimal("0.025"), Decimal("750.00"), Decimal("9000.00")),
+    "remote": (Decimal("0.04"), Decimal("1800.00"), Decimal("14000.00")),
+    "south": (Decimal("0.055"), Decimal("3000.00"), Decimal("20000.00")),
+}
+
+
+def compute_canonical_indirects_ht(
+    *,
+    direct_base_cost_ht: Any,
+    source_type: str = "bdc",
+    payment_days: int = 90,
+    warranty_months: int = 12,
+    retenue_garantie_pct: Any = 0,
+    caution_provisoire_mad: Any = None,
+    caution_definitive_pct: Any = None,
+    annual_financing_rate: Any = "0.065",
+    payment_calendar_bfr_ht: Any = None,
+    requires_site_delivery: bool = True,
+    freight_zone: str = "hub",
+    logistics_override_ht: Any = None,
+    sga_pct: Any = 0,
+    risk_reserve_ht: Any = 0,
+) -> Dict[str, Decimal]:
+    """Single canonical Decimal Moroccan landed-cost indirects calculator (shared across AO & BDC engines)."""
+    direct = q2(max(Decimal("0"), to_dec(direct_base_cost_ht)))
+    if direct <= Decimal("0"):
+        z = Decimal("0.00")
+        return {
+            "logistics_ht": z,
+            "bfr_financing_ht": z,
+            "guarantee_fees_ht": z,
+            "warranty_reserve_ht": z,
+            "sga_ht": z,
+            "risk_reserve_ht": z,
+            "total_indirects_ht": z,
+        }
+
+    is_ao = str(source_type or "bdc").strip().lower() == "ao"
+    # 1. Logistics / delivery HT
+    if logistics_override_ht is not None:
+        logistics = q2(max(Decimal("0"), to_dec(logistics_override_ht)))
+    elif requires_site_delivery:
+        rate_f, min_f, max_f = _CANONICAL_FREIGHT_ZONES.get(freight_zone, _CANONICAL_FREIGHT_ZONES["hub"])
+        logistics = q2(min(max(direct * rate_f, min_f), max_f))
+    else:
+        logistics = Decimal("0.00")
+
+    # 2. BFR financing (prefer payment_calendar single source of truth when supplied)
+    rate_ann = max(Decimal("0"), to_dec(annual_financing_rate, "0.065"))
+    rg_pct = max(Decimal("0"), to_dec(retenue_garantie_pct, "0"))
+    if is_ao and rg_pct == Decimal("0"):
+        rg_pct = Decimal("7")
+    w_months = max(0, min(int(warranty_months or 12), 60))
+    if payment_calendar_bfr_ht is not None and to_dec(payment_calendar_bfr_ht) > Decimal("0"):
+        bfr = q2(to_dec(payment_calendar_bfr_ht))
+    else:
+        p_days = max(0, min(int(payment_days or 90), 365))
+        bfr_base = direct * rate_ann * (Decimal(p_days) / Decimal("365"))
+        rg_m = max(12, w_months)
+        bfr_rg = direct * (rg_pct / HUNDRED) * rate_ann * (Decimal(rg_m) / Decimal("12")) if rg_pct > Decimal("0") else Decimal("0")
+        bfr = q2(bfr_base + bfr_rg)
+
+    # 3. Bank guarantee fees (AO: caution provisoire + 3% caution définitive over warranty horizon)
+    guar = Decimal("0.00")
+    if caution_provisoire_mad is not None and to_dec(caution_provisoire_mad) > Decimal("0"):
+        guar += to_dec(caution_provisoire_mad) * Decimal("0.015")
+    cd_pct = to_dec(caution_definitive_pct, "3" if is_ao else "0") if (caution_definitive_pct is not None or is_ao) else Decimal("0")
+    if is_ao and cd_pct > Decimal("0"):
+        cd_years = max(Decimal("1"), Decimal(w_months) / Decimal("12"))
+        guar += direct * (cd_pct / HUNDRED) * Decimal("0.02") * cd_years
+    guar = q2(guar)
+
+    # 4. Warranty / SAV reserve
+    sav_rate = Decimal("0.03") if w_months >= 24 else Decimal("0.015")
+    warranty = q2(direct * sav_rate) if w_months > 0 else Decimal("0.00")
+
+    # 5. Optional SG&A + risk reserve
+    sga = q2(direct * max(Decimal("0"), to_dec(sga_pct, "0")) / HUNDRED)
+    risk = q2(max(Decimal("0"), to_dec(risk_reserve_ht, "0")))
+
+    total = q2(logistics + bfr + guar + warranty + sga + risk)
+    return {
+        "logistics_ht": logistics,
+        "bfr_financing_ht": bfr,
+        "guarantee_fees_ht": guar,
+        "warranty_reserve_ht": warranty,
+        "sga_ht": sga,
+        "risk_reserve_ht": risk,
+        "total_indirects_ht": total,
+    }

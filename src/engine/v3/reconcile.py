@@ -459,6 +459,25 @@ def validate_report_invariants(report: Dict[str, Any]) -> List[str]:
             pcal_tot = _to_float(pcal.get("contract_total_ttc"))
             if pcal_tot is not None and sell_ttc is not None and abs(pcal_tot - sell_ttc) > 1.0:
                 issues.append(f"payment_calendar_total_drift: payment_calendar={pcal_tot} vs recommended_price={sell_ttc}")
+        # Verify external_charges list sums to recommended_price.external_charges_ht
+        ext_list = [x for x in (ca.get("external_charges") or []) if isinstance(x, dict) and x.get("amount_ht") is not None]
+        if ext_list and rec.get("external_charges_ht") is not None:
+            ext_sum = round(sum(float(_to_float(x.get("amount_ht")) or 0.0) for x in ext_list), 2)
+            if not _close(ext_sum, rec.get("external_charges_ht")):
+                issues.append(f"external_charges_sum_drift: sum(external_charges)={ext_sum} vs recommended_price={rec.get('external_charges_ht')}")
+
+    # Verify hard_floor_ttc is never stale below economic_break_even_ttc when floor is reliable
+    econ_be_ttc = _to_float(pl.get("economic_break_even_ttc"))
+    hard_fl_ttc = _to_float(pl.get("hard_floor_ttc"))
+    if bool(pl.get("economic_floor_reliable")) and econ_be_ttc is not None and hard_fl_ttc is not None:
+        if hard_fl_ttc + 1.0 < econ_be_ttc:
+            issues.append(f"hard_floor_drift: hard_floor_ttc={hard_fl_ttc} < economic_break_even_ttc={econ_be_ttc}")
+
+    # Verify displayed bpde_lines sum matches bpde_cost_rollup.purchase_total_ht
+    if bpde_lines and rollup.get("purchase_total_ht") is not None:
+        bl_sum = round(sum(float(_to_float(b.get("line_total_ht")) or 0.0) for b in bpde_lines if b.get("line_total_ht") is not None), 2)
+        if bl_sum > 0 and not _close(bl_sum, rollup.get("purchase_total_ht")):
+            issues.append(f"bpde_rollup_sum_drift: sum(bpde_lines)={bl_sum} vs purchase_total_ht={rollup.get('purchase_total_ht')}")
 
     return issues
 

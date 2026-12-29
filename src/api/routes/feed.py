@@ -2959,34 +2959,38 @@ async def _load_latest_v3_pricing_bridge(
             except (TypeError, ValueError):
                 continue
 
-    line_costs_ht: Dict[str, float] = {}
-    for idx, li in enumerate(line_items or []):
-        item_order = int(getattr(li, "item_order", None) or (idx + 1))
-        key = str(item_order)
-        des = str(getattr(li, "designation", "") or "").strip()
-        li_ndes = _ndes(des)
-        li_nref = ""
-        m_ref = _re.search(r"r[ée]f[ée]rence\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\s/\-]{1,24})", des, _re.IGNORECASE)
-        if m_ref:
-            li_nref = _nref(m_ref.group(1))
+    from src.engine.v3.pricing_limits import is_synthetic_ao_placeholder_line_items
 
-        matched_pu: Optional[float] = None
-        for pr in priced_rows:
-            if li_nref and pr["nref"] == li_nref and li_ndes and pr["ndes"] and (pr["ndes"] in li_ndes or li_ndes in pr["ndes"]):
-                matched_pu = pr["pu_ht"]
-                break
-        if matched_pu is None:
+    is_ao_placeholder = is_synthetic_ao_placeholder_line_items(line_items, source_type=source_type)
+    line_costs_ht: Dict[str, float] = {}
+    if not (is_ao_placeholder and len(priced_rows) > 1):
+        for idx, li in enumerate(line_items or []):
+            item_order = int(getattr(li, "item_order", None) or (idx + 1))
+            key = str(item_order)
+            des = str(getattr(li, "designation", "") or "").strip()
+            li_ndes = _ndes(des)
+            li_nref = ""
+            m_ref = _re.search(r"r[ée]f[ée]rence\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\s/\-]{1,24})", des, _re.IGNORECASE)
+            if m_ref:
+                li_nref = _nref(m_ref.group(1))
+
+            matched_pu: Optional[float] = None
             for pr in priced_rows:
-                if pr["nref"] and ((li_nref and pr["nref"] == li_nref) or (len(pr["nref"]) >= 4 and pr["nref"] in _nref(des))):
+                if li_nref and pr["nref"] == li_nref and li_ndes and pr["ndes"] and (pr["ndes"] in li_ndes or li_ndes in pr["ndes"]):
                     matched_pu = pr["pu_ht"]
                     break
-        if matched_pu is None and item_order in gc_by_order:
-            matched_pu = gc_by_order[item_order]
-        if matched_pu is None and len(line_items or []) == 1 and len(priced_rows) == 1:
-            matched_pu = priced_rows[0]["pu_ht"]
+            if matched_pu is None:
+                for pr in priced_rows:
+                    if pr["nref"] and ((li_nref and pr["nref"] == li_nref) or (len(pr["nref"]) >= 4 and pr["nref"] in _nref(des))):
+                        matched_pu = pr["pu_ht"]
+                        break
+            if matched_pu is None and item_order in gc_by_order:
+                matched_pu = gc_by_order[item_order]
+            if matched_pu is None and len(line_items or []) == 1 and len(priced_rows) == 1:
+                matched_pu = priced_rows[0]["pu_ht"]
 
-        if matched_pu is not None and matched_pu > 0:
-            line_costs_ht[key] = matched_pu
+            if matched_pu is not None and matched_pu > 0:
+                line_costs_ht[key] = matched_pu
 
     rec_price = ca.get("recommended_price") if isinstance(ca.get("recommended_price"), dict) else {}
     margin_pct = rec_price.get("margin_pct")
@@ -3326,29 +3330,39 @@ async def _build_tender_pricing_intelligence(
             payload["is_sourced"] = True
             payload["v3_hydrated"] = True
 
-        # Attach 3 selling-price scenarios computed strictly on live full cost HT so they always reconcile with line_estimates
-        full_cost = float(payload.get("base_cost_ht") or 0.0) + float(payload.get("logistics_cost_mad") or 0.0)
-        eff_tva = float(payload.get("tva_rate") if payload.get("tva_rate") is not None else default_tva)
-        if full_cost > 0:
-            payload["pricing_scenarios"] = [
-                {
+        # Attach 3 selling-price scenarios computed strictly with Decimal pricing_math on the SAME margin_basis
+        from src.engine.pricing_math import compute_sell_from_cost, ht_to_ttc, normalize_margin_basis, q2, to_dec
+
+        full_cost_d = q2(to_dec(payload.get("base_cost_ht") or 0) + to_dec(payload.get("logistics_cost_mad") or 0))
+        eff_tva_d = to_dec(payload.get("tva_rate") if payload.get("tva_rate") is not None else default_tva)
+        eff_basis_raw = str(payload.get("margin_basis") or "markup_on_cost")
+        eff_basis_norm = normalize_margin_basis(eff_basis_raw)
+        eff_target_m = float(payload.get("target_margin_pct") if payload.get("target_margin_pct") is not None else eff_margin)
+        if full_cost_d > 0:
+            scn_specs = [
+                ("aggressive", "Agressif (Plancher)", 10.0),
+                ("balanced", "Équilibré (Cible)", eff_target_m),
+                ("comfort", "Confort", min(45.0, round(eff_target_m + 10.0, 1))),
+            ]
+            built_scenarios = []
+            for sk, sn, sm in scn_specs:
+                s_res = compute_sell_from_cost(full_cost_d, to_dec(sm), basis=eff_basis_norm)
+                ttc_res = ht_to_ttc(s_res["sell_ht"], tva_rate=eff_tva_d)
+                built_scenarios.append({
                     "key": sk,
                     "name": sn,
-                    "margin_pct": sm,
-                    "margin_basis": "selling_price",
-                    "full_cost_ht": round(full_cost, 2),
-                    "selling_price_ht": round(full_cost / (1.0 - sm / 100.0), 2),
-                    "selling_price_ttc": round((full_cost / (1.0 - sm / 100.0)) * (1.0 + eff_tva / 100.0), 2),
-                    "margin_amount": round((full_cost / (1.0 - sm / 100.0)) - full_cost, 2),
+                    "margin_pct": round(sm, 1),
+                    "margin_basis": "selling_price" if eff_basis_norm == "margin" else "markup_on_cost",
+                    "markup_pct": float(s_res["markup_pct"]),
+                    "gross_margin_pct": float(s_res["margin_on_price_pct"]),
+                    "full_cost_ht": float(full_cost_d),
+                    "selling_price_ht": float(s_res["sell_ht"]),
+                    "selling_price_ttc": float(ttc_res["ttc"]),
+                    "margin_amount": float(s_res["margin_mad"]),
                     "recommended": sk == "balanced",
                     "basis": "AI_V3" if hydrated_from_v3 else "COMPUTED",
-                }
-                for sk, sn, sm in [
-                    ("aggressive", "Agressif (Plancher)", 10.0),
-                    ("balanced", "Équilibré (Cible)", 25.0),
-                    ("comfort", "Confort", 35.0),
-                ]
-            ]
+                })
+            payload["pricing_scenarios"] = built_scenarios
         elif v3_bridge and v3_bridge.get("pricing_scenarios"):
             payload["pricing_scenarios"] = v3_bridge["pricing_scenarios"]
         else:

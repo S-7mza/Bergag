@@ -247,14 +247,16 @@ def parse_detail_page(html: str, portal_id: int | None = None) -> dict[str, Any]
 
         mini_cards = body.select('.content__article--subMiniCard') if body else []
         unit = clean_text(mini_cards[0].get_text()) if len(mini_cards) > 0 else "U"
-        qty_str = clean_text(mini_cards[1].get_text()).replace(' ', '').replace(',', '.') if len(mini_cards) > 1 else "1.0"
-        tva_str = clean_text(mini_cards[2].get_text()).replace('%', '').strip() if len(mini_cards) > 2 else "20.0"
+        qty_raw = clean_text(mini_cards[1].get_text()).replace('\u00a0', '').replace(' ', '').replace(',', '.') if len(mini_cards) > 1 else ""
+        tva_str = clean_text(mini_cards[2].get_text()).replace('%', '').replace('\u00a0', '').strip() if len(mini_cards) > 2 else "20.0"
         warranty = clean_text(mini_cards[3].get_text()) if len(mini_cards) > 3 else None
 
         try:
-            quantity = float(qty_str)
+            quantity: float | None = float(qty_raw) if qty_raw else None
+            if quantity is not None and quantity <= 0:
+                quantity = None
         except ValueError:
-            quantity = 1.0
+            quantity = None
 
         try:
             tva_rate = float(tva_str)

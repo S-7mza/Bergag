@@ -552,7 +552,7 @@ def compute_ao_price_zones(
     if is_travaux:
         rule_key = "travaux"
         rule_label = "Travaux"
-        note = "Offres > +20% (excessives) ou < -20% (OAB) écartées d'office par rapport à l'EMO."
+        note = "Art. 44 : offres > +20% (excessives) écartées d'office ; offres < -20% (OAB) soumises à demande de justifications écrites."
     elif is_etudes:
         rule_key = "etudes"
         rule_label = "Études"
@@ -873,6 +873,8 @@ class CostEstimator:
 
         margin_pct = custom_margin if custom_margin is not None else float(target_margin_pct)
         tva_rate = custom_tva if custom_tva is not None else float(default_tva_rate)
+        basis_override = str((saved_override or {}).get("margin_basis") or margin_basis or "markup").strip().lower()
+        is_price_basis = basis_override in ("price", "selling_price", "marge", "margin", "gross_margin")
 
         has_ao_est = ao_estimation_mad is not None and float(ao_estimation_mad) > 0
         line_estimates: List[Dict[str, Any]] = []
@@ -914,11 +916,19 @@ class CostEstimator:
                 p_status = "MANUAL_UNVERIFIED"
                 rat = "Coût unitaire saisi manuellement"
             elif has_ao_est:
-                implied = round((float(ao_estimation_mad) / (1.0 + tva_rate / 100.0)) / (1.0 + margin_pct / 100.0), 2)
+                from src.engine.pricing_math import reverse_from_budget_ttc
+
+                rev = reverse_from_budget_ttc(
+                    budget_ttc=ao_estimation_mad,
+                    target_pct=margin_pct,
+                    basis="margin" if is_price_basis else "markup",
+                    tva_rate=tva_rate,
+                )
+                implied = float(rev["max_total_cost_ht"])
                 u_base = implied
                 u_min = round(implied * 0.85, 2)
                 u_max = round(implied * 1.15, 2)
-                conf = "high"
+                conf = "medium"
                 p_status = "BUDGET_ALLOCATION_SCENARIO"
                 rat = "Rétro-calculé depuis l'Estimation Officielle MO"
 
@@ -1014,12 +1024,20 @@ class CostEstimator:
                     weight = est["unit_base_ht"] if est["unit_base_ht"] is not None else 1.0
                     heuristic_sum_ht += weight * qty
 
-            # If anchored to AO official estimation without user override, allocate budget proportionally
-            ao_implied_ht = (
-                round((float(ao_estimation_mad) / (1.0 + tva_rate / 100.0)) / (1.0 + margin_pct / 100.0), 2)
-                if has_ao_est
-                else None
-            )
+            # If anchored to AO official estimation without user override, allocate budget proportionally (honoring margin_basis!)
+            if has_ao_est:
+                from src.engine.pricing_math import reverse_from_budget_ttc
+
+                ao_implied_ht: Optional[float] = float(
+                    reverse_from_budget_ttc(
+                        budget_ttc=ao_estimation_mad,
+                        target_pct=margin_pct,
+                        basis="margin" if is_price_basis else "markup",
+                        tva_rate=tva_rate,
+                    )["max_total_cost_ht"]
+                )
+            else:
+                ao_implied_ht = None
             scale = (ao_implied_ht / heuristic_sum_ht) if (ao_implied_ht and heuristic_sum_ht > 0) else 1.0
 
             for idx, (key, item, qty, qty_invalid, est) in enumerate(raw_heuristics):
@@ -1134,15 +1152,33 @@ class CostEstimator:
             cost_breakdown_mode = "flat_legacy"
 
         subtotal_ht = total_base_ht + logistics_cost
-        tva_factor = 1.0 + (tva_rate / 100.0)
-        basis_override = str((saved_override or {}).get("margin_basis") or margin_basis or "markup").strip().lower()
-        is_price_basis = basis_override in ("price", "selling_price", "marge")
-
         selling_price_ht, gross_margin_mad, other_pct = compute_selling_price_ht(
             subtotal_ht, margin_pct, margin_basis="price" if is_price_basis else "markup"
         )
-        floor_price_ttc = round(subtotal_ht * tva_factor, 2)
-        recommended_bid_ttc = round(selling_price_ht * tva_factor, 2)
+        # Support mixed per-line TVA rates when items declare distinct tva_rate values (0/7/10/14/20%)
+        from src.engine.pricing_math import compute_per_line_tva, ht_to_ttc as _pm_ht_to_ttc
+
+        item_tva_rates = []
+        for it_obj, le_obj in zip(items, line_estimates):
+            raw_it_tva = getattr(it_obj, "tva_rate", None)
+            if raw_it_tva is not None and le_obj.get("line_total_ht") is not None:
+                try:
+                    item_tva_rates.append({"line_cost_ht": le_obj["line_total_ht"], "tva_rate": float(raw_it_tva)})
+                except (TypeError, ValueError):
+                    pass
+        distinct_tvas = {r["tva_rate"] for r in item_tva_rates}
+        if len(distinct_tvas) > 1 and total_base_ht > 0 and custom_tva is None:
+            sell_ratio = (selling_price_ht / total_base_ht) if total_base_ht > 0 else 1.0
+            sell_tva_lines = [{"line_sell_ht": round(r["line_cost_ht"] * sell_ratio, 2), "tva_rate": r["tva_rate"]} for r in item_tva_rates]
+            tva_sell_res = compute_per_line_tva(sell_tva_lines, default_tva_rate=tva_rate, amount_key="line_sell_ht")
+            tva_floor_res = compute_per_line_tva(item_tva_rates, default_tva_rate=tva_rate, amount_key="line_cost_ht")
+            floor_price_ttc = float(tva_floor_res["total_ttc"]) + float(_pm_ht_to_ttc(logistics_cost, tva_rate=tva_rate)["ttc"])
+            recommended_bid_ttc = float(tva_sell_res["total_ttc"])
+            eff_tva_display = float(tva_sell_res["effective_tva_rate"])
+        else:
+            eff_tva_display = round(tva_rate, 2)
+            floor_price_ttc = float(_pm_ht_to_ttc(subtotal_ht, tva_rate=tva_rate)["ttc"])
+            recommended_bid_ttc = float(_pm_ht_to_ttc(selling_price_ht, tva_rate=tva_rate)["ttc"])
         markup_on_cost_pct = other_pct if is_price_basis else round(margin_pct, 2)
         gross_margin_on_price_pct = round(margin_pct, 2) if is_price_basis else other_pct
 
@@ -1240,7 +1276,7 @@ class CostEstimator:
             "cost_breakdown_mode": cost_breakdown_mode,
             "cost_components_ht": cost_components,
             "selling_price_ht": selling_price_ht,
-            "tva_rate": round(tva_rate, 2),
+            "tva_rate": eff_tva_display,
             "floor_price_ttc": floor_price_ttc,
             "recommended_bid_ttc": recommended_bid_ttc,
             "gross_margin_mad": gross_margin_mad,

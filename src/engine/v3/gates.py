@@ -81,6 +81,14 @@ def evaluate_release_gates(
                 g2_fail.append("price_with_zero_lines")
             if not rollup.get("complete") and not (ca.get("price_status") == "READY_FOR_REVIEW"):
                 g2_fail.append("cost_basis_unverified")
+            elif rollup.get("complete") and rollup.get("grounded_spend_pct") is not None:
+                # Never certify blind AI guesses as verified cost basis!
+                g_pct = float(rollup.get("grounded_spend_pct") or 0.0)
+                top_ungrounded = list(rollup.get("ungrounded_top_lines") or [])
+                has_big_ungrounded = any(float(u.get("share_pct") or 0.0) > 25.0 for u in top_ungrounded if isinstance(u, dict))
+                if g_pct < 60.0 or has_big_ungrounded:
+                    g2_fail.append("cost_basis_unverified")
+                    g2_fail.append("needs_quote_verification")
             low_b = pl.get("legal_low_ttc")
             hi_b = pl.get("hard_ceiling_ttc") or pl.get("legal_ceiling_ttc")
             if low_b is not None and float(sell_ttc) < float(low_b):

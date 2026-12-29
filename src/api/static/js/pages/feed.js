@@ -4550,17 +4550,33 @@
 
                 recalculatePricing() {
 
-                    const baseCost = this.pricingData?.base_cost_ht || 25000;
+                    const baseCost = Number(this.pricingData?.base_cost_ht ?? 0);
 
-                    const logistics = (this.activeTender?.source_type === 'ao' && this.pricingData?.estimation_mad) ? 0 : 2500;
+                    const logistics = Number(
+                        this.pricingData?.logistics_cost_mad
+                        ?? ((this.activeTender?.source_type === 'ao' && this.pricingData?.estimation_mad) ? 0 : 1500)
+                    );
 
-                    const marginMultiplier = 1 + (this.targetMarginPct / 100);
+                    const fullCostHt = baseCost + logistics;
 
-                    const tvaMultiplier = 1.20; // 20% TVA Maroc
+                    const rawBasis = String(this.pricingData?.margin_basis || this.marginBasis || 'markup_on_cost').toLowerCase();
 
-                    this.calculatedQuoteTtc = (baseCost + logistics) * marginMultiplier * tvaMultiplier;
+                    const isMarginOnPrice = rawBasis.includes('price') || rawBasis.includes('margin') || rawBasis.includes('marge');
 
-                    this.calculatedGrossMargin = (baseCost + logistics) * (this.targetMarginPct / 100) * tvaMultiplier;
+                    const m = Number(this.targetMarginPct ?? 25) / 100;
+
+                    const sellHt = fullCostHt > 0
+                        ? (isMarginOnPrice ? (fullCostHt / Math.max(0.15, 1 - m)) : (fullCostHt * (1 + m)))
+                        : 0;
+
+                    const tvaRate = Number(this.pricingData?.tva_rate ?? 20);
+
+                    const tvaMultiplier = 1 + (Math.max(0, tvaRate) / 100);
+
+                    this.calculatedQuoteTtc = Math.round(sellHt * tvaMultiplier * 100) / 100;
+
+                    // Gross margin is strictly HT (TVA is a pass-through tax remitted to DGI)
+                    this.calculatedGrossMargin = Math.round((sellHt - fullCostHt) * 100) / 100;
 
                 },
 

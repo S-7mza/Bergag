@@ -38,6 +38,7 @@ async def _call_gemini_stage(
     timeout_s: int,
     config: Dict[str, Any],
     api_key: Optional[str] = None,
+    response_schema: Optional[Any] = None,
 ) -> Dict[str, Any]:
     key = (api_key or settings.gemini_api_key or "").strip()
     if not key:
@@ -56,6 +57,8 @@ async def _call_gemini_stage(
             "response_mime_type": "application/json",
             "max_output_tokens": max_output_tokens,
         }
+        if response_schema is not None:
+            cfg_kwargs["response_schema"] = response_schema
         if "gemini-2." in str(model or "").lower():
             cfg_kwargs["temperature"] = temperature if attempt == 0 else 0.0
         else:
@@ -259,6 +262,8 @@ async def run_v3_analysis_pipeline(
     hub_compliance_matrix: Optional[Dict[str, Any]] = None,
     grounded_cost: Optional[Dict[str, Any]] = None,
     bpde_overrides: Optional[List[Dict[str, Any]]] = None,
+    structured_tables: Optional[List[List[List[str]]]] = None,
+    defer_bpde_reprice: bool = False,
     zip_path: Optional[Any] = None,
     auto_bpde_vision: bool = True,
     vision_caller: Optional[Callable[..., Any]] = None,
@@ -422,6 +427,10 @@ async def run_v3_analysis_pipeline(
                             _dce_txt_all = _full_txt
                     except OSError:
                         pass
+            _eff_overrides = list(bpde_overrides or [])
+            if not _eff_overrides and (source_type or "ao").lower() != "ao":
+                from src.engine.v3.cost_orchestrator import extract_non_synthetic_portal_line_items
+                _eff_overrides = extract_non_synthetic_portal_line_items(tender, source_type=source_type) or []
             _pl_out = compute_pricing_limits(
                 source_type=source_type,
                 title=str(getattr(tender, "title", None) or ""),
@@ -429,7 +438,8 @@ async def run_v3_analysis_pipeline(
                 ao_detail=ao_detail,
                 dce_text=_dce_txt_all,
                 llm_evidence=s1_parsed.get("pricing_limits_evidence"),
-                bpde_overrides=bpde_overrides,
+                bpde_overrides=_eff_overrides or None,
+                structured_tables=structured_tables,
                 grounded_cost=grounded_cost,
                 similarity_data=similarity_data,
                 is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
@@ -437,6 +447,8 @@ async def run_v3_analysis_pipeline(
                 published_at=getattr(tender, "published_at", None),
                 target_margin_pct=target_margin_pct,
             )
+            if isinstance(s1_parsed.get("pricing_limits_evidence"), dict):
+                built["report"]["_stage1_pricing_evidence"] = s1_parsed.get("pricing_limits_evidence")
             # Auto-run surgical BPDE Vision + Stage 2 Reprice when OCR missed/degraded BPDE rows
             _bpde_auto_meta: Optional[Dict[str, Any]] = None
             _bpde_overrides_merged: Optional[List[Dict[str, Any]]] = None
@@ -476,12 +488,13 @@ async def run_v3_analysis_pipeline(
                         estimation_mad_ttc=_pl_out.get("estimation_mad_ttc"),
                         contract_context=", ".join(_ctx_parts),
                         pricing_limits=_pl_out,
-                        existing_overrides=bpde_overrides,
+                        existing_overrides=_eff_overrides or None,
                         config=config,
                         source_type=source_type,
                         actor="auto_vision_ai",
                         vision_caller=vision_caller,
                         stage_caller=stage_caller,
+                        reprice_with_stage2=not bool(defer_bpde_reprice),
                     )
                     _bpde_auto_meta = _auto_res.get("meta")
                     if _auto_res.get("ran") and _auto_res.get("overrides"):
@@ -499,6 +512,7 @@ async def run_v3_analysis_pipeline(
                             dce_text=_dce_txt_all,
                             llm_evidence=s1_parsed.get("pricing_limits_evidence"),
                             bpde_overrides=_bpde_overrides_merged,
+                            structured_tables=structured_tables,
                             grounded_cost=grounded_cost,
                             similarity_data=similarity_data,
                             is_closed_pending_award=(str(getattr(tender, "status", None) or "").lower() in ("closed", "cloture")),
@@ -516,7 +530,8 @@ async def run_v3_analysis_pipeline(
                 )
             from src.engine.v3.reconcile import reconcile_v3_report
             built["report"] = reconcile_v3_report(built["report"], _pl_out)
-        except Exception:
+        except Exception as _pl_exc:
+            logger.exception("[v3.pipeline] pricing_limits / auto_bpde / reconcile failed: %s", _pl_exc)
             _bpde_auto_meta = None
             _bpde_overrides_merged = None
     # Deterministic G1–G10 release gates (Blueprint v3 Phase D — never auto-approved!)
@@ -598,9 +613,8 @@ async def reprice_bpde_lines_with_stage2(
     prompt_payload = (
         f"OBJET: {title}\n"
         f"ACHETEUR: {buyer_name}\n"
-        f"ESTIMATION MO TTC (repère de cohérence uniquement, NE PAS copier): {estimation_mad_ttc or 'inconnue'}\n"
         f"CONTRAINTES: {contract_context[:800]}\n\n"
-        f"LIGNES BPDE VERIFIEES A CHIFFRER (prix d'ACHAT unitaire HT marché marocain, hors marge, hors TVA):\n"
+        f"LIGNES BPDE VERIFIEES A CHIFFRER (prix d'ACHAT unitaire HT marché marocain, hors marge, hors TVA, sans ancrage sur l'estimation MO):\n"
         f"{json.dumps(to_price, ensure_ascii=False)}"
     )
     res = await caller(

@@ -29,6 +29,56 @@ _DONOR_AFD_RE = re.compile(r"\b(afd|agence\s+fran[cç]aise\s+de\s+d[eé]veloppem
 _AMI_RE = re.compile(r"\b(appel\s+[àa]\s+manifestation(?:s)?\s+d['’]int[eé]r[eê]t|\bami\b)\b", re.IGNORECASE)
 
 
+def simulate_art44_reference_price(
+    emo_ttc: Optional[float],
+    *,
+    contract_category: str = "SERVICES_NON_STUDY",
+    competitor_mean_low_ratio: float = 0.85,
+    competitor_mean_high_ratio: float = 1.00,
+) -> Optional[Dict[str, Any]]:
+    """Deterministic Décret n° 2-22-431 Art. 44 Prix de Référence simulator: P = (EMO + M) / 2.
+
+    Admissible offers lie within [-20%, +20%] (WORKS) or [-25%, +20%] (SUPPLIES/SERVICES_NON_STUDY).
+    For STUDIES, Art. 44 automatic reference-price attribution does not apply (Art. 144 technico-financial).
+    """
+    if emo_ttc is None or float(emo_ttc) <= 0:
+        return None
+    cat = str(contract_category or "SERVICES_NON_STUDY").strip().upper()
+    if cat == "STUDIES":
+        return {
+            "applicable": False,
+            "reason": "NOT_APPLICABLE_STUDY_ROUTE",
+            "formula": "Évaluation technico-financière (Art. 144) — Prix de Référence Art. 44 non applicable.",
+        }
+    from src.engine.pricing_math import q2, to_dec
+
+    emo_d = q2(to_dec(emo_ttc))
+    low_pct = Decimal("-20") if cat == "WORKS" else Decimal("-25")
+    hi_pct = Decimal("20")
+    legal_low_d = q2(emo_d * (Decimal("1") + low_pct / Decimal("100")))
+    legal_hi_d = q2(emo_d * (Decimal("1") + hi_pct / Decimal("100")))
+
+    m_low_r = max(Decimal("1") + low_pct / Decimal("100"), min(Decimal("1.20"), to_dec(competitor_mean_low_ratio)))
+    m_hi_r = max(m_low_r, min(Decimal("1.20"), to_dec(competitor_mean_high_ratio)))
+    m_low_d = q2(emo_d * m_low_r)
+    m_hi_d = q2(emo_d * m_hi_r)
+    p_low_d = q2((emo_d + m_low_d) / Decimal("2"))
+    p_hi_d = q2((emo_d + m_hi_d) / Decimal("2"))
+
+    return {
+        "applicable": True,
+        "contract_category": cat,
+        "emo_ttc": float(emo_d),
+        "legal_low_ttc": float(legal_low_d),
+        "legal_ceiling_ttc": float(legal_hi_d),
+        "assumed_competitor_mean_low_ttc": float(m_low_d),
+        "assumed_competitor_mean_high_ttc": float(m_hi_d),
+        "reference_price_low_ttc": float(p_low_d),
+        "reference_price_high_ttc": float(p_hi_d),
+        "formula": "P = (EMO + Moyenne des offres recevables) / 2 — offre gagnante = la plus proche par défaut de P (Art. 44).",
+    }
+
+
 def resolve_procurement_rule(
     *,
     buyer_type: str = "UNKNOWN",

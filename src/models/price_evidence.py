@@ -33,6 +33,7 @@ class SupplierPriceEvidence(Base, TimestampMixin):
     __table_args__ = (
         Index("idx_price_ev_tenant_portal", "tenant_id", "portal_id"),
         Index("idx_price_ev_tenant_portal_line", "tenant_id", "portal_id", "line_order"),
+        Index("idx_price_ev_tenant_verif", "tenant_id", "verification_status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -64,6 +65,10 @@ class SupplierPriceEvidence(Base, TimestampMixin):
     source_domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     # supplier_quote | authorized_distributor | moroccan_retailer | manufacturer_datasheet | marketplace | google_search_snippet
     source_kind: Mapped[str] = mapped_column(String(32), default="google_search_snippet", nullable=False)
+    # b2c_retail | local_wholesale | tier1_distributor | oem_msrp | import_exworks
+    price_tier: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Minimum Order Quantity (MOQ) if specified by distributor/wholesaler
+    moq: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # VERIFIED_QUOTE | GROUNDED_WEB | SNIPPET_ONLY | USER_ENTERED | REJECTED
     verification_status: Mapped[str] = mapped_column(String(24), default="SNIPPET_ONLY", nullable=False)
     is_selected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

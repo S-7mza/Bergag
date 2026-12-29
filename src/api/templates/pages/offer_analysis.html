@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261229p6"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261229p7"></script>
 {% endblock %}
 
 {% block content %}
@@ -1663,10 +1663,18 @@
                                                                 <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border"
                                                                       :class="bl.qty_ocr_status === 'verified_vision' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-200' : (bl.qty_ocr_status === 'verified_manual' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : (bl.qty_ocr_status === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'))"
                                                                       x-text="bl.qty_ocr_status === 'verified_vision' ? ('Vision IA' + (bl.page ? ' p.' + bl.page : '')) : (bl.qty_ocr_status === 'verified_manual' ? 'Corrigé manuel' : (bl.qty_ocr_status === 'ok' ? 'OK' : (bl.qty_ocr_status === 'ambiguous' ? 'Colonne décalée' : 'À vérifier PDF')))"></span>
-                                                                <span x-show="bl.pu_source !== 'manual_quote'"
-                                                                      class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[9px] font-bold">RFQ</span>
                                                                 <span x-show="bl.pu_source === 'manual_quote'"
-                                                                      class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold">Devis</span>
+                                                                      class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold">Devis vérifié</span>
+                                                                <span x-show="bl.pu_source === 'tenant_catalog_quote'"
+                                                                      class="px-1.5 py-0.5 rounded bg-teal-500/15 border border-teal-500/35 text-teal-700 dark:text-teal-300 text-[9px] font-bold">Catalogue interne</span>
+                                                                <span x-show="bl.pu_source === 'web_wholesale_grounded'"
+                                                                      class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-700 dark:text-sky-300 text-[9px] font-bold">Web gros/import</span>
+                                                                <span x-show="bl.pu_source === 'pdf_wbs_3d'"
+                                                                      class="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/35 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">WBS PDF 3D</span>
+                                                                <span x-show="bl.pu_source === 'web_snippet_fallback'"
+                                                                      class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-700 dark:text-cyan-300 text-[9px] font-bold">Web indicatif</span>
+                                                                <span x-show="!['manual_quote','tenant_catalog_quote','web_wholesale_grounded','pdf_wbs_3d','web_snippet_fallback'].includes(bl.pu_source)"
+                                                                      class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[9px] font-bold">RFQ / Est. IA</span>
                                                             </div>
                                                         </td>
                                                     </tr>
@@ -1684,9 +1692,18 @@
                                                         <strong class="text-slate-900 dark:text-white" x-text="Math.round(pricingLimits.bpde_cost_rollup?.purchase_total_ht || 0).toLocaleString('fr-FR') + ' DH'"></strong>
                                                         <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht > 0"
                                                               x-text="' · + indirects ' + Math.round(pricingLimits.bpde_cost_rollup.financing_overhead_ht).toLocaleString('fr-FR') + ' DH'"></span>
-                                                        <span x-show="pricingLimits.bpde_cost_rollup?.bfr_financing_ht > 0"
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.financing_overhead_ht > 0"
                                                               class="text-slate-500"
-                                                              x-text="' (BFR ' + Math.round(pricingLimits.bpde_cost_rollup.bfr_financing_ht).toLocaleString('fr-FR') + (pricingLimits.bpde_cost_rollup?.caution_fee_ht > 0 ? ' + caution ' + Math.round(pricingLimits.bpde_cost_rollup.caution_fee_ht).toLocaleString('fr-FR') : '') + (pricingLimits.bpde_cost_rollup?.warranty_reserve_ht > 0 ? ' + garantie ' + Math.round(pricingLimits.bpde_cost_rollup.warranty_reserve_ht).toLocaleString('fr-FR') : '') + ')'"></span>
+                                                              x-text="' (' + [
+                                                                pricingLimits.bpde_cost_rollup?.logistics_ht > 0 ? ('Logistique ' + Math.round(pricingLimits.bpde_cost_rollup.logistics_ht).toLocaleString('fr-FR')) : '',
+                                                                pricingLimits.bpde_cost_rollup?.bfr_financing_ht > 0 ? ('BFR ' + Math.round(pricingLimits.bpde_cost_rollup.bfr_financing_ht).toLocaleString('fr-FR')) : '',
+                                                                pricingLimits.bpde_cost_rollup?.caution_fee_ht > 0 ? ('Cautions ' + Math.round(pricingLimits.bpde_cost_rollup.caution_fee_ht).toLocaleString('fr-FR')) : '',
+                                                                pricingLimits.bpde_cost_rollup?.warranty_reserve_ht > 0 ? ('Garantie ' + Math.round(pricingLimits.bpde_cost_rollup.warranty_reserve_ht).toLocaleString('fr-FR')) : ''
+                                                              ].filter(Boolean).join(' + ') + ')'"></span>
+                                                        <span x-show="pricingLimits.bpde_cost_rollup?.grounded_spend_pct != null"
+                                                              class="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold border"
+                                                              :class="(pricingLimits.bpde_cost_rollup?.grounded_spend_pct || 0) >= 60 ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'"
+                                                              x-text="'Couverture fondée : ' + Math.round(pricingLimits.bpde_cost_rollup?.grounded_spend_pct || 0) + '%'"></span>
                                                     </td>
                                                     <td class="px-2.5 py-2 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap tabular-nums"
                                                         x-text="Math.round(pricingLimits.bpde_cost_rollup?.break_even_ht || 0).toLocaleString('fr-FR') + ' HT'"></td>

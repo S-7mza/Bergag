@@ -184,11 +184,13 @@ def select_critical_dce_excerpts(dce_bundle: Optional[Dict[str, Any]], max_chars
         # Split on paragraphs or double newlines; fallback on fixed windows
         raw_parts = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
         if len(raw_parts) <= 1 and len(text) > 1000:
-            raw_parts = [text[i : i + 900].strip() for i in range(0, len(text), 900)]
-        role_bonus = 3 if any(k in role.lower() or k in fname.lower() for k in ("cps", "rc", "cctp", "tdr", "avis")) else 0
+            raw_parts = [text[i : i + 850].strip() for i in range(0, len(text), 850)]
+        role_bonus = 4 if any(k in role.lower() or k in fname.lower() for k in ("bpde", "bordereau", "bpu", "dqe")) else (
+            3 if any(k in role.lower() or k in fname.lower() for k in ("cps", "rc", "cctp", "tdr", "avis")) else 0
+        )
         for part in raw_parts:
             idx += 1
-            chunk = part if len(part) <= 850 else (part[:850].rstrip() + "…")
+            chunk = part if len(part) <= 900 else (part[:900].rstrip() + "…")
             hits = len(set(m.group(0).lower() for m in _CLAUSE_KEYWORDS.finditer(chunk)))
             # Always keep opening lines (identification/objet/date) high-priority
             pos_bonus = 2 if idx <= 3 else 0

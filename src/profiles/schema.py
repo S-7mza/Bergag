@@ -44,6 +44,13 @@ class PricingDefaults(BaseModel):
     viability_margin_pct: float = 15.0
     hours_per_bid: float = 2.0
     hourly_cost_mad: float = 250.0
+    # 3D Specialist TJM & Wholesale Channel Overrides (per tenant / sector)
+    tjm_utilization_rate: float = 0.78
+    tjm_overhead_pct: float = 0.12
+    internal_roles: list[str] = Field(default_factory=list)
+    certifications: list[str] = Field(default_factory=list)
+    role_rate_card_ht: dict[str, dict[str, float]] = Field(default_factory=dict)
+    wholesale_discount_overrides: dict[str, float] = Field(default_factory=dict)
 
 
 class RadarConfig(BaseModel):

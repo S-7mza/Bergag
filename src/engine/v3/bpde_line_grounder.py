@@ -276,23 +276,27 @@ MISSION : Analyser UNE SEULE ligne du BPDE à partir UNIQUEMENT des extraits PDF
 RÈGLES ANTI-HALLUCINATION STRICTES :
 1. Cite uniquement des exigences réellement présentes dans les extraits (`requirements` avec `source_file` et `article`).
 2. Si un élément indispensable au chiffrage (nombre d'utilisateurs, charge exacte, hébergement, licences tierces, quantités détaillées, périmètre fonctionnel) est ABSENT des extraits, mets-le honnêtement dans `missing_from_pdf`. N'invente JAMAIS.
-3. Ne fais AUCUN calcul monétaire total final. Décompose l'effort en tâches concrètes (`wbs_tasks`) en Jours-Hommes (`min_jh` = réutilisation/CMS/rapide, `likely_jh` = réaliste, `max_jh` = sur-mesure/SLA strict) UNIQUEMENT pour les prestations/services/développement (`EFFORT_WBS`).
-   - ATTENTION : si `unit` est `"Jours*Hommes"` / `"J/H"` / `"Jour"` et `qty > 1`, il s'agit d'un tarif unitaire par jour-homme : laisse `wbs_tasks: []` et indique dans `unit_estimate_ht` le coût HT d'**1 seul jour-homme** (et le profil exigé par le PDF).
-   - Si `unit` est `"Ensemble"` / `"Forfait"` / `qty == 1`, décompose en 3 à 8 tâches `wbs_tasks` couvrant tout ce que le CPS demande (cadrage, UX/UI, développement, sécurité/intégration, recette, formation, déploiement, garantie).
-4. Pour les fournitures/licences/médias/main-d'œuvre (`SKU_HARDWARE`, `SAAS_LICENSE`, `AD_MEDIA_SPEND`, `LABOR_FTE_FLOOR`, `PER_DIEM_UNIT`), renseigne `unit_estimate_ht` pour **1 unité BPDE** (coût d'achat HT, pas le prix de vente).
-5. Retourne UNIQUEMENT un JSON valide (aucun markdown autour) :
+3. Ne fais AUCUN calcul monétaire total final. Décompose l'effort en tâches concrètes (`wbs_tasks`) en Jours-Hommes (`min_jh`, `likely_jh`, `max_jh`) UNIQUEMENT pour les prestations/services/développement (`EFFORT_WBS`), en calibrant selon `scale_tier` (`BDC_LEAN` vs `AO_STANDARD` / `AO_ENTERPRISE`) et en assignant à chaque tâche sa spécialité exacte (`role_specialty` dans `allowed_role_specialties`), `seniority` (`junior|confirmed|senior|principal_expert`) et `sourcing_mode` (`INTERNAL_LOADED|EXTERNAL_FREELANCE|PARTNER_SUBCONTRACT`).
+   - ATTENTION : si `unit` est `"Jours*Hommes"` / `"J/H"` / `"Jour"` et `qty > 1`, laisse `wbs_tasks: []`, NE devine AUCUN montant en DH, et remplis `daily_profile_spec` (`role_specialty`, `seniority`, `sourcing_mode`, `certifications`, `pdf_basis`) afin que Python calcule le TJM exact depuis la grille tarifaire.
+   - Si `unit` est `"Ensemble"` / `"Forfait"` / `qty == 1`, décompose en tâches `wbs_tasks` couvrant tout ce que le CPS demande réellement (cadrage, build, sécurité/conformité, recette, déploiement/formation, gouvernance/PMO, garantie/réversibilité).
+4. Pour les fournitures/licences/médias/main-d'œuvre (`SKU_HARDWARE`, `SAAS_LICENSE`, `AD_MEDIA_SPEND`, `LABOR_FTE_FLOOR`, `PER_DIEM_UNIT`), renseigne `unit_estimate_ht` pour **1 unité BPDE** (coût d'achat HT grossiste/canal B2B, pas le prix de vente).
+5. Retourne UNIQUEMENT un JSON valide (aucun markdown autour, aucune valeur d'exemple recopiée) :
 {
   "archetype": "EFFORT_WBS|SKU_HARDWARE|SAAS_LICENSE|AD_MEDIA_SPEND|LABOR_FTE_FLOOR|PER_DIEM_UNIT|WORKS_SDP",
   "scope_summary": "2 phrases claires en français simple résumant ce que demandent les PDF pour cette ligne.",
+  "required_cps_profiles": [
+    {"title_verbatim": "string", "role_specialty": "string", "seniority": "junior|confirmed|senior|principal_expert", "certifications": ["string"], "sourcing_mode": "INTERNAL_LOADED|EXTERNAL_FREELANCE|PARTNER_SUBCONTRACT"}
+  ],
+  "daily_profile_spec": {"role_specialty": "string|null", "seniority": "junior|confirmed|senior|principal_expert|null", "sourcing_mode": "INTERNAL_LOADED|EXTERNAL_FREELANCE|PARTNER_SUBCONTRACT|null", "certifications": ["string"], "pdf_basis": "string|null"},
   "requirements": [
-    {"source_file": "CPS.pdf", "article": "ARTICLE 31", "requirement": "exigence concrète issue de l'extrait"}
+    {"source_file": "string", "article": "string", "requirement": "string"}
   ],
   "wbs_tasks": [
-    {"task": "nom clair de la tâche", "profile": "junior|confirmed|senior|lead", "min_jh": 2, "likely_jh": 5, "max_jh": 8, "pdf_basis": "ex: CPS Art. 31"}
+    {"task": "string", "phase": "cadrage|build|security_compliance|qa_recette|deploy_training|governance_pmo|warranty_reversibility", "role_specialty": "string", "seniority": "junior|confirmed|senior|principal_expert", "profile": "junior|confirmed|senior|lead", "sourcing_mode": "INTERNAL_LOADED|EXTERNAL_FREELANCE|PARTNER_SUBCONTRACT", "min_jh": "number", "likely_jh": "number", "max_jh": "number", "pdf_basis": "string"}
   ],
-  "unit_estimate_ht": {"min": 0, "base": 0, "max": 0, "rationale": "court motif"},
-  "hidden_cost_flags": ["ex: Garantie 12 mois", "ex: Formation des utilisateurs"],
-  "missing_from_pdf": ["ex: Nombre exact d'écrans/modules non chiffré"],
+  "unit_estimate_ht": {"min": "number|null", "base": "number|null", "max": "number|null", "rationale": "string"},
+  "hidden_cost_flags": ["string"],
+  "missing_from_pdf": ["string"],
   "confidence": "HIGH|MEDIUM|LOW"
 }"""
 
@@ -693,13 +697,38 @@ def compute_line_plan_totals(
     pert_var_ht_sum = 0.0
     senior_jh_sum = 0.0
 
+    from src.engine.v3.rate_cards import resolve_specialist_tjm_ht
+
+    rate_warnings_all: List[str] = []
     for wt in raw_tasks[:12]:
         if not isinstance(wt, dict):
             continue
-        prof = str(wt.get("profile") or "confirmed").strip().lower()
-        if prof not in _VALID_PROFILES:
-            prof = "confirmed"
-        tjm = float(grid[prof])
+        role_spec = str(wt.get("role_specialty") or "").strip().lower() or None
+        src_mode = str(wt.get("sourcing_mode") or "INTERNAL_LOADED").strip().upper()
+        phase_val = str(wt.get("phase") or "").strip().lower() or None
+        rate_src = "LEGACY_4TIER_GRID"
+        task_warns: List[str] = []
+        if role_spec:
+            raw_sen = str(wt.get("seniority") or wt.get("profile") or "confirmed").strip().lower()
+            spec_res = resolve_specialist_tjm_ht(
+                role_spec,
+                raw_sen,
+                src_mode,
+                required_certifications=wt.get("certifications"),
+                utilization_rate=utilization_rate if utilization_rate is not None else 0.78,
+                overhead_pct=overhead_pct if overhead_pct is not None else 0.12,
+            )
+            prof = spec_res["seniority"]
+            src_mode = spec_res["sourcing_mode"]
+            tjm = float(spec_res["tjm_ht"])
+            rate_src = spec_res["source"]
+            task_warns = list(spec_res["warnings"])
+            rate_warnings_all.extend(task_warns)
+        else:
+            prof = str(wt.get("profile") or "confirmed").strip().lower()
+            if prof not in _VALID_PROFILES:
+                prof = "confirmed"
+            tjm = float(grid[prof])
         min_jh = max(0.0, float(_safe_float(wt.get("min_jh"), 0.0) or 0.0))
         lik_jh = max(min_jh, float(_safe_float(wt.get("likely_jh"), min_jh) or min_jh))
         max_jh = max(lik_jh, float(_safe_float(wt.get("max_jh"), lik_jh) or lik_jh))
@@ -720,7 +749,7 @@ def compute_line_plan_totals(
         pert_jh_sum += pert_jh
         pert_ht_sum += pert_ht
         pert_var_ht_sum += sigma_ht * sigma_ht
-        if prof in ("senior", "lead"):
+        if prof in ("senior", "lead", "principal_expert"):
             senior_jh_sum += lik_jh
 
         basis_type = str(wt.get("basis_type") or "").upper()
@@ -730,6 +759,9 @@ def compute_line_plan_totals(
         tasks_out.append({
             "task": str(wt.get("task") or "Tâche")[:160],
             "profile": prof,
+            "role_specialty": role_spec,
+            "sourcing_mode": src_mode,
+            "phase": phase_val,
             "min_jh": round(min_jh, 1),
             "likely_jh": round(lik_jh, 1),
             "max_jh": round(max_jh, 1),
@@ -740,6 +772,8 @@ def compute_line_plan_totals(
             "high_ht": high_ht,
             "pert_ht": pert_ht,
             "basis_type": basis_type,
+            "rate_source": rate_src,
+            "rate_warnings": task_warns,
             "pdf_basis": str(wt.get("pdf_basis") or "")[:120] or None,
         })
 
@@ -794,6 +828,36 @@ def compute_line_plan_totals(
             "line_total_min_ht": round(sum_min, 2),
             "line_total_base_ht": round(sum_base, 2),
             "line_total_max_ht": round(sum_max, 2),
+            "tjm_grid_used": grid,
+        }
+
+    # Deterministic 3D rate-card pricing for J/H lines via `daily_profile_spec` (eliminates LLM MAD guessing!)
+    dps = plan.get("daily_profile_spec") if isinstance(plan.get("daily_profile_spec"), dict) else None
+    if dps and dps.get("role_specialty"):
+        spec_res = resolve_specialist_tjm_ht(
+            dps.get("role_specialty"),
+            dps.get("seniority") or "senior",
+            dps.get("sourcing_mode") or "INTERNAL_LOADED",
+            required_certifications=dps.get("certifications"),
+            utilization_rate=utilization_rate if utilization_rate is not None else 0.78,
+            overhead_pct=overhead_pct if overhead_pct is not None else 0.12,
+        )
+        u_base = float(spec_res["tjm_ht"])
+        u_min = round(u_base * 0.85, 2)
+        u_max = round(u_base * 1.20, 2)
+        return {
+            **plan,
+            "wbs_tasks": tasks_out,
+            "daily_profile_resolved": spec_res,
+            "total_jh_min": round(eff_qty, 1),
+            "total_jh_base": round(eff_qty, 1),
+            "total_jh_max": round(eff_qty, 1),
+            "pu_ht_min": u_min,
+            "pu_ht_base": u_base,
+            "pu_ht_max": u_max,
+            "line_total_min_ht": round(u_min * eff_qty, 2),
+            "line_total_base_ht": round(u_base * eff_qty, 2),
+            "line_total_max_ht": round(u_max * eff_qty, 2),
             "tjm_grid_used": grid,
         }
 
@@ -904,11 +968,15 @@ async def analyze_bpde_line_from_pdfs(
     qty: float,
     excerpts: List[Dict[str, Any]],
     title: str = "",
+    source_type: str = "ao",
+    sector: str = "",
+    estimation_mad: Optional[float] = None,
     config: Optional[Dict[str, Any]] = None,
     stage_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """Run fast PDF-grounded breakdown for a single BPDE line and compute deterministic HT totals."""
     from src.engine.v3.pipeline import _call_gemini_stage
+    from src.engine.v3.rate_cards import ROLE_SPECIALTIES, classify_tender_scale_tier
 
     cfg = config or {}
     tjm_grid = _resolve_tjm_grid(cfg)
@@ -921,8 +989,17 @@ async def analyze_bpde_line_from_pdfs(
         if str(ex.get("snippet") or "").strip()
     ) or "(Aucun extrait PDF correspondant trouvé dans le dossier.)"
 
+    scale_info = classify_tender_scale_tier(
+        source_type=source_type,
+        estimation_mad=estimation_mad,
+        dce_text=excerpts_block,
+    )
     user_payload = (
+        f"PROCÉDURE : {source_type.upper()} | ÉCHELLE : {scale_info['scale_tier']} ({scale_info['label']})\n"
+        f"SECTEUR : {sector or 'non précisé'}\n"
         f"APPEL D'OFFRES / BDC : {title}\n"
+        f"SPÉCIALITÉS AUTORISÉES (`allowed_role_specialties`) : {', '.join(ROLE_SPECIALTIES)}\n"
+        f"ÉQUIPE INTERNE TENANT : {', '.join(cfg.get('internal_roles') or []) or 'non renseignée'}\n"
         f"LIGNE BPDE À ANALYSER : {ref}\n"
         f"DÉSIGNATION : {designation}\n"
         f"UNITÉ : {unit or '—'}\n"
@@ -936,7 +1013,7 @@ async def analyze_bpde_line_from_pdfs(
             system_instruction=BPDE_LINE_ANALYZE_SYSTEM_PROMPT,
             user_payload=user_payload,
             model=model,
-            max_output_tokens=1800,
+            max_output_tokens=2600,
             temperature=0.1,
             timeout_s=25,
             config=cfg,
@@ -991,6 +1068,9 @@ async def analyze_bpde_line_from_pdfs(
             if isinstance(r, dict) and str(r.get("requirement") or "").strip()
         ],
         "wbs_tasks": list(parsed.get("wbs_tasks") or []),
+        "required_cps_profiles": list(parsed.get("required_cps_profiles") or []),
+        "daily_profile_spec": parsed.get("daily_profile_spec") if isinstance(parsed.get("daily_profile_spec"), dict) else None,
+        "scale_tier": scale_info["scale_tier"],
         "unit_estimate_ht": parsed.get("unit_estimate_ht") if isinstance(parsed.get("unit_estimate_ht"), dict) else {},
         "hidden_cost_flags": [str(x)[:160] for x in (parsed.get("hidden_cost_flags") or [])[:6] if str(x).strip()],
         "missing_from_pdf": missing_items,
@@ -1001,7 +1081,18 @@ async def analyze_bpde_line_from_pdfs(
         "latency_ms": lat_ms,
         "source_files": sorted({str(e.get("file") or "") for e in (excerpts or []) if e.get("file")}),
     }
-    return compute_line_plan_totals(clean_plan, qty=qty, tjm_grid=tjm_grid)
+    has_3d_roles = any(isinstance(t, dict) and t.get("role_specialty") for t in clean_plan["wbs_tasks"]) or bool(
+        (clean_plan.get("daily_profile_spec") or {}).get("role_specialty")
+    )
+    eff_util = _safe_float(cfg.get("tjm_utilization_rate"), 0.78 if has_3d_roles else None)
+    eff_ov = _safe_float(cfg.get("tjm_overhead_pct"), 0.12 if has_3d_roles else None)
+    return compute_line_plan_totals(
+        clean_plan,
+        qty=qty,
+        tjm_grid=tjm_grid,
+        utilization_rate=eff_util,
+        overhead_pct=eff_ov,
+    )
 
 
 async def analyze_all_bpde_lines_from_pdfs(
@@ -1011,14 +1102,19 @@ async def analyze_all_bpde_lines_from_pdfs(
     existing_plans: Optional[Dict[str, Any]] = None,
     title: str = "",
     config: Optional[Dict[str, Any]] = None,
-    max_lines: int = 6,
+    source_type: str = "ao",
+    sector: str = "",
+    estimation_mad: Optional[float] = None,
+    staffing_excerpts: Optional[List[str]] = None,
+    max_lines: int = 20,
     force: bool = False,
     stage_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
-    """Analyze up to `max_lines` BPDE lines in parallel against REAL DCE PDF excerpts.
+    """Analyze up to `max_lines` BPDE lines in parallel (semaphore=4) against REAL DCE PDF excerpts.
 
-    Skips lines already cached in `existing_plans` (unless `force=True`).
-    Never fails the parent pipeline: per-line exceptions are logged and skipped safely.
+    Skips lines already locked by `manual_quote` or cached in `existing_plans` (unless `force=True`).
+    Forwards `source_type`, `sector`, `estimation_mad`, and CPS staffing excerpts so 3D rate cards
+    and scale tiers (BDC_LEAN / AO_STANDARD / AO_ENTERPRISE) calibrate every line accurately.
     """
     plans_out: Dict[str, Dict[str, Any]] = {
         _norm_ref(k): v
@@ -1033,6 +1129,8 @@ async def analyze_all_bpde_lines_from_pdfs(
     cached_hits = 0
     for b in valid_lines[:max_lines]:
         rk = _norm_ref(b.get("ref"))
+        if str(b.get("pu_source") or "").lower() == "manual_quote" and b.get("pu_ht") is not None:
+            continue
         if not force and rk in plans_out:
             cached_hits += 1
             continue
@@ -1043,32 +1141,43 @@ async def analyze_all_bpde_lines_from_pdfs(
             unit=b.get("unit"),
             qty=_safe_float(b.get("qty"), 1.0),
         )
-        if not (ev.get("excerpts") or []):
+        ex_list = list(ev.get("excerpts") or [])
+        if staffing_excerpts:
+            for st_ex in staffing_excerpts[:2]:
+                if isinstance(st_ex, str) and st_ex.strip():
+                    ex_list.append({"filename": "CPS/RC (Profils requis)", "text": st_ex[:900], "score": 1.0})
+        if not ex_list:
             continue
+        ev["excerpts"] = ex_list
         to_run.append((rk, b, ev))
 
     if not to_run:
         return plans_out, {"analyzed": 0, "cached": cached_hits, "cost_usd": 0.0, "latency_ms": 0}
 
     t0 = time.perf_counter()
+    sem = asyncio.Semaphore(4)
 
     async def _one(rk: str, b: Dict[str, Any], ev: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
-        try:
-            qty = float(_safe_float(b.get("qty"), 1.0) or 1.0)
-            p = await analyze_bpde_line_from_pdfs(
-                ref=str(b.get("ref")),
-                designation=str(b.get("designation") or b.get("ref")),
-                unit=b.get("unit"),
-                qty=qty,
-                excerpts=ev.get("excerpts") or [],
-                title=title,
-                config=config,
-                stage_caller=stage_caller,
-            )
-            return rk, p
-        except Exception as exc:
-            logger.warning("Auto BPDE line PDF analysis skipped for %s: %s", b.get("ref"), exc)
-            return rk, None
+        async with sem:
+            try:
+                qty = float(_safe_float(b.get("qty"), 1.0) or 1.0)
+                p = await analyze_bpde_line_from_pdfs(
+                    ref=str(b.get("ref")),
+                    designation=str(b.get("designation") or b.get("ref")),
+                    unit=b.get("unit"),
+                    qty=qty,
+                    excerpts=ev.get("excerpts") or [],
+                    title=title,
+                    config=config,
+                    source_type=source_type,
+                    sector=sector,
+                    estimation_mad=estimation_mad,
+                    stage_caller=stage_caller,
+                )
+                return rk, p
+            except Exception as exc:
+                logger.warning("Auto BPDE line PDF analysis skipped for %s: %s", b.get("ref"), exc)
+                return rk, None
 
     results = await asyncio.gather(*(_one(rk, b, ev) for rk, b, ev in to_run))
     analyzed = 0

@@ -957,15 +957,18 @@ class AttachmentWorker:
                 if clean:
                     paragraphs.append(clean)
 
-            # Extract tables (Bordereau des prix / DQE)
-            for tbl in doc.tables:
+            # Extract tables (Bordereau des prix / DQE) and serialize them into text so v3/LLM always sees them
+            for t_idx, tbl in enumerate(doc.tables, start=1):
                 table_grid = []
                 for row in tbl.rows:
-                    row_cells = [cell.text.strip() for cell in row.cells]
+                    row_cells = [cell.text.strip().replace("\n", " ") for cell in row.cells]
                     if any(row_cells):
                         table_grid.append(row_cells)
                 if table_grid:
                     tables.append(table_grid)
+                    paragraphs.append(f"--- Table {t_idx} ---")
+                    for r_idx, r_cells in enumerate(table_grid, start=1):
+                        paragraphs.append(f"R{r_idx}: " + " | ".join(r_cells))
 
         except Exception as e:
             logger.error(f"Error reading .docx file '{filename}': {e}")

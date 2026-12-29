@@ -535,6 +535,31 @@ async def execute_server_ai_run(
                 prog = _set_stage(prog, "prix", state="running")
                 await _update_run_state(sf, run_id, tenant_id, mutate=lambda r: setattr(r, "progress_json", dict(prog)))
 
+                # Load saved manual quotes / Vision BPDE overrides & line plans so resumable runs never wipe them
+                from src.models.preparation import TenderPreparation as _TPSrv
+                from src.engine.v3.cost_orchestrator import (
+                    extract_structured_tables_from_archive,
+                    run_unified_cost_orchestration,
+                )
+                _bpde_overrides_srv: List[Dict[str, Any]] = []
+                _existing_lp_srv: Dict[str, Any] = {}
+                _pr_srv = None
+                try:
+                    _pr_srv = (
+                        await session.execute(
+                            select(_TPSrv).where(_TPSrv.tenant_id == tenant_id, _TPSrv.portal_id == int(portal_id))
+                        )
+                    ).scalar_one_or_none()
+                    if _pr_srv and isinstance(_pr_srv.analysis_meta, dict):
+                        _bpde_overrides_srv = [
+                            x for x in (_pr_srv.analysis_meta.get("bpde_overrides") or []) if isinstance(x, dict)
+                        ]
+                        _existing_lp_srv = dict(_pr_srv.analysis_meta.get("bpde_line_plans") or {})
+                except Exception:
+                    _bpde_overrides_srv = []
+                    _existing_lp_srv = {}
+
+                _srv_tables = extract_structured_tables_from_archive(raw_archive_result, dce_bundle)
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
                     source_type=source_type,
@@ -546,17 +571,70 @@ async def execute_server_ai_run(
                     target_margin_pct=target_margin_pct,
                     config=cfg,
                     evidence_overrides=evidence_overrides,
+                    bpde_overrides=_bpde_overrides_srv or None,
+                    structured_tables=_srv_tables or None,
+                    defer_bpde_reprice=True,
                     zip_path=zip_path,
                 )
+                # Run Unified Cost Orchestrator (identical to sync route: Tier 1..5 + canonical rollup + reconcile)
+                _srv_report = v3_res["report"]
+                _srv_stage_metrics = dict(v3_res.get("stage_metrics") or {})
+                try:
+                    _orch_srv = await run_unified_cost_orchestration(
+                        session,
+                        tenant_id=tenant_id,
+                        portal_id=int(portal_id),
+                        tender=t,
+                        source_type=source_type,
+                        ao_detail=ao_detail,
+                        dce_bundle=dce_bundle,
+                        report_v3=_srv_report,
+                        similarity_data=similarity_data,
+                        active_profile=active_profile,
+                        base_cfg=cfg,
+                        existing_overrides=v3_res.get("bpde_overrides_merged") or _bpde_overrides_srv,
+                        existing_line_plans=_existing_lp_srv,
+                        raw_archive_result=raw_archive_result,
+                        target_margin_pct=target_margin_pct,
+                        created_by_email=user_email,
+                    )
+                    _srv_report = _orch_srv["report"]
+                    _srv_stage_metrics["cost_orchestrator"] = _orch_srv.get("metrics") or {}
+                    # Persist updated BPDE overrides & PDF line plans
+                    if _orch_srv.get("bpde_overrides_merged") or _orch_srv.get("bpde_line_plans"):
+                        try:
+                            from sqlalchemy.orm.attributes import flag_modified as _fm_srv
+                            _meta_srv = dict(_pr_srv.analysis_meta or {}) if _pr_srv is not None else {}
+                            if _orch_srv.get("bpde_overrides_merged"):
+                                _meta_srv["bpde_overrides"] = _orch_srv["bpde_overrides_merged"]
+                            if _orch_srv.get("bpde_line_plans"):
+                                _meta_srv["bpde_line_plans"] = _orch_srv["bpde_line_plans"]
+                            if _pr_srv is None:
+                                session.add(_TPSrv(
+                                    tenant_id=tenant_id,
+                                    portal_id=int(portal_id),
+                                    source_type=source_type,
+                                    analysis_meta=_meta_srv,
+                                    updated_by="server_run_cost_orchestrator",
+                                ))
+                            else:
+                                _pr_srv.analysis_meta = _meta_srv
+                                _fm_srv(_pr_srv, "analysis_meta")
+                            await session.commit()
+                        except Exception as _persist_srv_exc:
+                            logger.warning("[server_run] Failed persisting BPDE overrides for #%s: %s", portal_id, _persist_srv_exc)
+                except Exception as _orch_srv_exc:
+                    logger.warning("[server_run] Unified cost orchestration skipped for #%s: %s", portal_id, _orch_srv_exc)
+
                 checkpoint["prix_done"] = True
-                checkpoint["v3_report"] = v3_res["report"]
+                checkpoint["v3_report"] = _srv_report
                 checkpoint["brief_markdown"] = v3_res["brief_markdown"]
                 checkpoint["model"] = v3_res["model"]
                 checkpoint["input_tokens"] = int(v3_res.get("input_tokens") or 0)
                 checkpoint["output_tokens"] = int(v3_res.get("output_tokens") or 0)
                 checkpoint["thinking_tokens"] = int(v3_res.get("thinking_tokens") or 0)
                 checkpoint["cost_usd"] = float(v3_res.get("cost_usd") or 0.0)
-                checkpoint["stage_metrics"] = dict(v3_res.get("stage_metrics") or {})
+                checkpoint["stage_metrics"] = _srv_stage_metrics
                 checkpoint["request_spans"] = dict(v3_res.get("request_spans") or {})
                 prog = _set_stage(prog, "prix", state="done")
                 await _update_run_state(

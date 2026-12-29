@@ -20,12 +20,18 @@ from typing import Any, Dict, List, Optional, Tuple
 _BDC_ART91_CAP_TTC = 500_000.0
 
 _UNIT_TOKEN = (
-    r"Interventions?|Unit[ée]s?|U|Lots?|Forfaits?|Mois|An(?:n[ée]e)?s?|"
-    r"Jours?|Kg|Tonnes?|Bo[îi]tes?|Paquets?|Ens(?:emble)?|ML|M[23²³]?"
+    r"Interventions?|Unit[ée]s?|J/H|H/J|JH|Forfaits?|Lots?|Mois|An(?:n[ée]e)?s?|"
+    r"Jours?|Heures?|Kg|Tonnes?|Litres?|Bo[îi]tes?|Paquets?|Ramettes?|Cartouches?|"
+    r"Flacons?|Sacs?|Tubes?|Rouleaux?|Postes?|Kits?|Licences?|Copies?|Pages?|"
+    r"Repas|Personnes?|S[ée]ances?|Trimestres?|Semestres?|Sites?|Points?|"
+    r"Hectares?|Ha|Km|Ens(?:emble)?|ML|M[23²³]?|U|F|L|H"
 )
 _UNIT_QTY_RE = re.compile(rf"\b({_UNIT_TOKEN})\s+(\d+(?:[.,]\d+)?)\b", re.IGNORECASE)
+_TRAILING_UNIT_QTY_RE = re.compile(rf"(?:^|\s)({_UNIT_TOKEN})\s+(\d+(?:[.,]\d+)?)\s*$", re.IGNORECASE)
 _BPDE_HEADER_RE = re.compile(
-    r"BORDEREAU\s+DES\s+PRIX(?:\s*[-–]\s*D[ÉE]TAIL\s+ESTIMATIF)?(?:\s+N[°oº]?\s*(\d{1,2}))?",
+    r"(?:BORDEREAU\s+DES\s+PRIX(?:\s*[-–]\s*D[ÉE]TAIL\s+ESTIMATIF)?(?:\s+N[°oº]?\s*(\d{1,2}))?|"
+    r"AVIS\s+D['’]ACHAT\s+SUR\s+BONS?\s+DE\s+COMMANDE(?:\s+N[°oº]?\s*(\d{1,2}))?|"
+    r"CONSISTANCE\s+DE\s+LA\s+PRESTATION)",
     re.IGNORECASE,
 )
 _BPDE_STOP_RE = re.compile(
@@ -37,6 +43,35 @@ _BPDE_ITEM_LEAD_RE = re.compile(
     r"Fourniture\s+de|Prestation\s+de|Maintenance|Installation|Acquisition|Livraison)\b)",
     re.IGNORECASE,
 )
+
+
+def is_synthetic_ao_placeholder_line_items(
+    line_items: Optional[List[Any]],
+    source_type: str = "ao",
+    title: str = "",
+) -> bool:
+    """Detect synthetic AO lot/title placeholder LineItems created by `ao/service.py` (never real BPDE rows)."""
+    if (source_type or "").strip().lower() != "ao":
+        return False
+    items = list(line_items or [])
+    if not items:
+        return True
+    if len(items) == 1:
+        it = items[0]
+        u = str((it.get("unit") if isinstance(it, dict) else getattr(it, "unit", "")) or "").strip().lower()
+        q = _to_float(it.get("quantity") if isinstance(it, dict) else getattr(it, "quantity", None))
+        des = str((it.get("designation") if isinstance(it, dict) else getattr(it, "designation", "")) or "").strip().lower()
+        t_low = str(title or "").strip().lower()
+        if u in ("f", "lot", "lots", "") and (q is None or q <= 1.0):
+            if not t_low or des == t_low or des.startswith("lot ") or des == "marché global" or des[:40] in t_low:
+                return True
+    if all(
+        str((it.get("unit") if isinstance(it, dict) else getattr(it, "unit", "")) or "").strip().lower() in ("lot", "lots")
+        and (_to_float(it.get("quantity") if isinstance(it, dict) else getattr(it, "quantity", None)) or 1.0) <= 1.0
+        for it in items
+    ):
+        return True
+    return False
 
 
 def _clean_ocr_line(line: str) -> str:
@@ -58,10 +93,15 @@ def sync_commercial_analysis_from_bpde(
         ca["bpde_cost_rollup"] = rollup
         return ca
 
-    purchase_ht = float(rollup.get("purchase_total_ht") or 0.0)
-    overhead_ht = float(rollup.get("financing_overhead_ht") or 0.0)
-    full_cost_ht = float(rollup.get("break_even_ht") or round(purchase_ht + overhead_ht, 2))
-    tva_rate = float(pricing_limits.get("tva_rate") or 20.0)
+    from src.engine.pricing_math import compute_sell_from_cost, ht_to_ttc, normalize_margin_basis, q2, to_dec
+
+    purchase_d = q2(to_dec(rollup.get("purchase_total_ht") or 0))
+    overhead_d = q2(to_dec(rollup.get("financing_overhead_ht") or 0))
+    full_cost_d = q2(to_dec(rollup.get("break_even_ht") or (purchase_d + overhead_d)))
+    tva_d = max(to_dec("0"), to_dec(pricing_limits.get("tva_rate") or 20))
+    purchase_ht = float(purchase_d)
+    overhead_ht = float(overhead_d)
+    full_cost_ht = float(full_cost_d)
     if purchase_ht <= 0 or full_cost_ht <= 0:
         ca["bpde_cost_rollup"] = rollup
         return ca
@@ -70,17 +110,23 @@ def sync_commercial_analysis_from_bpde(
     margin_pct = _to_float(prev_rec.get("margin_pct"))
     if margin_pct is None or not (0.0 <= margin_pct < 80.0):
         margin_pct = _to_float(ca.get("target_margin_pct")) or 25.0
-    denom = max(0.20, 1.0 - margin_pct / 100.0)
-    selling_ht = round(full_cost_ht / denom, 2)
-    selling_ttc = round(selling_ht * (1.0 + max(0.0, tva_rate) / 100.0), 2)
-    margin_amt = round(selling_ht - full_cost_ht, 2)
+    raw_basis = prev_rec.get("margin_basis") or ca.get("margin_basis") or "margin"
+    eff_basis = normalize_margin_basis(str(raw_basis))
+    sell_res = compute_sell_from_cost(full_cost_d, to_dec(margin_pct), basis=eff_basis)
+    ttc_res = ht_to_ttc(sell_res["sell_ht"], tva_rate=tva_d)
+    selling_ht = float(sell_res["sell_ht"])
+    selling_ttc = float(ttc_res["ttc"])
+    margin_amt = float(sell_res["margin_mad"])
 
     rec = {
         **prev_rec,
         "margin_pct": round(margin_pct, 1),
-        "purchase_cost_ht": round(purchase_ht, 2),
-        "external_charges_ht": round(overhead_ht, 2),
-        "full_cost_ht": round(full_cost_ht, 2),
+        "margin_basis": eff_basis,
+        "markup_pct": float(sell_res["markup_pct"]),
+        "gross_margin_pct": float(sell_res["margin_on_price_pct"]),
+        "purchase_cost_ht": purchase_ht,
+        "external_charges_ht": overhead_ht,
+        "full_cost_ht": full_cost_ht,
         "margin_amount": margin_amt,
         "selling_price_ht": selling_ht,
         "selling_price_ttc": selling_ttc,
@@ -89,21 +135,25 @@ def sync_commercial_analysis_from_bpde(
     ca["recommended_price"] = rec
     ca["bpde_cost_rollup"] = rollup
 
-    # Rebuild all 3 pricing_scenarios (Agressif 10%, Équilibré 25%, Confort 35%) on the SAME full_cost_ht
+    # Rebuild all 3 pricing_scenarios (Agressif 10%, Équilibré cible, Confort 35%) on the SAME full_cost_ht
     def _build_scenario(name: str, m_pct: float, cost_ht: float) -> Dict[str, Any]:
-        d = max(0.20, 1.0 - m_pct / 100.0)
-        s_ht = round(cost_ht / d, 2)
-        s_ttc = round(s_ht * (1.0 + max(0.0, tva_rate) / 100.0), 2)
+        c_d = q2(to_dec(cost_ht))
+        sr = compute_sell_from_cost(c_d, to_dec(m_pct), basis=eff_basis)
+        tr = ht_to_ttc(sr["sell_ht"], tva_rate=tva_d)
+        p_d = q2(c_d - overhead_d) if c_d > overhead_d else purchase_d
         return {
             "name": name,
             "margin_pct": round(m_pct, 1),
             "target_margin_pct": round(m_pct, 1),
-            "purchase_cost_ht": round(cost_ht - overhead_ht, 2) if cost_ht > overhead_ht else round(purchase_ht, 2),
-            "external_charges_ht": round(overhead_ht, 2),
-            "full_cost_ht": round(cost_ht, 2),
-            "margin_amount": round(s_ht - cost_ht, 2),
-            "selling_price_ht": s_ht,
-            "selling_price_ttc": s_ttc,
+            "margin_basis": eff_basis,
+            "markup_pct": float(sr["markup_pct"]),
+            "gross_margin_pct": float(sr["margin_on_price_pct"]),
+            "purchase_cost_ht": float(p_d),
+            "external_charges_ht": overhead_ht,
+            "full_cost_ht": float(c_d),
+            "margin_amount": float(sr["margin_mad"]),
+            "selling_price_ht": float(sr["sell_ht"]),
+            "selling_price_ttc": float(tr["ttc"]),
             "basis": "VERIFIED_BPDE_QUOTES" if rollup.get("all_user_quoted") else "AI_BPDE_ESTIMATE",
         }
 
@@ -183,11 +233,16 @@ def sync_commercial_analysis_from_bpde(
     # Single BFR source: prefer Payment Calendar financing_cost_ht over flat approximation
     pcal_bfr = _to_float((((pricing_limits.get("payment_calendar") or {}).get("base") or {}).get("financing_cost_ht")))
     bfr_amt = pcal_bfr if (pcal_bfr is not None and pcal_bfr > 0) else (rollup.get("bfr_financing_ht") or 0.0)
-    ca["external_charges"] = [
-        {"category": "finance", "label": f"BFR financement (calendrier paiement)", "amount_ht": round(float(bfr_amt), 2), "status": "COMPUTED"},
-        {"category": "finance", "label": "Frais caution provisoire", "amount_ht": rollup.get("caution_fee_ht") or 0.0, "status": "COMPUTED"},
-        {"category": "sav", "label": f"Réserve garantie ({pricing_limits.get('warranty_months') or 12} mois)", "amount_ht": rollup.get("warranty_reserve_ht") or 0.0, "status": "COMPUTED"},
-    ]
+    ext_charges: List[Dict[str, Any]] = []
+    log_amt = _to_float(rollup.get("logistics_ht")) or 0.0
+    if log_amt > 0:
+        ext_charges.append({"category": "logistics", "label": "Logistique / livraison site", "amount_ht": round(float(log_amt), 2), "status": "COMPUTED"})
+    ext_charges.extend([
+        {"category": "finance", "label": "BFR financement (calendrier paiement)", "amount_ht": round(float(bfr_amt), 2), "status": "COMPUTED"},
+        {"category": "finance", "label": "Frais cautions (provisoire & définitive)", "amount_ht": round(float(rollup.get("caution_fee_ht") or 0.0), 2), "status": "COMPUTED"},
+        {"category": "sav", "label": f"Réserve garantie ({pricing_limits.get('warranty_months') or 12} mois)", "amount_ht": round(float(rollup.get("warranty_reserve_ht") or 0.0), 2), "status": "COMPUTED"},
+    ])
+    ca["external_charges"] = ext_charges
     return ca
 
 
@@ -240,24 +295,37 @@ def sync_grounded_cost_from_bpde(
         d_low += l_low
         d_base += l_base
         d_high += l_high
-        is_quoted = str(b.get("pu_source") or "").lower() == "manual_quote"
+        pu_src = str(b.get("pu_source") or "ai_estimate").lower()
+        is_quoted = pu_src == "manual_quote"
         _prev_ln = prev_by_ref.get(re.sub(r"[^A-Z0-9]", "", str(b.get("ref") or "").upper()), {})
         _kept_wbs = list(_prev_ln.get("wbs_tasks") or [])
+        _tier_map = {
+            "manual_quote": ("VERIFIED_BPDE_QUOTE", "SUPPLIER_QUOTE", "HIGH", 95, "Devis vérifié"),
+            "tenant_catalog_quote": ("TENANT_CATALOG_QUOTE", "TENANT_CATALOG_QUOTE", "HIGH", 85, "Catalogue devis interne"),
+            "web_wholesale_grounded": ("WEB_WHOLESALE", "GROUNDED_WEB", "MEDIUM", 76, "Prix web gros/import vérifié"),
+            "pdf_wbs_3d": ("EFFORT_WBS", "EFFORT_WBS", "MEDIUM", 74, "WBS PDF 3D (CPS)"),
+            "web_snippet_fallback": ("WEB_SNIPPET", "WEB_SNIPPET", "LOW", 48, "Référence web indicative"),
+        }
+        _arch, _ev_tier, _conf_lvl, _conf_sc, _conf_lbl = _tier_map.get(
+            pu_src,
+            ("EFFORT_WBS" if _kept_wbs else "AI_BPDE_ESTIMATE", "AI_BPDE_ESTIMATE", "LOW", 32, "Estimation IA — Devis requis"),
+        )
         _entry: Dict[str, Any] = {
             "item_order": idx,
             "ref": b.get("ref"),
             "designation": str(b.get("designation") or ""),
             "quantity": q,
             "unit": _clean_bpde_unit(b.get("unit"), b.get("designation")),
-            "archetype": "VERIFIED_BPDE_QUOTE" if is_quoted else ("EFFORT_WBS" if _kept_wbs else "AI_BPDE_ESTIMATE"),
-            "evidence_tier": "SUPPLIER_QUOTE" if is_quoted else "AI_BPDE_ESTIMATE",
+            "archetype": _arch,
+            "evidence_tier": _ev_tier,
+            "pu_source": pu_src,
             "low_cost_ht": l_low,
             "base_cost_ht": l_base,
             "high_cost_ht": l_high,
-            "formula_note": f"{q:g} × {pu_l:,.0f} DH HT ({'devis vérifié' if is_quoted else 'estimation IA BPDE'})".replace(",", " "),
-            "price_confidence_level": "HIGH" if is_quoted else "MEDIUM",
-            "price_confidence_score": 90 if is_quoted else 58,
-            "price_confidence_label_fr": "Devis vérifié" if is_quoted else "Estimation IA à confirmer",
+            "formula_note": f"{q:g} × {pu_l:,.0f} DH HT ({_conf_lbl.lower()})".replace(",", " "),
+            "price_confidence_level": _conf_lvl,
+            "price_confidence_score": _conf_sc,
+            "price_confidence_label_fr": _conf_lbl,
             "wbs_tasks": _kept_wbs,
             "web_sources": list(_prev_ln.get("web_sources") or []),
         }
@@ -276,29 +344,53 @@ def sync_grounded_cost_from_bpde(
                 _entry[_pf] = _prev_ln[_pf]
         new_lines.append(_entry)
 
-    tot_low = round(d_low + overhead_ht, 2)
-    tot_base = round(d_base + overhead_ht, 2)
-    tot_high = round(d_high + overhead_ht, 2)
-    tot_base_ttc = round(tot_base * (1.0 + max(0.0, tva_rate) / 100.0), 2)
+    from src.engine.pricing_math import compute_sell_from_cost, ht_to_ttc, q2, to_dec
+
+    tot_low = float(q2(to_dec(d_low) + to_dec(overhead_ht)))
+    tot_base = float(q2(to_dec(d_base) + to_dec(overhead_ht)))
+    tot_high = float(q2(to_dec(d_high) + to_dec(overhead_ht)))
+    tot_base_ttc = float(ht_to_ttc(tot_base, tva_rate=max(0.0, tva_rate))["ttc"])
     est_ttc = _to_float(pricing_limits.get("estimation_mad_ttc"))
+
+    # Triangulate PROJECTED SELLING PRICE TTC (cost + target margin + TVA) against EMO TTC (selling price!),
+    # never raw 0%-margin cost against buyer EMO. Also flag unprofitable bids where cost alone exceeds ceiling.
+    eff_m_pct = _to_float(pricing_limits.get("target_margin_pct")) or 25.0
+    proj_sell_ht = compute_sell_from_cost(tot_base, eff_m_pct, basis="margin")["sell_ht"]
+    proj_sell_ttc = float(ht_to_ttc(proj_sell_ht, tva_rate=max(0.0, tva_rate))["ttc"])
+    low_lim_pct = _to_float(pricing_limits.get("abnormally_low_pct"))
+    low_thresh = low_lim_pct if low_lim_pct is not None else -25.0
+    hi_lim_pct = _to_float(pricing_limits.get("excessive_high_pct"))
+    hi_thresh = hi_lim_pct if hi_lim_pct is not None else 20.0
 
     div_pct = None
     tri_status = "NO_CORRIDOR"
     tri_note = None
     if est_ttc and est_ttc > 0:
-        div_pct = round(((tot_base_ttc - est_ttc) / est_ttc) * 100.0, 1)
-        if div_pct < -25.0:
+        div_pct = round(((proj_sell_ttc - est_ttc) / est_ttc) * 100.0, 1)
+        if tot_base_ttc > est_ttc * (1.0 + hi_thresh / 100.0):
+            tri_status = "DIVERGENT_HIGH"
+            tri_note = (
+                f"Coût de revient BPDE seul ({int(round(tot_base_ttc)):,} DH TTC) supérieur au plafond Art. 44 "
+                f"(+{hi_thresh:.0f}% vs estimation MO {int(round(est_ttc)):,} DH TTC) — marché déficitaire même à 0% de marge."
+            ).replace(",", " ")
+        elif div_pct < low_thresh:
             tri_status = "DIVERGENT_LOW"
             tri_note = (
-                f"Coût de base BPDE ({int(round(tot_base_ttc)):,} DH TTC) inférieur de {abs(div_pct):.1f}% à "
-                f"l'estimation MO ({int(round(est_ttc)):,} DH TTC) — vérifiez la sous-traitance agréée / marges / devis."
+                f"Prix de vente projeté BPDE ({int(round(proj_sell_ttc)):,} DH TTC à {eff_m_pct:.0f}% marge) inférieur de "
+                f"{abs(div_pct):.1f}% à l'estimation MO ({int(round(est_ttc)):,} DH TTC) — vérifiez sous-traitance / postes omis."
             ).replace(",", " ")
-        elif div_pct > 20.0:
+        elif div_pct > hi_thresh:
             tri_status = "DIVERGENT_HIGH"
-            tri_note = f"Coût de base BPDE supérieur de {div_pct:.1f}% à l'estimation MO.".replace(",", " ")
+            tri_note = (
+                f"Prix de vente projeté BPDE ({int(round(proj_sell_ttc)):,} DH TTC à {eff_m_pct:.0f}% marge) supérieur de "
+                f"{div_pct:.1f}% à l'estimation MO ({int(round(est_ttc)):,} DH TTC, plafond +{hi_thresh:.0f}%)."
+            ).replace(",", " ")
         else:
             tri_status = "ALIGNED"
-            tri_note = "Coût de base BPDE cohérent avec l'estimation MO."
+            tri_note = (
+                f"Prix de vente projeté BPDE ({int(round(proj_sell_ttc)):,} DH TTC, coût de revient {int(round(tot_base_ttc)):,} DH TTC) "
+                f"cohérent avec l'estimation MO ({int(round(est_ttc)):,} DH TTC)."
+            ).replace(",", " ")
 
     all_quoted = bool(rollup.get("all_user_quoted"))
     gc["lines"] = new_lines
@@ -373,6 +465,166 @@ def _extract_retenue_garantie_pct(dce_s: str) -> Optional[float]:
     return None
 
 
+_FOOTER_ROW_RE = re.compile(
+    r"^\s*(?:total(?:\s+(?:g[ée]n[ée]ral|ht|h\.t\.?|ttc|t\.t\.c\.?|tva|partiel|lot))?|"
+    r"sous[\s-]?total|tva(?:\s+\d{1,2}\s*%)?|montant\s+(?:total|ht|ttc)|"
+    r"arr[êe]t[ée]\s+le\s+pr[ée]sent|signature|cachet)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_num_cell(raw: Any) -> Optional[float]:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s or s.startswith("[FORMULA:"):
+        return None
+    s = re.sub(r"[\s\u00a0]+", "", s).replace(",", ".")
+    if not re.match(r"^-?\d+(?:\.\d+)?$", s):
+        return None
+    try:
+        v = float(s)
+        return v if v == v else None
+    except ValueError:
+        return None
+
+
+def _parse_tva_cell(raw: Any) -> Optional[float]:
+    if raw is None:
+        return None
+    s = str(raw).strip().replace("%", "").replace(",", ".").strip()
+    v = _parse_num_cell(s)
+    if v is None:
+        return None
+    if 0.0 < v < 1.0:
+        v = round(v * 100.0, 2)
+    return v if v in (0.0, 7.0, 10.0, 14.0, 20.0) else None
+
+
+def _parse_pipe_tables_from_text(dce_s: str) -> List[List[List[str]]]:
+    """Reconstruct 2D tables from `R{n}: col1 | col2 | ...` blocks emitted by AttachmentWorker (.xlsx/.xls/.docx)."""
+    if not dce_s or " | " not in dce_s:
+        return []
+    tables: List[List[List[str]]] = []
+    cur: List[List[str]] = []
+    for raw_ln in dce_s.splitlines():
+        m = re.match(r"^\s*R\d+\s*:\s*(.+)$", raw_ln)
+        if m and "|" in m.group(1):
+            cells = [c.strip() for c in m.group(1).split("|")]
+            cur.append(cells)
+        else:
+            if len(cur) >= 2:
+                tables.append(cur)
+            cur = []
+    if len(cur) >= 2:
+        tables.append(cur)
+    return tables
+
+
+def extract_bpde_from_structured_tables(
+    tables: Optional[List[List[List[str]]]] = None,
+    *,
+    dce_text: str = "",
+) -> List[Dict[str, Any]]:
+    """Deterministically extract BPDE rows from structured 2D tables (.xlsx/.xls/.docx/pdfplumber)
+    or pipe-serialized `R{n}: ... | ...` tables in `dce_text`, preserving exact unit, qty, lot, and TVA.
+    """
+    all_tables: List[List[List[str]]] = []
+    for t in (tables or []):
+        if isinstance(t, list) and len(t) >= 2:
+            all_tables.append([[str(c or "").strip() for c in row] for row in t if isinstance(row, list)])
+    if not all_tables and dce_text:
+        all_tables = _parse_pipe_tables_from_text(dce_text)
+    if not all_tables:
+        return []
+
+    results: List[Dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for t_idx, grid in enumerate(all_tables, start=1):
+        # Find header row within first 8 rows
+        hdr_idx: Optional[int] = None
+        col_ref: Optional[int] = None
+        col_des: Optional[int] = None
+        col_unit: Optional[int] = None
+        col_qty: Optional[int] = None
+        col_tva: Optional[int] = None
+        col_lot: Optional[int] = None
+
+        for r_i, row in enumerate(grid[:8]):
+            norm_cells = [re.sub(r"\s+", " ", (c or "").strip().lower()) for c in row]
+            c_ref = c_des = c_unit = c_qty = c_tva = c_lot = None
+            for c_i, cell in enumerate(norm_cells):
+                if not cell:
+                    continue
+                if c_des is None and re.search(r"d[ée]signation|prestation|libell[ée]|ouvrage|article|intitul[ée]", cell):
+                    c_des = c_i
+                elif c_qty is None and re.search(r"\bquantit[ée]s?\b|\bqt[ée]\b|\bqte\b", cell):
+                    c_qty = c_i
+                elif c_unit is None and re.search(r"\bunit[ée](?:\s+de\s+mesure)?\b|^u$", cell):
+                    c_unit = c_i
+                elif c_ref is None and re.search(r"^n[°oº]?(?:\s*(?:de\s+)?prix)?$|^prix$|^r[ée]f(?:[ée]rence)?$|^code$|^art\.?$", cell):
+                    c_ref = c_i
+                elif c_tva is None and re.search(r"\btva\b", cell):
+                    c_tva = c_i
+                elif c_lot is None and re.search(r"^lot(?:\s*n[°oº]?)?$", cell):
+                    c_lot = c_i
+            if c_des is not None and (c_qty is not None or c_unit is not None):
+                hdr_idx = r_i
+                col_ref, col_des, col_unit, col_qty, col_tva, col_lot = c_ref, c_des, c_unit, c_qty, c_tva, c_lot
+                break
+
+        if hdr_idx is None or col_des is None:
+            continue
+
+        row_seq = 0
+        for row in grid[hdr_idx + 1 :]:
+            des = row[col_des].strip() if col_des < len(row) else ""
+            raw_ref = row[col_ref].strip() if (col_ref is not None and col_ref < len(row)) else ""
+            # Skip empty, formula-only, or footer rows
+            if not des or des.startswith("[FORMULA:"):
+                continue
+            if _FOOTER_ROW_RE.match(des) or (raw_ref and _FOOTER_ROW_RE.match(raw_ref)):
+                continue
+            # Skip section sub-headers that have neither ref nor qty nor unit
+            raw_unit = row[col_unit].strip() if (col_unit is not None and col_unit < len(row)) else ""
+            raw_qty = row[col_qty].strip() if (col_qty is not None and col_qty < len(row)) else ""
+            if not raw_ref and not raw_unit and not raw_qty:
+                continue
+            row_seq += 1
+            ref_clean = re.sub(r"\s+", "", raw_ref)
+            if ref_clean and re.match(r"^\d+(?:\.\d+)*$", ref_clean):
+                ref_val = f"P{ref_clean}"
+            elif ref_clean:
+                ref_val = ref_clean[:30]
+            else:
+                ref_val = f"T{t_idx}-P{row_seq}"
+            qty_val = _parse_num_cell(raw_qty)
+            if qty_val is not None and qty_val <= 0:
+                qty_val = None
+            tva_val = _parse_tva_cell(row[col_tva]) if (col_tva is not None and col_tva < len(row)) else None
+            lot_val = row[col_lot].strip() if (col_lot is not None and col_lot < len(row) and row[col_lot].strip()) else None
+
+            dedup_k = (ref_val.upper(), des[:60].lower())
+            if dedup_k in seen_keys:
+                continue
+            seen_keys.add(dedup_k)
+
+            entry: Dict[str, Any] = {
+                "ref": ref_val,
+                "designation": des[:300],
+                "unit": raw_unit or None,
+                "qty": qty_val,
+                "qty_ocr_status": "verified_cell" if qty_val is not None else "missing_verify_pdf",
+            }
+            if tva_val is not None:
+                entry["tva_rate"] = tva_val
+            if lot_val is not None:
+                entry["lot"] = lot_val
+            results.append(entry)
+
+    return results
+
+
 def _strip_bpde_noise(text: str) -> List[str]:
     out: List[str] = []
     for raw in text.splitlines():
@@ -392,30 +644,36 @@ def _strip_bpde_noise(text: str) -> List[str]:
 
 
 def _extract_bpde_lines_deterministic(dce_s: str) -> List[Dict[str, Any]]:
-    """Extract BPDE line items & OCR qty status from scanned/digital DCE text.
+    """Extract BPDE line items & OCR qty status from structured tables or scanned/digital DCE text.
 
-    Handles both row-ordered tables (inline `Unit Qty`) and column-separated OCR tables
-    (where `Unité Quantité` appears in a trailing block after descriptions). Never guesses
-    missing or misaligned quantities — flags them `missing_verify_pdf` or `ambiguous`.
+    Precedence:
+      1. Structured pipe-serialized tables (`R{n}: ... | ...` from `.xlsx`/`.xls`/`.docx`)
+      2. Column-separated OCR tables (`Désignation` block + trailing `Unité Quantité` block)
+      3. Row-ordered OCR tables (numbered rows with trailing `Unit Qty`)
+    Never guesses missing or misaligned quantities — flags them `missing_verify_pdf` or `ambiguous`.
     """
     if not dce_s:
         return []
+    structured = extract_bpde_from_structured_tables(dce_text=dce_s)
+    if structured:
+        return structured
+
     matches = list(_BPDE_HEADER_RE.finditer(dce_s))
     results: List[Dict[str, Any]] = []
     seen_sections: set[tuple[str, str]] = set()
 
     for idx, m in enumerate(matches):
-        bpde_num = m.group(1)
+        bpde_num = m.group(1) or (m.group(2) if m.lastindex and m.lastindex >= 2 else None)
         sec_prefix = f"BPDE{int(bpde_num):02d}" if bpde_num else "BPDE"
         start = m.end()
         next_hdr = matches[idx + 1].start() if (idx + 1 < len(matches)) else len(dce_s)
-        chunk = dce_s[start : min(start + 3500, next_hdr)]
+        chunk = dce_s[start : min(start + 40000, next_hdr)]
         m_stop = _BPDE_STOP_RE.search(chunk)
         if m_stop:
             chunk = chunk[: m_stop.start()]
 
         # Skip TOC entries (must contain real table column headers)
-        if not re.search(r"d[ée]signation|unit[ée]|quantit[ée]|prix\s+unitaire", chunk[:600], re.IGNORECASE):
+        if not re.search(r"d[ée]signation|unit[ée]|quantit[ée]|qt[ée]|prix\s+unitaire", chunk[:600], re.IGNORECASE):
             continue
 
         # De-duplicate repeated OCR copies of the same table body
@@ -427,99 +685,118 @@ def _extract_bpde_lines_deterministic(dce_s: str) -> List[Dict[str, Any]]:
         # Case 1: Column-separated OCR (descriptions first, trailing "Unité Quantité" block)
         m_col = re.search(r"\bunit[ée]\s+quantit[ée]\b", chunk, re.IGNORECASE)
         desc_before = chunk[: m_col.start()] if m_col else ""
-        m_des_hdr = re.search(r"d[ée]signation(?:\s+de\s+la\s+prestation)?", desc_before, re.IGNORECASE) if m_col else None
+        m_des_hdr = re.search(r"d[ée]signation(?:\s+de\s+la\s+prestation|\s+des\s+ouvrages)?", desc_before, re.IGNORECASE) if m_col else None
         des_part = desc_before[m_des_hdr.end() :] if m_des_hdr else ""
         if m_col and m_des_hdr and len(des_part.strip()) >= 80:
             des_lines = _strip_bpde_noise(des_part)
             des_blob = "\n".join(des_lines)
-            raw_items = [s.strip() for s in _BPDE_ITEM_LEAD_RE.split(des_blob) if len(s.strip()) >= 8]
+            # First try splitting on numbered items (`1 ...`, `2 ...`, `1.1 ...`), then fall back to lead phrases
+            num_split = [s.strip() for s in re.split(r"(?:^|\n)(?=\d{1,3}(?:\.\d+)*[\.\)\-]?\s+\S)", des_blob) if len(s.strip()) >= 6]
+            if len(num_split) >= 2:
+                raw_items = num_split
+            else:
+                raw_items = [s.strip() for s in _BPDE_ITEM_LEAD_RE.split(des_blob) if len(s.strip()) >= 8]
             qty_pairs = _UNIT_QTY_RE.findall(chunk[m_col.end() :])
             aligned_ok = len(qty_pairs) == len(raw_items) and len(raw_items) > 0
             for i, it_txt in enumerate(raw_items, start=1):
-                clean_des = re.sub(r"^\d{1,2}\s+", "", re.sub(r"\s+", " ", it_txt)).strip()
+                clean_des = re.sub(r"^\d{1,3}(?:\.\d+)*[\.\)\-]?\s+", "", re.sub(r"\s+", " ", it_txt)).strip()
                 if aligned_ok:
+                    u_val = qty_pairs[i - 1][0].strip()
                     q_val = _to_float(qty_pairs[i - 1][1].replace(",", "."))
                     results.append({
                         "ref": f"{sec_prefix}-P{i}",
-                        "designation": clean_des[:110],
+                        "designation": clean_des[:240],
+                        "unit": u_val or None,
                         "qty": q_val,
                         "qty_ocr_status": "ok" if q_val is not None else "missing_verify_pdf",
                     })
                 else:
                     results.append({
                         "ref": f"{sec_prefix}-P{i}",
-                        "designation": clean_des[:110],
+                        "designation": clean_des[:240],
+                        "unit": None,
                         "qty": None,
                         "qty_ocr_status": "ambiguous" if qty_pairs else "missing_verify_pdf",
                     })
             continue
 
         # Case 2: Row-ordered OCR (header line contains Désignation + Unité + Quantité)
-        m_tbl = re.search(r"d[ée]signation[^\n]{0,80}(?:unit[ée]|quantit[ée])", chunk[:900], re.IGNORECASE)
+        m_tbl = re.search(r"d[ée]signation[^\n]{0,80}(?:unit[ée]|quantit[ée]|qt[ée])", chunk[:900], re.IGNORECASE)
         body = chunk[m_tbl.end() :] if m_tbl else chunk
         cleaned_lines = _strip_bpde_noise(body)
 
         # Group lines into numbered rows (preserving wrapped header lines right before row number)
-        row_items: List[tuple[int, List[str]]] = []
+        row_items: List[tuple[str, int, List[str]]] = []
         pending_prefix: List[str] = []
         for ln in cleaned_lines:
+            if _FOOTER_ROW_RE.match(ln):
+                break
             # Skip standalone short OCR noise like bare "0", "0 01", "11", etc.
             if re.match(r"^(?:\d{1,2}(?:\s+\d{1,2})*|[+=_\-|.,/\\]+)$", ln):
                 continue
-            m_num = re.match(r"^(\d{1,2})\s+(.+)$", ln)
-            expected_next = (row_items[-1][0] + 1) if row_items else 1
+            m_num = re.match(r"^(\d{1,3}(?:\.\d+)*)[\.\)\-]?\s+(.+)$", ln)
+            expected_next = (row_items[-1][1] + 1) if row_items else 1
             if m_num:
-                n = int(m_num.group(1))
+                raw_ref_num = m_num.group(1)
+                n_major = int(raw_ref_num.split(".")[0])
+                is_sub = "." in raw_ref_num
                 rest = m_num.group(2).strip()
-                if (not row_items and n in (1, 2)) or (row_items and expected_next <= n <= expected_next + 1):
-                    # If previous item had no prefix consumed and pending_prefix looks like a new item lead, attach to this row
-                    if n == 2 and not row_items and pending_prefix:
-                        row_items.append((1, pending_prefix))
+                if is_sub or (not row_items and n_major in (1, 2)) or (row_items and expected_next <= n_major <= expected_next + 2):
+                    if not is_sub and n_major == 2 and not row_items and pending_prefix:
+                        row_items.append(("1", 1, pending_prefix))
                         pending_prefix = []
-                        row_items.append((n, [rest]))
+                        row_items.append((raw_ref_num, n_major, [rest]))
                     else:
-                        row_items.append((n, pending_prefix + [rest]))
+                        row_items.append((raw_ref_num, n_major, pending_prefix + [rest]))
                         pending_prefix = []
                     continue
-            # Detect start of a new wrapped row heading (e.g. "Entretien systématique" / "Etalonnage annuel" / "Fourniture de")
+            # Detect start of a new wrapped row heading
             if row_items and re.match(
                 r"^(?:Entretien\s+syst[ée]matique|[ÉE]talonnage\s+annuel|Fourniture\s+de|R[ée]paration\s+et\s+D[ée]pannage)",
                 ln,
                 re.IGNORECASE,
             ):
-                # Only hold as prefix for the next numbered row if current row already has a qty or heading belongs to next item
-                if _UNIT_QTY_RE.search(" ".join(row_items[-1][1])):
+                if _TRAILING_UNIT_QTY_RE.search(" ".join(row_items[-1][2])) or _UNIT_QTY_RE.search(" ".join(row_items[-1][2])):
                     pending_prefix.append(ln)
                     continue
             if row_items:
-                row_items[-1][1].append(ln)
+                row_items[-1][2].append(ln)
             else:
                 pending_prefix.append(ln)
 
-        for n, parts in row_items:
+        for raw_ref_num, _n_maj, parts in row_items:
             blob = re.sub(r"\s+", " ", " ".join(parts)).strip()
-            # Keep the last unit+qty match on the row (trailing column)
-            uq_matches = list(_UNIT_QTY_RE.finditer(blob))
+            # Prefer trailing column `Unit Qty` at end of row to prevent inline hijacking (e.g. "lot 1" mid-sentence!)
+            m_tail = _TRAILING_UNIT_QTY_RE.search(blob)
+            chosen_m = m_tail
+            if chosen_m is None:
+                uq_matches = [
+                    um for um in _UNIT_QTY_RE.finditer(blob)
+                    if um.group(1).lower() not in ("lot", "lots")
+                ]
+                if uq_matches:
+                    chosen_m = uq_matches[-1]
             qty_val: Optional[float] = None
+            unit_val: Optional[str] = None
             qty_status = "missing_verify_pdf"
-            if uq_matches:
-                # Filter out phrasing like "6 fois" (not in unit token) and pick the column unit+qty
-                raw_q = uq_matches[-1].group(2).replace(",", ".")
+            if chosen_m is not None:
+                unit_val = chosen_m.group(1).strip()
+                raw_q = chosen_m.group(2).replace(",", ".")
                 qty_val = _to_float(raw_q)
                 if qty_val is not None:
                     qty_status = "ok"
-                    # Remove standalone unit+qty token from designation display
-                    blob = (blob[: uq_matches[-1].start()] + " " + blob[uq_matches[-1].end() :]).strip()
+                    blob = (blob[: chosen_m.start()] + " " + blob[chosen_m.end() :]).strip()
                     blob = re.sub(r"\s+", " ", blob)
             if len(blob) >= 5:
                 results.append({
-                    "ref": f"{sec_prefix}-P{n}",
-                    "designation": blob[:110],
+                    "ref": f"{sec_prefix}-P{raw_ref_num}",
+                    "designation": blob[:240],
+                    "unit": unit_val,
                     "qty": qty_val,
                     "qty_ocr_status": qty_status,
                 })
 
-    return results[:40]
+    return results[:200]
 
 
 def _to_float(val: Any) -> Optional[float]:
@@ -544,15 +821,38 @@ def compute_bpde_cost_rollup(
     tva_rate: float = 20.0,
     payment_days: Optional[float] = None,
     caution_provisoire_mad: Optional[float] = None,
+    caution_definitive_pct: Optional[float] = None,
     warranty_months: Optional[float] = None,
     retenue_garantie_pct: Optional[float] = None,
+    source_type: str = "ao",
+    logistics_pct: Optional[float] = None,
+    logistics_min_mad: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Deterministically roll up per-line BPDE unit purchase costs (HT) + real CPS financing/warranty overhead."""
+    """Deterministically roll up per-line BPDE unit purchase costs (HT) + canonical indirects + mixed TVA (exact Decimal)."""
+    from decimal import Decimal as _Dec
+    from src.engine.pricing_math import (
+        compute_canonical_indirects_ht as _canon_indirects,
+        compute_per_line_tva as _per_line_tva,
+        ht_to_ttc as _ht_to_ttc,
+        q2 as _q2,
+        to_dec as _to_dec,
+    )
+
+    grounded_sources = frozenset({
+        "manual_quote",
+        "tenant_catalog_quote",
+        "web_wholesale_grounded",
+        "pdf_wbs_3d",
+    })
+
     total_lines = len(bpde_lines)
     priced_lines = 0
     user_quoted_lines = 0
+    grounded_lines = 0
     missing_qty_lines = 0
-    purchase_total_ht = 0.0
+    purchase_total_d = _Dec("0.00")
+    grounded_spend_d = _Dec("0.00")
+    ungrounded_entries: List[Dict[str, Any]] = []
 
     for bl in bpde_lines:
         q = _to_float(bl.get("qty"))
@@ -562,43 +862,98 @@ def compute_bpde_cost_rollup(
             bl["line_total_ht"] = None
             continue
         if pu is not None and pu >= 0:
-            tot = round(q * pu, 2)
-            bl["line_total_ht"] = tot
-            purchase_total_ht += tot
+            tot_d = _q2(_to_dec(q) * _to_dec(pu))
+            bl["line_total_ht"] = float(tot_d)
+            purchase_total_d += tot_d
             priced_lines += 1
-            if str(bl.get("pu_source") or "").lower() == "manual_quote":
+            psrc = str(bl.get("pu_source") or "ai_estimate").lower()
+            if psrc == "manual_quote":
                 user_quoted_lines += 1
+            if psrc in grounded_sources:
+                grounded_lines += 1
+                grounded_spend_d += tot_d
+            else:
+                ungrounded_entries.append({
+                    "ref": str(bl.get("ref") or ""),
+                    "designation": str(bl.get("designation") or "")[:120],
+                    "line_total_ht": float(tot_d),
+                    "pu_source": psrc,
+                })
         else:
             bl["line_total_ht"] = None
 
-    purchase_total_ht = round(purchase_total_ht, 2)
+    purchase_total_d = _q2(purchase_total_d)
+    purchase_total_ht = float(purchase_total_d)
     complete = bool(total_lines > 0 and missing_qty_lines == 0 and priced_lines == total_lines and purchase_total_ht > 0)
     all_user_quoted = bool(complete and user_quoted_lines == total_lines)
+    grounded_spend_ht = float(_q2(grounded_spend_d))
+    grounded_spend_pct = round((float(grounded_spend_d) / purchase_total_ht) * 100.0, 1) if purchase_total_ht > 0 else 0.0
+    for ue in ungrounded_entries:
+        ue["share_pct"] = round((ue["line_total_ht"] / purchase_total_ht) * 100.0, 1) if purchase_total_ht > 0 else 0.0
+    ungrounded_entries.sort(key=lambda x: x["line_total_ht"], reverse=True)
 
-    eff_pay_days = float(payment_days) if (payment_days is not None and payment_days > 0) else 90.0
-    eff_warr_m = float(warranty_months) if (warranty_months is not None and warranty_months > 0) else 12.0
-    # Transparent PME Moroccan financing / risk / warranty adders (HT)
-    bfr_ht = round(purchase_total_ht * 0.065 * (eff_pay_days / 365.0), 2) if purchase_total_ht > 0 else 0.0
-    caution_fee_ht = round(float(caution_provisoire_mad) * 0.015, 2) if (caution_provisoire_mad and purchase_total_ht > 0) else 0.0
-    warranty_reserve_pct = 0.03 if eff_warr_m >= 24.0 else 0.015
-    warranty_ht = round(purchase_total_ht * warranty_reserve_pct, 2) if purchase_total_ht > 0 else 0.0
-    overhead_ht = round(bfr_ht + caution_fee_ht + warranty_ht, 2)
-    break_even_ht = round(purchase_total_ht + overhead_ht, 2) if purchase_total_ht > 0 else None
-    break_even_ttc = round(break_even_ht * (1.0 + max(0.0, tva_rate) / 100.0), 2) if break_even_ht is not None else None
+    eff_pay_days = int(round(float(payment_days))) if (payment_days is not None and payment_days > 0) else 90
+    eff_warr_m = int(round(float(warranty_months))) if (warranty_months is not None and warranty_months > 0) else 12
+
+    # Optional tenant logistics override
+    log_override: Optional[_Dec] = None
+    if purchase_total_d > _Dec("0.00") and (logistics_pct is not None or logistics_min_mad is not None):
+        lp = _to_dec(logistics_pct if logistics_pct is not None else 0.02)
+        if lp > _Dec("1"):
+            lp = lp / _Dec("100")
+        lmin = _to_dec(logistics_min_mad if logistics_min_mad is not None else 250.0)
+        log_override = _q2(max(purchase_total_d * lp, lmin))
+
+    ind = _canon_indirects(
+        direct_base_cost_ht=purchase_total_d,
+        source_type=source_type,
+        payment_days=eff_pay_days,
+        warranty_months=eff_warr_m,
+        retenue_garantie_pct=retenue_garantie_pct if retenue_garantie_pct is not None else 0,
+        caution_provisoire_mad=caution_provisoire_mad,
+        caution_definitive_pct=caution_definitive_pct,
+        requires_site_delivery=True,
+        logistics_override_ht=log_override,
+    )
+    logistics_d = ind["logistics_ht"]
+    bfr_d = ind["bfr_financing_ht"]
+    caution_d = ind["guarantee_fees_ht"]
+    warranty_d = ind["warranty_reserve_ht"]
+    overhead_d = ind["total_indirects_ht"]
+    break_even_d = _q2(purchase_total_d + overhead_d) if purchase_total_d > 0 else None
+
+    # Mixed per-line TVA (0/7/10/14/20%) with fallback to flat tva_rate
+    tva_summary = _per_line_tva(bpde_lines, default_tva_rate=max(0.0, tva_rate), amount_key="line_total_ht")
+    eff_tva_d = tva_summary["effective_tva_rate"]
+    if break_even_d is not None:
+        if tva_summary["has_mixed_tva"]:
+            ov_tva = _q2(overhead_d * _to_dec(max(0.0, tva_rate)) / _Dec("100"))
+            break_even_ttc_d = _q2(tva_summary["total_ttc"] + overhead_d + ov_tva)
+        else:
+            break_even_ttc_d = _ht_to_ttc(break_even_d, tva_rate=max(0.0, tva_rate))["ttc"]
+    else:
+        break_even_ttc_d = None
 
     return {
         "total_lines": total_lines,
         "priced_lines": priced_lines,
         "unpriced_lines": max(0, total_lines - priced_lines),
         "user_quoted_lines": user_quoted_lines,
+        "grounded_lines": grounded_lines,
+        "grounded_spend_ht": grounded_spend_ht if priced_lines > 0 else 0.0,
+        "grounded_spend_pct": grounded_spend_pct if priced_lines > 0 else 0.0,
+        "ungrounded_top_lines": ungrounded_entries[:8],
         "missing_qty_lines": missing_qty_lines,
         "purchase_total_ht": purchase_total_ht if priced_lines > 0 else None,
-        "bfr_financing_ht": bfr_ht if priced_lines > 0 else None,
-        "caution_fee_ht": caution_fee_ht if priced_lines > 0 else None,
-        "warranty_reserve_ht": warranty_ht if priced_lines > 0 else None,
-        "financing_overhead_ht": overhead_ht if priced_lines > 0 else None,
-        "break_even_ht": break_even_ht,
-        "break_even_ttc": break_even_ttc,
+        "logistics_ht": float(logistics_d) if priced_lines > 0 else None,
+        "bfr_financing_ht": float(bfr_d) if priced_lines > 0 else None,
+        "caution_fee_ht": float(caution_d) if priced_lines > 0 else None,
+        "warranty_reserve_ht": float(warranty_d) if priced_lines > 0 else None,
+        "financing_overhead_ht": float(overhead_d) if priced_lines > 0 else None,
+        "effective_tva_rate": float(eff_tva_d),
+        "has_mixed_tva": bool(tva_summary["has_mixed_tva"]),
+        "break_even_ht": float(break_even_d) if break_even_d is not None else None,
+        "break_even_ttc": float(break_even_ttc_d) if break_even_ttc_d is not None else None,
         "retenue_garantie_pct_ref": retenue_garantie_pct,
         "complete": complete,
         "all_user_quoted": all_user_quoted,
@@ -614,6 +969,7 @@ def compute_pricing_limits(
     dce_text: str = "",
     llm_evidence: Optional[Dict[str, Any]] = None,
     bpde_overrides: Optional[List[Dict[str, Any]]] = None,
+    structured_tables: Optional[List[List[List[str]]]] = None,
     grounded_cost: Optional[Dict[str, Any]] = None,
     similarity_data: Optional[Dict[str, Any]] = None,
     tva_rate: float = 20.0,
@@ -623,6 +979,8 @@ def compute_pricing_limits(
     visite_date: Any = None,
     visite_obligatoire: Optional[bool] = None,
     target_margin_pct: Optional[float] = None,
+    logistics_pct: Optional[float] = None,
+    logistics_min_mad: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compute transparent, provenance-tagged pricing limits (HT & TTC) with zero hidden defaults."""
     ev = llm_evidence if isinstance(llm_evidence, dict) else {}
@@ -634,11 +992,15 @@ def compute_pricing_limits(
     # ---- Layer 1: Legal / Regulatory Limits (Blueprint v3 B-3 / B-4: Decimal + Rule Resolver) ----
     from decimal import Decimal as _Dec
     from src.engine.pricing_math import q2 as _q2, to_dec as _to_dec, ttc_to_ht as _ttc_to_ht
-    from src.engine.v3.legal_morocco import resolve_procurement_rule
+    from src.engine.v3.legal_morocco import (
+        _STUDIES_CATEGORY_RE,
+        resolve_procurement_rule,
+        simulate_art44_reference_price,
+    )
 
     cat_blob = f"{main_category} {title}".lower()
     is_travaux = bool(re.search(r"\btravaux\b", cat_blob))
-    is_studies = bool(re.search(r"\b([eé]tudes?|ami\b|manifestation\s+d['’]int[eé]r[eê]t)\b", cat_blob))
+    is_studies = (not is_travaux) and bool(_STUDIES_CATEGORY_RE.search(cat_blob))
     nature_label = "Travaux" if is_travaux else ("Études / AMI" if is_studies else "Fournitures / Services")
 
     # Rulebook detection (LLM quote > regex fallback > explicit resolver — never silently force State decree on SDL/AFD)
@@ -852,10 +1214,14 @@ def compute_pricing_limits(
         else:
             price_nature = "unknown"
 
-    # ---- BPDE line merge & verified overrides (needed before Layer 2 economic break-even rollup) ----
+    # ---- BPDE line merge & verified overrides (structured tables > regex/LLM > overrides) ----
     llm_bpde_lines = [b for b in (ev.get("bpde_lines") or []) if isinstance(b, dict)]
-    det_bpde_lines = _extract_bpde_lines_deterministic(dce_s)
-    if len(det_bpde_lines) > len(llm_bpde_lines):
+    struct_bpde_lines = extract_bpde_from_structured_tables(structured_tables, dce_text=dce_s)
+    det_bpde_lines = struct_bpde_lines if struct_bpde_lines else _extract_bpde_lines_deterministic(dce_s)
+    if struct_bpde_lines:
+        bpde_lines = [dict(b) for b in struct_bpde_lines]
+        bpde_source = "STRUCTURED_TABLE"
+    elif len(det_bpde_lines) > len(llm_bpde_lines):
         bpde_lines = [dict(b) for b in det_bpde_lines]
         bpde_source = "DOCUMENT_REGEX"
     elif llm_bpde_lines:
@@ -969,8 +1335,12 @@ def compute_pricing_limits(
         tva_rate=eff_tva,
         payment_days=payment_days,
         caution_provisoire_mad=caution_mad,
+        caution_definitive_pct=caution_def_pct,
         warranty_months=warranty_months,
         retenue_garantie_pct=retenue_garantie_pct,
+        source_type=source_type,
+        logistics_pct=logistics_pct,
+        logistics_min_mad=logistics_min_mad,
     )
 
     # ---- Layer 2: Economic Break-Even Floor ----
@@ -1004,7 +1374,83 @@ def compute_pricing_limits(
     comp_p75 = _to_float(pe.get("p75_mad"))
     comp_n = int(pe.get("sample_size") or 0)
 
-    # ---- Layer 4: Final 3 Combined Actionable Limits ----
+    # ---- Universal Payment & Cashflow Calendar (converge BFR BEFORE Layer 4 floor/target limits!) ----
+    from src.engine.pricing_math import compute_sell_from_cost as _pm_sell, ht_to_ttc as _pm_ht_to_ttc
+    from src.engine.v3.payment_calendar import compute_payment_calendar
+
+    _eff_margin = _to_float(target_margin_pct)
+    if _eff_margin is None or not (0.0 <= _eff_margin < 80.0):
+        _eff_margin = 25.0
+
+    cal_total_ttc = est_ttc
+    if bpde_cost_rollup.get("complete") and bpde_cost_rollup.get("break_even_ht"):
+        _init_sell = _pm_sell(bpde_cost_rollup["break_even_ht"], _eff_margin, basis="margin")["sell_ht"]
+        cal_total_ttc = float(_pm_ht_to_ttc(_init_sell, tva_rate=max(0.0, eff_tva))["ttc"])
+    cal_cost_ht = _to_float(bpde_cost_rollup.get("purchase_total_ht")) or _to_float(gc_base_ht)
+    _eff_vis_date = visite_date if visite_date is not None else (getattr(ao_detail, "visite_date", None) if ao_detail is not None else None)
+    _eff_vis_obl = bool(visite_obligatoire) if visite_obligatoire is not None else bool(
+        (getattr(ao_detail, "visite_obligatoire", False) if ao_detail is not None else False)
+        or re.search(r"visite\s+des\s+lieux\s+(?:est\s+)?obligatoire", dce_s, re.IGNORECASE)
+    )
+
+    def _run_pcal(_tot_ttc: Optional[float]) -> Dict[str, Any]:
+        return compute_payment_calendar(
+            source_type=source_type,
+            contract_total_ttc=_tot_ttc,
+            cost_total_ht=cal_cost_ht,
+            dce_text=dce_s,
+            llm_payment_evidence=ev,
+            regulation_regime=reg_regime,
+            payment_days_hint=int(payment_days) if payment_days else None,
+            warranty_months=int(warranty_months) if warranty_months else None,
+            retenue_garantie_pct=retenue_garantie_pct,
+            caution_provisoire_mad=round(caution_mad, 2) if caution_mad else None,
+            caution_definitive_pct=caution_def_pct,
+            bpde_lines=bpde_lines,
+            deadline_at=deadline_at,
+            published_at=published_at,
+            visite_date=_eff_vis_date,
+            visite_obligatoire=_eff_vis_obl,
+            contract_form=contract_form or None,
+            reconductible_max_years=int(recond_years) if recond_years else None,
+            penalty_per_day_mad=penalty_day_mad,
+            penalty_cap_pct=penalty_cap_pct,
+        )
+
+    # Fixed-point convergence (max 2 extra passes): harmonize bpde_cost_rollup.bfr_financing_ht
+    # and payment_calendar.contract_total_ttc BEFORE computing hard_floor_ttc / target_zone / bar.
+    payment_calendar = _run_pcal(cal_total_ttc)
+    for _pass in range(2):
+        _pcal_fin = _to_float(((payment_calendar.get("base") or {}).get("financing_cost_ht")))
+        if not (_pcal_fin is not None and _pcal_fin > 0 and bpde_cost_rollup.get("purchase_total_ht")):
+            break
+        _p_d = _q2(_to_dec(bpde_cost_rollup["purchase_total_ht"]))
+        _l_d = _q2(_to_dec(bpde_cost_rollup.get("logistics_ht") or 0))
+        _c_d = _q2(_to_dec(bpde_cost_rollup.get("caution_fee_ht") or 0))
+        _w_d = _q2(_to_dec(bpde_cost_rollup.get("warranty_reserve_ht") or 0))
+        _fin_d = _q2(_to_dec(_pcal_fin))
+        _ov_d = _q2(_l_d + _fin_d + _c_d + _w_d)
+        _be_d = _q2(_p_d + _ov_d)
+        _eff_tva_conv = _to_float(bpde_cost_rollup.get("effective_tva_rate"))
+        _be_ttc_d = _pm_ht_to_ttc(_be_d, tva_rate=max(0.0, _eff_tva_conv if _eff_tva_conv is not None else eff_tva))["ttc"]
+        bpde_cost_rollup["bfr_financing_ht"] = float(_fin_d)
+        bpde_cost_rollup["financing_overhead_ht"] = float(_ov_d)
+        bpde_cost_rollup["break_even_ht"] = float(_be_d)
+        bpde_cost_rollup["break_even_ttc"] = float(_be_ttc_d)
+        if bpde_cost_rollup.get("all_user_quoted"):
+            gc_base_ht = float(_be_d)
+            gc_base_ttc = float(_be_ttc_d)
+        if bpde_cost_rollup.get("complete") and _be_d > 0:
+            _recalc_sell = _pm_sell(_be_d, _eff_margin, basis="margin")["sell_ht"]
+            _recalc_ttc = float(_pm_ht_to_ttc(_recalc_sell, tva_rate=max(0.0, eff_tva))["ttc"])
+            _prev_ttc = float(payment_calendar.get("contract_total_ttc") or 0.0)
+            if abs(_recalc_ttc - _prev_ttc) <= 0.50:
+                break
+            payment_calendar = _run_pcal(_recalc_ttc)
+        else:
+            break
+
+    # ---- Layer 4: Final 3 Combined Actionable Limits (computed on converged break-even!) ----
     bdc_cap_applied = False
     if is_bdc and (legal_ceiling_ttc is None or legal_ceiling_ttc > _BDC_ART91_CAP_TTC):
         hard_ceiling_ttc = _BDC_ART91_CAP_TTC
@@ -1044,7 +1490,15 @@ def compute_pricing_limits(
     else:
         profitability_status = "VIABLE"
 
-    # Target zone (mieux-disante anchors around estimation/P50; moins-disante leans toward hard floor)
+    # Target zone (mieux-disante anchors around Art. 44 Prix de Référence P=(EMO+M)/2; moins-disante leans toward hard floor)
+    art44_ref_sim = (
+        simulate_art44_reference_price(
+            est_ttc,
+            contract_category="WORKS" if is_travaux else ("STUDIES" if is_studies else "SERVICES_NON_STUDY"),
+        )
+        if (not is_bdc and est_ttc and est_ttc > 0 and reg_regime == "decree_2_22_431")
+        else None
+    )
     target_low_ttc: Optional[float] = None
     target_high_ttc: Optional[float] = None
     target_label = "Devis fournisseur requis pour définir la zone cible"
@@ -1054,14 +1508,21 @@ def compute_pricing_limits(
             target_high_ttc = round(min(hard_ceiling_ttc, est_ttc if est_ttc else hard_ceiling_ttc), 2)
             target_label = "Moins-disante : rester proche du plancher légal / coût réel"
         elif award_mode == "mieux_disante":
-            anchor_hi = est_ttc if est_ttc else hard_ceiling_ttc
-            if comp_p50 and hard_floor_ttc <= comp_p50 <= hard_ceiling_ttc:
-                target_low_ttc = round(max(hard_floor_ttc, min(comp_p50, anchor_hi) * 0.95), 2)
-                target_high_ttc = round(min(hard_ceiling_ttc, max(comp_p50, anchor_hi) * 1.03), 2)
+            if art44_ref_sim and art44_ref_sim.get("applicable"):
+                p_lo = float(art44_ref_sim["reference_price_low_ttc"])
+                p_hi = float(art44_ref_sim["reference_price_high_ttc"])
+                target_low_ttc = round(min(hard_ceiling_ttc, max(hard_floor_ttc, p_lo)), 2)
+                target_high_ttc = round(min(hard_ceiling_ttc, max(target_low_ttc, p_hi)), 2)
+                target_label = "Mieux-disante (Art. 44) : cibler juste sous le Prix de Référence P = (EMO + M) / 2"
             else:
-                target_low_ttc = round(max(hard_floor_ttc, (est_ttc or hard_floor_ttc) * 0.85), 2)
-                target_high_ttc = round(min(hard_ceiling_ttc, (est_ttc or hard_ceiling_ttc) * 1.00), 2)
-            target_label = "Mieux-disante : cibler autour du prix de référence (estimation + offres)"
+                anchor_hi = est_ttc if est_ttc else hard_ceiling_ttc
+                if comp_p50 and hard_floor_ttc <= comp_p50 <= hard_ceiling_ttc:
+                    target_low_ttc = round(max(hard_floor_ttc, min(comp_p50, anchor_hi) * 0.95), 2)
+                    target_high_ttc = round(min(hard_ceiling_ttc, max(comp_p50, anchor_hi) * 1.03), 2)
+                else:
+                    target_low_ttc = round(max(hard_floor_ttc, (est_ttc or hard_floor_ttc) * 0.85), 2)
+                    target_high_ttc = round(min(hard_ceiling_ttc, (est_ttc or hard_ceiling_ttc) * 1.00), 2)
+                target_label = "Mieux-disante : cibler autour du prix de référence (estimation + offres)"
         else:
             target_low_ttc = round(hard_floor_ttc, 2)
             target_high_ttc = round(hard_ceiling_ttc, 2)
@@ -1070,7 +1531,7 @@ def compute_pricing_limits(
     bpde_missing_alerts: List[str] = []
     for bl in bpde_lines:
         st = str(bl.get("qty_ocr_status") or "").lower()
-        if st in ("verified_vision", "verified_manual") and bl.get("qty") is not None:
+        if st in ("verified_vision", "verified_manual", "verified_cell") and bl.get("qty") is not None:
             continue
         if st in ("missing_verify_pdf", "missing", "ambiguous", "illegible") or bl.get("qty") is None:
             reason = "quantité ambiguë (colonne OCR décalée)" if st == "ambiguous" else "quantité à vérifier sur PDF"
@@ -1098,76 +1559,6 @@ def compute_pricing_limits(
         "bpde_lines": bpde_source,
     }
 
-    # ---- Universal Payment & Cashflow Calendar (AO & BDC, zero LLM math) ----
-    from src.engine.v3.payment_calendar import compute_payment_calendar
-
-    _eff_margin = _to_float(target_margin_pct)
-    if _eff_margin is None or not (0.0 <= _eff_margin < 80.0):
-        _eff_margin = 25.0
-    _m_denom = max(0.20, 1.0 - _eff_margin / 100.0)
-
-    cal_total_ttc = est_ttc
-    if bpde_cost_rollup.get("complete") and bpde_cost_rollup.get("break_even_ht"):
-        cal_total_ttc = round(round(float(bpde_cost_rollup["break_even_ht"]) / _m_denom, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
-    cal_cost_ht = _to_float(bpde_cost_rollup.get("purchase_total_ht")) or _to_float(gc_base_ht)
-    _eff_vis_date = visite_date if visite_date is not None else (getattr(ao_detail, "visite_date", None) if ao_detail is not None else None)
-    _eff_vis_obl = bool(visite_obligatoire) if visite_obligatoire is not None else bool(
-        (getattr(ao_detail, "visite_obligatoire", False) if ao_detail is not None else False)
-        or re.search(r"visite\s+des\s+lieux\s+(?:est\s+)?obligatoire", dce_s, re.IGNORECASE)
-    )
-
-    def _run_pcal(_tot_ttc: Optional[float]) -> Dict[str, Any]:
-        return compute_payment_calendar(
-            source_type=source_type,
-            contract_total_ttc=_tot_ttc,
-            cost_total_ht=cal_cost_ht,
-            dce_text=dce_s,
-            llm_payment_evidence=ev,
-            regulation_regime=reg_regime,
-            payment_days_hint=int(payment_days) if payment_days else None,
-            warranty_months=int(warranty_months) if warranty_months else None,
-            retenue_garantie_pct=retenue_garantie_pct,
-            caution_provisoire_mad=round(caution_mad, 2) if caution_mad else None,
-            caution_definitive_pct=caution_def_pct,
-            bpde_lines=bpde_lines[:40],
-            deadline_at=deadline_at,
-            published_at=published_at,
-            visite_date=_eff_vis_date,
-            visite_obligatoire=_eff_vis_obl,
-            contract_form=contract_form or None,
-            reconductible_max_years=int(recond_years) if recond_years else None,
-            penalty_per_day_mad=penalty_day_mad,
-            penalty_cap_pct=penalty_cap_pct,
-        )
-
-    # Fixed-point convergence (max 2 extra passes): harmonize bpde_cost_rollup.bfr_financing_ht
-    # and payment_calendar.contract_total_ttc so there is zero circular drift vs recommended selling_price_ttc.
-    payment_calendar = _run_pcal(cal_total_ttc)
-    for _pass in range(2):
-        _pcal_fin = _to_float(((payment_calendar.get("base") or {}).get("financing_cost_ht")))
-        if not (_pcal_fin is not None and _pcal_fin > 0 and bpde_cost_rollup.get("purchase_total_ht")):
-            break
-        _p_ht = float(bpde_cost_rollup["purchase_total_ht"])
-        _c_ht = float(bpde_cost_rollup.get("caution_fee_ht") or 0.0)
-        _w_ht = float(bpde_cost_rollup.get("warranty_reserve_ht") or 0.0)
-        _ov_ht = round(_pcal_fin + _c_ht + _w_ht, 2)
-        _be_ht = round(_p_ht + _ov_ht, 2)
-        bpde_cost_rollup["bfr_financing_ht"] = round(_pcal_fin, 2)
-        bpde_cost_rollup["financing_overhead_ht"] = _ov_ht
-        bpde_cost_rollup["break_even_ht"] = _be_ht
-        bpde_cost_rollup["break_even_ttc"] = round(_be_ht * (1.0 + max(0.0, eff_tva) / 100.0), 2)
-        if bpde_cost_rollup.get("all_user_quoted"):
-            gc_base_ht = _be_ht
-            gc_base_ttc = bpde_cost_rollup["break_even_ttc"]
-        if bpde_cost_rollup.get("complete") and _be_ht > 0:
-            _recalc_ttc = round(round(_be_ht / _m_denom, 2) * (1.0 + max(0.0, eff_tva) / 100.0), 2)
-            _prev_ttc = float(payment_calendar.get("contract_total_ttc") or 0.0)
-            if abs(_recalc_ttc - _prev_ttc) <= 0.50:
-                break
-            payment_calendar = _run_pcal(_recalc_ttc)
-        else:
-            break
-
     return {
         "regulation_regime": reg_regime,
         "regulation_note": regulation_note,
@@ -1177,6 +1568,7 @@ def compute_pricing_limits(
         "abnormally_low_pct": low_pct,
         "excessive_high_pct": high_pct,
         "tva_rate": eff_tva,
+        "target_margin_pct": round(_eff_margin, 1),
         "estimation_mad_ttc": round(est_ttc, 2) if est_ttc else None,
         "estimation_mad_ht": est_ht,
         "estimation_scope": est_scope,
@@ -1195,6 +1587,7 @@ def compute_pricing_limits(
         "target_zone_low_ttc": target_low_ttc,
         "target_zone_high_ttc": target_high_ttc,
         "target_zone_label": target_label,
+        "art44_reference_price": art44_ref_sim,
         "profitability_status": profitability_status,
         "award_mode": award_mode,
         "price_nature": price_nature,
@@ -1222,7 +1615,7 @@ def compute_pricing_limits(
         "comparable_p25_ttc": comp_p25,
         "comparable_p50_ttc": comp_p50,
         "comparable_p75_ttc": comp_p75,
-        "bpde_lines": bpde_lines[:40],
+        "bpde_lines": bpde_lines,
         "bpde_cost_rollup": bpde_cost_rollup,
         "payment_calendar": payment_calendar,
         "bpde_missing_qty_alerts": bpde_missing_alerts[:12],

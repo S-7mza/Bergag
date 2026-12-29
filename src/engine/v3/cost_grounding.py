@@ -300,51 +300,59 @@ ARCHÉTYPES AUTORISÉS (`archetype`) :
 - `PER_DIEM_UNIT` : restauration, traiteur, pause-café, hébergement hôtelier, séminaire, pension complète, internat.
 
 RÈGLES STRICTES :
-1. Lis TOUS les extraits DCE/CPS pour repérer les coûts cachés : durée (12 vs 24 mois), SLA, délai d'intervention, visites préventives/an, formation, garantie, hébergement, pièces de rechange, livraison multi-sites.
-2. Pour `EFFORT_WBS`, décompose en 3 à 7 tâches concrètes dans `wbs_tasks` avec `profile` (`junior` | `confirmed` | `senior` | `lead`), `min_jh`, `likely_jh`, `max_jh`, `template_allowed`.
-3. Pour `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte et précise orientée Maroc (`"Maroc"`, code modèle/gamme exact, `inch` + `cm` si applicable). Renseigne `billing_months` et `unit_multiplier`.
-4. Pour `AD_MEDIA_SPEND`, remplis `ad_media_plan` : `metric` (`app_install|lead|click|impression_1k`), `target_volume` (ex: 50000 téléchargements), `agency_fee_ht` (optionnel), `creative_ht` (optionnel), `months`. Ne laisse JAMAIS une campagne d'acquisition en `EFFORT_WBS` !
-5. Pour `LABOR_FTE_FLOOR`, remplis `labor_plan` : `postes` (nombre d'agents/postes EXACTEMENT lu dans le CPS/BPDE, sinon `null` — N'INVENTE JAMAIS le nombre de postes), `coverage` (`24_7|day_6d|day_5d`), `months` (durée du marché en mois), `night_holiday_premium_pct`, `consumables_monthly_ht`.
-6. Pour `PER_DIEM_UNIT`, remplis `per_diem_plan` : `service_kind` (`pause_cafe|meal|hotel_night|pension_complete|internat_meal_day`), `headcount` (nombre de personnes lu dans le CPS/BPDE, sinon `null` — N'INVENTE JAMAIS), `days` (nombre de jours/nuitées, sinon `null`), `fixed_logistics_ht`.
+1. Lis TOUS les extraits DCE/CPS (notamment `ÉQUIPE/PROFILS`) pour repérer les coûts cachés : durée (12 vs 24 mois), SLA, délai d'intervention, visites préventives/an, formation, garantie, hébergement, pièces de rechange, livraison multi-sites, certifications exigées (PASSI/DGSSI, PMP, ISO 27001, BET, ONSSA).
+2. ÉQUIPE & PROFILS EXIGÉS PAR LE CPS : extrais dans `required_cps_profiles` chaque profil, spécialité, années d'expérience et certification exigés. Pour `EFFORT_WBS`, décompose en tâches concrètes dans `wbs_tasks` en assignant `phase` (`cadrage|build|security_compliance|qa_recette|deploy_training|governance_pmo|warranty_reversibility`), `role_specialty` (choisi dans `allowed_role_specialties` — JAMAIS un profil générique si le CPS impose un spécialiste), `seniority` (`junior|confirmed|senior|principal_expert`), `sourcing_mode` (`INTERNAL_LOADED` si couvert par `tenant_internal_roles`, sinon `EXTERNAL_FREELANCE` ou `PARTNER_SUBCONTRACT`), `min_jh`, `likely_jh`, `max_jh`, `template_allowed`.
+   CALIBRATION D'ÉCHELLE (`scale_tier`) : `BDC_LEAN` = périmètre PME resserré (gouvernance légère sauf clause explicite) ; `AO_STANDARD` / `AO_ENTERPRISE` = inclure les phases de gouvernance, SFD/DAT, sécurité/conformité, recette VA/VSR, COPIL, formation et réversibilité réellement exigées par le CPS (sans inventer d'exigence absente).
+3. Pour `SKU_HARDWARE` ou `SAAS_LICENSE`, propose UNE `web_query` courte ciblée canal B2B/grossiste Maroc (`"Maroc"`, référence constructeur exacte, `inch` + `cm` si applicable). Renseigne `billing_months`, `unit_multiplier` et `volume_tier` (`unit_1_5|batch_6_49|project_50_plus`).
+4. Pour `AD_MEDIA_SPEND`, remplis `ad_media_plan` : `metric` (`app_install|lead|click|impression_1k`), `target_volume`, `agency_fee_ht`, `creative_ht`, `months`. Ne laisse JAMAIS une campagne d'acquisition en `EFFORT_WBS` !
+5. Pour `LABOR_FTE_FLOOR`, remplis `labor_plan` : `postes` (nombre d'agents/postes EXACTEMENT lu dans le CPS/BPDE, sinon `null` — N'INVENTE JAMAIS le nombre de postes), `coverage` (`24_7|day_6d|day_5d`), `months`, `night_holiday_premium_pct`, `consumables_monthly_ht`.
+6. Pour `PER_DIEM_UNIT`, remplis `per_diem_plan` : `service_kind` (`pause_cafe|meal|hotel_night|pension_complete|internat_meal_day`), `headcount` (lu dans le CPS/BPDE, sinon `null`), `days` (sinon `null`), `fixed_logistics_ht`.
 7. Pour `EFFORT_WBS` nécessitant hébergement/cloud tiers, indique `infra_pass_through_ht` UNIQUEMENT s'il est standard — sinon `null`.
-8. Retourne UNIQUEMENT un JSON valide (aucun markdown autour) :
+8. Retourne UNIQUEMENT un JSON valide (aucun markdown autour, aucune valeur inventée — mets `null` si absent du CPS) :
 {
+  "required_cps_profiles": [
+    {"title_verbatim": "string", "role_specialty": "string", "seniority": "junior|confirmed|senior|principal_expert", "min_years": "int|null", "certifications": ["string"], "mandatory_cv": "bool", "sourcing_mode": "INTERNAL_LOADED|EXTERNAL_FREELANCE|PARTNER_SUBCONTRACT", "pdf_article": "string|null"}
+  ],
   "hidden_cost_drivers": [
     {"driver": "string", "impact": "LOW|MEDIUM|HIGH", "source": "Avis/CPS/BPDE"}
   ],
   "lines": [
     {
-      "item_order": 1,
+      "item_order": "int",
       "archetype": "SKU_HARDWARE|SAAS_LICENSE|EFFORT_WBS|WORKS_SDP|AD_MEDIA_SPEND|LABOR_FTE_FLOOR|PER_DIEM_UNIT",
-      "unit_multiplier": 1.0,
-      "billing_months": null,
+      "unit_multiplier": "number|null",
+      "volume_tier": "unit_1_5|batch_6_49|project_50_plus|null",
+      "billing_months": "int|null",
       "web_price_period": "unit|monthly|annual|null",
       "web_query": "string|null",
-      "template_allowed": false,
+      "template_allowed": "bool",
       "wbs_tasks": [
-        {"task": "string", "profile": "junior|confirmed|senior|lead", "min_jh": 1.0, "likely_jh": 2.0, "max_jh": 3.5, "template_allowed": true}
+        {"task": "string", "phase": "cadrage|build|security_compliance|qa_recette|deploy_training|governance_pmo|warranty_reversibility", "role_specialty": "string", "seniority": "junior|confirmed|senior|principal_expert", "profile": "junior|confirmed|senior|lead", "sourcing_mode": "INTERNAL_LOADED|EXTERNAL_FREELANCE|PARTNER_SUBCONTRACT", "min_jh": "number", "likely_jh": "number", "max_jh": "number", "template_allowed": "bool"}
       ],
-      "infra_pass_through_ht": {"low": 0, "base": 0, "high": 0},
-      "works_breakdown_ht": {"material_ht": 0, "labor_ht": 0, "equipment_ht": 0},
-      "ad_media_plan": {"metric": "app_install|lead|click|impression_1k", "target_volume": null, "agency_fee_ht": null, "creative_ht": null, "months": null},
-      "labor_plan": {"postes": null, "coverage": "24_7|day_6d|day_5d", "months": 12, "night_holiday_premium_pct": 0, "consumables_monthly_ht": 0},
-      "per_diem_plan": {"service_kind": "pause_cafe|meal|hotel_night|pension_complete|internat_meal_day", "headcount": null, "days": null, "fixed_logistics_ht": 0},
+      "infra_pass_through_ht": {"low": "number|null", "base": "number|null", "high": "number|null"},
+      "works_breakdown_ht": {"material_ht": "number|null", "labor_ht": "number|null", "equipment_ht": "number|null"},
+      "ad_media_plan": {"metric": "app_install|lead|click|impression_1k", "target_volume": "number|null", "agency_fee_ht": "number|null", "creative_ht": "number|null", "months": "int|null"},
+      "labor_plan": {"postes": "number|null", "coverage": "24_7|day_6d|day_5d", "months": "int|null", "night_holiday_premium_pct": "number|null", "consumables_monthly_ht": "number|null"},
+      "per_diem_plan": {"service_kind": "pause_cafe|meal|hotel_night|pension_complete|internat_meal_day", "headcount": "int|null", "days": "int|null", "fixed_logistics_ht": "number|null"},
       "notes": "string"
     }
   ],
   "cps_terms": {
-    "warranty_months": 12,
-    "payment_days": 90,
-    "retenue_garantie_pct": 7.0,
-    "caution_pct": 1.5,
-    "requires_site_delivery": true
+    "warranty_months": "int|null",
+    "payment_days": "int|null",
+    "retenue_garantie_pct": "number|null",
+    "caution_pct": "number|null",
+    "requires_site_delivery": "bool|null"
   }
 }"""
 
 
 class WbsTask(BaseModel):
     task: str
-    profile: str = "confirmed"  # junior | confirmed | senior | lead
+    profile: str = "confirmed"  # junior | confirmed | senior | lead | principal_expert
+    role_specialty: Optional[str] = None
+    sourcing_mode: str = "INTERNAL_LOADED"  # INTERNAL_LOADED | EXTERNAL_FREELANCE | PARTNER_SUBCONTRACT
+    phase: Optional[str] = None
     min_jh: float = 0.0
     likely_jh: float = 0.0
     max_jh: float = 0.0
@@ -353,6 +361,8 @@ class WbsTask(BaseModel):
     base_ht: float = 0.0
     high_ht: float = 0.0
     template_allowed: bool = False
+    rate_source: Optional[str] = None
+    rate_warnings: List[str] = Field(default_factory=list)
 
 
 class WebSourceRef(BaseModel):
@@ -1367,32 +1377,62 @@ def compute_grounded_cost_scenarios(
 
             if norm_units:
                 med_unit = float(statistics.median(norm_units))
-                # Volume-aware B2B discount bands (preserves retail base=1.00 on SKU for clean transparency)
-                if archetype == "SAAS_LICENSE":
-                    vol_ref = max(eff_qty, total_saas_units)
-                    if vol_ref <= 5:
-                        low_mult, base_mult, high_mult = 0.95, 1.00, 1.05
-                        disc_txt = "petit volume ≤5 : -5% / public / +5%"
-                    elif vol_ref >= 50:
-                        low_mult, base_mult, high_mult = 0.78, 0.92, 1.05
-                        disc_txt = "remise volume ≥50 : -22% / -8% / +5%"
-                    else:
-                        low_mult, base_mult, high_mult = 0.85, 0.95, 1.05
-                        disc_txt = "remise CSP -15% / -5% / +5%"
+                # Use 3D Wholesale/Import Channel Bridge when evidence tags `price_tier` or config enables it
+                explicit_tier = next(
+                    (
+                        str(ev.get("price_tier")).strip().lower()
+                        for ev in (line_ev or [])
+                        if isinstance(ev, dict) and ev.get("price_tier")
+                    ),
+                    None,
+                )
+                use_channel_bridge = bool(explicit_tier or (config or {}).get("apply_wholesale_channel_bridge"))
+                if use_channel_bridge:
+                    from src.engine.v3.rate_cards import compute_wholesale_channel_bridge
+
+                    dom_sk = str(refs[0].source_kind or "moroccan_retailer") if refs else "moroccan_retailer"
+                    dom_ms = "international_fallback" if (refs and all(r.is_international_fallback for r in refs)) else "morocco"
+                    vol_ref = max(eff_qty, total_saas_units if archetype == "SAAS_LICENSE" else total_sku_units)
+                    br = compute_wholesale_channel_bridge(
+                        med_unit,
+                        source_kind=dom_sk,
+                        price_tier=explicit_tier,
+                        market_scope=dom_ms,
+                        volume_qty=vol_ref,
+                        archetype=archetype,
+                        sector=str((config or {}).get("sector") or "default"),
+                    )
+                    low_l = round(br["unit_low_ht"] * eff_qty, 2)
+                    base_l = round(br["unit_base_ht"] * eff_qty, 2)
+                    high_l = round(br["unit_high_ht"] * eff_qty, 2)
+                    disc_txt = f"{br['channel_tag']} · {br['channel_note']}"
                 else:
-                    vol_ref = max(eff_qty, total_sku_units)
-                    if vol_ref <= 5:
-                        low_mult, base_mult, high_mult = 0.95, 1.00, 1.10
-                        disc_txt = "petit volume ≤5 : -5% / base / +10%"
-                    elif vol_ref >= 50:
-                        low_mult, base_mult, high_mult = 0.78, 1.00, 1.08
-                        disc_txt = "grossiste volume ≥50 : -22% / base / +8%"
+                    # Legacy volume-aware B2B discount bands (preserves retail base=1.00 on SKU when price_tier absent)
+                    if archetype == "SAAS_LICENSE":
+                        vol_ref = max(eff_qty, total_saas_units)
+                        if vol_ref <= 5:
+                            low_mult, base_mult, high_mult = 0.95, 1.00, 1.05
+                            disc_txt = "petit volume ≤5 : -5% / public / +5%"
+                        elif vol_ref >= 50:
+                            low_mult, base_mult, high_mult = 0.78, 0.92, 1.05
+                            disc_txt = "remise volume ≥50 : -22% / -8% / +5%"
+                        else:
+                            low_mult, base_mult, high_mult = 0.85, 0.95, 1.05
+                            disc_txt = "remise CSP -15% / -5% / +5%"
                     else:
-                        low_mult, base_mult, high_mult = 0.85, 1.00, 1.10
-                        disc_txt = "canal Tier-1 -15% / base / +10%"
-                low_l = round(med_unit * eff_qty * low_mult, 2)
-                base_l = round(med_unit * eff_qty * base_mult, 2)
-                high_l = round(med_unit * eff_qty * high_mult, 2)
+                        vol_ref = max(eff_qty, total_sku_units)
+                        if vol_ref <= 5:
+                            low_mult, base_mult, high_mult = 0.95, 1.00, 1.10
+                            disc_txt = "petit volume ≤5 : -5% / base / +10%"
+                        elif vol_ref >= 50:
+                            low_mult, base_mult, high_mult = 0.78, 1.00, 1.08
+                            disc_txt = "grossiste volume ≥50 : -22% / base / +8%"
+                        else:
+                            low_mult, base_mult, high_mult = 0.85, 1.00, 1.10
+                            disc_txt = "canal Tier-1 -15% / base / +10%"
+                    low_l = round(med_unit * eff_qty * low_mult, 2)
+                    base_l = round(med_unit * eff_qty * base_mult, 2)
+                    high_l = round(med_unit * eff_qty * high_mult, 2)
                 tier = "WEB_GROUNDED" if any(r.verification_status == "GROUNDED_WEB" for r in refs) else "COMPARABLE_IMPLIED"
                 intl_refs = [r for r in refs if r.is_international_fallback]
                 is_intl_line = len(intl_refs) == len(refs) and len(refs) > 0
@@ -1434,13 +1474,40 @@ def compute_grounded_cost_scenarios(
             tasks_out: List[WbsTask] = []
             sum_low = sum_base = sum_high = 0.0
             total_jh_base = 0.0
+            from src.engine.v3.rate_cards import resolve_specialist_tjm_ht
+
+            cfg_d = config or {}
             for t_raw in pl["wbs_tasks"][:10]:
                 if not isinstance(t_raw, dict):
                     continue
-                prof = str(t_raw.get("profile") or "confirmed").strip().lower()
-                if prof not in tjm_grid:
-                    prof = "confirmed"
-                tjm = float(tjm_grid[prof])
+                role_spec = str(t_raw.get("role_specialty") or "").strip().lower() or None
+                src_mode = str(t_raw.get("sourcing_mode") or "INTERNAL_LOADED").strip().upper()
+                phase_val = str(t_raw.get("phase") or "").strip().lower() or None
+                rate_src = "LEGACY_4TIER_GRID"
+                rate_warns: List[str] = []
+                if role_spec:
+                    raw_sen = str(t_raw.get("seniority") or t_raw.get("profile") or "confirmed").strip().lower()
+                    spec_res = resolve_specialist_tjm_ht(
+                        role_spec,
+                        raw_sen,
+                        src_mode,
+                        tenant_rate_card=cfg_d.get("role_rate_card_ht"),
+                        tenant_internal_roles=cfg_d.get("internal_roles"),
+                        tenant_certifications=cfg_d.get("certifications"),
+                        required_certifications=t_raw.get("certifications"),
+                        utilization_rate=float(cfg_d.get("tjm_utilization_rate") or 0.78),
+                        overhead_pct=float(cfg_d.get("tjm_overhead_pct") or 0.12),
+                    )
+                    prof = spec_res["seniority"]
+                    src_mode = spec_res["sourcing_mode"]
+                    tjm = float(spec_res["tjm_ht"])
+                    rate_src = spec_res["source"]
+                    rate_warns = list(spec_res["warnings"])
+                else:
+                    prof = str(t_raw.get("profile") or "confirmed").strip().lower()
+                    if prof not in tjm_grid:
+                        prof = "confirmed"
+                    tjm = float(tjm_grid[prof])
                 min_jh = max(0.0, _safe_float(t_raw.get("min_jh"), 0.0) or 0.0)
                 lik_jh = max(min_jh, _safe_float(t_raw.get("likely_jh"), min_jh) or min_jh)
                 max_jh = max(lik_jh, _safe_float(t_raw.get("max_jh"), lik_jh) or lik_jh)
@@ -1454,6 +1521,9 @@ def compute_grounded_cost_scenarios(
                 tasks_out.append(WbsTask(
                     task=str(t_raw.get("task") or "Tâche")[:160],
                     profile=prof,
+                    role_specialty=role_spec,
+                    sourcing_mode=src_mode,
+                    phase=phase_val,
                     min_jh=round(min_jh, 2),
                     likely_jh=round(lik_jh, 2),
                     max_jh=round(max_jh, 2),
@@ -1462,6 +1532,8 @@ def compute_grounded_cost_scenarios(
                     base_ht=t_base,
                     high_ht=t_high,
                     template_allowed=bool(t_raw.get("template_allowed", False)),
+                    rate_source=rate_src,
+                    rate_warnings=rate_warns,
                 ))
             infra = pl.get("infra_pass_through_ht") if isinstance(pl.get("infra_pass_through_ht"), dict) else {}
             inf_low = max(0.0, _safe_float(infra.get("low"), 0.0) or 0.0)
@@ -1697,12 +1769,12 @@ def compute_grounded_cost_scenarios(
                 "le modèle WBS ne couvre probablement pas les fournitures matérielles, BPDE ou sous-traitance agréée du CPS."
             )
             cost_rel = "LOW_HEURISTIC"
-        elif est_base_ttc_check > est_mo * 1.50:
+        elif est_base_ttc_check > est_mo * 1.20:
             tri_status = "DIVERGENT_HIGH"
             tri_div_pct = mo_gap_pct
             tri_note = (
                 f"Écart critique vs estimation MO : notre coût de base ({est_base_ttc_check:,.0f} DH TTC) "
-                f"dépasse de {mo_gap_pct:.1f}% l'estimation ({est_mo:,.0f} DH TTC) — vérifier la durée (annuelle vs pluriannuelle) et les prix unitaires."
+                f"dépasse de {mo_gap_pct:.1f}% l'estimation ({est_mo:,.0f} DH TTC, au-dessus du plafond +20%) — vérifier la durée (annuelle vs pluriannuelle) et les prix unitaires."
             )
             cost_rel = "LOW_HEURISTIC"
 
@@ -2106,43 +2178,78 @@ async def extract_cost_grounding_plan(
 ) -> Dict[str, Any]:
     """Single lightweight Gemini call to classify lines, extract CPS drivers & build WBS / web queries."""
     from src.engine.v3.pipeline import _call_gemini_stage
+    from src.engine.v3.rate_cards import ROLE_SPECIALTIES, classify_tender_scale_tier
 
     cfg = config or {}
     model = str(cfg.get("v3_stage1_model") or cfg.get("default_model") or "gemini-3.5-flash-lite")
-    payload = {
-        "source_type": source_type,
-        "title": title,
-        "line_items": [
-            {
-                "item_order": li.get("item_order") or (i + 1),
-                "designation": str(li.get("designation") or "")[:350],
-                "technical_specs": str(li.get("technical_specs") or "")[:240] or None,
-                "quantity": li.get("quantity"),
-                "unit": li.get("unit"),
-            }
-            for i, li in enumerate((line_items or [])[:15])
-        ],
-        "dce_excerpts": [str(ex)[:1800] for ex in (dce_excerpts or [])[:4]],
-    }
-    caller = stage_caller or _call_gemini_stage
-    res = await caller(
-        system_instruction=COST_ARCHETYPE_AND_WBS_SYSTEM_PROMPT,
-        user_payload="DOSSIER_A_DECOMPOSER:\n" + json.dumps(payload, ensure_ascii=False, indent=2),
-        model=model,
-        max_output_tokens=2000,
-        temperature=0.1,
-        timeout_s=int(cfg.get("timeout_s") or 35),
-        config=cfg,
+    scale_info = classify_tender_scale_tier(
+        source_type=source_type,
+        estimation_mad=cfg.get("ao_estimation_mad"),
+        dce_text="\n".join(str(ex) for ex in (dce_excerpts or [])),
+        line_count=len(line_items or []),
     )
-    parsed = res.get("parsed")
-    if isinstance(parsed, dict):
+    all_items = list(line_items or [])
+    if len(all_items) <= 15:
+        chunks = [all_items]
+    else:
+        chunks = [all_items[i : i + 15] for i in range(0, len(all_items), 15)]
+
+    caller = stage_caller or _call_gemini_stage
+    merged_lines: List[Dict[str, Any]] = []
+    base_plan: Dict[str, Any] = {}
+    tot_in = tot_out = tot_lat = 0
+    tot_cost = 0.0
+    used_model = model
+
+    for chunk in chunks:
+        payload = {
+            "source_type": source_type,
+            "scale_tier": scale_info["scale_tier"],
+            "sector": str(cfg.get("sector") or "unknown"),
+            "title": title,
+            "tenant_internal_roles": list(cfg.get("internal_roles") or []),
+            "allowed_role_specialties": list(ROLE_SPECIALTIES),
+            "line_items": [
+                {
+                    "item_order": li.get("item_order") or (i + 1),
+                    "designation": str(li.get("designation") or "")[:350],
+                    "technical_specs": str(li.get("technical_specs") or "")[:240] or None,
+                    "quantity": li.get("quantity"),
+                    "unit": li.get("unit"),
+                }
+                for i, li in enumerate(chunk)
+            ],
+            "dce_excerpts": [str(ex)[:1800] for ex in (dce_excerpts or [])[:8]],
+        }
+        res = await caller(
+            system_instruction=COST_ARCHETYPE_AND_WBS_SYSTEM_PROMPT,
+            user_payload="DOSSIER_A_DECOMPOSER:\n" + json.dumps(payload, ensure_ascii=False, indent=2),
+            model=model,
+            max_output_tokens=3500,
+            temperature=0.1,
+            timeout_s=int(cfg.get("timeout_s") or 35),
+            config=cfg,
+        )
+        used_model = res.get("model") or used_model
+        tot_in += int(res.get("input_tokens") or 0)
+        tot_out += int(res.get("output_tokens") or 0)
+        tot_cost += float(res.get("cost_usd") or 0.0)
+        tot_lat += int(res.get("latency_ms") or 0)
+        parsed = res.get("parsed")
+        if isinstance(parsed, dict):
+            if not base_plan:
+                base_plan = dict(parsed)
+            merged_lines.extend(list(parsed.get("lines") or []))
+
+    if base_plan:
+        base_plan["lines"] = merged_lines
         return {
-            "plan": parsed,
-            "model": res.get("model") or model,
-            "input_tokens": int(res.get("input_tokens") or 0),
-            "output_tokens": int(res.get("output_tokens") or 0),
-            "cost_usd": float(res.get("cost_usd") or 0.0),
-            "latency_ms": int(res.get("latency_ms") or 0),
+            "plan": base_plan,
+            "model": used_model,
+            "input_tokens": tot_in,
+            "output_tokens": tot_out,
+            "cost_usd": round(tot_cost, 6),
+            "latency_ms": tot_lat,
         }
     return {"plan": {}, "model": model, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "latency_ms": 0}
 
@@ -2158,13 +2265,15 @@ async def ground_top_lines_via_web(
     created_by_email: Optional[str] = None,
     search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Tuple[List[Dict[str, Any]], int, int]:
-    """Reuse fresh verified/grounded SupplierPriceEvidence first, then run capped spend-ranked google_search."""
+    """Reuse fresh verified/grounded SupplierPriceEvidence (this tender + cross-tender catalog), then run capped spend-ranked google_search."""
     from datetime import datetime, timedelta, timezone
+    from src.engine.agent.price_research import lookup_tenant_historical_evidence
 
     cfg = config or {}
     fx_rates = _resolve_fx_rates(cfg)
-    max_queries = max(0, min(int(cfg.get("cost_grounding_max_web_queries") or 3), 5))
+    max_queries = max(0, min(int(cfg.get("cost_grounding_max_web_queries") or 6), 12))
     ttl_days = max(1, min(int(cfg.get("price_evidence_ttl_days") or 30), 365))
+    catalog_ttl_days = max(ttl_days, int(cfg.get("catalog_price_ttl_days") or 180))
     allow_web = bool(cfg.get("price_research_enabled", False)) or (search_caller is not None)
     search_model = str(cfg.get("price_research_model") or "gemini-3.6-flash")
     fallback_model = str(cfg.get("fallback_model") or "gemini-3.5-flash-lite")
@@ -2196,6 +2305,37 @@ async def ground_top_lines_via_web(
         for r in all_rows
         if r.get("line_order") is not None and _is_fresh_cache_row(r)
     }
+
+    # Tier-2 Cross-Tender Tenant Quote Memory: reuse verified/grounded prices from past tenders before hitting web!
+    for idx_i, li in enumerate(line_items or [], start=1):
+        lo = int(li.get("item_order") or idx_i)
+        if lo in cached_lines:
+            continue
+        q_txt = " ".join(filter(None, [str(li.get("designation") or ""), str(li.get("technical_specs") or "")])).strip()
+        if not q_txt:
+            continue
+        try:
+            hist_hits = await lookup_tenant_historical_evidence(
+                session,
+                tenant_id=tenant_id,
+                query_text=q_txt,
+                exclude_portal_id=portal_id,
+                ttl_days=catalog_ttl_days,
+                limit=3,
+            )
+            if hist_hits:
+                for hh in hist_hits:
+                    row_copy = dict(hh)
+                    row_copy["line_order"] = lo
+                    src_pid = hh.get("catalog_source_portal_id")
+                    prev_note = str(row_copy.get("notes") or "")
+                    if f"[CATALOG_REUSE: #{src_pid}]" not in prev_note:
+                        row_copy["notes"] = (f"[CATALOG_REUSE: #{src_pid}] " + prev_note).strip()
+                    all_rows.append(row_copy)
+                cached_lines.add(lo)
+        except Exception as _hist_exc:
+            logger.debug("[cost_grounding] cross-tender catalog lookup skipped: %s", _hist_exc)
+
     web_cached = len(cached_lines)
     web_executed = 0
 

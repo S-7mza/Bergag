@@ -49,8 +49,8 @@ def parse_pages_spec(raw: Optional[str], total_pages: int) -> List[int]:
     return sorted(pages[:_MAX_VISION_PAGES])
 
 
-def pick_bpde_pdf_from_zip(zip_path: Path, filename_hint: Optional[str] = None) -> Tuple[str, bytes]:
-    """Select the most likely BPDE-bearing PDF inside a tender ZIP archive."""
+def pick_all_bpde_pdfs_from_zip(zip_path: Path, filename_hint: Optional[str] = None) -> List[Tuple[str, bytes]]:
+    """Return ALL candidate PDFs inside a tender ZIP archive ordered by BPDE likelihood."""
     if not zip_path.exists():
         raise FileNotFoundError(f"Archive DCE introuvable : {zip_path.name}")
     hint_l = (filename_hint or "").strip().lower()
@@ -68,6 +68,8 @@ def pick_bpde_pdf_from_zip(zip_path: Path, filename_hint: Optional[str] = None) 
                 prio = 80
             elif "cps" in bl or "cahier" in bl:
                 prio = 60
+            elif "avis" in bl:
+                prio = 50
             elif "rc" in bl or "reglement" in bl:
                 prio = 20
             else:
@@ -76,17 +78,31 @@ def pick_bpde_pdf_from_zip(zip_path: Path, filename_hint: Optional[str] = None) 
     if not candidates:
         raise ValueError("Aucun fichier PDF trouvé dans l'archive DCE.")
     candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    return candidates[0][2], candidates[0][3]
+    return [(c[2], c[3]) for c in candidates]
+
+
+def pick_bpde_pdf_from_zip(zip_path: Path, filename_hint: Optional[str] = None) -> Tuple[str, bytes]:
+    """Select the most likely BPDE-bearing PDF inside a tender ZIP archive."""
+    return pick_all_bpde_pdfs_from_zip(zip_path, filename_hint=filename_hint)[0]
 
 
 def get_pdf_page_count(pdf_bytes: bytes) -> int:
-    import pypdfium2 as pdfium
-
-    doc = pdfium.PdfDocument(pdf_bytes)
     try:
-        return len(doc)
-    finally:
-        doc.close()
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(pdf_bytes)
+        try:
+            return len(doc)
+        finally:
+            doc.close()
+    except ImportError:
+        import fitz
+
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            return len(doc)
+        finally:
+            doc.close()
 
 
 def detect_bpde_pages(
@@ -96,27 +112,39 @@ def detect_bpde_pages(
     max_pages: int = 4,
 ) -> List[int]:
     """Auto-detect 1-based BPDE page numbers from native text layer or OCR TOC/page markers."""
-    import pypdfium2 as pdfium
-
     cap = max(1, min(_MAX_VISION_PAGES, int(max_pages or 4)))
-    doc = pdfium.PdfDocument(pdf_bytes)
-    total = len(doc)
     found: List[int] = []
+    total = 0
+    _bpde_hdr_pat = r"bordereau\s+des\s+prix|d[ée]tail\s+estimatif|\bb\.?p\.?d\.?e\b|avis\s+d['’]achat|consistance\s+de\s+la\s+prestation"
+    _bpde_col_pat = r"d[ée]signation|quantit[ée]|qt[ée]|prix\s+unitaire|unit[ée]"
     try:
-        for idx in range(total):
-            txt = (doc[idx].get_textpage().get_text_range() or "").strip()
-            if txt and re.search(
-                r"bordereau\s+des\s+prix|d[ée]tail\s+estimatif|\bb\.?p\.?d\.?e\b",
-                txt,
-                re.IGNORECASE,
-            ):
-                # Prefer real table pages over table-of-contents pages
-                if re.search(r"d[ée]signation|quantit[ée]|prix\s+unitaire|unit[ée]", txt, re.IGNORECASE):
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(pdf_bytes)
+        total = len(doc)
+        try:
+            for idx in range(total):
+                txt = (doc[idx].get_textpage().get_text_range() or "").strip()
+                if txt and re.search(_bpde_hdr_pat, txt, re.IGNORECASE) and re.search(_bpde_col_pat, txt, re.IGNORECASE):
                     found.append(idx + 1)
-            if len(found) >= cap:
-                return found
-    finally:
-        doc.close()
+                if len(found) >= cap:
+                    return found
+        finally:
+            doc.close()
+    except ImportError:
+        import fitz
+
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        total = len(doc)
+        try:
+            for idx in range(total):
+                txt = (doc[idx].get_text("text") or "").strip()
+                if txt and re.search(_bpde_hdr_pat, txt, re.IGNORECASE) and re.search(_bpde_col_pat, txt, re.IGNORECASE):
+                    found.append(idx + 1)
+                if len(found) >= cap:
+                    return found
+        finally:
+            doc.close()
 
     if found:
         return found
@@ -165,25 +193,78 @@ def render_pdf_pages_png(
     *,
     dpi: int = 180,
 ) -> List[Tuple[int, bytes]]:
-    """Render selected 1-based PDF pages to optimized PNG bytes."""
-    import pypdfium2 as pdfium
-
-    doc = pdfium.PdfDocument(pdf_bytes)
-    total = len(doc)
+    """Render selected 1-based PDF pages to optimized PNG bytes (pypdfium2 with PyMuPDF fallback)."""
     scale = max(1.0, min(3.5, float(dpi) / 72.0))
     rendered: List[Tuple[int, bytes]] = []
     try:
-        for p in pages[:_MAX_VISION_PAGES]:
-            if 1 <= int(p) <= total:
-                page = doc[int(p) - 1]
-                bitmap = page.render(scale=scale)
-                pil_img = bitmap.to_pil().convert("RGB")
-                buf = io.BytesIO()
-                pil_img.save(buf, format="PNG", optimize=True)
-                rendered.append((int(p), buf.getvalue()))
-    finally:
-        doc.close()
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(pdf_bytes)
+        total = len(doc)
+        try:
+            for p in pages[:_MAX_VISION_PAGES]:
+                if 1 <= int(p) <= total:
+                    page = doc[int(p) - 1]
+                    bitmap = page.render(scale=scale)
+                    pil_img = bitmap.to_pil().convert("RGB")
+                    buf = io.BytesIO()
+                    pil_img.save(buf, format="PNG", optimize=True)
+                    rendered.append((int(p), buf.getvalue()))
+        finally:
+            doc.close()
+    except ImportError:
+        import fitz
+
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        total = len(doc)
+        try:
+            for p in pages[:_MAX_VISION_PAGES]:
+                if 1 <= int(p) <= total:
+                    pix = doc[int(p) - 1].get_pixmap(dpi=int(dpi))
+                    rendered.append((int(p), pix.tobytes("png")))
+        finally:
+            doc.close()
     return rendered
+
+
+def compare_portal_vs_pdf_bpde(
+    portal_lines: Sequence[Dict[str, Any]],
+    pdf_lines: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Cross-check BDC portal HTML lines against signed Avis/BPDE PDF rows and flag PORTAL_PDF_CONFLICT."""
+    p_rows = [r for r in (portal_lines or []) if isinstance(r, dict)]
+    d_rows = [r for r in (pdf_lines or []) if isinstance(r, dict)]
+    if not p_rows or not d_rows:
+        return []
+    conflicts: List[Dict[str, Any]] = []
+    if len(p_rows) != len(d_rows):
+        conflicts.append({
+            "type": "PORTAL_PDF_CONFLICT",
+            "field": "row_count",
+            "portal_value": len(p_rows),
+            "pdf_value": len(d_rows),
+            "detail": f"Nombre de lignes divergent : portail={len(p_rows)} vs PDF signé={len(d_rows)}.",
+        })
+    for idx in range(min(len(p_rows), len(d_rows))):
+        pr, dr = p_rows[idx], d_rows[idx]
+        pq = pr.get("quantity") if pr.get("quantity") is not None else pr.get("qty")
+        dq = dr.get("qty") if dr.get("qty") is not None else dr.get("quantity")
+        try:
+            pq_f = float(pq) if pq is not None else None
+            dq_f = float(dq) if dq is not None else None
+        except (TypeError, ValueError):
+            pq_f = dq_f = None
+        if pq_f is not None and dq_f is not None and abs(pq_f - dq_f) > 1e-6:
+            conflicts.append({
+                "type": "PORTAL_PDF_CONFLICT",
+                "line_order": idx + 1,
+                "field": "quantity",
+                "designation": str(pr.get("designation") or dr.get("designation") or "")[:120],
+                "portal_value": pq_f,
+                "pdf_value": dq_f,
+                "detail": f"Ligne #{idx + 1} : quantité portail ({pq_f:g}) ≠ PDF signé ({dq_f:g}).",
+            })
+    return conflicts
 
 
 _VISION_SYSTEM_PROMPT = (
@@ -662,16 +743,19 @@ async def auto_verify_and_reprice_bpde(
     vision_caller: Optional[Callable[..., Any]] = None,
     stage_caller: Optional[Callable[..., Any]] = None,
     max_pages: int = 4,
+    reprice_with_stage2: bool = True,
 ) -> Dict[str, Any]:
     """Automatically run BPDE Vision verification (when OCR missed/degraded rows) followed by Stage 2 re-pricing.
 
     Never overwrites `manual_user` quantities or `manual_quote` supplier unit prices.
+    When `reprice_with_stage2=False`, Vision extracts authoritative BPDE rows and defers
+    per-line pricing to the Unified Cost Orchestrator (avoiding blind `flash-lite` guesses).
     Gracefully returns a structured status dict if the ZIP, pages, or provider are unavailable.
     """
     from datetime import datetime, timezone
 
     want_vision = needs_auto_bpde_vision(pricing_limits, source_type=source_type)
-    want_reprice = needs_auto_bpde_reprice(pricing_limits, source_type=source_type)
+    want_reprice = bool(reprice_with_stage2) and needs_auto_bpde_reprice(pricing_limits, source_type=source_type)
     merged = [dict(x) for x in (existing_overrides or []) if isinstance(x, dict)]
     meta: Dict[str, Any] = {
         "attempted_at": datetime.now(timezone.utc).isoformat(),
@@ -698,6 +782,18 @@ async def auto_verify_and_reprice_bpde(
         try:
             pdf_name, pdf_bytes = await asyncio.to_thread(pick_bpde_pdf_from_zip, zip_path, None)
             pages = await asyncio.to_thread(detect_bpde_pages, pdf_bytes, ocr_text=ocr_text, max_pages=max_pages)
+            if not pages:
+                try:
+                    all_pdfs = await asyncio.to_thread(pick_all_bpde_pdfs_from_zip, zip_path, None)
+                    for cand_name, cand_bytes in all_pdfs:
+                        if cand_name == pdf_name:
+                            continue
+                        cand_pages = await asyncio.to_thread(detect_bpde_pages, cand_bytes, ocr_text=ocr_text, max_pages=max_pages)
+                        if cand_pages:
+                            pdf_name, pdf_bytes, pages = cand_name, cand_bytes, cand_pages
+                            break
+                except Exception:
+                    pass
             meta["pdf_file"] = pdf_name
             if not pages:
                 meta["vision_status"] = "pages_not_found"
@@ -737,7 +833,7 @@ async def auto_verify_and_reprice_bpde(
                             reconciled_lines.append(ov_r)
                     vision_lines_candidate = reconciled_lines
                     meta["vision_status"] = "ok"
-                    want_reprice = any(
+                    want_reprice = bool(reprice_with_stage2) and any(
                         r.get("qty") is not None and not (str(r.get("pu_source") or "").lower() == "manual_quote" and r.get("pu_ht") is not None)
                         for r in vision_lines_candidate
                     )

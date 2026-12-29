@@ -73,9 +73,11 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     # Live Gemini google_search Moroccan supplier price research (off until enabled in admin config)
     "price_research_enabled": False,
     "price_research_model": "gemini-3.6-flash",
-    # Unified Grounded Costing & WBS Engine (v3.1) — Moroccan PME internal cost grid (HT/day)
+    # Unified Grounded Costing & WBS Engine (v3.2) — Moroccan PME internal cost grid (HT/day)
     "cost_grounding_enabled": True,
-    "cost_grounding_max_web_queries": 3,
+    "cost_grounding_max_web_queries": 6,
+    "bpde_pdf_max_lines": 20,
+    "apply_wholesale_channel_bridge": True,
     "fx_to_mad": {"MAD": 1.0, "USD": 10.0, "EUR": 10.8},
     "tjm_grid_ht": {
         "junior": 600.0,

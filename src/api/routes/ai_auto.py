@@ -1228,83 +1228,9 @@ async def run_ai_auto_analysis(
                 logger.debug(f"Documents Hub match skipped during V3 run for #{portal_id}: {_hub_exc}")
             prebid_grounded_cost = None
             prebid_cg_metrics: Dict[str, Any] = {}
-            if bool(cfg.get("cost_grounding_enabled", True)):
-                try:
-                    from src.engine.v3.cost_grounding import (
-                        compute_grounded_cost_scenarios,
-                        extract_cost_grounding_plan,
-                        ground_top_lines_via_web,
-                        select_high_signal_dce_excerpts,
-                    )
-                    _li_dicts = [
-                        {
-                            "item_order": getattr(it, "item_order", i + 1),
-                            "designation": str(getattr(it, "designation", None) or ""),
-                            "technical_specs": str(getattr(it, "technical_specs", None) or getattr(it, "description", None) or "").strip()[:240] or None,
-                            "quantity": float(getattr(it, "quantity", 1) or 1),
-                            "unit": getattr(it, "unit", None),
-                        }
-                        for i, it in enumerate(getattr(t, "line_items", None) or [])
-                    ]
-                    _dce_excerpts = select_high_signal_dce_excerpts(dce_bundle, max_excerpts=8, snippet_chars=900)
-                    _plan_res = await extract_cost_grounding_plan(
-                        title=str(getattr(t, "title", None) or ""),
-                        source_type=source_type,
-                        line_items=_li_dicts,
-                        dce_excerpts=_dce_excerpts,
-                        config=cfg,
-                    )
-                    _plan = _plan_res.get("plan") or {"lines": []}
-                    _ev_rows, _w_exec, _w_cached = await ground_top_lines_via_web(
-                        session,
-                        tenant_id=tenant_id,
-                        portal_id=portal_id,
-                        plan=_plan,
-                        line_items=_li_dicts,
-                        config=cfg,  # Uses real price_research_enabled (capped at 3 unique queries, cached in DB!)
-                        created_by_email=user.email,
-                    )
-                    _sim_amts = sorted(
-                        float(a.get("amount_ttc") or a.get("amount") or 0)
-                        for a in ((similarity_data or {}).get("similar_awards") or [])
-                        if float(a.get("amount_ttc") or a.get("amount") or 0) > 0
-                    )
-                    _p25 = _sim_amts[len(_sim_amts) // 4] if len(_sim_amts) >= 3 else None
-                    _p50 = _sim_amts[len(_sim_amts) // 2] if len(_sim_amts) >= 3 else None
-                    _p75 = _sim_amts[(len(_sim_amts) * 3) // 4] if len(_sim_amts) >= 3 else None
-                    prebid_grounded_cost = compute_grounded_cost_scenarios(
-                        line_items=_li_dicts,
-                        plan=_plan,
-                        evidence_rows=_ev_rows,
-                        config=cfg,
-                        source_type=source_type,
-                        title=str(getattr(t, "title", None) or ""),
-                        delivery_location=str(getattr(t, "execution_place", None) or getattr(t, "delivery_location", None) or ""),
-                        comparable_count=len(_sim_amts),
-                        comparable_p25_ttc=_p25,
-                        comparable_p50_ttc=_p50,
-                        comparable_p75_ttc=_p75,
-                        web_queries_executed=_w_exec,
-                        web_queries_cached=_w_cached,
-                        ao_estimation_mad=float(ao_detail.estimation_mad) if (ao_detail and getattr(ao_detail, "estimation_mad", None)) else None,
-                        ao_caution_provisoire_mad=float(ao_detail.caution_provisoire_mad) if (ao_detail and getattr(ao_detail, "caution_provisoire_mad", None)) else None,
-                        dce_text=_dce_all_txt,
-                    ).model_dump()
-                    prebid_cg_metrics = {
-                        "model": _plan_res.get("model"),
-                        "in": int(_plan_res.get("input_tokens") or 0),
-                        "out": int(_plan_res.get("output_tokens") or 0),
-                        "cost_usd": round(float(_plan_res.get("cost_usd") or 0.0), 6),
-                        "latency_ms": int(_plan_res.get("latency_ms") or 0),
-                        "evidence_tier": prebid_grounded_cost.get("overall_evidence_tier"),
-                        "price_confidence_score": prebid_grounded_cost.get("price_confidence_score"),
-                        "web_executed": _w_exec,
-                        "web_cached": _w_cached,
-                    }
-                except Exception as _cg_exc:
-                    logger.warning(f"Pre-bid grounded cost skipped for #{portal_id}: {_cg_exc}")
             # Load any verified Vision/manual BPDE overrides so re-runs preserve user corrections
             _bpde_overrides_run: List[Dict[str, Any]] = []
+            _pr_run = None
             try:
                 from src.models.preparation import TenderPreparation as _TP
                 _pr_run = (
@@ -1318,6 +1244,11 @@ async def run_ai_auto_analysis(
                     ]
             except Exception:
                 _bpde_overrides_run = []
+            from src.engine.v3.cost_orchestrator import (
+                extract_structured_tables_from_archive,
+                run_unified_cost_orchestration,
+            )
+            _structured_tables_run = extract_structured_tables_from_archive(raw_archive_result, dce_bundle)
             try:
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
@@ -1333,6 +1264,8 @@ async def run_ai_auto_analysis(
                     hub_compliance_matrix=hub_matrix,
                     grounded_cost=prebid_grounded_cost,
                     bpde_overrides=_bpde_overrides_run or None,
+                    structured_tables=_structured_tables_run or None,
+                    defer_bpde_reprice=True,
                     zip_path=ATTACHMENTS_CACHE_DIR / f"tender_{int(portal_id)}.zip",
                 )
             except Exception as exc:
@@ -1375,40 +1308,52 @@ async def run_ai_auto_analysis(
                 "profile_name": (getattr(active_profile, "name", None) or getattr(active_profile, "profile_id", None)) if active_profile else None,
                 "target_margin_pct": payload.target_margin_pct,
             }
-            # Auto-run per-BPDE PDF-grounded breakdown right after OCR & Vision BPDE are finalized!
+            # Unified post-BPDE Cost Orchestrator: grounds ALL real BPDE lines (Tier 1..5), writes back to
+            # pricing_limits + commercial_analysis + grounded_cost, and reconciles invariants in one pass!
             _bpde_line_plans_merged: Dict[str, Any] = {}
             _bpde_line_metrics: Dict[str, Any] = {}
-            _bpde_lines_now = list(((report_v3.get("pricing_limits") or {}).get("bpde_lines")) or [])
-            if _bpde_lines_now and ((dce_bundle or {}).get("files_included") or []):
-                try:
-                    from src.engine.v3.bpde_line_grounder import (
-                        analyze_all_bpde_lines_from_pdfs,
-                        attach_bpde_line_plans_to_grounded_cost,
+            try:
+                _existing_lp = {}
+                if _pr_run and isinstance(_pr_run.analysis_meta, dict):
+                    _existing_lp = _pr_run.analysis_meta.get("bpde_line_plans") or {}
+                _full_dce_for_bpde = dce_bundle
+                if raw_archive_result is not None and source_type == "ao":
+                    _full_dce_for_bpde = slice_extracted_result_for_prompt(
+                        raw_archive_result, zip_name=zip_path.name, max_chars=80000, source_type=source_type
                     )
-                    _existing_lp = {}
-                    if '_pr_run' in locals() and _pr_run and isinstance(_pr_run.analysis_meta, dict):
-                        _existing_lp = _pr_run.analysis_meta.get("bpde_line_plans") or {}
-                    _full_dce_for_bpde = dce_bundle
-                    if raw_archive_result is not None and source_type == "ao":
-                        _full_dce_for_bpde = slice_extracted_result_for_prompt(
-                            raw_archive_result, zip_name=zip_path.name, max_chars=80000, source_type=source_type
-                        )
-                    _bpde_line_plans_merged, _bpde_line_metrics = await analyze_all_bpde_lines_from_pdfs(
-                        dce_bundle=_full_dce_for_bpde,
-                        bpde_lines=_bpde_lines_now,
-                        existing_plans=_existing_lp,
-                        title=str(getattr(t, "title", None) or ""),
-                        config=cfg,
-                        max_lines=6,
-                    )
-                    if _bpde_line_plans_merged:
-                        report_v3["grounded_cost"] = attach_bpde_line_plans_to_grounded_cost(
-                            report_v3.get("grounded_cost"),
-                            _bpde_line_plans_merged,
-                        )
-                        stage_metrics_store["bpde_line_pdf"] = _bpde_line_metrics
-                except Exception as _blp_exc:
-                    logger.warning("Auto per-BPDE PDF analysis skipped for #%s: %s", portal_id, _blp_exc)
+                _orch_overrides_in = v3_res.get("bpde_overrides_merged") or _bpde_overrides_run
+                _orch_res = await run_unified_cost_orchestration(
+                    session,
+                    tenant_id=tenant_id,
+                    portal_id=int(portal_id),
+                    tender=t,
+                    source_type=source_type,
+                    ao_detail=ao_detail,
+                    dce_bundle=_full_dce_for_bpde,
+                    report_v3=report_v3,
+                    similarity_data=similarity_data,
+                    active_profile=active_profile,
+                    base_cfg=cfg,
+                    existing_overrides=_orch_overrides_in,
+                    existing_line_plans=_existing_lp,
+                    raw_archive_result=raw_archive_result,
+                    target_margin_pct=payload.target_margin_pct,
+                    created_by_email=user.email,
+                )
+                report_v3 = _orch_res["report"]
+                _bpde_line_plans_merged = _orch_res.get("bpde_line_plans") or {}
+                if _orch_res.get("bpde_overrides_merged"):
+                    v3_res["bpde_overrides_merged"] = _orch_res["bpde_overrides_merged"]
+                _orch_m = _orch_res.get("metrics") or {}
+                prebid_cg_metrics = dict(_orch_m.get("cost_grounding") or {})
+                _bpde_line_metrics = dict(_orch_m.get("bpde_line_pdf") or {})
+                if prebid_cg_metrics:
+                    stage_metrics_store["cost_grounding"] = prebid_cg_metrics
+                if _bpde_line_metrics:
+                    stage_metrics_store["bpde_line_pdf"] = _bpde_line_metrics
+                stage_metrics_store["cost_orchestrator"] = _orch_m
+            except Exception as _blp_exc:
+                logger.warning("Unified cost orchestration skipped for #%s: %s", portal_id, _blp_exc)
 
             # Auto-verify required documents against full PDFs (in-memory slice — zero re-OCR!)
             # Vector indexing & embeddings are deferred to BackgroundTasks after the response is returned.
@@ -2873,23 +2818,34 @@ async def _resolve_base_bpde_lines_for_tender(
         li_rows = []
 
     if li_rows and len(li_rows) >= len(best_lines):
-        db_lines: List[Dict[str, Any]] = []
-        for li in li_rows:
-            des = str(getattr(li, "designation", "") or "").strip()
-            m_ref = _re.search(r"r[ée]f[ée]rence\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\s/\-]{1,24})", des, _re.IGNORECASE)
-            ref_val = _re.sub(r"\s+", " ", m_ref.group(1)).strip() if m_ref else f"L{getattr(li, 'item_order', len(db_lines) + 1)}"
-            qty_raw = getattr(li, "quantity", None)
-            unit_raw = str(getattr(li, "unit", "") or "").strip() or None
-            db_lines.append({
-                "ref": ref_val[:40],
-                "designation": des[:160],
-                "unit": unit_raw,
-                "qty": float(qty_raw) if qty_raw is not None else None,
-                "qty_ocr_status": "ok",
-            })
-        if len(db_lines) > len(best_lines) or best_source == "NONE":
-            best_lines = db_lines
-            best_source = "DB_LINE_ITEMS"
+        from src.engine.v3.pricing_limits import is_synthetic_ao_placeholder_line_items
+        from src.models.tender import Tender as _TenderModel
+
+        _t_meta = (
+            await session.execute(
+                select(_TenderModel.source_type, _TenderModel.title).where(_TenderModel.portal_id == int(portal_id))
+            )
+        ).first()
+        _st_val = str(_t_meta[0] if _t_meta else "bdc")
+        _tt_val = str(_t_meta[1] if _t_meta else "")
+        if not is_synthetic_ao_placeholder_line_items(li_rows, source_type=_st_val, title=_tt_val):
+            db_lines: List[Dict[str, Any]] = []
+            for li in li_rows:
+                des = str(getattr(li, "designation", "") or "").strip()
+                m_ref = _re.search(r"r[ée]f[ée]rence\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\s/\-]{1,24})", des, _re.IGNORECASE)
+                ref_val = _re.sub(r"\s+", " ", m_ref.group(1)).strip() if m_ref else f"L{getattr(li, 'item_order', len(db_lines) + 1)}"
+                qty_raw = getattr(li, "quantity", None)
+                unit_raw = str(getattr(li, "unit", "") or "").strip() or None
+                db_lines.append({
+                    "ref": ref_val[:40],
+                    "designation": des[:160],
+                    "unit": unit_raw,
+                    "qty": float(qty_raw) if qty_raw is not None else None,
+                    "qty_ocr_status": "ok",
+                })
+            if len(db_lines) > len(best_lines) or best_source == "NONE":
+                best_lines = db_lines
+                best_source = "DB_LINE_ITEMS"
 
     if for_restore and best_lines:
         cleaned: List[Dict[str, Any]] = []

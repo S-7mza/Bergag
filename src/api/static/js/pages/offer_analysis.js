@@ -1073,6 +1073,16 @@ function offerAnalysisPage(portalId) {
             return 'Non précisé';
         },
 
+        puSourceLabel(src) {
+            const k = String(src || '').toLowerCase();
+            if (k === 'manual_quote') return 'Devis vérifié';
+            if (k === 'tenant_catalog_quote') return 'Catalogue interne';
+            if (k === 'web_wholesale_grounded') return 'Web gros/import';
+            if (k === 'pdf_wbs_3d') return 'WBS PDF 3D';
+            if (k === 'web_snippet_fallback') return 'Web indicatif';
+            return 'RFQ / Est. IA';
+        },
+
         pmCountryLabel(ws) {
             const c = String(ws?.source_country || '').trim();
             if (!ws?.is_international_fallback || c.toLowerCase() === 'maroc') {

@@ -46,7 +46,7 @@ def build_stage1_audit_system_prompt() -> str:
         '"price_nature":"ferme|revisable|mixte|unknown","payment_cadence_days":int_or_null,"billing_cadence":"single_delivery|monthly|quarterly|semi_annual|milestone|unknown","execution_days":int_or_null,"payment_delay_after_invoice_days":int_or_null,"warranty_months":int_or_null,'
         '"caution_provisoire_mad":number_or_null,"caution_definitive_pct":number_or_null,"retenue_garantie_pct":number_or_null,'
         '"penalty_per_day_mad":number_or_null,"penalty_cap_pct":number_or_null,'
-        '"bpde_lines":[{"ref":"<=20 car.","designation":"<=80 car.","qty":number_or_null,"qty_ocr_status":"ok|missing_verify_pdf|ambiguous"}],'
+        '"bpde_lines":[{"ref":"<=20 car.","designation":"<=160 car.","unit":"string ou null","lot":"string ou null","tva_rate":number_or_null,"qty":number_or_null,"qty_ocr_status":"ok|missing_verify_pdf|ambiguous"}],'
         '"missing_or_ambiguous_fields":["<=80 car."]},'
         '"conflicts":["<=100 car."],'
         '"coverage":{"files_read":["string"],"gaps":["string"]},'
@@ -268,7 +268,14 @@ def build_manual_v3_context_block(
     raw_texts = [str(f.get("text") or "") for f in files_inc if f.get("text")]
     ocr_joined_low = " ".join(raw_texts)[:16000].lower()
     try:
-        has_extracted_bpde = bool(getattr(tender, "line_items", None))
+        from src.engine.v3.pricing_limits import is_synthetic_ao_placeholder_line_items
+
+        _raw_li = list(getattr(tender, "line_items", None) or [])
+        has_extracted_bpde = bool(_raw_li) and not is_synthetic_ao_placeholder_line_items(
+            _raw_li,
+            source_type=source_type,
+            title=title,
+        )
     except Exception:
         has_extracted_bpde = False
     if not has_extracted_bpde:

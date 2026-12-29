@@ -48,6 +48,7 @@ Utilise Google Search pour rechercher le prix actuel de la référence produit d
 Règles strictes :
 - Sépare clairement "exact" (même marque/format/quantité par boîte) de "equivalent".
 - Indique `currency` (`MAD|EUR|USD`) et `tax_basis` (`HT|TTC|UNKNOWN`) exactement tel qu'affiché.
+- Qualifie impérativement `price_tier` (`b2c_retail|local_wholesale|tier1_distributor|oem_msrp|import_exworks`) et `moq` (quantité min. si indiquée) ; ne confonds jamais un prix vitrine B2C (Jumia, Electroplanet, UltraPC) avec un tarif grossiste/distributeur agréé.
 - Ne fabrique JAMAIS de prix, fournisseur ni URL.
 - Retourne UNIQUEMENT un JSON valide :
 {
@@ -60,6 +61,8 @@ Règles strictes :
       "price_raw": number_or_null,
       "currency": "MAD|EUR|USD",
       "tax_basis": "HT|TTC|UNKNOWN",
+      "price_tier": "b2c_retail|local_wholesale|tier1_distributor|oem_msrp|import_exworks",
+      "moq": number_or_null,
       "market_scope": "morocco|international_fallback",
       "source_country": "Maroc|États-Unis|France|...",
       "availability": "in_stock|on_order|out_of_stock|unknown",
@@ -298,6 +301,22 @@ def sanitize_grounded_offers(
             prefixes.append(f"[PACK: {pq_str} {pack_unit_raw}]")
         if prefixes:
             notes_raw = (" ".join(prefixes) + " " + notes_raw).strip()
+        raw_tier = str(item.get("price_tier") or "").strip().lower()
+        price_tier = raw_tier if raw_tier in (
+            "b2c_retail",
+            "local_wholesale",
+            "tier1_distributor",
+            "oem_msrp",
+            "import_exworks",
+        ) else None
+        moq_val: Optional[int] = None
+        if item.get("moq") is not None:
+            try:
+                _m = int(float(item.get("moq")))
+                if _m > 0:
+                    moq_val = _m
+            except (TypeError, ValueError):
+                moq_val = None
         cleaned.append({
             "query_ref": query_ref[:255],
             "supplier_name": supplier,
@@ -313,6 +332,8 @@ def sanitize_grounded_offers(
             "source_url": eff_url,
             "source_domain": eff_domain,
             "source_kind": source_kind,
+            "price_tier": price_tier,
+            "moq": moq_val,
             "verification_status": verification,
             "notes": (notes_raw[:600]) or None,
         })
@@ -421,6 +442,7 @@ Indique pour chaque distributeur trouvé :
 - Le nom du distributeur et son site web
 - Le titre exact du produit / référence fabricant (ajoute les équivalences cm/inch si pertinent, ex: 10×14" = 26×36 cm)
 - Le prix exact affiché en MAD/DH et s'il est HT, TTC ou non précisé
+- Le niveau commercial du prix (`b2c_retail` si boutique grand public/e-commerce type Jumia/Electroplanet, `local_wholesale` si grossiste B2B, `tier1_distributor` si distributeur officiel/importateur agréé, `oem_msrp` si tarif catalogue fabricant) et la quantité minimale (MOQ) si indiquée
 - La disponibilité (en stock, sur commande, rupture, non précisé)
 - Si le match est exact ou équivalent
 Sois complet : cite tous les distributeurs marocains pertinents trouvés. N'invente aucun prix ni aucun site."""
@@ -432,6 +454,7 @@ Indique pour chaque offre trouvée :
 - Le nom du fournisseur, le pays exact (ex: France, Allemagne, Royaume-Uni, États-Unis) et son site web
 - Le titre exact du produit et le conditionnement (ex: boîte de 150)
 - Le prix exact affiché avec la devise (USD/EUR) et HT/TTC/non précisé
+- Le niveau commercial (`import_exworks` / `oem_msrp` / `tier1_distributor` / `b2c_retail`) et la quantité minimale (MOQ) si mentionnée
 - La disponibilité (en stock, sur commande, rupture, non précisé)
 - Si le match est exact ou équivalent
 N'invente aucun prix ni aucun site."""
@@ -442,6 +465,7 @@ Règles strictes :
 - Ne fabrique JAMAIS un prix, fournisseur, devise ou URL absent du texte.
 - Pour `source_url`, utilise l'URL présente dans le texte ou `https://<domaine_verifie>/` si le domaine vérifié correspond au fournisseur. Sinon `null`.
 - Indique `currency` (`MAD|EUR|USD`) et `tax_basis` (`HT|TTC|UNKNOWN`) exactement tel que mentionné (`UNKNOWN` si non précisé).
+- Renseigne `price_tier` (`b2c_retail|local_wholesale|tier1_distributor|oem_msrp|import_exworks`) selon le canal commercial du fournisseur, et `moq` (entier >= 1 ou `null`) si un minimum de commande est indiqué.
 - Renseigne `pack_qty` et `pack_unit` si le prix correspond à un lot/conditionnement (ex: carton de 5 ramettes -> `pack_qty: 5, pack_unit: "ramette"`, boîte de 150 films -> `pack_qty: 150, pack_unit: "film"`). Sinon `null`.
 - Pour `market_scope`: `"morocco"` si distributeur au Maroc / prix MAD, sinon `"international_fallback"` avec `source_country` exact.
 - Retourne UNIQUEMENT un JSON valide :
@@ -455,6 +479,8 @@ Règles strictes :
       "price_raw": number_or_null,
       "currency": "MAD|EUR|USD",
       "tax_basis": "HT|TTC|UNKNOWN",
+      "price_tier": "b2c_retail|local_wholesale|tier1_distributor|oem_msrp|import_exworks",
+      "moq": integer_or_null,
       "market_scope": "morocco|international_fallback",
       "source_country": "Maroc|États-Unis|France|...",
       "availability": "in_stock|on_order|out_of_stock|unknown",
@@ -720,6 +746,8 @@ def serialize_evidence(row: SupplierPriceEvidence) -> Dict[str, Any]:
         "source_url": row.source_url,
         "source_domain": row.source_domain,
         "source_kind": row.source_kind,
+        "price_tier": getattr(row, "price_tier", None),
+        "moq": getattr(row, "moq", None),
         "verification_status": row.verification_status,
         "is_selected": row.is_selected,
         "notes": row.notes,
@@ -805,3 +833,68 @@ async def list_price_evidence(
         "items": items,
         "summary": summarize_evidence_prices(items),
     }
+
+
+def _tokenize_product_text(text: str) -> Set[str]:
+    """Normalize SKU/designation text into meaningful tokens for cross-tender quote matching."""
+    stop = {
+        "de", "du", "des", "la", "le", "les", "et", "ou", "en", "au", "aux", "pour", "avec",
+        "sans", "sur", "par", "fourniture", "livraison", "installation", "acquisition", "lot",
+        "type", "modele", "marque", "unite", "piece", "pieces",
+    }
+    raw = re.findall(r"[a-z0-9]{2,}", (text or "").lower())
+    return {tok for tok in raw if tok not in stop}
+
+
+async def lookup_tenant_historical_evidence(
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    query_text: str,
+    exclude_portal_id: Optional[int] = None,
+    ttl_days: int = 180,
+    min_overlap: float = 0.45,
+    limit: int = 5,
+) -> List[Dict[str, Any]]:
+    """Tier-2 Cross-Tender Price Memory: reuse fresh verified quotes & grounded web prices across tenders."""
+    from datetime import timedelta
+
+    q_tokens = _tokenize_product_text(query_text)
+    if not q_tokens:
+        return []
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(ttl_days)))
+    stmt = select(SupplierPriceEvidence).where(
+        SupplierPriceEvidence.tenant_id == tenant_id,
+        SupplierPriceEvidence.verification_status.in_(("VERIFIED_QUOTE", "USER_QUOTE", "GROUNDED_WEB")),
+        SupplierPriceEvidence.price_ht_normalized.is_not(None),
+        SupplierPriceEvidence.checked_at >= cutoff,
+    )
+    if exclude_portal_id is not None:
+        stmt = stmt.where(SupplierPriceEvidence.portal_id != int(exclude_portal_id))
+    stmt = stmt.order_by(desc(SupplierPriceEvidence.is_selected), desc(SupplierPriceEvidence.checked_at)).limit(250)
+    rows = (await session.execute(stmt)).scalars().all()
+
+    scored: List[tuple[float, int, Dict[str, Any]]] = []
+    q_low = (query_text or "").lower()
+    for r in rows:
+        cand_txt = " ".join(filter(None, [r.model_ref, r.product_title, r.query_ref]))
+        c_tokens = _tokenize_product_text(cand_txt)
+        if not c_tokens:
+            continue
+        inter = q_tokens & c_tokens
+        union = q_tokens | c_tokens
+        jaccard = len(inter) / max(1, len(union))
+        contain = len(inter) / max(1, min(len(q_tokens), len(c_tokens)))
+        exact_model = bool(r.model_ref and len(r.model_ref.strip()) >= 4 and r.model_ref.strip().lower() in q_low)
+        score = 1.0 if exact_model else max(jaccard, 0.85 * contain)
+        if score < min_overlap:
+            continue
+        verif_pri = 2 if str(r.verification_status or "").upper() in ("VERIFIED_QUOTE", "USER_QUOTE") else 1
+        d = serialize_evidence(r)
+        d["catalog_match_score"] = round(score, 3)
+        d["catalog_source_portal_id"] = int(r.portal_id)
+        scored.append((score, verif_pri, d))
+
+    scored.sort(key=lambda t: (t[1], t[0]), reverse=True)
+    return [d for _, _, d in scored[:limit]]
