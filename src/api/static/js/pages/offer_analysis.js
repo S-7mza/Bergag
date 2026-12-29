@@ -2817,10 +2817,52 @@ function offerAnalysisPage(portalId) {
             if (!id) return;
             try {
                 const res = await window.BergagAPI.patch(`/api/tenders/${this.portalId}/price-evidence/${id}/select`, {});
-                if (res.ok) {
-                    await this.loadPriceEvidence();
-                    Alpine.store('app')?.showToast?.('Référence prix retenue (reprise dans Calcul_Interne.xlsx).', 'success');
+                if (!res.ok) return;
+                const data = await res.json().catch(() => ({}));
+                await this.loadPriceEvidence();
+
+                // Harmonize: immediately propagate the retained supplier quote's HT price into the matching BPDE line,
+                // Cost Waterfall, Selling Price Scenarios, Line Grounder, and Top KPIs!
+                const item = data?.item || (this.priceEvidence || []).find((e) => e.id === id);
+                const unitHt = Number(item?.unit_ht_mad);
+                const bpdeLines = Array.isArray(this.pricingLimits?.bpde_lines) ? this.pricingLimits.bpde_lines : [];
+                if (Number.isFinite(unitHt) && unitHt > 0 && bpdeLines.length > 0) {
+                    let targetIdx = 0;
+                    if (bpdeLines.length > 1) {
+                        const lo = Number(item?.line_order || 0);
+                        if (lo >= 1 && lo <= bpdeLines.length) {
+                            targetIdx = lo - 1;
+                        } else if (this.bpdeSimIdx >= 0 && this.bpdeSimIdx < bpdeLines.length) {
+                            targetIdx = this.bpdeSimIdx;
+                        }
+                    }
+                    const ln = bpdeLines[targetIdx];
+                    if (ln && ln.ref) {
+                        const supplierLabel = [item.supplier_name, item.query_ref].filter(Boolean).join(' · ');
+                        const note = (`Retenu : ${supplierLabel}`).slice(0, 160);
+                        await this._persistBpdeOverrides([{
+                            ref: String(ln.ref).trim(),
+                            designation: ln.designation || '',
+                            unit: ln.unit || null,
+                            qty: ln.qty != null ? Number(ln.qty) : null,
+                            pu_ht: Math.round(unitHt),
+                            pu_source: 'manual_quote',
+                            page: ln.page != null ? Number(ln.page) : null,
+                            source: 'supplier_evidence',
+                            note,
+                        }], 'manual');
+                        if (this.bpdeSimIdx === targetIdx) {
+                            this.bpdeSimDraftPuHt = Math.round(unitHt);
+                            this.bpdeSimDraftNote = note;
+                        }
+                        Alpine.store('app')?.showToast?.(
+                            `Prix retenu (${this.formatMad(Math.round(unitHt))} HT · ${item.supplier_name || 'Fournisseur'}) appliqué au BPDE, scénarios et devis.`,
+                            'success'
+                        );
+                        return;
+                    }
                 }
+                Alpine.store('app')?.showToast?.('Référence prix retenue (reprise dans Calcul_Interne.xlsx).', 'success');
             } catch {}
         },
 
