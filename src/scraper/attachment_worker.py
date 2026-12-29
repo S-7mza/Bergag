@@ -158,31 +158,40 @@ def _correct_orientation_and_ocr(pil_img: "Image.Image") -> Tuple[str, int]:
         text = pytesseract.image_to_string(upright, lang="fra+ara", config="--psm 3").strip()
         return text, applied_rotation
 
-    # Fallback when OSD is unavailable or low-confidence (e.g. short upside-down Avis)
+    # Fallback when OSD is unavailable or low-confidence (e.g. short upside-down Avis).
+    # Reuse extracted text directly (avoid redundant final image_to_string pass) and
+    # short-circuit 180° when 0° is already clearly readable (CamScanner/normal scans).
     best_deg = 0
     best_score = -1.0
+    best_text = ""
     for deg in (0, 180):
         candidate = _rotate_clockwise_pil(gray, deg)
         try:
-            score, _ = _score_ocr_readability(candidate)
+            score, cand_text = _score_ocr_readability(candidate)
         except Exception:
-            score = -1.0
+            score, cand_text = -1.0, ""
         if score > best_score:
             best_score = score
             best_deg = deg
+            best_text = cand_text
+        if deg == 0 and best_score >= 65.0 and len(best_text.strip()) >= 40:
+            return best_text.strip(), 0
 
     # If both 0 and 180 produced weak readability, also check 90 and 270
     if best_score < 35.0:
         for deg in (90, 270):
             candidate = _rotate_clockwise_pil(gray, deg)
             try:
-                score, _ = _score_ocr_readability(candidate)
+                score, cand_text = _score_ocr_readability(candidate)
             except Exception:
-                score = -1.0
+                score, cand_text = -1.0, ""
             if score > best_score:
                 best_score = score
                 best_deg = deg
+                best_text = cand_text
 
+    if best_text.strip():
+        return best_text.strip(), best_deg
     upright = _rotate_clockwise_pil(gray, best_deg)
     text = pytesseract.image_to_string(upright, lang="fra+ara", config="--psm 3").strip()
     return text, best_deg
@@ -639,6 +648,26 @@ class AttachmentWorker:
             if cached is not None:
                 return cached
         lock = _get_digest_lock(digest)
+        if not allow_ocr:
+            # Never block status/native-only checks behind a long-running Tesseract OCR pass
+            acquired = lock.acquire(blocking=False)
+            if not acquired:
+                return ExtractedFile(
+                    filename=filename,
+                    extension=".pdf",
+                    text="",
+                    is_scanned=True,
+                    ocr_applied=False,
+                    parse_status="OCR_REQUIRED",
+                )
+            try:
+                if use_cache:
+                    cached = self._read_pdf_cache(pdf_bytes, filename)
+                    if cached is not None:
+                        return cached
+                return self._extract_pdf_unlocked(pdf_bytes, filename, use_cache=use_cache, allow_ocr=False)
+            finally:
+                lock.release()
         with lock:
             if use_cache:
                 cached = self._read_pdf_cache(pdf_bytes, filename)

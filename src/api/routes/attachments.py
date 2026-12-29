@@ -333,7 +333,7 @@ async def await_background_attachment_extraction(portal_id: int, timeout: float 
             logger.debug(f"Waiting for background OCR on #{portal_id} ended early: {err}")
 
 
-def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
+def _inspect_ocr_status_sync(cache_file: Path, *, is_running: bool = False) -> Dict[str, Any]:
     from src.scraper.attachment_worker import AttachmentWorker
 
     files_total = 0
@@ -358,12 +358,15 @@ def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
                     pdf_bytes = zf.read(member)
                     cached = worker._read_pdf_cache(pdf_bytes, member)
                     if cached is None:
-                        # Fast native-text pass: digital PDFs resolve directly without triggering OCR
-                        native_ef = worker._extract_pdf(pdf_bytes, member, use_cache=True, allow_ocr=False)
-                        if not native_ef.is_scanned and (native_ef.text or "").strip():
-                            cached = native_ef
-                        else:
+                        if is_running:
                             is_scanned = True
+                        else:
+                            # Fast native-text pass: digital PDFs resolve directly without triggering OCR
+                            native_ef = worker._extract_pdf(pdf_bytes, member, use_cache=True, allow_ocr=False)
+                            if not native_ef.is_scanned and (native_ef.text or "").strip():
+                                cached = native_ef
+                            else:
+                                is_scanned = True
                     if cached is not None and (cached.text or "").strip():
                         files_ready += 1
                         chars_extracted += len(cached.text.strip())
@@ -414,7 +417,7 @@ async def get_tender_ocr_status(
     in_flight = _OCR_PREWARM_TASKS.get(portal_id)
     running = in_flight is not None and not in_flight.done()
 
-    info = await asyncio.to_thread(_inspect_ocr_status_sync, cache_file)
+    info = await asyncio.to_thread(_inspect_ocr_status_sync, cache_file, is_running=running)
     files_total = info["files_total"]
     files_ready = info["files_ready"]
     chars_extracted = info["chars_extracted"]
