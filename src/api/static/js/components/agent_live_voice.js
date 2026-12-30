@@ -1169,11 +1169,12 @@
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
-    const activeModalCtx = (typeof window !== "undefined" && window.__BERGAG_ACTIVE_MODAL_CTX__) ? String(window.__BERGAG_ACTIVE_MODAL_CTX__) : "";
-    if (activeModalCtx || location.pathname) {
-      const fullPath = activeModalCtx || `${location.pathname}${location.search || ""}`;
-      let decoded = fullPath;
-      try { decoded = decodeURIComponent(fullPath); } catch (_) {}
+    const liveCtx = (typeof window !== "undefined" && typeof window.BergagGetLivePageCtx === "function")
+      ? window.BergagGetLivePageCtx()
+      : `${location.pathname}${location.search || ""}`;
+    if (liveCtx) {
+      let decoded = liveCtx;
+      try { decoded = decodeURIComponent(liveCtx); } catch (_) {}
       params.set("page_ctx", decoded.slice(0, 500));
     }
     if (pendingVoiceSwitch) {
@@ -1539,8 +1540,10 @@
   // Decoupled: [data-agent-close] only minimizes during an active call (handled in agent_chat.js).
   // ONLY #bergag-agent-voice-stop terminates the Live Voice session.
   window.addEventListener("bergag:radar-context", (e) => {
-    const activeModalCtx = (typeof window !== "undefined" && window.__BERGAG_ACTIVE_MODAL_CTX__) ? String(window.__BERGAG_ACTIVE_MODAL_CTX__) : "";
-    const raw = (e && e.detail && e.detail.page_ctx) || activeModalCtx || `${location.pathname}${location.search || ""}`;
+    const fallbackCtx = (typeof window !== "undefined" && typeof window.BergagGetLivePageCtx === "function")
+      ? window.BergagGetLivePageCtx()
+      : `${location.pathname}${location.search || ""}`;
+    const raw = (e && e.detail && e.detail.page_ctx) || fallbackCtx;
     if (!raw || !ws || ws.readyState !== WebSocket.OPEN) return;
     let decoded = raw;
     try { decoded = decodeURIComponent(raw); } catch (_) {}

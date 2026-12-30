@@ -2871,8 +2871,22 @@ class NavigateToPageArgs(_StrictArgs):
     source_type: Optional[Literal["bdc", "ao", "all"]] = None
     query: Optional[str] = Field(default=None, max_length=200)
     status_filter: Optional[Literal["open", "all", "closed", "cancelled"]] = None
+    buyer_id: Optional[str] = Field(default=None, max_length=64)
     buyer_name: Optional[str] = Field(default=None, max_length=200)
     company_name: Optional[str] = Field(default=None, max_length=200)
+    region: Optional[str] = Field(default=None, max_length=64)
+    category: Optional[str] = Field(default=None, max_length=64)
+    segment: Optional[str] = Field(default=None, max_length=96)
+    urgency: Optional[str] = Field(default=None, max_length=64)
+    published_within: Optional[Literal["all", "24h", "48h", "7d"]] = None
+    min_score: Optional[int] = Field(default=None, ge=0, le=100)
+    alignment_filter: Optional[Literal["all", "aligned", "misaligned", "unreviewed"]] = None
+    studio_filter: Optional[Literal["all", "studied", "pending", "p1", "p2", "go", "consider", "nogo"]] = None
+    integrity_filter: Optional[Literal["all", "hide_arranged", "suspects_only"]] = None
+    ao_type: Optional[str] = Field(default=None, max_length=64)
+    sort_by: Optional[str] = Field(default=None, max_length=32)
+    min_estimation: Optional[float] = Field(default=None, ge=0)
+    max_estimation: Optional[float] = Field(default=None, ge=0)
     documents_tab: Optional[Literal["readiness", "vault", "requests", "entities", "audit"]] = None
     folder_code: Optional[str] = Field(default=None, max_length=96)
     doc_type: Optional[str] = Field(default=None, max_length=80)
@@ -2889,17 +2903,33 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
     label: str = page
 
     if page == "offers":
-        q_parts: List[str] = []
-        if args.source_type in ("bdc", "ao", "all"):
-            q_parts.append(f"source_type={quote(args.source_type)}")
-        q_val = (args.query or args.buyer_name or "").strip()
-        if q_val:
-            q_parts.append(f"q={quote(q_val)}")
-        if args.status_filter in ("open", "all", "closed", "cancelled"):
-            q_parts.append(f"status_filter={quote(args.status_filter)}")
-        url = "/app" + (f"?{'&'.join(q_parts)}" if q_parts else "")
-        src_lbl = {"bdc": "BDC", "ao": "Appels d'Offres", "all": "Toutes les offres"}.get(args.source_type or "", "Offres")
-        label = f"{src_lbl} — « {q_val} »" if q_val else src_lbl
+        from src.engine.agent.feed_filter_service import build_offers_url, summarize_filter_label, merge_feed_filters
+
+        raw_filters = {
+            "source_type": args.source_type or "all",
+            "search": (args.query or "").strip(),
+            "buyer_id": (args.buyer_id or "").strip(),
+            "buyer_name": (args.buyer_name or "").strip(),
+            "status_filter": args.status_filter or "open",
+            "region": args.region or "all",
+            "category": args.category or "all",
+            "segment": args.segment or "all",
+            "urgency": args.urgency or "",
+            "published_within": args.published_within or "all",
+            "min_score": args.min_score if args.min_score is not None else 0,
+            "alignment_filter": args.alignment_filter or "all",
+            "studio_filter": args.studio_filter or "all",
+            "integrity_filter": args.integrity_filter or "all",
+            "ao_type": args.ao_type or "all",
+            "sort_by": args.sort_by or "score_desc",
+            "min_estimation": args.min_estimation,
+            "max_estimation": args.max_estimation,
+        }
+        if not raw_filters["search"] and raw_filters["buyer_name"] and not raw_filters["buyer_id"]:
+            raw_filters["search"] = raw_filters["buyer_name"]
+        eff = merge_feed_filters(None, raw_filters, mode="replace")
+        url = build_offers_url(eff)
+        label = summarize_filter_label(eff)
     elif page == "pipeline":
         url, label = "/pipeline", "Mes Dossiers"
     elif page == "documents":
@@ -2987,8 +3017,98 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
 
 TOOL_REGISTRY["navigate_to_page"] = (
     NavigateToPageArgs,
-    "Navigate the user directly to ANY allowed page in Mostachar. Use page='offers' (with optional source_type='bdc'|'ao'|'all', query, status_filter) to filter the ACTIVE BDC/AO list on /app; use buyer_radar/competitor_radar ONLY for historical awards, spend ceilings, or competitor win rates on /radar. Also supports pipeline, documents, settings, company_profile, profile, notifications, pricing, help, offer_detail, analysis, preparation, download_dce, admin_ingestion.",
+    "Navigate the user directly to ANY allowed page in Mostachar. Use page='offers' (with optional source_type='bdc'|'ao'|'all', query, status_filter, region, category, segment, urgency, published_within, ao_type, min_score, alignment_filter, studio_filter, integrity_filter, sort_by, min_estimation, max_estimation) to filter the ACTIVE BDC/AO list on /app; use buyer_radar/competitor_radar ONLY for historical awards, spend ceilings, or competitor win rates on /radar. Also supports pipeline, documents, settings, company_profile, profile, notifications, pricing, help, offer_detail, analysis, preparation, download_dce, admin_ingestion.",
     _tool_navigate_to_page,
+)
+
+
+class SearchAndFilterOffersArgs(_StrictArgs):
+    mode: Literal["query_only", "merge", "replace", "reset"] = Field(
+        default="query_only",
+        description=(
+            "Use 'query_only' for questions (e.g. 'how many AOs for printers?') — shows an optional Apply button without jumping the screen. "
+            "Use 'merge' to refine current home filters (e.g. 'keep my filters but switch to AO'). "
+            "Use 'replace' when the user asks to filter/show a fresh set (e.g. 'show me only framework AOs in Casablanca'). "
+            "Use 'reset' to clear all home filters."
+        ),
+    )
+    source_type: Optional[Literal["bdc", "ao", "all"]] = None
+    search: Optional[str] = Field(default=None, max_length=200, description="Product, brand, technical item, keyword, or portal_id. Searches title, reference, buyer, AND line item designations & technical specs.")
+    buyer_id: Optional[str] = Field(default=None, max_length=64)
+    buyer_name: Optional[str] = Field(default=None, max_length=160)
+    region: Optional[str] = Field(default=None, max_length=64)
+    category: Optional[str] = Field(default=None, max_length=64, description="Fournitures, Services, Travaux, both, or all.")
+    segment: Optional[str] = Field(default=None, max_length=96)
+    urgency: Optional[str] = Field(default=None, max_length=64, description="Comma-separated: 1d, 2d, 3d, 4d, 1w, 2w, 1m, gt_1m, or all.")
+    published_within: Optional[Literal["all", "24h", "48h", "7d"]] = None
+    status_filter: Optional[Literal["open", "closed", "cancelled", "all"]] = None
+    min_score: Optional[int] = Field(default=None, ge=0, le=100)
+    alignment_filter: Optional[Literal["all", "aligned", "misaligned", "unreviewed"]] = None
+    studio_filter: Optional[Literal["all", "studied", "pending", "p1", "p2", "go", "consider", "nogo"]] = None
+    integrity_filter: Optional[Literal["all", "hide_arranged", "suspects_only"]] = None
+    ao_type: Optional[str] = Field(default=None, max_length=64, description="Decree 2-22-431 AO type: cadre, reconductible, tranches_conditionnelles, conception_realisation, alloti, lot_unique, dialogue_competitif, offre_spontanee, ordinaire, non_determine, all.")
+    sort_by: Optional[str] = Field(default=None, max_length=32, description="score_desc, score_asc, deadline_asc, deadline_desc, estimation_desc, estimation_asc, id_desc, id_asc.")
+    min_estimation: Optional[float] = Field(default=None, ge=0)
+    max_estimation: Optional[float] = Field(default=None, ge=0)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+async def _tool_search_and_filter_offers(ctx: ToolContext, args: SearchAndFilterOffersArgs) -> Dict[str, Any]:
+    """Search active BDC/AO tenders (including line items/specs) and optionally apply live home filters."""
+    from src.engine.agent.feed_filter_service import merge_feed_filters, query_filtered_offers
+
+    radar_ctx = ctx.radar_context if isinstance(ctx.radar_context, dict) else {}
+    on_feed = radar_ctx.get("page_kind") == "feed"
+    current_filters: Dict[str, Any] = {}
+    if on_feed and isinstance(radar_ctx.get("filters"), dict):
+        current_filters = dict(radar_ctx["filters"])
+
+    delta = args.model_dump(exclude={"mode", "limit"}, exclude_none=True)
+    effective = merge_feed_filters(current_filters if args.mode in ("merge", "query_only") else None, delta, mode=args.mode)
+    result = await query_filtered_offers(ctx.session, filters=effective, limit=args.limit)
+
+    summary_payload = {
+        "total": int(result.get("total_matching", 0)),
+        "bdc": int((result.get("by_source_type") or {}).get("bdc", 0)),
+        "ao": int((result.get("by_source_type") or {}).get("ao", 0)),
+    }
+    action_payload = {
+        "v": 1,
+        "type": "apply_feed_filters",
+        "mode": args.mode,
+        "filters": result["applied_filters"],
+        "url": result["url"],
+        "label": result["label"],
+        "summary": summary_payload,
+        "auto": args.mode in ("merge", "replace", "reset"),
+    }
+
+    if args.mode in ("merge", "replace", "reset"):
+        if on_feed:
+            ctx.pending_ui_actions.append(action_payload)
+            result["ui_applied"] = "in_place"
+        else:
+            ctx.pending_ui_actions.append({
+                "v": 1,
+                "type": "navigate",
+                "url": result["url"],
+                "label": f"{result['label']} ({summary_payload['total']})",
+                "auto": True,
+            })
+            result["ui_applied"] = "navigate"
+    else:
+        # Question mode: offer a non-intrusive 1-click "Appliquer ces filtres" chip without touching screen.
+        ctx.pending_ui_actions.append(action_payload)
+        result["ui_applied"] = "suggested_button"
+
+    result["mode"] = args.mode
+    return result
+
+
+TOOL_REGISTRY["search_and_filter_offers"] = (
+    SearchAndFilterOffersArgs,
+    "Search & filter ACTIVE BDC/AO tenders on the home feed — INCLUDING product/brand/technical searches inside LineItem designations & technical specs, Decree 2-22-431 AO subtypes (cadre, reconductible, alloti, etc.), region, category, urgency, published_within, estimation MAD range, sort, and exact total counts. Use mode='query_only' for questions (offers an optional Apply button), mode='merge' to refine current home filters, mode='replace' for a fresh filter view (updates live WITHOUT reloading on /), or mode='reset' to clear all filters.",
+    _tool_search_and_filter_offers,
 )
 
 

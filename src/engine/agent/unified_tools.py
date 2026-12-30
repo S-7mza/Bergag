@@ -1002,34 +1002,28 @@ async def tool_get_dossier_data(ctx: Any, args: GetDossierDataArgs) -> Dict[str,
     lim = max(1, min(15, int(args.limit)))
 
     if view == "search_tenders":
-        stmt = select(Tender, Buyer.official_name).outerjoin(Buyer, Tender.buyer_id == Buyer.id)
-        if args.source_type in ("bdc", "ao"):
-            stmt = stmt.where(Tender.source_type == args.source_type)
-        if args.status == "active":
-            stmt = stmt.where(Tender.status == "active")
-        elif args.status == "closed":
-            stmt = stmt.where(Tender.status != "active")
-        q = (args.query or "").strip()
-        if q:
-            pat = f"%{q}%"
-            stmt = stmt.where(or_(Tender.title.ilike(pat), Tender.reference.ilike(pat), Tender.execution_location.ilike(pat), Buyer.official_name.ilike(pat)))
-        stmt = stmt.order_by(desc(Tender.published_at)).limit(lim)
-        rows = (await ctx.session.execute(stmt)).all()
-        results = [
-            {
-                "portal_id": int(t.portal_id),
-                "source_type": t.source_type,
-                "reference": t.reference,
-                "title": (t.title or "")[:140],
-                "buyer_name": bname,
-                "location": t.execution_location,
-                "status": t.status,
-                "deadline_at": t.deadline_at.isoformat() if t.deadline_at else None,
-                "url": f"/{'ao' if (t.source_type or '').lower() == 'ao' else 'avis'}/{int(t.portal_id)}",
-            }
-            for t, bname in rows
-        ]
-        return {"found": bool(results), "view": view, "count": len(results), "offers": results}
+        from src.engine.agent.feed_filter_service import query_filtered_offers
+
+        mapped_status = "open" if args.status == "active" else (args.status if args.status in ("closed", "all") else "open")
+        res = await query_filtered_offers(
+            ctx.session,
+            filters={
+                "source_type": args.source_type,
+                "status_filter": mapped_status,
+                "search": (args.query or "").strip(),
+            },
+            limit=lim,
+        )
+        return {
+            "found": res["found"],
+            "view": view,
+            "count": len(res["offers"]),
+            "total_matching": res["total_matching"],
+            "by_source_type": res["by_source_type"],
+            "url": res["url"],
+            "offers": res["offers"],
+            "relaxation_hints": res["relaxation_hints"],
+        }
 
     # ── New live DB views that work with or without an active portal_id ──
     if view == "company_profiles":

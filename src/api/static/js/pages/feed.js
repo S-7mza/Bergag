@@ -991,10 +991,161 @@
                         hasOverride = true;
                     }
 
+                    const urlStudio = (qs.get('studio_filter') || '').trim().toLowerCase();
+                    if (urlStudio && ['all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'].includes(urlStudio)) {
+                        this.studioFilter = urlStudio;
+                        hasOverride = true;
+                    }
+
+                    const urlIntegrity = (qs.get('integrity_filter') || '').trim().toLowerCase();
+                    if (urlIntegrity && ['all', 'hide_arranged', 'suspects_only'].includes(urlIntegrity)) {
+                        this.integrityFilter = urlIntegrity;
+                        hasOverride = true;
+                    }
+
+                    const urlSort = (qs.get('sort_by') || '').trim().toLowerCase();
+                    if (urlSort && ['score_desc', 'score_asc', 'deadline_asc', 'deadline_desc', 'estimation_desc', 'estimation_asc', 'id_desc', 'id_asc', 'items_desc', 'items_asc'].includes(urlSort)) {
+                        this.sortBy = urlSort;
+                        hasOverride = true;
+                    }
+
+                    const urlBuyerId = (qs.get('buyer_id') || '').trim();
+                    if (urlBuyerId && /^[0-9a-f-]{32,36}$/i.test(urlBuyerId)) {
+                        this.selectedBuyerFilterId = urlBuyerId;
+                        hasOverride = true;
+                    }
+
                     if ((qs.get('profile') || '').trim()) {
                         hasOverride = true;
                     }
                     this._hasUrlFilterOverrides = hasOverride;
+                },
+
+                getAgentFilterSnapshot() {
+                    const p = new URLSearchParams();
+                    if (this.sourceType) p.set('source_type', String(this.sourceType));
+                    if (this.searchQuery && String(this.searchQuery).trim()) p.set('q', String(this.searchQuery).trim().slice(0, 120));
+                    if (this.selectedBuyerFilterId) p.set('buyer_id', String(this.selectedBuyerFilterId));
+                    if (this.selectedRegion && this.selectedRegion !== 'all') p.set('region', String(this.selectedRegion));
+                    if (this.selectedCategory && this.selectedCategory !== 'all') p.set('category', String(this.selectedCategory));
+                    if (this.selectedSegment && this.selectedSegment !== 'all') p.set('segment', String(this.selectedSegment));
+                    if (this.selectedUrgency && this.selectedUrgency !== 'all') p.set('urgency', String(this.selectedUrgency));
+                    if (this.publishedWithin && this.publishedWithin !== 'all') p.set('published_within', String(this.publishedWithin));
+                    if (this.statusFilter && this.statusFilter !== 'open') p.set('status_filter', String(this.statusFilter));
+                    if (Number(this.minScore || 0) > 0) p.set('min_score', String(Math.round(Number(this.minScore))));
+                    if (this.alignmentFilter && this.alignmentFilter !== 'all') p.set('alignment_filter', String(this.alignmentFilter));
+                    if (this.studioFilter && this.studioFilter !== 'all') p.set('studio_filter', String(this.studioFilter));
+                    if (this.integrityFilter && this.integrityFilter !== 'all') p.set('integrity_filter', String(this.integrityFilter));
+                    if (this.aoTypeFilter && this.aoTypeFilter !== 'all') p.set('ao_type', String(this.aoTypeFilter));
+                    if (this.sortBy && this.sortBy !== 'score_desc') p.set('sort_by', String(this.sortBy));
+                    const totalVis = Number(this.feedStats?.total ?? (Array.isArray(this.items) ? this.items.length : 0));
+                    if (Number.isFinite(totalVis)) p.set('total_visible', String(totalVis));
+                    return p.toString();
+                },
+
+                _snapshotFilterState() {
+                    return {
+                        source_type: this.sourceType || 'bdc',
+                        search: this.searchQuery || '',
+                        buyer_id: this.selectedBuyerFilterId || '',
+                        buyer_name: this.selectedBuyerFilterName || '',
+                        region: this.selectedRegion || 'all',
+                        category: this.selectedCategory || 'all',
+                        segment: this.selectedSegment || 'all',
+                        urgency: this.selectedUrgency === 'all' ? '' : (this.selectedUrgency || ''),
+                        published_within: this.publishedWithin || 'all',
+                        status_filter: this.statusFilter || 'open',
+                        min_score: Number(this.minScore || 0),
+                        alignment_filter: this.alignmentFilter || 'all',
+                        studio_filter: this.studioFilter || 'all',
+                        integrity_filter: this.integrityFilter || 'all',
+                        ao_type: this.aoTypeFilter || 'all',
+                        sort_by: this.sortBy || 'score_desc',
+                    };
+                },
+
+                async applyAgentFilters(payload = {}) {
+                    const prev = this._snapshotFilterState();
+                    const mode = String(payload.mode || 'replace').toLowerCase();
+                    const f = (payload.filters && typeof payload.filters === 'object') ? payload.filters : {};
+                    if (mode === 'reset') {
+                        this.sourceType = 'all';
+                        this.searchQuery = '';
+                        this.selectedBuyerFilterId = '';
+                        this.selectedBuyerFilterName = '';
+                        this.selectedRegion = 'all';
+                        this.selectedCategory = 'all';
+                        this.selectedSegment = 'all';
+                        this.selectedUrgency = 'all';
+                        this.publishedWithin = 'all';
+                        this.statusFilter = 'open';
+                        this.minScore = 0;
+                        this.alignmentFilter = 'all';
+                        this.studioFilter = 'all';
+                        this.integrityFilter = 'all';
+                        this.aoTypeFilter = 'all';
+                        this.sortBy = 'score_desc';
+                    } else {
+                        if (f.source_type && ['bdc', 'ao', 'all'].includes(String(f.source_type))) {
+                            this.sourceType = String(f.source_type);
+                        }
+                        if (Object.prototype.hasOwnProperty.call(f, 'search')) {
+                            this.searchQuery = String(f.search || '');
+                        }
+                        if (Object.prototype.hasOwnProperty.call(f, 'buyer_id')) {
+                            this.selectedBuyerFilterId = String(f.buyer_id || '');
+                        }
+                        if (Object.prototype.hasOwnProperty.call(f, 'buyer_name')) {
+                            this.selectedBuyerFilterName = String(f.buyer_name || '');
+                        }
+                        if (f.region !== undefined) {
+                            this.selectedRegion = this._normalizeRegionSelectValue(f.region || 'all');
+                        }
+                        if (f.category !== undefined) {
+                            this.selectedCategory = this._normalizeCategoryParamValue(f.category || 'all');
+                        }
+                        if (f.segment !== undefined) {
+                            this.selectedSegment = f.segment ? String(f.segment) : 'all';
+                        }
+                        if (Object.prototype.hasOwnProperty.call(f, 'urgency')) {
+                            this.selectedUrgency = f.urgency ? String(f.urgency) : 'all';
+                        }
+                        if (f.published_within && ['all', '24h', '48h', '7d'].includes(String(f.published_within))) {
+                            this.publishedWithin = String(f.published_within);
+                        }
+                        if (f.status_filter && ['open', 'closed', 'cancelled', 'all'].includes(String(f.status_filter))) {
+                            this.statusFilter = String(f.status_filter);
+                        }
+                        if (f.min_score !== undefined && !Number.isNaN(Number(f.min_score))) {
+                            this.minScore = Math.max(0, Math.min(100, Number(f.min_score)));
+                        }
+                        if (f.alignment_filter && ['all', 'aligned', 'misaligned', 'unreviewed'].includes(String(f.alignment_filter))) {
+                            this.alignmentFilter = String(f.alignment_filter);
+                        }
+                        if (f.studio_filter && ['all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'].includes(String(f.studio_filter))) {
+                            this.studioFilter = String(f.studio_filter);
+                        }
+                        if (f.integrity_filter && ['all', 'hide_arranged', 'suspects_only'].includes(String(f.integrity_filter))) {
+                            this.integrityFilter = String(f.integrity_filter);
+                        }
+                        if (f.ao_type !== undefined) {
+                            this.aoTypeFilter = f.ao_type ? String(f.ao_type) : 'all';
+                        }
+                        if (f.sort_by && ['score_desc', 'score_asc', 'deadline_asc', 'deadline_desc', 'estimation_desc', 'estimation_asc', 'id_desc', 'id_asc', 'items_desc', 'items_asc'].includes(String(f.sort_by))) {
+                            this.sortBy = String(f.sort_by);
+                        }
+                    }
+                    try {
+                        const targetUrl = payload.url && String(payload.url).startsWith('/')
+                            ? String(payload.url)
+                            : ('/' + (this.getAgentFilterSnapshot() ? `?${this.getAgentFilterSnapshot()}` : ''));
+                        history.replaceState(null, document.title, targetUrl);
+                    } catch (_) {}
+                    try {
+                        window.dispatchEvent(new CustomEvent('bergag:radar-context', { detail: { page_ctx: `/${this.getAgentFilterSnapshot() ? '?' + this.getAgentFilterSnapshot() : ''}` } }));
+                    } catch (_) {}
+                    await this.fetchFeed({ forceRefresh: true });
+                    return { previous: prev, current: this._snapshotFilterState() };
                 },
 
                 _clearUrlFilterQueryParams() {

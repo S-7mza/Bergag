@@ -3122,6 +3122,81 @@
       startAnalysisInline(action);
       return;
     }
+    if (action.type === "apply_feed_filters") {
+      const hostEl = document.querySelector('[x-data*="dashboardApp"]');
+      const vm = (hostEl && window.Alpine && typeof window.Alpine.$data === "function")
+        ? window.Alpine.$data(hostEl)
+        : null;
+      const summary = action.summary || {};
+      const cntTxt = (typeof summary.total === "number")
+        ? ` · ${summary.total} résultat(s) (${summary.bdc ?? 0} BDC / ${summary.ao ?? 0} AO)`
+        : "";
+      const labelTxt = `${action.label || "Filtres offres"}${cntTxt}`;
+      const navUrl = (action.url && String(action.url).startsWith("/")) ? String(action.url) : "/app";
+      clearEmptyState();
+
+      if (vm && typeof vm.applyAgentFilters === "function") {
+        const card = document.createElement("div");
+        card.className = "rounded-xl p-2.5 border text-[11.5px] flex items-center justify-between gap-2";
+        card.style.background = "var(--chat-elevated)";
+        card.style.borderColor = "rgba(16,185,129,0.5)";
+        card.style.color = "var(--chat-text)";
+
+        if (action.auto === false) {
+          card.innerHTML = `<span class="min-w-0 truncate font-medium">🔎 ${escapeHtml(labelTxt)}</span>
+            <button type="button" data-apply-filters class="px-2.5 py-1 rounded text-[10.5px] font-semibold shrink-0" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Appliquer ces filtres</button>`;
+          card.querySelector("[data-apply-filters]")?.addEventListener("click", async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            btn.textContent = "Application…";
+            const snap = await vm.applyAgentFilters({ mode: "replace", filters: action.filters || {}, url: navUrl });
+            if (window.innerWidth < 768) {
+              try { setMobileSheetState("split"); } catch (_) {}
+            }
+            btn.textContent = "✓ Appliqué";
+            if (snap && snap.previous) {
+              const undoBtn = document.createElement("button");
+              undoBtn.type = "button";
+              undoBtn.className = "px-2 py-0.5 rounded border text-[10px] shrink-0";
+              undoBtn.style.borderColor = "var(--chat-border)";
+              undoBtn.style.color = "var(--chat-muted)";
+              undoBtn.textContent = "Annuler";
+              undoBtn.addEventListener("click", async () => {
+                await vm.applyAgentFilters({ mode: "replace", filters: snap.previous });
+                undoBtn.remove();
+              });
+              card.appendChild(undoBtn);
+            }
+          });
+        } else {
+          const snap = await vm.applyAgentFilters({ mode: action.mode || "replace", filters: action.filters || {}, url: navUrl });
+          if (window.innerWidth < 768) {
+            try { setMobileSheetState("split"); } catch (_) {}
+          }
+          card.innerHTML = `<span class="min-w-0 truncate font-medium">✓ Filtres appliqués : ${escapeHtml(labelTxt)}</span>
+            <button type="button" data-undo-filters class="px-2 py-0.5 rounded border text-[10.5px] shrink-0" style="border-color: var(--chat-border); color: var(--chat-muted);">Annuler</button>`;
+          card.querySelector("[data-undo-filters]")?.addEventListener("click", async (ev) => {
+            if (!snap || !snap.previous) return;
+            await vm.applyAgentFilters({ mode: "replace", filters: snap.previous });
+            ev.currentTarget.textContent = "Annulé";
+            ev.currentTarget.disabled = true;
+          });
+        }
+        msgContainer.appendChild(card);
+        scrollToBottom(true);
+      } else {
+        const card = document.createElement("div");
+        card.className = "rounded-xl p-2.5 border text-[11.5px] flex items-center justify-between gap-2";
+        card.style.background = "var(--chat-elevated)";
+        card.style.borderColor = "rgba(16,185,129,0.5)";
+        card.style.color = "var(--chat-text)";
+        card.innerHTML = `<span class="min-w-0 truncate font-medium">🔎 ${escapeHtml(labelTxt)}</span>
+          <a href="${escapeHtml(navUrl)}" class="px-2.5 py-1 rounded text-[10.5px] font-semibold shrink-0" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Ouvrir</a>`;
+        msgContainer.appendChild(card);
+        scrollToBottom(true);
+      }
+      return;
+    }
     if (action.type === "open_doc" && action.url && String(action.url).startsWith("/") && !String(action.url).startsWith("//")) {
       const docUrl = String(action.url);
       const label = `${action.file_name || "Document"}${action.page ? ` · p.${action.page}` : ""}`;
@@ -3564,13 +3639,40 @@
 
   function getCurrentPageCtx() {
     const activeModalCtx = (typeof window !== "undefined" && window.__BERGAG_ACTIVE_MODAL_CTX__) ? String(window.__BERGAG_ACTIVE_MODAL_CTX__) : "";
-    return (activeModalCtx || `${location.pathname}${location.search || ""}`).slice(0, 500);
+    if (activeModalCtx) return activeModalCtx.slice(0, 500);
+    const p = String(location.pathname || "/");
+    if (p === "/" || p === "/app" || p.startsWith("/offres")) {
+      try {
+        const hostEl = document.querySelector('[x-data*="dashboardApp"]');
+        const vm = (hostEl && window.Alpine && typeof window.Alpine.$data === "function")
+          ? window.Alpine.$data(hostEl)
+          : null;
+        if (vm && typeof vm.getAgentFilterSnapshot === "function") {
+          const snap = vm.getAgentFilterSnapshot();
+          if (snap) return `${p}?${snap}`.slice(0, 500);
+        }
+      } catch (_) {}
+    }
+    return `${p}${location.search || ""}`.slice(0, 500);
   }
+  window.BergagGetLivePageCtx = getCurrentPageCtx;
 
   function formatPageChipLabel(pageCtx) {
     try {
       const u = new URL(pageCtx, location.origin);
       const p = decodeURIComponent(u.pathname || "");
+      if (p === "/" || p === "/app" || p.startsWith("/offres")) {
+        const bits = [];
+        const st = u.searchParams.get("source_type");
+        if (st && st !== "all") bits.push(st.toUpperCase());
+        const q = u.searchParams.get("q") || u.searchParams.get("search");
+        if (q) bits.push(`«${q.slice(0, 18)}»`);
+        const aot = u.searchParams.get("ao_type");
+        if (aot && aot !== "all") bits.push(aot.replace(/_/g, " "));
+        const reg = u.searchParams.get("region");
+        if (reg && reg !== "all") bits.push(reg);
+        return bits.length ? `Filtres · ${bits.slice(0, 2).join(" · ")}` : "";
+      }
       const mBuyer = p.match(/^\/radar\/acheteur\/([^/]+)/i);
       if (mBuyer) {
         const yr = u.searchParams.get("b_year") || u.searchParams.get("year");

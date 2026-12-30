@@ -179,21 +179,43 @@ def parse_radar_page_context(page_ctx: Optional[str]) -> Optional[Dict[str, Any]
                 "raw_path": f"{path}?{parsed.query}"[:300] if parsed.query else path[:300],
             }
         elif path in ("/", "/app") or path.startswith("/offres"):
-            kw = _safe_str(_q("q") or _q("search"), 120)
-            st = _safe_source(_q("source_type") or _q("type"))
-            if kw or st or _q("category") or _q("region") or _q("status"):
-                ctx = {
-                    "page_kind": "feed",
-                    "entity_type": None,
-                    "entity_name": None,
-                    "default_view": None,
-                    "keyword": kw,
-                    "source_type": st or "all",
-                    "category": _safe_str(_q("category"), 64),
-                    "region": _safe_str(_q("region"), 64),
-                    "status": _safe_str(_q("status"), 32),
-                    "raw_path": f"{path}?{parsed.query}"[:300] if parsed.query else path[:300],
-                }
+            from src.engine.agent.feed_filter_service import normalize_filter_dict
+
+            raw_f = {
+                "source_type": _q("source_type") or _q("type"),
+                "search": _q("q") or _q("search"),
+                "buyer_id": _q("buyer_id"),
+                "region": _q("region"),
+                "category": _q("category"),
+                "segment": _q("segment"),
+                "urgency": _q("urgency"),
+                "published_within": _q("published_within"),
+                "status_filter": _q("status_filter") or _q("status"),
+                "min_score": _q("min_score"),
+                "alignment_filter": _q("alignment_filter"),
+                "studio_filter": _q("studio_filter"),
+                "integrity_filter": _q("integrity_filter"),
+                "ao_type": _q("ao_type"),
+                "sort_by": _q("sort_by"),
+                "min_estimation": _q("min_estimation"),
+                "max_estimation": _q("max_estimation"),
+            }
+            clean_filters = normalize_filter_dict({k: v for k, v in raw_f.items() if v is not None})
+            total_vis = _safe_int(_q("total_visible"), 0, 1000000)
+            ctx = {
+                "page_kind": "feed",
+                "entity_type": None,
+                "entity_name": None,
+                "default_view": None,
+                "filters": clean_filters,
+                "keyword": clean_filters.get("search") or None,
+                "source_type": clean_filters.get("source_type") or "all",
+                "category": clean_filters.get("category") if clean_filters.get("category") != "all" else None,
+                "region": clean_filters.get("region") if clean_filters.get("region") != "all" else None,
+                "status": clean_filters.get("status_filter") or None,
+                "total_visible": total_vis,
+                "raw_path": f"{path}?{parsed.query}"[:300] if parsed.query else path[:300],
+            }
 
     if ctx is None:
         return None
@@ -274,6 +296,24 @@ def format_radar_context_for_prompt(
 
     if kind == "pipeline":
         return "ACTIVE PAGE: Mes Dossiers (/pipeline) — Focus on active tender deadlines, TGR follow-up statuses, and document blockers from the Documents Hub."
+
+    if kind == "feed":
+        f = radar_ctx.get("filters") if isinstance(radar_ctx.get("filters"), dict) else {}
+        f_parts = []
+        for k, v in f.items():
+            if v in (None, "", "all", 0, "score_desc") and k != "source_type":
+                continue
+            f_parts.append(f"{k}={v}")
+        if radar_ctx.get("total_visible") is not None:
+            f_parts.append(f"visible_on_screen={radar_ctx['total_visible']}")
+        summary = " | ".join(f_parts) if f_parts else "default view"
+        return (
+            f"ACTIVE PAGE: Home Opportunities Feed (/) — Active filters: {summary}\n"
+            "When the user asks about offers/products/counts OR asks to filter/sort/keep specific BDC or AO types, "
+            "ALWAYS call `search_and_filter_offers` (use mode='query_only' for questions, 'merge' to refine current filters, "
+            "'replace' to apply a new filter set live without reload, or 'reset' to clear filters). "
+            "It searches title, reference, buyer, AND line item designations & technical specs."
+        )
 
     if kind == "preparation":
         return "ACTIVE PAGE: Tender Preparation Workspace (/dossier/.../preparer) — Focus on BPDE pricing lines, compliance matrix, missing administrative docs, and Pack Administratif AO ZIP."

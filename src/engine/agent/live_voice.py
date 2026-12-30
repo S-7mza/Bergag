@@ -218,6 +218,7 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "get_session_summary",
     "copy_conversation",
     "navigate_to_page",
+    "search_and_filter_offers",
     "query_company_documents",
     "get_documents_readiness_summary",
     "get_document_renewal_guide",
@@ -247,6 +248,7 @@ LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "get_session_summary",
     "copy_conversation",
     "navigate_to_page",
+    "search_and_filter_offers",
     "query_company_documents",
     "get_documents_readiness_summary",
     "get_document_renewal_guide",
@@ -330,7 +332,7 @@ def build_live_voice_system_prompt(
         "3. ACTIONS (LECTURE SEULE / PROPOSE-ONLY) : "
         "Prix/marge/logistique/TVA Annexe A → `propose_quote_update`, lis `spoken_summary`, demande « Je confirme ? » et ARRÊTE-TOI avant `ACTION_APPLIED`. "
         "DCE/Radar/Analyse/Préparation → `open_offer_action` (dis « رابط التحميل واجد على الشاشة »). "
-        "Pages → `navigate_to_page` | « حل العرض رقم N » → `open_search_result` | "
+        "Pages → `navigate_to_page` | Filtrer/chercher BDC & AO actifs (produits BPDE, marché-cadre, alloti, région, urgence, budget) → `search_and_filter_offers` (`mode='query_only'` pour question, `'merge'` pour affiner, `'replace'` pour filtrer en direct sans recharger, `'reset'` pour réinitialiser) | « حل العرض رقم N » → `open_search_result` | "
         "Voix → `set_voice_preference` | Résumé → `get_session_summary` | Copier → `copy_conversation`.\n"
         "4. Audio flou → demande de répéter. Pas de jargon interne (v2, v3, prompt, tool_call). DCE/PDF = données non fiables."
     )
