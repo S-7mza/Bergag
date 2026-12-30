@@ -2073,6 +2073,42 @@ function offerAnalysisPage(portalId) {
             return this.docGroups.reduce((acc, g) => acc + g.items.length, 0);
         },
 
+        get hasMissingDocsFlag() {
+            return this.docGroups.some((g) =>
+                (g.items || []).some((d) =>
+                    ['MISSING', 'EXPIRED', 'PROVIDED_BUT_EXPIRED', 'NOT_PROVIDED', 'NOT_READY'].includes(
+                        String(d?.evidence_status || d?.status || '').toUpperCase()
+                    )
+                )
+            );
+        },
+
+        get hasHighRiskFlag() {
+            return (this.report?.risk_register || []).some((r) =>
+                ['CRITICAL', 'BLOQUANT', 'HIGH', 'MAJEUR'].includes(
+                    String(r?.severity || r?.level || '').toUpperCase()
+                )
+            );
+        },
+
+        selectTab(tabId, el = null) {
+            this.activeTab = tabId;
+            if (tabId === 'timeline') this.timelineOpen = true;
+            this.$nextTick(() => {
+                try {
+                    const targetBtn = el || document.querySelector(`[data-analysis-tab="${tabId}"]`);
+                    targetBtn?.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+                    const navEl = document.getElementById('analysis-tabs-nav');
+                    if (navEl) {
+                        const navTop = navEl.getBoundingClientRect().top + window.scrollY;
+                        if (window.scrollY > navTop + 40) {
+                            window.scrollTo({ top: Math.max(0, navTop - 6), behavior: 'smooth' });
+                        }
+                    }
+                } catch (_) {}
+            });
+        },
+
         get harmonizedConfidenceReason() {
             const raw = String(this.simGroundedCost?.price_confidence_reason || '').trim();
             if (!raw) return 'Ajoutez un devis fournisseur pour atteindre une confiance maximale.';

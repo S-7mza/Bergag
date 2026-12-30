@@ -89,3 +89,24 @@ def test_entry_ctas_route_to_unified_analyse_page():
     assert "autorun=1" in reasoning
     assert "mode=post_mortem" in reasoning
     assert "runFullOfferAnalysis()" not in reasoning
+
+
+def test_offer_analysis_flat_underline_mobile_tabs():
+    html = Path("src/api/templates/pages/offer_analysis.html").read_text(encoding="utf-8")
+    assert 'id="analysis-tabs-nav"' in html
+    assert "overflow-x-auto no-scrollbar" in html
+    assert "selectTab('synthesis', $el)" in html
+    assert "selectTab('documents', $el)" in html
+    assert "selectTab('pricing', $el)" in html
+    assert "selectTab('timeline', $el)" in html
+    assert "selectTab('risks', $el)" in html
+    assert "selectTab('audit', $el)" in html
+    assert "hasMissingDocsFlag" in html
+    assert "hasHighRiskFlag" in html
+    assert "1 · Décision &amp; Q/R" not in html
+    assert "bg-emerald-500 text-slate-950 font-bold border-emerald-400" not in html
+
+    js = Path("src/api/static/js/pages/offer_analysis.js").read_text(encoding="utf-8")
+    assert "selectTab(tabId" in js
+    assert "get hasMissingDocsFlag()" in js
+    assert "get hasHighRiskFlag()" in js
