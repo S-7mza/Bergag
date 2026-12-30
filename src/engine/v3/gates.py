@@ -109,6 +109,8 @@ def evaluate_release_gates(
         g3_fail.append(f"unread_zip_files:{len(cov['unread_zip_files'])}")
     if cov.get("unsupported_files"):
         g3_fail.append(f"unsupported_files:{len(cov['unsupported_files'])}")
+    if cov.get("truncated_bpde_pages"):
+        g3_fail.append(f"bpde_present_unparsed_pages:{','.join(str(p) for p in cov['truncated_bpde_pages'])}")
     if not cov and not request_spans:
         g3_fail.append("no_archive_or_span_manifest")
     doc_ver_failed = str(doc_verification_status or "").upper() in ("FAILED", "ERROR")

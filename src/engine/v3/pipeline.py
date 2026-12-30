@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -521,6 +522,40 @@ async def run_v3_analysis_pipeline(
                             target_margin_pct=target_margin_pct,
                         )
             built["report"]["pricing_limits"] = _pl_out
+            # Anti-false-missing-BPDE guard: never let Stage 1 claim BPDE is absent if it exists in full OCR!
+            if not (_pl_out.get("bpde_lines") or []) and _dce_txt_all:
+                try:
+                    from src.engine.v3.bpde_vision import find_bpde_pages_in_ocr_text
+                    _found_bpde_pgs = find_bpde_pages_in_ocr_text(_dce_txt_all, max_pages=4)
+                except Exception:
+                    _found_bpde_pgs = []
+                if _found_bpde_pgs:
+                    _pl_out["bpde_present_but_unparsed_pages"] = _found_bpde_pgs
+                    _dec_obj = built["report"].get("decision") if isinstance(built["report"].get("decision"), dict) else None
+                    if _dec_obj is not None:
+                        _pg_lbl = ", ".join(str(p) for p in _found_bpde_pgs)
+                        _is_false_missing = lambda s: bool(
+                            re.search(r"absence\s+du\s+bordereau|bpde\s+(?:absent|manquant|non\s+fourni)", str(s or ""), re.IGNORECASE)
+                        )
+                        _cbs = list(_dec_obj.get("critical_blockers") or [])
+                        _new_cbs = []
+                        for _cb in _cbs:
+                            if isinstance(_cb, dict) and _is_false_missing(_cb.get("detail")):
+                                _new_cbs.append({
+                                    **_cb,
+                                    "severity": "a_verifier",
+                                    "source": "OCR_VERIFICATION_REQUIRED",
+                                    "detail": (
+                                        f"BPDE détecté dans le dossier (page(s) {_pg_lbl}) mais tableau OCR illisible — "
+                                        "vérification visuelle requise (fausse alerte d'absence corrigée)."
+                                    ),
+                                })
+                            else:
+                                _new_cbs.append(_cb)
+                        _dec_obj["critical_blockers"] = _new_cbs
+                        _dec_obj["reasons_against_participation"] = [
+                            r for r in (_dec_obj.get("reasons_against_participation") or []) if not _is_false_missing(r)
+                        ]
             if (_pl_out.get("bpde_cost_rollup") or {}).get("complete"):
                 built["report"]["commercial_analysis"] = sync_commercial_analysis_from_bpde(
                     built["report"].get("commercial_analysis"), _pl_out
@@ -540,9 +575,12 @@ async def run_v3_analysis_pipeline(
         try:
             from src.engine.v3.gates import evaluate_release_gates
 
+            _skipped_files = list((dce_bundle or {}).get("files_skipped") or [])
+            _unparsed_bpde_pgs = list((((built["report"].get("pricing_limits") or {}).get("bpde_present_but_unparsed_pages")) or []))
             _cov_for_gates = {
-                "unread_zip_files": [d["filename"] for d in _doc_spans if not d["included_in_payload"]],
+                "unread_zip_files": [d["filename"] for d in _doc_spans if not d["included_in_payload"]] + _skipped_files,
                 "unsupported_files": [],
+                "truncated_bpde_pages": _unparsed_bpde_pgs,
             }
             gate_results = evaluate_release_gates(
                 built["report"],

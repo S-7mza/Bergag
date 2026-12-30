@@ -137,57 +137,93 @@ def classify_dce_file_priority(
     return (4, "Annexe")
 
 
-_HIGH_SIGNAL_CLAUSE_RE = re.compile(
+_BPDE_PRIORITY_RE = re.compile(
+    r"(?:bordereau\s+des\s+prix|d[ée]tail\s+estimatif|\bb\.?p\.?d\.?e\b|\bb\.?p\.?u\.?\b|\bd\.?q\.?e\b|"
+    r"consistance\s+de\s+la\s+prestation)",
+    re.IGNORECASE,
+)
+_BPDE_TABLE_COL_RE = re.compile(
+    r"(?:d[ée]signation|quantit[ée]|qt[ée]|prix\s+unitaire|total\s*(?:h\.?t|ttc)|hors\s+tva|taux\s+tva|unit[ée]\s+de\s+mesure)",
+    re.IGNORECASE,
+)
+_CRITICAL_CLAUSE_RE = re.compile(
     r"(?:caution|d[ée]lai|p[ée]nalit[ée]|garantie|retenue|r[ée]vision\s+des\s+prix|"
     r"qualification|classification|agr[ée]ment|chiffre\s+d['’]affaires|capacit[ée]|"
     r"[ée]chantillon|d[ée]monstration|visite\s+des\s+lieux|crit[èe]re|notation|"
-    r"mieux[\s\-]?disant|bordereau|d[ée]tail\s+estimatif|prix\s+n[°o]|sous[\s\-]?traitance|"
-    r"dossier\s+administratif|dossier\s+technique|offre\s+technique|jugement\s+des\s+offres|"
-    r"r[èe]glement\s+des\s+march[ée]s|reconduct|tous\s+les\s+(?:six|6|trois|3)\s+mois|"
-    r"[ée]talonnage|organisme\s+agr[ée][ée]|modalit[ée]s?\s+de\s+r[èe]glement|"
-    r"annexe|acte\s+d['’]engagement|d[ée]claration\s+sur\s+l['’]honneur|article\s+\d+|lot\s+\d+)",
+    r"mieux[\s\-]?disant|jugement\s+des\s+offres|dossier\s+administratif|dossier\s+technique|"
+    r"offre\s+technique|modalit[ée]s?\s+de\s+r[èe]glement|sous[\s\-]?traitance|"
+    r"reconduct|tous\s+les\s+(?:six|6|trois|3)\s+mois|[ée]talonnage|organisme\s+agr[ée][ée]|lot\s+\d+)",
+    re.IGNORECASE,
+)
+_GENERAL_CLAUSE_RE = re.compile(
+    r"(?:r[èe]glement\s+des\s+march[ée]s|annexe|acte\s+d['’]engagement|d[ée]claration\s+sur\s+l['’]honneur|article\s+\d+)",
     re.IGNORECASE,
 )
 
 
 def _smart_slice_procurement_text(text: str, slice_limit: int) -> Tuple[str, bool]:
-    """
-    Preserves document intro (25% of budget) AND targeted high-signal clause excerpts
-    (BPDE tables, qualifications, caution, délais, paiement, garanties, RC Art. 5/14/15)
-    from later pages (75% of budget) instead of wasting budget on TOC boilerplate.
+    """Priority-tiered procurement slicer: ALWAYS reserves space for BPDE/DQE tables even on late pages.
+
+    - Tier 0 (BPDE/BPU/DQE tables with column/total signals): picked FIRST across the whole document
+      (so a BPDE on Page 33 of a 34-page CPS is NEVER evicted by `Article 1..10` boilerplate!).
+    - Tier 1 (eliminatory/financial/evaluation clauses): fills next budget.
+    - Tier 2 (general `Article N` / administrative text): fills leftover budget only.
+    - Selected blocks are re-ordered into original document order before joining.
     """
     if len(text) <= slice_limit:
         return text, False
 
-    head_budget = max(600, int(slice_limit * 0.25))
-    tail_budget = max(800, slice_limit - head_budget - 120)
+    head_budget = max(600, int(slice_limit * 0.20))
+    tail_budget = max(800, slice_limit - head_budget - 140)
     head = text[:head_budget].rstrip()
 
     remainder = text[head_budget:]
     raw_blocks = [p.strip() for p in re.split(r"\n{2,}", remainder) if p.strip()]
     paragraphs: List[str] = []
     for blk in raw_blocks:
-        if len(blk) <= 950:
+        if len(blk) <= 1200:
             paragraphs.append(blk)
         else:
             paragraphs.extend([ln.strip() for ln in blk.splitlines() if ln.strip()])
-    picked: List[str] = []
+
+    tier0: List[Tuple[int, str]] = []
+    tier1: List[Tuple[int, str]] = []
+    tier2: List[Tuple[int, str]] = []
+    for idx, p in enumerate(paragraphs):
+        if _BPDE_PRIORITY_RE.search(p) and _BPDE_TABLE_COL_RE.search(p):
+            tier0.append((idx, p if len(p) <= 1600 else (p[:1600].rstrip() + "...")))
+        elif _CRITICAL_CLAUSE_RE.search(p):
+            tier1.append((idx, p if len(p) <= 950 else (p[:950].rstrip() + "...")))
+        elif _GENERAL_CLAUSE_RE.search(p):
+            tier2.append((idx, p if len(p) <= 850 else (p[:850].rstrip() + "...")))
+
+    picked_indexed: List[Tuple[int, str]] = []
     used = 0
-    for p in paragraphs:
-        if _HIGH_SIGNAL_CLAUSE_RE.search(p):
-            chunk = p if len(p) <= 950 else (p[:950].rstrip() + "...")
+    # Guarantee BPDE/price schedule gets first claim (up to 40% of tail budget, or full if small)
+    t0_cap = max(1600, int(tail_budget * 0.40))
+    t0_used = 0
+    for idx, chunk in tier0:
+        if used + len(chunk) + 2 > tail_budget or t0_used + len(chunk) + 2 > t0_cap:
+            continue
+        picked_indexed.append((idx, chunk))
+        used += len(chunk) + 2
+        t0_used += len(chunk) + 2
+
+    for bucket in (tier1, tier2):
+        for idx, chunk in bucket:
             if used + len(chunk) + 2 > tail_budget:
-                break
-            picked.append(chunk)
+                continue
+            picked_indexed.append((idx, chunk))
             used += len(chunk) + 2
 
-    if picked:
+    if picked_indexed:
+        picked_indexed.sort(key=lambda t: t[0])
         combined = (
-            f"{head}\n\n[... Extraits ciblés des clauses clés (qualifications, délais, notation, prix) ...]\n\n"
-            + "\n\n".join(picked)
+            f"{head}\n\n[... Extraits ciblés des clauses clés (BPDE, qualifications, délais, notation, prix) ...]\n\n"
+            + "\n\n".join(ch for _, ch in picked_indexed)
             + "\n[... tronqué pour respecter la limite de contexte ...]"
         )
-        return combined[: slice_limit + 140], True
+        return combined[: slice_limit + 160], True
 
     return head + "\n[... tronqué pour respecter la limite de contexte ...]", True
 

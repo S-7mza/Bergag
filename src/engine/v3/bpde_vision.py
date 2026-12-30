@@ -105,13 +105,90 @@ def get_pdf_page_count(pdf_bytes: bytes) -> int:
             doc.close()
 
 
+def find_bpde_pages_in_ocr_text(
+    ocr_text: str,
+    *,
+    pdf_filename: Optional[str] = None,
+    total_pages: Optional[int] = None,
+    max_pages: int = 4,
+) -> List[int]:
+    """Parse `--- File: ... ---` and `--- Page N ---` markers in Tesseract/OCR text to find actual BPDE table pages."""
+    ocr_s = str(ocr_text or "")
+    if not ocr_s:
+        return []
+    cap = max(1, min(_MAX_VISION_PAGES, int(max_pages or 4)))
+
+    # If a specific PDF filename is provided, narrow strictly to its `--- File: ... ---` section when present
+    scoped_txt = ocr_s
+    if pdf_filename:
+        target_base = pdf_filename.rsplit("/", 1)[-1].strip().lower()
+        file_sections = re.split(r"(?=^---\s*File:\s*)", ocr_s, flags=re.IGNORECASE | re.MULTILINE)
+        for sec in file_sections:
+            m_f = re.match(r"^---\s*File:\s*(.+?)\s*---", sec, flags=re.IGNORECASE)
+            if not m_f:
+                continue
+            sec_name = m_f.group(1).strip().lower()
+            sec_base = sec_name.rsplit("/", 1)[-1]
+            if sec_name == pdf_filename.strip().lower() or (target_base and sec_base == target_base):
+                scoped_txt = sec
+                break
+
+    page_parts = re.split(r"---\s*Page\s+(\d+)\s*---", scoped_txt, flags=re.IGNORECASE)
+    if len(page_parts) < 3:
+        return []
+
+    _hdr_re = re.compile(
+        r"bordereau\s+des\s+prix|d[eé]tail\s+estimatif|\bb\.?p\.?d\.?e\b|\bb\.?p\.?u\.?\b|\bd\.?q\.?e\b|consistance\s+de\s+la\s+prestation",
+        re.IGNORECASE,
+    )
+    _col_res = (
+        re.compile(r"d[eé]signation", re.IGNORECASE),
+        re.compile(r"quantit[eé]|qt[eé]", re.IGNORECASE),
+        re.compile(r"prix\s+unitaire|p\.?\s*u\.?\s*h\.?t", re.IGNORECASE),
+        re.compile(r"unit[eé]\s+de\s+mesure|\bunite\b|\bunit[eé]\b", re.IGNORECASE),
+        re.compile(r"total\s*(?:h\.?t|ttc)|hors\s+tva|taux\s+tva|\btva\s*\(", re.IGNORECASE),
+        re.compile(r"n[°oº]\s*(?:de\s*)?prix", re.IGNORECASE),
+    )
+
+    scored: List[Tuple[int, int]] = []
+    for i in range(1, len(page_parts) - 1, 2):
+        try:
+            pnum = int(page_parts[i])
+        except ValueError:
+            continue
+        if pnum < 1 or (total_pages and pnum > total_pages):
+            continue
+        ptxt = page_parts[i + 1] or ""
+        hdr_hits = len(_hdr_re.findall(ptxt))
+        if hdr_hits == 0:
+            continue
+        col_hits = sum(1 for rx in _col_res if rx.search(ptxt))
+        # Require strong table evidence (at least 2 column/total signals) so prose clauses never false-positive
+        if col_hits < 2:
+            continue
+        score = hdr_hits * 5 + col_hits * 3
+        scored.append((score, pnum))
+
+    if not scored:
+        return []
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    picked = [p for _, p in scored[:cap]]
+    # Include immediate continuation page if multi-page BPDE has room
+    if total_pages and len(picked) < cap:
+        nxt = max(picked) + 1
+        if nxt <= total_pages and nxt not in picked:
+            picked.append(nxt)
+    return sorted(picked[:cap])
+
+
 def detect_bpde_pages(
     pdf_bytes: bytes,
     *,
     ocr_text: str = "",
+    pdf_filename: Optional[str] = None,
     max_pages: int = 4,
 ) -> List[int]:
-    """Auto-detect 1-based BPDE page numbers from native text layer or OCR TOC/page markers."""
+    """Auto-detect 1-based BPDE page numbers from native text layer, OCR `--- Page N ---` markers, or TOC hints."""
     cap = max(1, min(_MAX_VISION_PAGES, int(max_pages or 4)))
     found: List[int] = []
     total = 0
@@ -149,8 +226,19 @@ def detect_bpde_pages(
     if found:
         return found
 
-    # Scanned PDF fallback: read TOC/page hints from OCR text (NEVER capture N°01/N°02 as page numbers!)
+    # Scanned PDF fallback #1 (highest accuracy): parse `--- File: ... ---` & `--- Page N ---` OCR markers!
     ocr_s = str(ocr_text or "")
+    if ocr_s:
+        marker_pages = find_bpde_pages_in_ocr_text(
+            ocr_s,
+            pdf_filename=pdf_filename,
+            total_pages=total or None,
+            max_pages=cap,
+        )
+        if marker_pages:
+            return marker_pages
+
+    # Scanned PDF fallback #2: read TOC/page hints from OCR text (NEVER capture N°01/N°02 as page numbers!)
     if ocr_s:
         # 1. Trailing printed page number right after "(Signature et cachet ...)" following a BPDE heading
         for m in re.finditer(
@@ -781,14 +869,14 @@ async def auto_verify_and_reprice_bpde(
         meta["vision_triggered"] = True
         try:
             pdf_name, pdf_bytes = await asyncio.to_thread(pick_bpde_pdf_from_zip, zip_path, None)
-            pages = await asyncio.to_thread(detect_bpde_pages, pdf_bytes, ocr_text=ocr_text, max_pages=max_pages)
+            pages = await asyncio.to_thread(detect_bpde_pages, pdf_bytes, ocr_text=ocr_text, pdf_filename=pdf_name, max_pages=max_pages)
             if not pages:
                 try:
                     all_pdfs = await asyncio.to_thread(pick_all_bpde_pdfs_from_zip, zip_path, None)
                     for cand_name, cand_bytes in all_pdfs:
                         if cand_name == pdf_name:
                             continue
-                        cand_pages = await asyncio.to_thread(detect_bpde_pages, cand_bytes, ocr_text=ocr_text, max_pages=max_pages)
+                        cand_pages = await asyncio.to_thread(detect_bpde_pages, cand_bytes, ocr_text=ocr_text, pdf_filename=cand_name, max_pages=max_pages)
                         if cand_pages:
                             pdf_name, pdf_bytes, pages = cand_name, cand_bytes, cand_pages
                             break
