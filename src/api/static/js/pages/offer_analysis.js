@@ -2048,6 +2048,179 @@ function offerAnalysisPage(portalId) {
             return match || files.find((f) => String(f.document_type_code || '').toLowerCase() === code) || null;
         },
 
+        _zipBaseName(fn) {
+            return String(fn || '').replace(/\\/g, '/').split('/').pop().trim();
+        },
+
+        getAttachmentFileUrl(zipPath, inline = false) {
+            if (!this.portalId || !zipPath) return '#';
+            return `/api/tenders/${this.portalId}/attachment/file?path=${encodeURIComponent(zipPath)}&inline=${inline ? 'true' : 'false'}`;
+        },
+
+        get envelopeMode() {
+            const pfMode = this.prepFolder?.envelope_mode;
+            if (pfMode === '2_env' || pfMode === '3_env') return pfMode;
+            const txt = String(this.documentation?.envelopes_summary || '').toLowerCase();
+            if (/\b(?:2|deux)\s+enveloppes?\b/.test(txt)) return '2_env';
+            if (txt.includes('dossier administratif') && txt.includes('dossier technique') && /(?:1[èe]re|premi[èe]re)\b/.test(txt)) return '2_env';
+            return '3_env';
+        },
+
+        get requiresIndividualPortalESign() {
+            const rule = String(this.documentation?.electronic_signature_rule || '').toLowerCase();
+            return /(?:s[ée]par[ée]ment|individuellement|chaque pi[èe]ce|via le portail)/.test(rule);
+        },
+
+        docRequiresPortalESign(doc) {
+            if (!this.requiresIndividualPortalESign || !doc) return false;
+            const code = String(doc.canonical_code || '').toLowerCase();
+            const name = String(doc.document_name || '').toLowerCase();
+            const rule = String(this.documentation?.electronic_signature_rule || '').toLowerCase();
+            if (doc.responsible_party && doc.responsible_party !== 'company') return false;
+            const isFin = ['bpde', 'devis_bdc', 'acte_engagement'].includes(code) || /acte\s+d['’]engagement|bordereau|b\.?p\.?u|b\.?p\.?d\.?e|offre\s+financi/.test(name);
+            const isCpsRc = code === 'cps_rc_signed' || /\bcps\b|\brc\b|paraph/.test(name);
+            if (isFin || isCpsRc) return true;
+            if (rule.includes('administratif') || rule.includes('chaque pi')) {
+                const env = String(doc.envelope || '').toLowerCase();
+                return env !== 'env2_technique' && !/m[ée]moire\s+technique|planning|r[ée]f[ée]rences/.test(name);
+            }
+            return false;
+        },
+
+        get vectorAuditSummary() {
+            const vr = this.documentation?.vector_review || {};
+            const filesInZip = Array.isArray(vr.files_in_zip) ? vr.files_in_zip : [];
+            const filesInVec = Array.isArray(vr.files_in_vectors) ? vr.files_in_vectors : [];
+            const vecBases = new Set(filesInVec.map((f) => this._zipBaseName(f).toLowerCase()));
+            const rawMissing = Array.isArray(vr.missing_from_vectors) ? vr.missing_from_vectors : [];
+
+            const classify = (fn) => {
+                const base = this._zipBaseName(fn);
+                const low = base.toLowerCase();
+                if (!low) return null;
+                if (/(?:^|[^a-z0-9])(ae|acte[\s_-]*d[\s'’_-]*engagement)(?:$|[^a-z0-9])/.test(low)) {
+                    return { filename: fn, basename: base, kind: 'ae', label: "Acte d'engagement", doc_code: 'acte_engagement' };
+                }
+                if (/(?:^|[^a-z0-9])(dh|declaration|déclaration[\s_-]*honneur)(?:$|[^a-z0-9])/.test(low)) {
+                    return { filename: fn, basename: base, kind: 'dh', label: "Déclaration sur l'honneur", doc_code: 'declaration_honneur' };
+                }
+                if (/(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau)(?:$|[^a-z0-9])/.test(low)) {
+                    return { filename: fn, basename: base, kind: 'bpde', label: 'Bordereau des prix', doc_code: 'bpde' };
+                }
+                if (/(?:^|[^a-z0-9])(cps|cctp|tdr|cahier|prescription)(?:$|[^a-z0-9])/.test(low)) {
+                    return { filename: fn, basename: base, kind: 'cps', label: 'CPS (à parapher)', doc_code: 'cps_rc_signed' };
+                }
+                if (/(?:^|[^a-z0-9])(rc|reglement|règlement)(?:$|[^a-z0-9])/.test(low)) {
+                    return { filename: fn, basename: base, kind: 'rc', label: 'RC (à parapher)', doc_code: 'cps_rc_signed' };
+                }
+                return null;
+            };
+
+            const isCriticalName = (fn) => {
+                const low = this._zipBaseName(fn).toLowerCase();
+                return /(?:^|[^a-z0-9])(rc|reglement|règlement|cps|cctp|tdr|avis)(?:$|[^a-z0-9])/.test(low);
+            };
+
+            const trueMissing = (Array.isArray(vr.critical_missing_from_vectors) ? vr.critical_missing_from_vectors : rawMissing.filter((fn) => {
+                const baseLow = this._zipBaseName(fn).toLowerCase();
+                return !vecBases.has(baseLow) && isCriticalName(fn);
+            }));
+
+            let officialTemplates = Array.isArray(vr.official_templates) ? vr.official_templates : [];
+            if (!officialTemplates.length) {
+                const pool = Array.from(new Set([...filesInZip, ...rawMissing, ...filesInVec]));
+                const seen = new Set();
+                officialTemplates = [];
+                for (const fn of pool) {
+                    const cls = classify(fn);
+                    if (cls && !seen.has(cls.kind + ':' + cls.basename.toLowerCase())) {
+                        officialTemplates.push(cls);
+                        seen.add(cls.kind + ':' + cls.basename.toLowerCase());
+                    }
+                }
+            }
+            return {
+                criticalMissing: trueMissing.map((fn) => this._zipBaseName(fn)),
+                officialTemplates,
+                totalChunks: vr.total_chunks_in_vectors || 0,
+                rcChunks: vr.rc_chunks_count || 0,
+                cpsChunks: vr.cps_chunks_count || 0,
+                avisChunks: vr.avis_chunks_count || 0,
+                verified: Boolean(vr.verified_against_pdfs),
+            };
+        },
+
+        getOfficialTemplateForDoc(doc) {
+            const tpls = this.vectorAuditSummary.officialTemplates || [];
+            if (!tpls.length || !doc) return null;
+            const code = String(doc.canonical_code || '').toLowerCase();
+            const name = String(doc.document_name || '').toLowerCase();
+            if (code === 'acte_engagement' || /acte\s+d['’]engagement/.test(name)) {
+                return tpls.find((t) => t.kind === 'ae') || null;
+            }
+            if (code === 'declaration_honneur' || /d[ée]claration\s+sur\s+l['’]honneur/.test(name)) {
+                return tpls.find((t) => t.kind === 'dh') || null;
+            }
+            if (code === 'bpde' || code === 'devis_bdc' || /bordereau|b\.?p\.?u|b\.?p\.?d\.?e/.test(name)) {
+                return tpls.find((t) => t.kind === 'bpde') || null;
+            }
+            if (/\bcps\b/.test(name) && !/\brc\b/.test(name)) {
+                return tpls.find((t) => t.kind === 'cps') || null;
+            }
+            if (/\brc\b|r[èe]glement\s+de\s+consultation/.test(name) && !/\bcps\b/.test(name)) {
+                return tpls.find((t) => t.kind === 'rc') || null;
+            }
+            return null;
+        },
+
+        getDisplayEnvelopeLabel(doc) {
+            if (!doc) return '';
+            if (this.envelopeMode === '2_env') {
+                const code = String(doc.canonical_code || '').toLowerCase();
+                const name = String(doc.document_name || '').toLowerCase();
+                const isFin = ['bpde', 'devis_bdc', 'acte_engagement'].includes(code) || /acte\s+d['’]engagement|bordereau|b\.?p\.?u|b\.?p\.?d\.?e|offre\s+financi/.test(name);
+                return isFin ? 'Env. 2 · Financier' : 'Env. 1 · Admin / Tech / CPS-RC';
+            }
+            return doc.envelope_label || '';
+        },
+
+        get portalChecklistSummary() {
+            const sub = Array.isArray(this.documentation?.submission_documents) ? this.documentation.submission_documents : [];
+            const isTwoEnv = this.envelopeMode === '2_env';
+            let e1T = 0, e1R = 0, e2T = 0, e2R = 0, e3T = 0, e3R = 0, eSign = 0;
+            for (const doc of sub) {
+                const ready = doc.evidence_status === 'PROVIDED_AND_VALID' || Boolean(this.getFolderFileForDoc(doc)?.is_signed_final);
+                const code = String(doc.canonical_code || '').toLowerCase();
+                const name = String(doc.document_name || '').toLowerCase();
+                const isFin = ['bpde', 'devis_bdc', 'acte_engagement'].includes(code) || /acte\s+d['’]engagement|bordereau|b\.?p\.?u|b\.?p\.?d\.?e|offre\s+financi/.test(name);
+                const isTech = String(doc.envelope || '').toLowerCase() === 'env2_technique' || /m[ée]moire\s+technique|planning|r[ée]f[ée]rences/.test(name);
+                if (this.docRequiresPortalESign(doc)) eSign += 1;
+                if (isTwoEnv) {
+                    if (isFin) { e2T += 1; if (ready) e2R += 1; }
+                    else { e1T += 1; if (ready) e1R += 1; }
+                } else {
+                    if (isFin) { e3T += 1; if (ready) e3R += 1; }
+                    else if (isTech) { e2T += 1; if (ready) e2R += 1; }
+                    else { e1T += 1; if (ready) e1R += 1; }
+                }
+            }
+            const totalSubmission = sub.length;
+            const totalReady = e1R + e2R + e3R;
+            return {
+                isTwoEnv,
+                env1Label: isTwoEnv ? 'Env. 1 (Admin/Tech/CPS-RC)' : 'Env. 1 (Admin)',
+                env2Label: isTwoEnv ? 'Env. 2 (Financier)' : 'Env. 2 (Tech)',
+                env3Label: 'Env. 3 (Financier)',
+                env1Total: e1T, env1Ready: e1R,
+                env2Total: e2T, env2Ready: e2R,
+                env3Total: e3T, env3Ready: e3R,
+                eSignCount: eSign,
+                totalSubmission,
+                totalReady,
+                missingCount: Math.max(0, totalSubmission - totalReady),
+            };
+        },
+
         getWizardKindForDoc(doc) {
             const code = String(doc?.canonical_code || '').toLowerCase();
             const name = String(doc?.document_name || '').toLowerCase();

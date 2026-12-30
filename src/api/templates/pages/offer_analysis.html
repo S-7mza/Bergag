@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261230a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261230p18"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261230p19"></script>
 {% endblock %}
 
 {% block content %}
@@ -1419,25 +1419,72 @@
                                 </a>
                             </div>
 
-                            <!-- PDF & Vector Review Banner -->
-                            <div x-show="documentation?.vector_review?.verified_against_pdfs || documentation?.envelopes_summary || verifyDocsError"
+                            <!-- Pre-Sales Readiness Strip (simplified from raw vector telemetry) -->
+                            <div x-show="vectorAuditSummary.verified || documentation?.envelopes_summary || verifyDocsError"
                                  x-cloak
-                                 class="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] space-y-1">
+                                 class="rounded-xl border border-slate-800 bg-slate-950/85 px-3 py-2.5 text-[11px] space-y-2">
                                 <p x-show="verifyDocsError" class="text-rose-300 font-semibold" x-text="verifyDocsError"></p>
-                                <div x-show="documentation?.vector_review?.verified_against_pdfs" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
-                                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold"
-                                          x-text="'✓ Vérifié sur PDF &amp; vecteurs · ' + (documentation.pdf_grounded_count || 0) + ' pièces extraites'"></span>
-                                    <span x-text="'Paragraphes indexés : ' + (documentation.vector_review.total_chunks_in_vectors || 0) + ' (RC : ' + (documentation.vector_review.rc_chunks_count || 0) + ', CPS : ' + (documentation.vector_review.cps_chunks_count || 0) + ', Avis : ' + (documentation.vector_review.avis_chunks_count || 0) + ')'"></span>
-                                    <span x-show="(documentation.vector_review.missing_from_vectors || []).length > 0"
-                                          class="text-amber-300 font-semibold"
-                                          x-text="'⚠ Non indexé dans les vecteurs : ' + (documentation.vector_review.missing_from_vectors || []).join(', ')"></span>
+
+                                <!-- Row 1: Action-only status pills + collapsible technical AI audit -->
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span x-show="vectorAuditSummary.verified"
+                                              class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold whitespace-nowrap"
+                                              x-text="'✓ ' + (documentation.pdf_grounded_count || 0) + ' pièces lues · DCE vérifié'"></span>
+                                        <span x-show="documentation?.envelopes_summary"
+                                              class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200 font-semibold whitespace-nowrap"
+                                              x-text="portalChecklistSummary.isTwoEnv ? '📦 2 enveloppes portail' : '📦 3 enveloppes portail'"></span>
+                                        <span x-show="requiresIndividualPortalESign"
+                                              class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold whitespace-nowrap">
+                                            ✍ Signature individuelle portail
+                                        </span>
+                                    </div>
+                                    <details x-show="vectorAuditSummary.verified" class="text-[10px] text-slate-400">
+                                        <summary class="cursor-pointer hover:text-slate-200 select-none whitespace-nowrap">Détails IA</summary>
+                                        <div class="mt-1 p-2 rounded-lg bg-slate-900 border border-slate-800 space-y-1 text-slate-300">
+                                            <div x-text="'Paragraphes indexés : ' + vectorAuditSummary.totalChunks + ' (RC : ' + vectorAuditSummary.rcChunks + ', CPS : ' + vectorAuditSummary.cpsChunks + ', Avis : ' + vectorAuditSummary.avisChunks + ')'"></div>
+                                            <div x-show="documentation?.envelopes_summary"><strong class="text-slate-200">Règle enveloppes :</strong> <span x-text="documentation.envelopes_summary"></span></div>
+                                            <div x-show="documentation?.electronic_signature_rule"><strong class="text-slate-200">Règle signature :</strong> <span x-text="documentation.electronic_signature_rule"></span></div>
+                                        </div>
+                                    </details>
                                 </div>
-                                <p x-show="documentation?.envelopes_summary" class="text-slate-400">
-                                    <strong class="text-slate-200">Enveloppes :</strong> <span x-text="documentation.envelopes_summary"></span>
-                                </p>
-                                <p x-show="documentation?.electronic_signature_rule" class="text-slate-400">
-                                    <strong class="text-slate-200">Signature électronique :</strong> <span x-text="documentation.electronic_signature_rule"></span>
-                                </p>
+
+                                <!-- Row 2: Compact Envelope Readiness Checklist -->
+                                <div x-show="portalChecklistSummary.totalSubmission > 0"
+                                     class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[10px]">
+                                    <span class="font-semibold text-slate-200"
+                                          x-text="portalChecklistSummary.env1Label + ' : ' + portalChecklistSummary.env1Ready + '/' + portalChecklistSummary.env1Total"></span>
+                                    <span class="font-semibold text-slate-200"
+                                          x-text="portalChecklistSummary.env2Label + ' : ' + portalChecklistSummary.env2Ready + '/' + portalChecklistSummary.env2Total"></span>
+                                    <span x-show="!portalChecklistSummary.isTwoEnv && portalChecklistSummary.env3Total > 0"
+                                          class="font-semibold text-slate-200"
+                                          x-text="portalChecklistSummary.env3Label + ' : ' + portalChecklistSummary.env3Ready + '/' + portalChecklistSummary.env3Total"></span>
+                                    <span x-show="portalChecklistSummary.eSignCount > 0"
+                                          class="text-amber-300 font-semibold"
+                                          x-text="'· ' + portalChecklistSummary.eSignCount + ' pièce(s) à signer individuellement'"></span>
+                                    <span x-show="portalChecklistSummary.missingCount > 0"
+                                          class="text-rose-300 font-semibold"
+                                          x-text="'· ' + portalChecklistSummary.missingCount + ' restante(s)'"></span>
+                                </div>
+
+                                <!-- Row 3: Real critical missing warning ONLY (no false basename mismatch!) -->
+                                <p x-show="vectorAuditSummary.criticalMissing.length > 0"
+                                   class="text-amber-300 font-semibold text-[10px]"
+                                   x-text="'⚠ Pièce critique non indexée : ' + vectorAuditSummary.criticalMissing.join(', ')"></p>
+
+                                <!-- Row 4: Official buyer-provided PDFs surfaced as 1-click downloads -->
+                                <div x-show="vectorAuditSummary.officialTemplates.length > 0"
+                                     class="flex flex-wrap items-center gap-1.5 pt-0.5 border-t border-slate-800/80">
+                                    <span class="text-[10px] font-bold text-cyan-300 whitespace-nowrap">Modèles officiels acheteur :</span>
+                                    <template x-for="tpl in vectorAuditSummary.officialTemplates" :key="tpl.kind + '-' + tpl.filename">
+                                        <a :href="getAttachmentFileUrl(tpl.filename, false)"
+                                           target="_blank" rel="noopener"
+                                           class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-100 text-[10px] font-semibold whitespace-nowrap transition-colors">
+                                            <span>⬇</span>
+                                            <span x-text="tpl.label"></span>
+                                        </a>
+                                    </template>
+                                </div>
                             </div>
 
                             <template x-for="grp in docGroups" :key="grp.key">
@@ -1455,8 +1502,12 @@
                                                             <span x-show="doc.tier_label" class="px-1.5 py-0.5 rounded border font-bold whitespace-nowrap"
                                                                   :class="tierBadgeClass(doc.tier)"
                                                                   x-text="doc.tier_label"></span>
-                                                            <span x-show="doc.envelope_label" class="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-semibold whitespace-nowrap"
-                                                                  x-text="doc.envelope_label"></span>
+                                                            <span x-show="getDisplayEnvelopeLabel(doc)" class="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-semibold whitespace-nowrap"
+                                                                  x-text="getDisplayEnvelopeLabel(doc)"></span>
+                                                            <span x-show="docRequiresPortalESign(doc)" x-cloak
+                                                                  class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold whitespace-nowrap">
+                                                                ✍ e-Sign portail
+                                                            </span>
                                                             <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold">PDF</span>
                                                             <span x-show="getFolderFileForDoc(doc)" x-cloak
                                                                   class="px-1.5 py-0.5 rounded border font-bold whitespace-nowrap"
@@ -1509,6 +1560,12 @@
                                                             class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/45 text-cyan-100 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors">
                                                         <span x-text="(getFolderFileForDoc(doc) || doc.matched_vault_doc_id) ? '⬆ Déposer v+1 (signé)' : '⬆ Déposer fichier'"></span>
                                                     </button>
+                                                    <a x-show="getOfficialTemplateForDoc(doc)"
+                                                       :href="getAttachmentFileUrl(getOfficialTemplateForDoc(doc)?.filename, false)"
+                                                       target="_blank" rel="noopener"
+                                                       class="px-2.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/35 text-cyan-200 text-[11px] font-semibold whitespace-nowrap">
+                                                        ⬇ Modèle / Original
+                                                    </a>
                                                     <a x-show="(getFolderFileForDoc(doc)?.download_url) || (doc.matched_vault_doc_id && !doc.access_restricted)"
                                                        :href="getFolderFileForDoc(doc)?.download_url || ('/api/documents/items/' + doc.matched_vault_doc_id + '/download')"
                                                        target="_blank" rel="noopener"

@@ -137,16 +137,40 @@ def _file_role_rank(filename: str) -> Tuple[int, str]:
     return (5, nm)
 
 
+def _basename(fn: str) -> str:
+    s = str(fn or "").replace("\\", "/").strip()
+    return s.rsplit("/", 1)[-1].strip()
+
+
 def _is_rc_file(fn: str) -> bool:
-    return bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement)(?:$|[^a-z0-9])", (fn or "").lower()))
+    return bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement)(?:$|[^a-z0-9])", _basename(fn).lower()))
 
 
 def _is_cps_file(fn: str) -> bool:
-    return bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|cahier|prescription)(?:$|[^a-z0-9])", (fn or "").lower()))
+    return bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|cahier|prescription)(?:$|[^a-z0-9])", _basename(fn).lower()))
 
 
 def _is_avis_file(fn: str) -> bool:
-    return bool(re.search(r"(?:^|[^a-z0-9])(avis)(?:$|[^a-z0-9])", (fn or "").lower()))
+    return bool(re.search(r"(?:^|[^a-z0-9])(avis)(?:$|[^a-z0-9])", _basename(fn).lower()))
+
+
+def _classify_official_template(fn: str) -> Optional[Dict[str, str]]:
+    """Detect official buyer-supplied PDFs inside a DCE ZIP (AE, DH, BPDE, CPS, RC)."""
+    base = _basename(fn)
+    low = base.lower()
+    if not low:
+        return None
+    if re.search(r"(?:^|[^a-z0-9])(ae|acte[\s_-]*d[\s'’_-]*engagement)(?:$|[^a-z0-9])", low):
+        return {"filename": fn, "basename": base, "kind": "ae", "label": "Acte d'engagement (modèle)", "doc_code": "acte_engagement"}
+    if re.search(r"(?:^|[^a-z0-9])(dh|declaration|déclaration[\s_-]*honneur)(?:$|[^a-z0-9])", low):
+        return {"filename": fn, "basename": base, "kind": "dh", "label": "Déclaration sur l'honneur (modèle)", "doc_code": "declaration_honneur"}
+    if re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau)(?:$|[^a-z0-9])", low):
+        return {"filename": fn, "basename": base, "kind": "bpde", "label": "Bordereau des prix (modèle)", "doc_code": "bpde"}
+    if _is_cps_file(base):
+        return {"filename": fn, "basename": base, "kind": "cps", "label": "CPS (à parapher & signer)", "doc_code": "cps_rc_signed"}
+    if _is_rc_file(base):
+        return {"filename": fn, "basename": base, "kind": "rc", "label": "RC (à parapher & signer)", "doc_code": "cps_rc_signed"}
+    return None
 
 
 def _norm_key(text: str) -> str:
@@ -315,7 +339,22 @@ def extract_doc_requirements_evidence(
     rc_chunks = sum(c for fn, c in vec_files.items() if _is_rc_file(fn))
     cps_chunks = sum(c for fn, c in vec_files.items() if _is_cps_file(fn))
     avis_chunks = sum(c for fn, c in vec_files.items() if _is_avis_file(fn))
-    missing_from_vectors = [fn for fn in files_in_zip if fn not in vec_files and fn in by_file]
+    vec_basenames = {_basename(fn).lower() for fn in vec_files}
+    missing_from_vectors = [
+        fn for fn in files_in_zip
+        if fn in by_file and fn not in vec_files and _basename(fn).lower() not in vec_basenames
+    ]
+    critical_missing_from_vectors = [
+        fn for fn in missing_from_vectors
+        if _is_rc_file(fn) or _is_cps_file(fn) or _is_avis_file(fn)
+    ]
+    official_templates: List[Dict[str, str]] = []
+    seen_tpl_keys = set()
+    for fn in files_in_zip:
+        tpl = _classify_official_template(fn)
+        if tpl and (tpl["kind"], tpl["basename"].lower()) not in seen_tpl_keys:
+            official_templates.append(tpl)
+            seen_tpl_keys.add((tpl["kind"], tpl["basename"].lower()))
 
     vector_review = {
         "verified_against_pdfs": bool(sections),
@@ -326,6 +365,8 @@ def extract_doc_requirements_evidence(
         "cps_chunks_count": cps_chunks,
         "avis_chunks_count": avis_chunks,
         "missing_from_vectors": missing_from_vectors,
+        "critical_missing_from_vectors": critical_missing_from_vectors,
+        "official_templates": official_templates,
         "unreadable_files": unreadable_files,
         "clauses_extracted_chars": len(combined),
     }

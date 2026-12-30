@@ -44,6 +44,11 @@ _ENV_LABELS: Dict[str, str] = {
     "env3": "Env. 3 · Financier (Devis / BPDE)",
 }
 
+_ENV_LABELS_2ENV: Dict[str, str] = {
+    "env1": "Env. 1 · Admin, Technique, CPS & RC",
+    "env2": "Env. 2 · Financier (AE & BPDE)",
+}
+
 _ENV3_CODES = frozenset({"bpde", "devis_bdc", "devis", "acte_engagement", "financial_offer", "bordereau_prix"})
 _ENV2_CODES = frozenset({"technical_offer", "memoire_technique", "tech_methodologie", "tech_planning", "tech_cvs", "tech_references", "tech_certifs", "cps_specs"})
 
@@ -66,10 +71,25 @@ _AUTO_LINK_VAULT_CODES = frozenset({
 })
 
 
-def resolve_envelope_key(doc_type_code: Optional[str]) -> str:
-    """Map a canonical `document_type_code` to `env1`, `env2`, or `env3`."""
+def detect_envelope_mode(envelopes_summary: Optional[str]) -> str:
+    """Detect whether an AO uses 2 or 3 electronic portal envelopes from its RC/analysis summary."""
+    txt = str(envelopes_summary or "").lower()
+    if not txt:
+        return "3_env"
+    if re.search(r"\b(?:2|deux)\s+enveloppes?\b", txt):
+        return "2_env"
+    if "dossier administratif" in txt and "dossier technique" in txt and re.search(r"(?:1[èe]re|premi[èe]re)\b", txt):
+        return "2_env"
+    return "3_env"
+
+
+def resolve_envelope_key(doc_type_code: Optional[str], envelope_mode: str = "3_env") -> str:
+    """Map a canonical `document_type_code` to portal envelope key (`env1`/`env2` or `env1`/`env2`/`env3`)."""
     c = str(doc_type_code or "").strip().lower()
-    if c in _ENV3_CODES or any(tok in c for tok in ("devis", "bpde", "acte_engagement", "financ")):
+    is_fin = c in _ENV3_CODES or any(tok in c for tok in ("devis", "bpde", "acte_engagement", "financ"))
+    if envelope_mode == "2_env":
+        return "env2" if is_fin else "env1"
+    if is_fin:
         return "env3"
     if c in _ENV2_CODES or any(tok in c for tok in ("tech_", "methodolog", "memoire", "planning", "cv", "certif")):
         return "env2"
@@ -378,8 +398,10 @@ async def get_tender_prep_folder_summary(
     source_type: str = "ao",
     reference: Optional[str] = None,
     title: Optional[str] = None,
+    envelopes_summary: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return full dedicated folder summary including envelope subfolders & latest files."""
+    env_mode = detect_envelope_mode(envelopes_summary) if str(source_type or "ao").lower() == "ao" else "flat"
     bundle = await ensure_tender_prep_folder(
         session,
         tenant_id=tenant_id,
@@ -445,16 +467,26 @@ async def get_tender_prep_folder_summary(
 
     tender_files = [d for d in docs_out if d["is_tender_specific"]]
     vault_files = [d for d in docs_out if not d["is_tender_specific"]]
+    if bundle["is_ao"] and env_mode == "2_env":
+        for d_item in docs_out:
+            d_item["envelope_key"] = resolve_envelope_key(d_item.get("document_type_code"), envelope_mode="2_env")
+        env_list = [
+            {"key": "env1", "id": str(envelopes["env1"].id) if "env1" in envelopes else str(parent.id), "label": _ENV_LABELS_2ENV["env1"]},
+            {"key": "env2", "id": str(envelopes["env3"].id) if "env3" in envelopes else str(parent.id), "label": _ENV_LABELS_2ENV["env2"]},
+        ]
+    else:
+        env_list = [
+            {"key": ek, "id": str(ef.id), "label": _ENV_LABELS[ek]}
+            for ek, ef in envelopes.items()
+        ]
     return {
         "folder_id": str(parent.id),
         "taxonomy_code": parent.taxonomy_code,
         "display_name": parent.display_name,
         "hub_url": f"/documents?folder={parent.id}",
         "source_type": "ao" if bundle["is_ao"] else "bdc",
-        "envelopes": [
-            {"key": ek, "id": str(ef.id), "label": _ENV_LABELS[ek]}
-            for ek, ef in envelopes.items()
-        ],
+        "envelope_mode": env_mode,
+        "envelopes": env_list,
         "files": docs_out,
         "counts": {
             "total": len(docs_out),

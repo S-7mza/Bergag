@@ -1365,10 +1365,32 @@ async def get_or_create_tender_folder(
 ) -> Dict[str, Any]:
     """Return (and idempotently create) the dedicated preparation folder for an AO/BDC."""
     from src.engine.compliance.prep_folder_service import get_tender_prep_folder_summary
+    from src.models.ai_auto import AiAnalysisRun
 
     tender = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)).limit(1))).scalar_one_or_none()
     if not tender:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+    envelopes_summary = None
+    try:
+        run_row = (
+            await session.execute(
+                select(AiAnalysisRun.result_json)
+                .where(
+                    AiAnalysisRun.tenant_id == current_user.tenant_id,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.schema_version == "3.0",
+                )
+                .order_by(AiAnalysisRun.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if isinstance(run_row, dict):
+            dr = run_row.get("documentation_requirements") or run_row.get("documentation") or {}
+            if isinstance(dr, dict):
+                envelopes_summary = dr.get("envelopes_summary")
+    except Exception:
+        envelopes_summary = None
     summary = await get_tender_prep_folder_summary(
         session,
         tenant_id=current_user.tenant_id,
@@ -1376,6 +1398,7 @@ async def get_or_create_tender_folder(
         source_type=str(getattr(tender, "source_type", "ao") or "ao"),
         reference=getattr(tender, "reference", None),
         title=getattr(tender, "title", None),
+        envelopes_summary=envelopes_summary,
     )
     await session.commit()
     return {"success": True, **summary}
