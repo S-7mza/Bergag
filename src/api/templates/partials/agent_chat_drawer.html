@@ -1,6 +1,6 @@
 <!-- Mostachar AO/BDC Expert Agent — MOSTACHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
 <link rel="stylesheet" href="/static/css/agent_chat.css?v=20261226f">
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261226b">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261229m1">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
@@ -17,12 +17,7 @@
             class="flex-1 min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-between px-3.5 shadow-lg border transition-colors"
             style="background: var(--ms-navy-elev, #1e293b); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.38));">
       <span class="inline-flex items-center gap-2.5 min-w-0">
-        <span class="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 inline-flex items-center justify-center shrink-0" aria-hidden="true">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-            <path d="M8 9h8M8 13h5"/>
-          </svg>
-        </span>
+        {% with ms_size=30, ms_state='is-idle', ms_id='ms-mobile-bar-avatar' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
         <span class="truncate">Mostachar AI</span>
         <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300 shrink-0"></span>
       </span>
@@ -63,7 +58,7 @@
           title="Ouvrir Mostachar AI"
           class="hidden md:inline-flex fixed bottom-5 right-5 z-40 min-h-[44px] pl-2 pr-4 rounded-full font-semibold text-sm items-center gap-2 shadow-xl border"
           style="background: var(--ms-navy, #0f172a); color: var(--ms-navy-ink, #f8fafc); border-color: var(--ms-navy-border, rgba(16,185,129,0.45));">
-    {% with ms_size=28, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
+    {% with ms_size=28, ms_state='is-idle', ms_id='ms-desktop-launcher-avatar' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
     <span>Mostachar AI</span>
     <span id="bergag-agent-desktop-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
   </button>
@@ -493,5 +488,5 @@
 </div>
 
 <script src="/static/js/components/agent_voice_readiness.js?v=20261226d" defer></script>
-<script src="/static/js/components/agent_chat.js?v=20261226f" defer></script>
-<script src="/static/js/components/agent_live_voice.js?v=20261227a" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261229m1" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20261229m1" defer></script>

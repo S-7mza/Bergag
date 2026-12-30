@@ -55,6 +55,8 @@ document.addEventListener('alpine:init', () => {
             const html = document.documentElement;
             html.classList.remove('dark', 'light', 'bg-[#0a0c10]', 'bg-slate-100');
             html.classList.add(next, next === 'light' ? 'bg-slate-100' : 'bg-[#0a0c10]');
+            const themeMeta = document.querySelector('meta[name="theme-color"]');
+            if (themeMeta) themeMeta.setAttribute('content', next === 'light' ? '#f1f5f9' : '#0f172a');
             this.showToast(next === 'light' ? 'Mode clair (White) activé' : 'Mode sombre (Black) activé', 'info', 2500);
         },
 

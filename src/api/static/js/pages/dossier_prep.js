@@ -636,6 +636,18 @@ function dossierPrepPage(portalId) {
                 a.remove();
                 URL.revokeObjectURL(url);
                 Alpine.store('app').showToast(`Document téléchargé : ${defaultName}`, 'success');
+                if (
+                    window.MostacharMascot
+                    && (docType === 'pack_enveloppes_zip' || docType === 'pack_internal_zip')
+                ) {
+                    window.MostacharMascot.celebrate({
+                        state: 'signing',
+                        title: docType === 'pack_enveloppes_zip' ? 'Pack Soumission prêt à vérifier' : 'Pack Interne généré',
+                        subtitle: `${defaultName} téléchargé. Vérifiez chaque pièce avant dépôt officiel (indicatif).`,
+                        durationMs: 5600,
+                        ctaLabel: 'Compris',
+                    });
+                }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau génération document.', 'error');
             } finally {

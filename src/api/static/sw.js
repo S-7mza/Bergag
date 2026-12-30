@@ -2,7 +2,7 @@
  * Mostachar Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v34';
+const SW_CACHE_VERSION = 'bergag-pwa-v35';
 const RADAR_DATA_CACHE = 'bergag-radar-data-v2';
 const RADAR_SOFT_TTL_MS = 20 * 60 * 1000;
 const RADAR_MAX_CACHE_ENTRIES = 12;
@@ -80,6 +80,10 @@ const PRECACHE_ASSETS = [
     '/static/icons/icon-180.png',
     '/static/icons/icon-192.png',
     '/static/icons/icon-512.png',
+    '/static/icons/badge-96.png',
+    '/static/icons/favicon-64.png',
+    '/static/img/mascot/mascot-bust-160.webp',
+    '/static/img/mascot/mascot-med-384.webp',
 ];
 
 self.addEventListener('install', (event) => {
@@ -321,7 +325,7 @@ self.addEventListener('message', (event) => {
             self.registration.showNotification(data.title, {
                 body: data.body || '',
                 icon: data.icon || '/static/icons/icon-192.png',
-                badge: '/static/icons/icon-192.png',
+                badge: '/static/icons/badge-96.png',
                 tag: data.tag || 'bergag-offer-alert',
                 renotify: Boolean(data.renotify),
                 silent: Boolean(data.silent),
@@ -352,7 +356,7 @@ self.addEventListener('push', (event) => {
             self.registration.showNotification(title, {
                 body: payload.body || 'Nouvelle opportunité détectée sur marchespublics.gov.ma',
                 icon: '/static/icons/icon-192.png',
-                badge: '/static/icons/icon-192.png',
+                badge: '/static/icons/badge-96.png',
                 tag: payload.tag || `bergag-push-${payload.portal_id || 'alert'}`,
                 renotify: true,
                 data: { url: targetUrl },

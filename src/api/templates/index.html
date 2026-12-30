@@ -17,7 +17,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2310b981%22/><text x=%2216%22 y=%2222%22 font-family=%22Inter,sans-serif%22 font-weight=%22700%22 font-size=%2218%22 fill=%22%2309090b%22 text-anchor=%22middle%22>B</text></svg>">
+    <link rel="icon" type="image/png" sizes="64x64" href="/static/icons/favicon-64.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -384,7 +385,8 @@
             <div class="w-full max-w-md bg-slate-900/95 border border-slate-800 rounded-3xl shadow-2xl p-7 space-y-5">
                 <div class="flex items-center justify-between border-b border-slate-800/90 pb-4">
                     <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-base text-zinc-950 shrink-0">B</div>
+                        <img src="/static/icons/icon-192.png" alt="Mostachar" width="36" height="36"
+                             class="w-9 h-9 rounded-full object-cover shrink-0 ring-1 ring-emerald-500/35">
                         <div>
                             <h1 class="text-sm font-bold text-white tracking-tight">Accès à votre espace Mostachar</h1>
                             <p class="text-[11px] text-slate-400">Connexion requise pour ouvrir l’application</p>
@@ -441,9 +443,8 @@
 
                 <!-- Brand -->
                 <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight shrink-0 shadow-sm shadow-emerald-500/20">
-                        M
-                    </div>
+                    <img src="/static/icons/icon-192.png" alt="Mostachar" width="32" height="32"
+                         class="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm shadow-emerald-500/20 ring-1 ring-emerald-500/30">
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
                             <h1 class="text-sm font-semibold tracking-tight text-white">Mostachar</h1>
@@ -2399,6 +2400,8 @@
                      role="status"
                      aria-live="polite"
                      class="bg-[#11141b] rounded-xl border border-white/[0.08] px-4 py-5 text-center space-y-3">
+                    <img src="/static/img/mascot/mascot-med-384.webp" alt="" width="80" height="80" aria-hidden="true"
+                         loading="lazy" decoding="async" class="w-20 h-20 object-contain mx-auto opacity-95">
                     <p class="text-sm font-semibold text-slate-100"
                        x-text="entitySearchResults.length > 0
                            ? ('Aucune offre active pour « ' + (searchQuery || selectedBuyerFilterName) + ' ».')

@@ -1231,7 +1231,7 @@
                 const opts = {
                     body: body || '',
                     icon: '/static/icons/icon-192.png',
-                    badge: '/static/icons/icon-192.png',
+                    badge: '/static/icons/badge-96.png',
                     tag: tag || 'bergag-offer-alert',
                     renotify: Boolean(renotify),
                     silent: Boolean(silent),
@@ -1785,7 +1785,7 @@
             <div class="w-full sm:max-w-md bg-[#11141b] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 text-slate-200">
                 <div class="flex items-start justify-between gap-3">
                     <div class="flex items-center gap-3">
-                        <img src="/static/icons/icon-192.png" alt="Mostachar" class="w-11 h-11 rounded-2xl shadow-md">
+                        <img src="/static/icons/icon-192.png" alt="Mostachar" class="w-11 h-11 rounded-full shadow-md ring-1 ring-emerald-500/40">
                         <div>
                             <h3 class="text-base font-bold text-white leading-tight">Installer Mostachar localement</h3>
                             <p class="text-[11px] text-slate-400">Application Web Progressive (PWA) &bull; Accès direct</p>

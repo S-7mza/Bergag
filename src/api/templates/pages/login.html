@@ -45,9 +45,11 @@
         }
      }">
     <div class="w-full max-w-md bg-[#11141b] border border-white/[0.08] rounded-2xl p-7 shadow-2xl space-y-6">
-        <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-lg text-zinc-950">
-                B
+        <div class="flex flex-col items-center text-center gap-3 pb-1">
+            <div class="w-20 h-20 rounded-full p-1 bg-[#0f172a] border border-emerald-500/40 shadow-lg shadow-emerald-500/10 flex items-center justify-center overflow-hidden"
+                 :class="loading ? 'ring-2 ring-emerald-400/60 animate-pulse' : ''">
+                <img src="/static/img/mascot/mascot-bust-160.webp" alt="Mostachar" width="76" height="76"
+                     class="w-full h-full object-cover rounded-full" loading="eager">
             </div>
             <div>
                 <h1 class="text-base font-bold text-white tracking-tight">Mostachar Intelligence</h1>

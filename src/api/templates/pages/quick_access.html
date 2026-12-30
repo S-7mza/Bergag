@@ -4,6 +4,7 @@
 
 {% block head_extra %}
 <meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
+<script src="/static/js/components/mostachar_mascot.js?v=20261229m1" defer></script>
 <style>
     /* Scoped Executive Daylight Surface & Synchronized Pipeline Animations */
     .qa-shell {
@@ -347,10 +348,9 @@
     <header class="qa-header w-full">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
             <a href="/" class="flex items-center gap-2.5 group">
-                <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-base text-slate-950 shadow-sm">
-                    B
-                </div>
-                <strong class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">bergag.</strong>
+                <img src="/static/icons/icon-192.png" alt="Mostachar" width="36" height="36"
+                     class="w-9 h-9 rounded-full object-cover shrink-0 shadow-sm ring-1 ring-emerald-500/35">
+                <strong class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">Mostachar</strong>
             </a>
 
             <nav class="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-sm font-semibold">
@@ -376,10 +376,17 @@
         <!-- Showcase Column (Second on Mobile below Auth, Left on Desktop) -->
         <section id="qa-discover" class="qa-col-showcase order-2 lg:order-1 w-full max-w-[600px] mx-auto lg:mx-0 flex flex-col gap-5 pt-4 lg:pt-0 border-t border-slate-200/80 dark:border-white/[0.07] lg:border-t-0">
             <div class="text-center lg:text-start space-y-2">
-                <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
-                     x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Mostachar'"></div>
-                <h1 class="text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
-                    x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
+                <div class="flex flex-col sm:flex-row items-center lg:items-center gap-3 sm:gap-4 justify-center lg:justify-start">
+                    <div data-mostachar-mascot data-state="idle"
+                         class="w-[104px] sm:w-[120px] shrink-0"
+                         data-aria-label="Mostachar — Conseiller marchés publics"></div>
+                    <div class="space-y-1.5 min-w-0">
+                        <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                             x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Mostachar'"></div>
+                        <h1 class="text-2xl sm:text-4xl lg:text-[38px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
+                            x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
+                    </div>
+                </div>
                 <p class="text-sm sm:text-[16px] text-slate-600 dark:text-slate-300 leading-relaxed"
                    x-text="lang === 'ar'
                         ? 'ترصد منصة Mostachar سندات الطلب وطلبات العروض في المغرب، وتحسب توافقها مع نشاطك وتكشف مؤشرات العميل والمنافسين قبل التقديم.'

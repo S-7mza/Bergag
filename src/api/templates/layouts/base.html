@@ -15,7 +15,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2310b981%22/><text x=%2216%22 y=%2222%22 font-family=%22Inter,sans-serif%22 font-weight=%22700%22 font-size=%2218%22 fill=%22%2309090b%22 text-anchor=%22middle%22>B</text></svg>">
+    <link rel="icon" type="image/png" sizes="64x64" href="/static/icons/favicon-64.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
 
     {% if has_compiled_tailwind %}
     <!-- Precompiled Tailwind CSS (Production Build) -->
@@ -43,12 +44,15 @@
         window.__BERGAG_SSR_USER__ = {{ (ssr_user.model_dump() if ssr_user is defined and ssr_user else none) | tojson }};
         try {
             var savedTheme = localStorage.getItem('bergag_theme') || 'light';
+            var themeMeta = document.querySelector('meta[name="theme-color"]');
             if (savedTheme === 'dark') {
                 document.documentElement.classList.remove('light', 'bg-slate-100', 'text-slate-900');
                 document.documentElement.classList.add('dark', 'bg-[#0a0c10]', 'text-slate-100');
+                if (themeMeta) themeMeta.setAttribute('content', '#0f172a');
             } else {
                 document.documentElement.classList.remove('dark', 'bg-[#0a0c10]', 'text-slate-100');
                 document.documentElement.classList.add('light', 'bg-slate-100', 'text-slate-900');
+                if (themeMeta) themeMeta.setAttribute('content', '#f1f5f9');
             }
         } catch (e) {}
     </script>
@@ -148,6 +152,8 @@
                :class="(activeRun?.status === 'stopped' || activeRun?.status === 'incomplete')
                    ? 'bg-amber-950/95 border-amber-500/50 text-amber-200 hover:bg-amber-900'
                    : 'bg-slate-900/95 border-emerald-500/45 text-emerald-200 hover:bg-slate-800'">
+                <img src="/static/img/mascot/mascot-bust-160.webp" alt="" width="24" height="24" aria-hidden="true"
+                     class="w-6 h-6 rounded-full object-cover shrink-0 ring-1 ring-emerald-400/50">
                 <span class="w-2 h-2 rounded-full shrink-0"
                       :class="(activeRun?.status === 'stopped' || activeRun?.status === 'incomplete') ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'"></span>
                 <span x-text="label()"></span>

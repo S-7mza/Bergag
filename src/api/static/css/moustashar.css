@@ -22,18 +22,64 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: 9999px;
   background: radial-gradient(circle at 50% 25%, #1e293b 0%, #0f172a 100%);
-  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.28);
+  box-shadow: inset 0 0 0 1.25px rgba(16, 185, 129, 0.38);
   overflow: visible;
   flex-shrink: 0;
   transition: box-shadow 220ms ease, transform 220ms ease;
 }
 
-.moustashar-avatar svg {
+.moustashar-avatar .ms-portrait-wrap {
+  position: relative;
   width: 100%;
   height: 100%;
+  border-radius: 9999px;
+  overflow: hidden;
   display: block;
+}
+
+.moustashar-avatar .ms-portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  transform: scale(1.08);
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.moustashar-avatar .ms-state-svg,
+.moustashar-avatar svg {
+  position: absolute;
+  inset: -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+  display: block;
+  pointer-events: none;
+}
+
+.moustashar-avatar .ms-ready-badge {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center center;
+  transform: scale(0.4);
+  transition: opacity 220ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.moustashar-avatar.is-dossier-ready {
+  box-shadow: inset 0 0 0 1.5px rgba(201, 162, 63, 0.9), 0 0 16px rgba(201, 162, 63, 0.32);
+  animation: ms-dossier-celebrate 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+.moustashar-avatar.is-dossier-ready .ms-ready-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+@keyframes ms-dossier-celebrate {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.1); }
+  100% { transform: scale(1); }
 }
 
 /* Smooth transforms anchored to natural pivots */
@@ -294,6 +340,7 @@
 
 /* Accessibility: zero looping motion when reduced motion is requested */
 @media (prefers-reduced-motion: reduce) {
+  .moustashar-avatar.is-dossier-ready,
   .moustashar-avatar .ms-head,
   .moustashar-avatar .ms-pupils,
   .moustashar-avatar .ms-eyelids,
@@ -302,6 +349,7 @@
   .moustashar-avatar .ms-ring,
   .moustashar-avatar .ms-scan-bars,
   .moustashar-avatar .ms-compare-lines,
+  .moustashar-avatar .ms-ready-badge,
   .moustashar-activity-dot {
     animation: none !important;
     transition: none !important;

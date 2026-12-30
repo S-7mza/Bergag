@@ -263,20 +263,34 @@
     return `<div class="agent-md">${out.join("")}</div>`;
   }
 
-  const _MS_STATES = ["is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-ready", "is-uncertain"];
+  const _MS_STATES = ["is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-ready", "is-speaking", "is-uncertain", "is-dossier-ready"];
+
+  function _getAllMoustasharAvatars() {
+    const ids = ["ms-header-avatar", "ms-mobile-bar-avatar", "ms-desktop-launcher-avatar"];
+    const els = [];
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) els.push(el);
+    });
+    if (msAvatar && !els.includes(msAvatar)) els.push(msAvatar);
+    return els;
+  }
 
   function setMoustasharState(msState) {
-    if (!msAvatar) return;
+    const avatars = _getAllMoustasharAvatars();
+    if (!avatars.length) return;
     if (msReadyTimer) {
       clearTimeout(msReadyTimer);
       msReadyTimer = null;
     }
-    _MS_STATES.forEach((cls) => msAvatar.classList.remove(cls));
-    msAvatar.classList.add(msState || "is-idle");
-    if (msState === "is-ready") {
+    avatars.forEach((el) => {
+      _MS_STATES.forEach((cls) => el.classList.remove(cls));
+      el.classList.add(msState || "is-idle");
+    });
+    if (msState === "is-ready" || msState === "is-dossier-ready") {
       msReadyTimer = setTimeout(() => {
         if (!isStreaming) setMoustasharState("is-idle");
-      }, 2200);
+      }, msState === "is-dossier-ready" ? 4200 : 2200);
     }
   }
 
@@ -1790,9 +1804,18 @@
     wrap.className = "py-6 space-y-4";
     const ctxDef = getStarterCardsForContext();
     wrap.innerHTML = `
-      <div class="space-y-1">
-        <div class="text-sm font-semibold" style="color: var(--chat-text);">${escapeHtml(ctxDef.heading)}</div>
-        <div class="text-xs" style="color: var(--chat-muted);">${escapeHtml(ctxDef.sub)}</div>
+      <div class="flex items-center gap-3.5 p-3 rounded-2xl border"
+           style="background: var(--chat-elevated); border-color: var(--chat-border);">
+        <img src="/static/img/mascot/mascot-med-384.webp"
+             alt="Mostachar"
+             width="68"
+             height="68"
+             decoding="async"
+             class="w-[68px] h-[68px] object-contain shrink-0 drop-shadow-md">
+        <div class="min-w-0 space-y-0.5">
+          <div class="text-sm font-semibold leading-snug" style="color: var(--chat-text);">${escapeHtml(ctxDef.heading)}</div>
+          <div class="text-xs leading-snug" style="color: var(--chat-muted);">${escapeHtml(ctxDef.sub)}</div>
+        </div>
       </div>
       <div class="grid grid-cols-2 gap-2">
         ${ctxDef.cards.map((c) => `

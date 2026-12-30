@@ -204,18 +204,25 @@
   }
 
   function setAvatarState(state) {
-    if (!headerAvatar) return;
-    headerAvatar.classList.remove(
-      "is-idle",
-      "is-listening",
-      "is-thinking",
-      "is-researching",
-      "is-comparing",
-      "is-ready",
-      "is-speaking",
-      "is-uncertain"
-    );
-    headerAvatar.classList.add(state || "is-idle");
+    const targets = ["ms-header-avatar", "ms-mobile-bar-avatar", "ms-desktop-launcher-avatar"]
+      .map((id) => document.getElementById(id))
+      .filter(Boolean);
+    if (headerAvatar && !targets.includes(headerAvatar)) targets.push(headerAvatar);
+    if (!targets.length) return;
+    targets.forEach((el) => {
+      el.classList.remove(
+        "is-idle",
+        "is-listening",
+        "is-thinking",
+        "is-researching",
+        "is-comparing",
+        "is-ready",
+        "is-speaking",
+        "is-uncertain",
+        "is-dossier-ready"
+      );
+      el.classList.add(state || "is-idle");
+    });
   }
 
   function clearReadinessTimers() {

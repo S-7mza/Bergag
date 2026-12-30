@@ -8,8 +8,8 @@
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "portrait-primary",
-  "background_color": "#0a0c10",
-  "theme_color": "#0a0c10",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
   "lang": "fr",
   "categories": ["business", "productivity", "finance"],
   "icons": [
