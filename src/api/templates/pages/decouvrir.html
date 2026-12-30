@@ -98,10 +98,40 @@
 {% block head_extra %}
 <link rel="preload" as="image" href="/static/img/mascot/hero/base.webp?v=20261230e" fetchpriority="high">
 <script src="/static/js/components/mostachar_mascot.js?v=20261230f" defer></script>
+<style>
+    /* Executive Daylight light mode (default); preserves native dark styling under html.dark */
+    html.light .dc-page,
+    html.light .dc-page .bg-\[\#0a0c10\] { background-color: #eef2f7 !important; color: #0f172a !important; }
+    html.light .dc-page header { background-color: rgba(255, 255, 255, 0.95) !important; border-color: #dde4ee !important; }
+    html.light .dc-page footer { background-color: #ffffff !important; border-color: #dde4ee !important; }
+    html.light .dc-page .bg-\[\#0e1117\],
+    html.light .dc-page .bg-\[\#0e1117\]\/50 { background-color: #f8fafc !important; }
+    html.light .dc-page .bg-\[\#11141b\] { background-color: #ffffff !important; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.05); }
+    html.light .dc-page .bg-slate-900 { background-color: #ffffff !important; color: #334155 !important; border-color: #cbd5e1 !important; }
+    html.light .dc-page .bg-slate-800,
+    html.light .dc-page .bg-white\/\[0\.06\] { background-color: #e2e8f0 !important; color: #0f172a !important; }
+    html.light .dc-page .hover\:bg-slate-800:hover { background-color: #f1f5f9 !important; }
+    html.light .dc-page .border-white\/\[0\.06\],
+    html.light .dc-page .border-white\/\[0\.07\],
+    html.light .dc-page .border-white\/\[0\.08\],
+    html.light .dc-page .border-white\/10 { border-color: #dde4ee !important; }
+    html.light .dc-page .text-white { color: #0f172a !important; }
+    html.light .dc-page .text-slate-100 { color: #0f172a !important; }
+    html.light .dc-page .text-slate-200 { color: #1e293b !important; }
+    html.light .dc-page .text-slate-300 { color: #334155 !important; }
+    html.light .dc-page .text-slate-400 { color: #475569 !important; }
+    html.light .dc-page .hover\:text-white:hover { color: #0f172a !important; }
+    html.light .dc-page .text-emerald-200,
+    html.light .dc-page .text-emerald-300,
+    html.light .dc-page .text-emerald-400 { color: #047857 !important; }
+    html.light .dc-page .text-indigo-200 { color: #3730a3 !important; }
+    html.light .dc-page .text-amber-400 { color: #b45309 !important; }
+    html.light .dc-page .bg-emerald-500.text-slate-950 { color: #022c22 !important; }
+</style>
 {% endblock %}
 
 {% block shell %}
-<div class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
+<div class="dc-page min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
 
     <!-- Persistent Discovery Header (Always offers Account Creation & Demo) -->
     <header class="sticky top-0 z-30 bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.07]">

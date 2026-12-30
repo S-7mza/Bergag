@@ -7,8 +7,23 @@
 <link rel="canonical" href="https://mostachar.ma/login" />
 {% endblock %}
 
+{% block head_extra %}
+<style>
+    .su-shell { background: #eef2f7; color: #0f172a; min-height: 100vh; }
+    html.dark .su-shell { background: #0a0c10; color: #f1f5f9; }
+    .su-card { background: #ffffff; border: 1px solid #dde4ee; box-shadow: 0 20px 45px rgba(15, 23, 42, 0.08); }
+    html.dark .su-card { background: #11141b; border-color: rgba(255, 255, 255, 0.08); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+    .su-input { background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a; }
+    .su-input::placeholder { color: #64748b; }
+    .su-input:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15); outline: none; }
+    html.dark .su-input { background: #0a0c10; border-color: #1e293b; color: #ffffff; }
+    .su-divider { border-color: #e2e8f0; }
+    html.dark .su-divider { border-color: rgba(255, 255, 255, 0.07); }
+</style>
+{% endblock %}
+
 {% block shell %}
-<div class="min-h-screen flex items-center justify-center bg-[#0a0c10] px-4 py-10"
+<div class="su-shell flex items-center justify-center px-4 py-10"
      x-data="{
         email: '',
         password: '',
@@ -49,54 +64,54 @@
             }
         }
      }">
-    <div class="w-full max-w-md bg-[#11141b] border border-white/[0.08] rounded-2xl p-7 shadow-2xl space-y-6">
+    <div class="su-card w-full max-w-md rounded-2xl p-7 space-y-6">
         <div class="flex flex-col items-center text-center gap-3 pb-1">
-            <div class="w-20 h-20 rounded-full p-1 bg-[#0f172a] border border-emerald-500/40 shadow-lg shadow-emerald-500/10 flex items-center justify-center overflow-hidden"
+            <div class="w-20 h-20 rounded-full p-1 bg-slate-100 dark:bg-[#0f172a] border border-emerald-500/40 shadow-lg shadow-emerald-500/10 flex items-center justify-center overflow-hidden"
                  :class="loading ? 'ring-2 ring-emerald-400/60 animate-pulse' : ''">
                 <img src="/static/img/mascot/mascot-bust-160.webp" alt="Mostachar" width="76" height="76"
                      class="w-full h-full object-cover rounded-full" loading="eager">
             </div>
             <div>
-                <h1 class="text-base font-bold text-white tracking-tight">Mostachar Intelligence</h1>
-                <p class="text-xs text-slate-400">Veille Marchés Publics Maroc &bull; Décret 2-22-431</p>
+                <h1 class="text-base font-bold text-slate-900 dark:text-white tracking-tight">Mostachar Intelligence</h1>
+                <p class="text-xs text-slate-600 dark:text-slate-400">Veille Marchés Publics Maroc &bull; Décret 2-22-431</p>
             </div>
         </div>
 
-        <div x-show="error" x-cloak role="alert" aria-live="polite" class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 font-medium" x-text="error"></div>
+        <div x-show="error" x-cloak role="alert" aria-live="polite" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 font-medium" x-text="error"></div>
 
         <form @submit.prevent="submit()" class="space-y-4">
             <div>
-                <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Nom d'utilisateur ou E-mail</label>
+                <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Nom d'utilisateur ou E-mail</label>
                 <input id="login-email" type="text" x-model="email" required autocomplete="username"
                        placeholder="ex: cactus ou nom@entreprise.ma"
-                       class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-slate-500 outline-none transition-colors" />
+                       class="su-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors" />
             </div>
 
             <div>
-                <label for="login-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Mot de passe</label>
+                <label for="login-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Mot de passe</label>
                 <div class="relative">
                     <input id="login-password" :type="showPassword ? 'text' : 'password'" x-model="password" required autocomplete="current-password"
                            placeholder="••••••••"
-                           class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-slate-500 outline-none transition-colors pr-20" />
+                           class="su-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors pr-20" />
                     <button type="button" @click="showPassword = !showPassword"
                             :aria-pressed="showPassword"
                             :aria-label="showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
-                            class="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[44px] px-2.5 inline-flex items-center text-slate-400 hover:text-white text-xs">
+                            class="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[44px] px-2.5 inline-flex items-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white text-xs">
                         <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
                     </button>
                 </div>
             </div>
 
             <button type="submit" :disabled="loading"
-                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors flex items-center justify-center gap-2">
+                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors flex items-center justify-center gap-2">
                 <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
                 <span x-text="loading ? 'Connexion...' : 'Se connecter'"></span>
             </button>
         </form>
 
-        <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between text-xs text-slate-400">
-            <a href="/mot-de-passe-oublie" class="hover:text-white transition-colors">Mot de passe oublié ?</a>
-            <a href="/inscription" class="font-semibold text-emerald-400 hover:text-emerald-300 transition-colors">
+        <div class="su-divider pt-4 border-t flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <a href="/mot-de-passe-oublie" class="hover:text-slate-900 dark:hover:text-white transition-colors">Mot de passe oublié ?</a>
+            <a href="/inscription" class="font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors">
                 Créer un compte &rarr;
             </a>
         </div>

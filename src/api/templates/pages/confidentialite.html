@@ -19,49 +19,73 @@
 {% block app_overlays %}{% endblock %}
 {% block app_css %}{% endblock %}
 
+{% block head_extra %}
+<style>
+    .su-shell { background: #eef2f7; color: #0f172a; min-height: 100vh; }
+    html.dark .su-shell { background: #0a0c10; color: #f1f5f9; }
+    .su-header { background: rgba(255, 255, 255, 0.94); border-bottom: 1px solid #dde4ee; backdrop-filter: blur(12px); }
+    html.dark .su-header { background: rgba(14, 17, 23, 0.94); border-bottom-color: rgba(255, 255, 255, 0.08); }
+    .su-card { background: #ffffff; border: 1px solid #dde4ee; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06); }
+    html.dark .su-card { background: #11141b; border-color: rgba(255, 255, 255, 0.08); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+    .su-footer { border-top: 1px solid #dde4ee; }
+    html.dark .su-footer { border-top-color: rgba(255, 255, 255, 0.07); }
+</style>
+{% endblock %}
+
 {% block shell %}
-<div class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
-    <header class="bg-[#0e1117]/95 border-b border-white/[0.07]">
+<div class="su-shell flex flex-col">
+    <header class="su-header sticky top-0 z-30">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
             <a href="/" class="flex items-center gap-2.5">
                 <img src="/static/img/mascot/mascot-logo-80.webp?v=20261230a" decoding="async" alt="Mostachar" width="32" height="32"
                      class="w-8 h-8 rounded-full object-cover shrink-0 ring-1 ring-emerald-500/35">
-                <span class="text-base font-extrabold text-white">Mostachar</span>
+                <span class="text-base font-extrabold text-slate-900 dark:text-white">Mostachar</span>
             </a>
             <div class="flex items-center gap-3 text-xs">
-                <a href="/decouvrir" class="text-slate-300 hover:text-white">Découvrir Mostachar</a>
-                <a href="/contact" class="text-emerald-400 hover:underline font-semibold">Contact commercial</a>
+                <a href="/decouvrir" class="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white font-medium">Découvrir Mostachar</a>
+                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 hover:underline font-semibold">Contact commercial</a>
             </div>
         </div>
     </header>
 
-    <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6 text-xs sm:text-sm text-slate-300 leading-relaxed">
+    <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
         <div class="space-y-1">
-            <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Confiance &amp; Sécurité</div>
-            <h1 class="text-2xl font-extrabold text-white">Politique de confidentialité</h1>
-            <p class="text-xs text-slate-400">Mostachar, une solution NexenFlow</p>
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Confiance &amp; Sécurité</div>
+            <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white">Politique de confidentialité</h1>
+            <p class="text-xs text-slate-600 dark:text-slate-400">Mostachar, une solution NexenFlow</p>
         </div>
 
-        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
-            <h2 class="text-sm font-bold text-white">1. Isolation stricte des données par entreprise</h2>
-            <p class="text-xs text-slate-400">
+        <section class="su-card p-5 rounded-2xl space-y-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">1. Isolation stricte des données par entreprise</h2>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
                 Chaque organisation inscrite sur Mostachar dispose d’un espace cloisonné. Vos chiffrages, marges cibles, sélections de dossiers, devis fournisseurs et informations légales (ICE, RC, RIB) ne sont accessibles qu’aux membres autorisés de votre entreprise.
             </p>
         </section>
 
-        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
-            <h2 class="text-sm font-bold text-white">2. Collecte minimale à l’inscription</h2>
-            <p class="text-xs text-slate-400">
+        <section class="su-card p-5 rounded-2xl space-y-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">2. Collecte minimale à l’inscription</h2>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
                 Nous collectons uniquement les données nécessaires à l’ouverture de votre espace et à l’envoi des alertes demandées. Les pièces d’identité légale de l’entreprise ne sont requises que lorsque vous choisissez de générer des documents préremplis.
             </p>
         </section>
 
-        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
-            <h2 class="text-sm font-bold text-white">3. Vos droits &amp; support</h2>
-            <p class="text-xs text-slate-400">
-                Vous pouvez demander la modification, l’export ou la suppression de votre espace entreprise à tout moment en écrivant à <a href="mailto:contact@mostachar.ma" class="text-emerald-400 underline">contact@mostachar.ma</a>.
+        <section class="su-card p-5 rounded-2xl space-y-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">3. Vos droits &amp; support</h2>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
+                Vous pouvez demander la modification, l’export ou la suppression de votre espace entreprise à tout moment en écrivant à <a href="mailto:contact@mostachar.ma" class="text-emerald-700 dark:text-emerald-400 font-semibold underline">contact@mostachar.ma</a>.
             </p>
         </section>
     </main>
+
+    <footer class="su-footer w-full">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
+            <span>Mostachar, une solution NexenFlow</span>
+            <div class="flex items-center gap-4 font-medium">
+                <a href="/" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Accueil</a>
+                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Conditions</a>
+                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Contact</a>
+            </div>
+        </div>
+    </footer>
 </div>
 {% endblock %}
