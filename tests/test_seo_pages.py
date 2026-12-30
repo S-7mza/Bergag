@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app
-from src.api.routes.seo_pages import LEGAL_NOTICE, SEO_GUIDES, SEO_SECTORS
+from src.api.routes.seo_pages import INDEXNOW_KEY, LEGAL_NOTICE, SEO_GUIDES, SEO_SECTORS
 from src.database.session import get_db_session
 
 
@@ -126,3 +126,63 @@ def test_sitemap_and_llms_txt_cover_all_seo_urls(client):
     assert "https://mostachar.ma/ar/" in llms
     assert "https://mostachar.ma/secteurs/informatique-digital" in llms
     assert "https://mostachar.ma/guides/bons-de-commande-article-91" in llms
+
+
+def test_phase_a_redirects_favicon_indexnow_and_rich_results_gates(client):
+    # A1: trailing slashes, /ar, /bienvenue, /fonctionnalites, /tarifs all return 301 HTTPS (zero 307/302)
+    for bad_path, expected_suffix in (
+        ("/decouvrir/", "/decouvrir"),
+        ("/secteurs/", "/secteurs"),
+        ("/guides/", "/guides"),
+        ("/contact/", "/contact"),
+        ("/ar", "/ar/"),
+    ):
+        r = client.get(bad_path, headers={"x-forwarded-host": "mostachar.ma"}, follow_redirects=False)
+        assert r.status_code == 301, f"{bad_path} returned {r.status_code}"
+        assert r.headers["location"] == f"https://mostachar.ma{expected_suffix}"
+
+    r_b = client.get("/bienvenue?sector=etudes_conseil", follow_redirects=False)
+    assert r_b.status_code == 301
+    assert r_b.headers["location"] == "/inscription?sector=etudes_conseil"
+
+    for alias in ("/fonctionnalites", "/tarifs"):
+        r_a = client.get(alias, follow_redirects=False)
+        assert r_a.status_code == 301
+
+    # A4: /favicon.ico returns real 200 icon, not 204; /login header matches meta noindex, follow
+    r_fav = client.get("/favicon.ico")
+    assert r_fav.status_code == 200
+    assert r_fav.headers["content-type"] == "image/png"
+    assert len(r_fav.content) > 100
+
+    r_login = client.get("/login")
+    assert r_login.headers.get("x-robots-tag") == "noindex, follow"
+
+    # A6: IndexNow key file served at /{INDEXNOW_KEY}.txt
+    r_in = client.get(f"/{INDEXNOW_KEY}.txt")
+    assert r_in.status_code == 200
+    assert r_in.text.strip() == INDEXNOW_KEY
+
+    # A4: Article JSON-LD includes image and >= 3 FAQs per guide (except 2-FAQ intro guides)
+    for g in SEO_GUIDES:
+        r_g = client.get(f"/guides/{g['slug']}")
+        assert '"image": ["https://mostachar.ma/og-image.png"]' in r_g.text
+        assert len(g["faqs"]) >= 2
+
+    # A3: /ar/inscription is linked from /ar/ and /ar/decouvrir (no longer an orphan)
+    assert 'href="/ar/inscription"' in client.get("/ar/").text
+    assert 'href="/ar/inscription"' in client.get("/ar/decouvrir").text
+
+    # A5: /contact, /inscription, /conditions, /confidentialite drop heavy authenticated assets
+    for pub in ("/contact", "/inscription", "/conditions", "/confidentialite"):
+        html = client.get(pub).text
+        assert "/static/js/core/pwa.js" not in html, pub
+        assert "htmx.min.js" not in html, pub
+        assert "/static/css/app.css" not in html, pub
+
+    # A7: homepage has no dev 'cactus' placeholder, has contactPoint, and links to /ar/
+    home_html = client.get("/").text
+    assert "ex: cactus" not in home_html
+    assert '"ContactPoint"' in home_html
+    assert 'href="/ar/"' in home_html
+

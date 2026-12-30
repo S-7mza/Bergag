@@ -9,6 +9,7 @@ graceful DB fallback for offline tests.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -30,6 +31,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 CANONICAL_BASE = "https://mostachar.ma"
 SITEMAP_LASTMOD = "2026-12-30"
 LEGAL_NOTICE = "Indicatif — ne constitue pas un avis juridique"
+INDEXNOW_KEY = (os.getenv("INDEXNOW_KEY") or "mostachar2026indexnow8f4c9a1e7b3").strip()
 
 router = APIRouter(include_in_schema=False)
 
@@ -103,7 +105,7 @@ SEO_SECTORS: List[Dict[str, Any]] = [
         "name": "Informatique, Digital & IA",
         "short_label": "Informatique & IT",
         "h1": "Appels d'offres Informatique, Digital & IA au Maroc",
-        "title": "Appels d'offres Informatique & Digital Maroc | Mostachar",
+        "title": "Appels d'offres Informatique Maroc | Mostachar",
         "description": "Suivez les appels d'offres IT, logiciels, cybersécurité, serveurs et bons de commande informatique publiés sur marchespublics.gov.ma.",
         "intro": "Les administrations, ministères et établissements publics marocains publient chaque semaine des appels d'offres et bons de commande en matériel informatique, développement logiciel, cloud, réseaux, cybersécurité et maintenance IT.",
         "query_terms": ["informatique", "logiciel", "serveur", "réseau", "numérique", "application", "cybersécurité", "imprimante"],
@@ -121,7 +123,7 @@ SEO_SECTORS: List[Dict[str, Any]] = [
     },
     {
         "slug": "btp-travaux",
-        "signup_sector_id": "btp_travaux",
+        "signup_sector_id": "btp_construction",
         "icon": "🏗️",
         "name": "BTP, Travaux & Construction",
         "short_label": "BTP & Travaux",
@@ -144,12 +146,12 @@ SEO_SECTORS: List[Dict[str, Any]] = [
     },
     {
         "slug": "fournitures-bureau",
-        "signup_sector_id": "fournitures",
+        "signup_sector_id": "bureau_mobilier",
         "icon": "📦",
         "name": "Fournitures & Mobilier de Bureau",
         "short_label": "Fournitures & Mobilier",
         "h1": "Bons de commande & Appels d'offres Fournitures de Bureau",
-        "title": "Bons de commande Fournitures de Bureau Maroc | Mostachar",
+        "title": "Bons de commande Fournitures Bureau | Mostachar",
         "description": "Repérez les bons de commande et appels d'offres de fournitures de bureau, consommables et mobilier publiés au Maroc.",
         "intro": "Les fournitures de bureau, consommables d'impression, papeterie et mobilier font partie des consultations les plus fréquentes en bons de commande (BDC) sur marchespublics.gov.ma, avec des délais de réponse très courts.",
         "query_terms": ["fourniture", "mobilier", "bureau", "papeterie", "consommable", "toner", "cartouche", "impression"],
@@ -167,12 +169,12 @@ SEO_SECTORS: List[Dict[str, Any]] = [
     },
     {
         "slug": "climatisation-electrique",
-        "signup_sector_id": "hvac_elec",
+        "signup_sector_id": "electricite_fluides",
         "icon": "❄️",
         "name": "Climatisation, Électricité & Maintenance",
         "short_label": "HVAC & Électricité",
         "h1": "Appels d'offres Climatisation, Électricité & Maintenance",
-        "title": "Appels d'offres Climatisation & Électricité Maroc | Mostachar",
+        "title": "Appels d'offres Climatisation & Élec | Mostachar",
         "description": "Alertes appels d'offres et bons de commande climatisation split, HVAC, électricité, groupes électrogènes et maintenance technique au Maroc.",
         "intro": "Acquisition et pose de climatiseurs split inverter, tableaux électriques, onduleurs, groupes électrogènes, éclairage LED et contrats de maintenance préventive/corrective constituent un gisement régulier de BDC et d'appels d'offres au Maroc.",
         "query_terms": ["climatisation", "climatiseur", "électricité", "électrique", "groupe électrogène", "onduleur", "maintenance", "ascenseur"],
@@ -190,12 +192,12 @@ SEO_SECTORS: List[Dict[str, Any]] = [
     },
     {
         "slug": "nettoyage-gardiennage",
-        "signup_sector_id": "services_generaux",
+        "signup_sector_id": "nettoyage_gardiennage",
         "icon": "🛡️",
         "name": "Nettoyage, Gardiennage & Sécurité",
         "short_label": "Nettoyage & Gardiennage",
         "h1": "Appels d'offres Nettoyage, Gardiennage & Sécurité au Maroc",
-        "title": "Appels d'offres Nettoyage & Gardiennage Maroc | Mostachar",
+        "title": "Appels d'offres Nettoyage & Sécurité | Mostachar",
         "description": "Consultez les appels d'offres et marchés-cadres de nettoyage, gardiennage, sécurité privée et jardinage des entités publiques au Maroc.",
         "intro": "Le nettoyage, le gardiennage et l'entretien des espaces verts font l'objet de marchés publics annuels ou pluriannuels (marchés reconductibles) sur tout le Royaume, soumis à des exigences strictes en matière de conformité sociale et de prix.",
         "query_terms": ["nettoyage", "gardiennage", "sécurité", "hygiène", "jardinage", "espaces verts", "désinsectisation"],
@@ -213,7 +215,7 @@ SEO_SECTORS: List[Dict[str, Any]] = [
     },
     {
         "slug": "medical-sante",
-        "signup_sector_id": "sante_medical",
+        "signup_sector_id": "medical_pharma",
         "icon": "🏥",
         "name": "Médical, Santé & Laboratoire",
         "short_label": "Médical & Santé",
@@ -241,7 +243,7 @@ SEO_SECTORS: List[Dict[str, Any]] = [
         "name": "Études, Conseil, Audit & Formation",
         "short_label": "Études & Conseil",
         "h1": "Appels d'offres Études, Conseil, Audit & Formation au Maroc",
-        "title": "Appels d'offres Études, Conseil & Formation Maroc | Mostachar",
+        "title": "Appels d'offres Études & Conseil Maroc | Mostachar",
         "description": "Suivez les appels d'offres et bons de commande d'études techniques, conseil, audit, assistance à maîtrise d'ouvrage et formation au Maroc.",
         "intro": "Cabinets de conseil, bureaux d'études, auditeurs et organismes de formation trouvent sur marchespublics.gov.ma un flux continu de prestations intellectuelles, d'AMO et de renforcement de capacités.",
         "query_terms": ["étude", "conseil", "audit", "formation", "assistance", "ingénierie", "diagnostic", "stratégie"],
@@ -259,12 +261,12 @@ SEO_SECTORS: List[Dict[str, Any]] = [
     },
     {
         "slug": "transport-logistique",
-        "signup_sector_id": "transport_logistique",
+        "signup_sector_id": "transport_vehicules",
         "icon": "🚚",
         "name": "Transport, Véhicules & Logistique",
         "short_label": "Transport & Logistique",
         "h1": "Appels d'offres Transport, Location Véhicules & Logistique",
-        "title": "Appels d'offres Transport & Véhicules Maroc | Mostachar",
+        "title": "Appels d'offres Transport & Véhicules | Mostachar",
         "description": "Alertes appels d'offres et bons de commande location de véhicules, transport de personnel, fret, carburant et entretien automobile au Maroc.",
         "intro": "Acquisition et location longue durée (LLD) de véhicules, transport de personnel ou d'élèves, manutention, déménagement administratif et maintenance automobile sont des besoins récurrents des entités publiques marocaines.",
         "query_terms": ["transport", "véhicule", "location", "voiture", "logistique", "carburant", "pneumatique", "ambulance"],
@@ -293,48 +295,56 @@ async def _get_sector_live_stats(sector: Dict[str, Any], session: AsyncSession) 
     if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
         return cached[1]
 
-    result: Dict[str, Any] = {"open_count": 0, "bdc_count": 0, "ao_count": 0, "samples": []}
+    result: Dict[str, Any] = {"open_count": 0, "bdc_count": 0, "ao_count": 0, "samples": [], "latest_date": SITEMAP_LASTMOD}
     try:
         from src.models.tender import Tender
 
         conds = [Tender.title.ilike(f"%{t}%") for t in sector["query_terms"]]
-        base_filter = (Tender.status == "active") & or_(*conds)
+        base_filter = Tender.status.in_(("active", "open")) & or_(*conds)
 
         count_q = select(
             Tender.source_type,
-            func.count(Tender.id),
+            func.count(Tender.portal_id),
+            func.max(Tender.published_at),
         ).where(base_filter).group_by(Tender.source_type)
         rows = (await session.execute(count_q)).all()
-        for src_type, cnt in rows:
+        latest_pub = None
+        for src_type, cnt, max_pub in rows:
             if src_type == "bdc":
                 result["bdc_count"] = int(cnt or 0)
             elif src_type == "ao":
                 result["ao_count"] = int(cnt or 0)
+            if max_pub and (latest_pub is None or max_pub > latest_pub):
+                latest_pub = max_pub
         result["open_count"] = result["bdc_count"] + result["ao_count"]
+        if latest_pub:
+            result["latest_date"] = latest_pub.strftime("%Y-%m-%d")
 
         sample_q = (
             select(
                 Tender.source_type,
                 Tender.title,
+                Tender.normalized_city,
                 Tender.execution_location,
                 Tender.deadline_at,
-                Tender.estimated_cost,
             )
             .where(base_filter)
             .order_by(Tender.published_at.desc().nullslast())
             .limit(4)
         )
-        for src_type, title, loc, deadline_at, est in (await session.execute(sample_q)).all():
+        for src_type, title, norm_city, loc, deadline_at in (await session.execute(sample_q)).all():
             clean_title = (title or "").strip()
             if len(clean_title) > 130:
                 clean_title = clean_title[:127].rstrip() + "…"
+            place = (norm_city or loc or "Maroc").strip()
+            if len(place) > 60:
+                place = place[:57].rstrip() + "…"
             result["samples"].append({
                 "source_label": "Appel d'offres" if src_type == "ao" else "Bon de commande",
                 "source_type": src_type or "bdc",
                 "title": clean_title,
-                "location": (loc or "Maroc").strip(),
+                "location": place,
                 "deadline": deadline_at.strftime("%d/%m/%Y") if deadline_at else "À vérifier",
-                "has_estimate": bool(est and est > 0),
             })
         _SECTOR_STATS_CACHE[slug] = (now, result)
     except Exception as exc:
@@ -500,6 +510,8 @@ SEO_GUIDES: List[Dict[str, Any]] = [
             },
         ],
         "faqs": [
+            {"q": "Quels sont les seuils indicatifs d'offre anormalement basse au Maroc ?", "a": "Dans le cadre du décret n° 2-22-431, une offre est généralement considérée comme anormalement basse au-delà de -20 % sous l'estimation pour les travaux et -25 % pour les fournitures et services (hors études). Indicatif — ne constitue pas un avis juridique."},
+            {"q": "Que risque une offre située sous le seuil global d'anormalité ?", "a": "Selon la réglementation applicable et le règlement de consultation (RC), une offre globale anormalement basse ou excessive (+20 %) peut être écartée par la commission d'appel d'offres."},
             {"q": "Le calcul affiché dans Mostachar garantit-il la validation par la commission ?", "a": "Non. Indicatif — ne constitue pas un avis juridique. La décision d'appréciation relève exclusivement de la commission d'appel d'offres conformément aux textes en vigueur."},
         ],
         "cta_label": "Simuler mes prix BPDE gratuitement",
@@ -507,7 +519,7 @@ SEO_GUIDES: List[Dict[str, Any]] = [
     },
     {
         "slug": "dossier-administratif-technique-pieces",
-        "title": "Pièces Dossier Administratif Marché Public Maroc | Liste",
+        "title": "Pièces Dossier Administratif Marché Public | Mostachar",
         "description": "Liste indicative des pièces du dossier administratif et technique au Maroc : attestation fiscale, CNSS, RC, déclaration sur l'honneur et caution.",
         "h1": "Dossier administratif et technique d'un marché public : les pièces essentielles",
         "kicker": "Conformité & Coffre Documentaire",
@@ -535,6 +547,8 @@ SEO_GUIDES: List[Dict[str, Any]] = [
             },
         ],
         "faqs": [
+            {"q": "Quelles attestations expirent le plus souvent avant un dépôt ?", "a": "L'attestation de régularité fiscale, l'attestation CNSS et le modèle J du registre de commerce ont des durées de validité limitées : un suivi d'échéance évite tout rejet administratif."},
+            {"q": "Faut-il déposer un cautionnement provisoire pour un bon de commande ?", "a": "En général, les bons de commande suivent une procédure allégée sans cautionnement provisoire, mais vérifiez toujours les exigences précises mentionnées dans l'avis d'achat."},
             {"q": "Cette liste remplace-t-elle le règlement de consultation (RC) ?", "a": "Jamais. Indicatif — ne constitue pas un avis juridique. Seul le RC de la consultation définit les pièces exactes exigées à peine de rejet."},
         ],
         "cta_label": "Gérer mon coffre documentaire sur Mostachar",
@@ -570,6 +584,8 @@ SEO_GUIDES: List[Dict[str, Any]] = [
             },
         ],
         "faqs": [
+            {"q": "Qu'est-ce qui est nécessaire pour déposer un pli électronique sur marchespublics.gov.ma ?", "a": "Un compte fournisseur validé avec votre ICE ainsi qu'un certificat de signature électronique délivré par un prestataire agréé au Maroc (ex. Barid e-Sign)."},
+            {"q": "Peut-on consulter les procès-verbaux (PV) d'attribution sur le portail ?", "a": "Oui, le PMMP publie les extraits de PV et résultats d'attribution. Mostachar agrège ces données publiques pour faciliter votre veille prix et concurrents."},
             {"q": "Mostachar est-il un site gouvernemental ?", "a": "Non. Mostachar est une plateforme SaaS privée éditée par NexenFlow qui exploite les données publiques du portail officiel pour faciliter la veille et la préparation des entreprises."},
         ],
         "cta_label": "Essayer la veille automatisée gratuitement",
@@ -588,81 +604,91 @@ AR_PAGES: Dict[str, Dict[str, Any]] = {
     "": {
         "fr_path": "/",
         "ar_path": "/ar/",
-        "title": "مستشار — تتبع الصفقات العمومية وطلبات العروض بالمغرب",
-        "description": "تنبيهات يومية للصفقات العمومية وسندات الطلب بالمغرب مع نتائج الصفقات وتحليل الأسعار والمنافسين وإعداد الملفات.",
-        "h1": "الصفقات العمومية وطلبات العروض بالمغرب. باستهداف أدق.",
-        "lead": "تساعدك منصة Mostachar على تتبع طلبات العروض المفتوحة وسندات الطلب المنشورة على البوابة المغربية للصفقات العمومية (marchespublics.gov.ma)، ومقارنة الأسعار الممنوحة وتحضير ملفات المشاركة بسرعة.",
+        "title": "مستشار الصفقات العمومية — طلبات العروض وسندات الطلب بالمغرب",
+        "description": "منصة Mostachar لتتبع الصفقات العمومية وسندات الطلب بالمغرب مع تنبيهات يومية، نتائج الصفقات، الأسعار الممنوحة وتحليل المنافسين.",
+        "h1": "مستشار الصفقات العمومية بالمغرب: طلبات العروض وسندات الطلب باستهداف أدق",
+        "lead": "تساعدك منصة Mostachar (مستشار الصفقات العمومية، من تطوير NexenFlow) على تتبع طلبات العروض المفتوحة وسندات الطلب المنشورة يومياً على البوابة المغربية للصفقات العمومية (marchespublics.gov.ma)، والاطلاع على تاريخ الأسعار الممنوحة والمنافسين وتحضير ملفات المشاركة بسرعة ودقة في جميع جهات المملكة.",
         "primary_cta": "جرب المنصة مجاناً لمدة 30 يوماً",
-        "primary_href": "/inscription",
+        "primary_href": "/ar/inscription",
         "secondary_cta": "اكتشف المميزات والباقات",
         "secondary_href": "/ar/decouvrir",
         "features": [
-            {"title": "تنبيهات موجهة حسب القطاع", "body": "استقبل يومياً طلبات العروض وسندات الطلب المناسبة لنشاط شركتك وجهتك دون إضاعة الوقت في البحث اليدوي."},
-            {"title": "الأسعار الممنوحة وتحليل المنافسين", "body": "اطلع على تاريخ الصفقات والمشترين العموميين وقارن تسعيرك مع المراجع الفعلية في السوق المغربية."},
-            {"title": "قراءة دفتر الشروط وإعداد الملف", "body": "استخرج المتطلبات الأساسية والوثائق المطلوبة بسرعة قبل إيداع العرض على البوابة الرسمية."},
+            {"title": "تنبيهات يومية موجهة حسب القطاع والجهة", "body": "استقبل يومياً طلبات العروض وسندات الطلب (ذات الآجال القصيرة التي قد لا تتعدى 48 ساعة) المطابقة لنشاط مقاولتك وجهتك في المغرب دون إضاعة ساعات في البحث اليدوي."},
+            {"title": "الأسعار الممنوحة ورادار المشترين والمنافسين", "body": "استفد من قاعدة بيانات تضم مئات الآلاف من نتائج الصفقات الممنوحة وآلاف المشترين العموميين لمقارنة أثمانك الوحدوية (BPDE) وتفادي العرض المنخفض بصفة غير عادية."},
+            {"title": "قراءة دفتر التحملات وإعداد الملف الإداري", "body": "استخرج المتطلبات التقنية الأساسية والوثائق المطلوبة والضمانات ومواعيد انتهاء صلاحية شواهدك (الضرائب، CNSS، السجل التجاري) قبل إيداع العرض على البوابة الرسمية."},
         ],
         "faqs": [
-            {"q": "هل يمكنني تجربة Mostachar مجاناً؟", "a": "نعم، تتوفر فترة تجريبية مجانية لمدة 30 يوماً دون الحاجة إلى بطاقة بنكية."},
-            {"q": "هل يتم إيداع العرض مباشرة عبر Mostachar؟", "a": "الإيداع الرسمي يتم دائماً على البوابة المغربية للصفقات العمومية (marchespublics.gov.ma). Mostachar يختصر لك وقت البحث والتحليل وإعداد الملف."},
-            {"q": "هل تشمل المنصة سندات الطلب وطلبات العروض معاً؟", "a": "نعم، تغطي المنصة طلبات العروض المفتوحة وسندات الطلب (وفق إطار المرسوم 2-22-431 — معلومات استرشادية ولا تُعد استشارة قانونية)."},
+            {"q": "ما الفرق بين Mostachar وبوابة marchespublics.gov.ma الرسمية؟", "a": "بوابة marchespublics.gov.ma هي المنصة الحكومية الرسمية للخزينة العامة للمملكة حيث يتم الإيداع القانوني للعروض. أما Mostachar فهي منصة ذكية خاصة تساعد المقاولات على فرز الفرص، تحليل الأسعار الممنوحة والمنافسين، وقراءة دفتر التحملات بسرعة."},
+            {"q": "هل تشمل المنصة سندات الطلب وطلبات العروض معاً؟", "a": "نعم، تغطي المنصة طلبات العروض المفتوحة وسندات الطلب وفق إطار المرسوم رقم 2-22-431 (معلومات استرشادية ولا تُعد استشارة قانونية)."},
+            {"q": "هل يمكنني تجربة المنصة مجاناً قبل الاشتراك؟", "a": "نعم، تتوفر فترة تجريبية مجانية كاملة لمدة 30 يوماً دون بطاقة بنكية ودون أي تجديد تلقائي مدفوع."},
+            {"q": "هل بيانات التسعير وعروض الأثمان سرية؟", "a": "نعم، لكل مقاولة مساحة عمل معزولة بالكامل ولا يمكن لأي مستخدم خارج شركتك الاطلاع على تكاليفك أو هوامش ربحك."},
         ],
     },
     "decouvrir": {
         "fr_path": "/decouvrir",
         "ar_path": "/ar/decouvrir",
-        "title": "مميزات Mostachar | تنبيهات طلبات العروض ونتائج الصفقات بالمغرب",
+        "title": "مميزات مستشار الصفقات العمومية | تنبيهات ونتائج الصفقات بالمغرب",
         "description": "اكتشف كيف تبسّط Mostachar تتبع الصفقات العمومية وسندات الطلب بالمغرب: تنبيهات، أسعار ممنوحة، رادار المشترين وتجهيز الملفات.",
-        "h1": "اعثر على الصفقات العمومية التي تناسب شركتك فعلاً",
-        "lead": "من رصد الفرصة إلى تحليل دفتر التحملات وتحضير التسعير والوثائق الإدارية — منصة واحدة مخصصة للمقاولات المغربية.",
+        "h1": "اعثر على الصفقات العمومية التي تناسب شركتك فعلاً في المغرب",
+        "lead": "من رصد الفرصة في البوابة المغربية للصفقات العمومية إلى تحليل دفتر الشروط الخاصة (CPS) ومقارنة أثمان المنافسين وتحضير الملف الإداري — منصة واحدة متكاملة للمقاولات الصغرى والمتوسطة والمكاتب والفرق التجارية.",
         "primary_cta": "ابدأ التجربة المجانية (30 يوماً)",
-        "primary_href": "/inscription",
-        "secondary_cta": "طلب عرض توضيحي",
+        "primary_href": "/ar/inscription",
+        "secondary_cta": "طلب عرض توضيحي مباشر",
         "secondary_href": "/ar/contact",
         "features": [
-            {"title": "رصد يومي ذكي", "body": "تصنيف وتقييم الفرص حسب كلماتك المفتاحية ومناطق عملك في مختلف جهات المغرب."},
-            {"title": "رادار المشترين والمنافسين", "body": "فهم وتيرة الشراء لدى الإدارات والمؤسسات العمومية وتتبع النتائج المعلنة."},
-            {"title": "حفظ الوثائق ومتابعة الصلاحية", "body": "نظم شواهد الضرائب والضمان الاجتماعي وملفك الإداري لتفادي أي إقصاء شكلي."},
+            {"title": "رصد يومي ذكي لطلبات العروض وسندات الطلب", "body": "تصنيف وتقييم آلي للفرص حسب كلماتك المفتاحية وقطاعاتك (التكنولوجيا، الأشغال والبناء، التكييف والكهرباء، التجهيزات المكتبية، النظافة والحراسة، الطب، الدراسات، النقل) في جميع جهات المغرب الاثنتي عشرة."},
+            {"title": "رادار المشترين والمنافسين والأسعار الممنوحة", "body": "تتبع وتيرة الشراء لدى الإدارات والوزارات والمؤسسات العمومية والجماعات الترابية، وراجع محاضر فتح الأظرفة ونتائج إسناد الصفقات لتحديد تسعير تنافسي ومربح."},
+            {"title": "خزنة الوثائق الإدارية ومتابعة الصلاحية", "body": "نظم شواهد الوضعية الجبائية والضمان الاجتماعي (CNSS) ونموذج J والملف التقني مع تنبيهات استباقية قبل انتهاء الصلاحية لتفادي أي إقصاء شكلي."},
         ],
         "faqs": [
-            {"q": "ماذا يحدث بعد انتهاء 30 يوماً؟", "a": "لا يوجد أي خصم تلقائي. يمكنك اختيار الخطة المناسبة أو البقاء على العرض الأساسي المجاني."},
-            {"q": "هل بيانات التسعير والهوامش خاصة بشركتي؟", "a": "نعم، لكل شركة مساحة معزولة بالكامل ولا تطلع أي شركة أخرى على تكاليفك أو عروضك."},
+            {"q": "ماذا يحدث بعد انتهاء 30 يوماً من التجربة المجانية؟", "a": "لا يوجد أي خصم تلقائي. يمكنك اختيار الخطة التي تناسب حجم فريقك أو البقاء على العرض الأساسي المجاني مع الاحتفاظ بجميع ملفاتك."},
+            {"q": "هل بيانات التسعير والهوامش خاصة بشركتي فقط؟", "a": "نعم، لكل شركة مساحة معزولة بالكامل ولا تطلع أي شركة أخرى على تكاليفك أو عروضك أو وثائقك القانونية."},
+            {"q": "هل تغطي المنصة جميع جهات المغرب؟", "a": "نعم، تشمل التغطية الرباط-سلا-القنيطرة، الدار البيضاء-سطات، مراكش-آسفي، طنجة-تطوان-الحسيمة، فاس-مكناس، سوس-ماسة، الشرق وباقي جهات المملكة."},
         ],
     },
     "contact": {
         "fr_path": "/contact",
         "ar_path": "/ar/contact",
-        "title": "تواصل معنا وعرض توضيحي — Mostachar الصفقات العمومية",
-        "description": "اطلب عرضاً توضيحياً مجانياً أو عرض أسعار مخصصاً لشركتك لتتبع طلبات العروض وسندات الطلب بالمغرب.",
-        "h1": "لنتحدث عن احتياجات شركتك في الصفقات العمومية",
-        "lead": "فريق Mostachar (NexenFlow) متاح لتقديم عرض عملي ومواكبة شركتك في تفعيل التنبيهات ومراقبة المنافسين.",
+        "title": "تواصل معنا وعرض توضيحي — مستشار الصفقات العمومية",
+        "description": "اطلب عرضاً توضيحياً مجانياً أو عرض أسعار مخصصاً لشركتك لتتبع طلبات العروض وسندات الطلب وتحليل المنافسين بالمغرب.",
+        "h1": "لنتحدث عن احتياجات مقاولتك في الصفقات العمومية بالمغرب",
+        "lead": "فريق Mostachar (مستشار الصفقات العمومية — NexenFlow) متاح لتقديم عرض عملي مباشر على فرص حقيقية من قطاع نشاطك، ومواكبة فريقك التجاري في إعداد التنبيهات، قراءة دفاتر التحملات، ومراقبة الأسعار الممنوحة والمنافسين.",
         "primary_cta": "الانتقال إلى استمارة التواصل",
         "primary_href": "/contact",
-        "secondary_cta": "البريد الإلكتروني: contact@mostachar.ma",
-        "secondary_href": "mailto:contact@mostachar.ma",
+        "secondary_cta": "إنشاء حساب مجاني (30 يوماً)",
+        "secondary_href": "/ar/inscription",
         "features": [
-            {"title": "عرض مباشر (Visio أو حضوري)", "body": "استعراض فرص حقيقية من قطاع نشاطك ونتائج الصفقات المماثلة."},
-            {"title": "تسعير مخصص للفرق", "body": "باقات مرنة تناسب المقاولات الصغرى والمتوسطة والفرق التجارية متعددة المستخدمين."},
-            {"title": "مواكبة محلية بالمغرب", "body": "دعم باللغتين العربية والفرنسية عبر contact@mostachar.ma."},
+            {"title": "عرض مباشر (عن بُعد أو حضوري)", "body": "نستعرض معك طلبات عروض وسندات طلب مفتوحة حالياً في قطاع نشاطك مع أمثلة من نتائج الصفقات الممنوحة سابقاً في السوق المغربية."},
+            {"title": "باقات مخصصة للمقاولات والفرق", "body": "عروض مرنة للمقاولات الصغرى والمتوسطة والشركات متعددة المستخدمين مع تحديد واضح للأدوار والصلاحيات داخل مساحة العمل."},
+            {"title": "دعم ومواكبة محلية بالمغرب", "body": "تواصل مباشر باللغتين العربية والفرنسية عبر البريد الإلكتروني contact@mostachar.ma أو عبر استمارة التواصل التجارية."},
         ],
-        "faqs": [],
+        "faqs": [
+            {"q": "كم يستغرق الرد على طلب العرض التوضيحي؟", "a": "يتواصل معك فريقنا عادةً خلال يوم عمل واحد لبرمجة جلسة عملية مدتها 20 إلى 30 دقيقة مخصصة لقطاع شركتك."},
+            {"q": "هل يمكن تجربة المنصة أولاً قبل حجز موعد؟", "a": "بالتأكيد، يمكنك فتح حساب تجريبي مجاني لمدة 30 يوماً مباشرة بدون بطاقة بنكية واختبار التنبيهات وتحليل الصفقات فوراً."},
+            {"q": "هل تقدمون دعماً باللغتين العربية والفرنسية؟", "a": "نعم، فريق Mostachar يواكب المقاولات المغربية باللغتين العربية والفرنسية عبر contact@mostachar.ma."},
+        ],
     },
     "inscription": {
         "fr_path": "/inscription",
         "ar_path": "/ar/inscription",
-        "title": "تسجيل مجاني 30 يوماً — تنبيهات الصفقات العمومية | Mostachar",
-        "description": "أنشئ حسابك مجاناً في Mostachar لمدة 30 يوماً دون بطاقة بنكية واستقبل طلبات العروض وسندات الطلب الخاصة بقطاعك.",
-        "h1": "أنشئ مساحة عملك في Mostachar مجاناً",
-        "lead": "حدد قطاع نشاطك وجهتك في دقيقتين فقط وابدأ في تلقي فرص الصفقات العمومية المناسبة لشركتك.",
+        "title": "تسجيل مجاني 30 يوماً — مستشار الصفقات العمومية بالمغرب",
+        "description": "أنشئ حسابك مجاناً في Mostachar لمدة 30 يوماً دون بطاقة بنكية واستقبل طلبات العروض وسندات الطلب الخاصة بقطاعك بالمغرب.",
+        "h1": "أنشئ مساحة عملك في مستشار الصفقات العمومية مجاناً",
+        "lead": "في دقيقتين فقط، حدد قطاع نشاط مقاولتك وجهات العمل المفضلة لديك وابدأ في تلقي تنبيهات طلبات العروض المفتوحة وسندات الطلب من marchespublics.gov.ma مع تحليلات الأسعار الممنوحة والمشترين العموميين — مجاناً لمدة 30 يوماً دون بطاقة بنكية.",
         "primary_cta": "إتمام التسجيل المجاني الآن",
         "primary_href": "/inscription",
-        "secondary_cta": "العودة إلى الرئيسية العربية",
-        "secondary_href": "/ar/",
+        "secondary_cta": "طلب عرض توضيحي أولاً",
+        "secondary_href": "/ar/contact",
         "features": [
-            {"title": "بدون بطاقة بنكية", "body": "تجربة مجانية كاملة لمدة 30 يوماً لاكتشاف قيمة المنصة دون التزام."},
-            {"title": "إعداد سريع حسب القطاع", "body": "اختر قطاعك (تكنولوجيا، أشغال، تجهيزات، تكييف، نظافة، صحة...) وسيتم تفعيل الفلاتر مباشرة."},
-            {"title": "بيانات سرية ومعزولة", "body": "مساحة مستقلة خاصة بشركتك لحفظ الملفات والتسعيرات."},
+            {"title": "تجربة كاملة بدون بطاقة بنكية", "body": "استفد من 30 يوماً من الولوج الكامل لاكتشاف قيمة المنصة على صفقات حقيقية دون أي التزام أو اقتطاع تلقائي."},
+            {"title": "تخصيص فوري حسب القطاع والجهة", "body": "اختر من بين القطاعات الجاهزة (المعلوميات، الأشغال والبناء، التكييف والكهرباء، التجهيزات المكتبية، النظافة والحراسة، الطب، الدراسات، النقل) وعدّل كلماتك المفتاحية في أي وقت."},
+            {"title": "حماية كاملة لبيانات مقاولتك", "body": "مساحة مستقلة ومشفرة لحفظ ملفاتك الإدارية، تقديرات الأثمان، وعروض الموردين بسرية تامة."},
         ],
-        "faqs": [],
+        "faqs": [
+            {"q": "هل أحتاج إلى بطاقة بنكية لبدء التجربة المجانية؟", "a": "لا، التسجيل مجاني بالكامل لمدة 30 يوماً ولا يتطلب أي وسيلة دفع."},
+            {"q": "ما هي المعلومات المطلوبة لإنشاء الحساب؟", "a": "فقط اسم المقاولة، بريدك الإلكتروني المهني، قطاع نشاطك، والجهة التي تشتغل بها في المغرب."},
+            {"q": "هل يمكنني تعديل قطاعات المراقبة والكلمات المفتاحية لاحقاً؟", "a": "نعم، يمكنك تحديث إعدادات مقاولتك وقطاعاتك وتنبيهاتك في أي لحظة من داخل مساحة العمل."},
+        ],
     },
 }
 
@@ -688,9 +714,11 @@ def get_sitemap_entries() -> List[Dict[str, Any]]:
         {"loc": f"{CANONICAL_BASE}/confidentialite"},
     ]
     for s in SEO_SECTORS:
-        entries.append({"loc": f"{CANONICAL_BASE}/secteurs/{s['slug']}"})
+        cached = _SECTOR_STATS_CACHE.get(s["slug"])
+        lm = cached[1].get("latest_date") if cached else SITEMAP_LASTMOD
+        entries.append({"loc": f"{CANONICAL_BASE}/secteurs/{s['slug']}", "lastmod": lm})
     for g in SEO_GUIDES:
-        entries.append({"loc": f"{CANONICAL_BASE}/guides/{g['slug']}"})
+        entries.append({"loc": f"{CANONICAL_BASE}/guides/{g['slug']}", "lastmod": g.get("updated_at") or SITEMAP_LASTMOD})
     return entries
 
 
@@ -776,10 +804,13 @@ async def seo_secteur_detail(
         schemas=schemas,
         active_section="secteurs",
     )
+    idx = next((i for i, s in enumerate(SEO_SECTORS) if s["slug"] == slug), 0)
+    n_sec = len(SEO_SECTORS)
+    other_sectors = [SEO_SECTORS[(idx + offset) % n_sec] for offset in range(1, min(5, n_sec))]
     ctx.update({
         "sector": sector,
         "stats": stats,
-        "other_sectors": [s for s in SEO_SECTORS if s["slug"] != slug][:4],
+        "other_sectors": other_sectors,
     })
     return templates.TemplateResponse(request, "pages/seo/secteur_detail.html", ctx)
 
@@ -825,12 +856,18 @@ async def seo_guide_detail(request: Request, slug: str):
             "@type": "Article",
             "headline": guide["h1"],
             "description": guide["description"],
+            "image": [f"{CANONICAL_BASE}/og-image.png"],
             "dateModified": guide["updated_at"],
             "datePublished": guide["updated_at"],
             "inLanguage": "fr-MA",
             "mainEntityOfPage": canonical,
             "author": {"@type": "Organization", "name": "Mostachar (NexenFlow)"},
-            "publisher": {"@type": "Organization", "name": "Mostachar", "url": f"{CANONICAL_BASE}/"},
+            "publisher": {
+                "@type": "Organization",
+                "name": "Mostachar",
+                "url": f"{CANONICAL_BASE}/",
+                "logo": {"@type": "ImageObject", "url": f"{CANONICAL_BASE}/static/icons/icon-512.png"},
+            },
         },
     ]
     if guide.get("faqs"):
@@ -842,14 +879,16 @@ async def seo_guide_detail(request: Request, slug: str):
         schemas=schemas,
         active_section="guides",
     )
+    idx = next((i for i, g in enumerate(SEO_GUIDES) if g["slug"] == slug), 0)
+    n_g = len(SEO_GUIDES)
+    other_guides = [SEO_GUIDES[(idx + offset) % n_g] for offset in range(1, min(4, n_g))]
     ctx.update({
         "guide": guide,
-        "other_guides": [g for g in SEO_GUIDES if g["slug"] != slug][:3],
+        "other_guides": other_guides,
     })
     return templates.TemplateResponse(request, "pages/seo/guide_detail.html", ctx)
 
 
-@router.get("/ar", response_class=HTMLResponse)
 @router.get("/ar/", response_class=HTMLResponse)
 async def seo_ar_home(request: Request):
     return _render_ar_page(request, "")

@@ -59,6 +59,7 @@ from src.api.routes.tenants import router as tenants_router
 from src.api.routes.workspace_activity import router as workspace_activity_router
 from src.api.routes.seo_pages import (
     CANONICAL_BASE,
+    INDEXNOW_KEY,
     SITEMAP_LASTMOD,
     get_llms_extra_lines,
     get_sitemap_entries,
@@ -157,13 +158,22 @@ app.add_middleware(
 async def add_security_headers(request: Request, call_next):
     from src.core.tenant_context import reset_tenant_context, set_tenant_context
 
-    # Canonicalize www.mostachar.ma -> https://mostachar.ma (301) to prevent duplicate indexing
-    host = (request.headers.get("host") or "").split(":")[0].lower()
-    if host == "www.mostachar.ma" and request.method in ("GET", "HEAD"):
-        target = f"https://mostachar.ma{request.url.path}"
-        if request.url.query:
-            target = f"{target}?{request.url.query}"
-        return RedirectResponse(url=target, status_code=301)
+    # Canonicalize host + trailing slashes with single-hop 301 HTTPS (avoids Starlette 307 http:// downgrades)
+    eff_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].split(":")[0].strip().lower()
+    path = request.url.path
+    if request.method in ("GET", "HEAD"):
+        norm_path = path
+        if path == "/ar":
+            norm_path = "/ar/"
+        elif path not in ("/", "/ar/") and path.endswith("/") and not path.startswith("/api/"):
+            norm_path = path.rstrip("/")
+        if eff_host == "www.mostachar.ma" or norm_path != path:
+            qs = f"?{request.url.query}" if request.url.query else ""
+            if eff_host in ("mostachar.ma", "www.mostachar.ma"):
+                target = f"https://mostachar.ma{norm_path}{qs}"
+            else:
+                target = f"{norm_path}{qs}"
+            return RedirectResponse(url=target, status_code=301)
 
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
     start = time.perf_counter()
@@ -182,18 +192,18 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
     # SEO crawl hygiene: keep legacy mirror host and authenticated/private routes out of Google's index
-    path = request.url.path
-    eff_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].split(":")[0].strip().lower()
-    _noindex_prefixes = (
+    _noindex_nofollow_prefixes = (
         "/app", "/admin", "/pipeline", "/radar", "/chiffrage",
         "/dossier", "/profil", "/abonnement", "/tuner",
-        "/documents", "/notifications", "/login", "/connexion",
-        "/mot-de-passe-oublie",
+        "/documents", "/notifications",
     )
+    _noindex_follow_prefixes = ("/login", "/connexion", "/mot-de-passe-oublie")
     if eff_host == "bergag.nexenflow.com" and not path.startswith(("/static/", "/og-image/avis/")):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    elif path.startswith(_noindex_prefixes):
+    elif path.startswith(_noindex_nofollow_prefixes):
         response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+    elif path.startswith(_noindex_follow_prefixes):
+        response.headers.setdefault("X-Robots-Tag", "noindex, follow")
     # Long-lived immutable caching for versioned /static/ assets (fixes Lighthouse "Use efficient cache lifetimes")
     if path.startswith("/static/") and "cache-control" not in {k.lower() for k in response.headers.keys()}:
         if path.endswith("/sw.js"):
@@ -483,8 +493,25 @@ def load_dashboard_html() -> str:
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
-    """Returns empty 204 for browser favicon probe to avoid 404 noise"""
+    """Serves a valid 200 icon for Google Favicon, Bing, and browser probes."""
+    icon_path = STATIC_DIR / "icons" / "favicon-64.png"
+    if icon_path.exists():
+        return Response(
+            content=icon_path.read_bytes(),
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=2592000"},
+        )
     return Response(status_code=204)
+
+
+@app.get(f"/{INDEXNOW_KEY}.txt", include_in_schema=False)
+async def indexnow_key_file():
+    """IndexNow ownership verification file for Bing Webmaster Tools & instant crawl pings."""
+    return Response(
+        content=INDEXNOW_KEY,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 def _get_public_base_url(request: Request) -> str:
@@ -657,7 +684,8 @@ async def sitemap_xml(request: Request) -> Response:
             f'<xhtml:link rel="alternate" hreflang="{lang}" href="{href}"/>'
             for lang, href in entry.get("alternates", [])
         )
-        parts.append(f"<url><loc>{entry['loc']}</loc><lastmod>{SITEMAP_LASTMOD}</lastmod>{alts}</url>")
+        lm = entry.get("lastmod") or SITEMAP_LASTMOD
+        parts.append(f"<url><loc>{entry['loc']}</loc><lastmod>{lm}</lastmod>{alts}</url>")
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '

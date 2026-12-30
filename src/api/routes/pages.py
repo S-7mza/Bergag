@@ -49,12 +49,12 @@ async def discover_bergag_page(request: Request):
 
 @router.get("/fonctionnalites", include_in_schema=False)
 async def redirect_fonctionnalites():
-    return RedirectResponse(url="/decouvrir#fonctionnalites", status_code=302)
+    return RedirectResponse(url="/decouvrir#fonctionnalites", status_code=301)
 
 
 @router.get("/tarifs", include_in_schema=False)
 async def redirect_tarifs():
-    return RedirectResponse(url="/decouvrir#offres", status_code=302)
+    return RedirectResponse(url="/decouvrir#offres", status_code=301)
 
 
 @router.get("/contact", response_class=HTMLResponse)
@@ -90,10 +90,15 @@ async def app_help_page(
 
 
 @router.get("/inscription", response_class=HTMLResponse)
-@router.get("/bienvenue", response_class=HTMLResponse)
 async def signup_landing_page(request: Request):
     """Dedicated shareable landing page with embedded 3-step social-style subscription."""
     return templates.TemplateResponse(request, "pages/signup.html", _page_ctx(None, active_nav="signup"))
+
+
+@router.get("/bienvenue", include_in_schema=False)
+async def redirect_bienvenue(request: Request):
+    qs = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(url=f"/inscription{qs}", status_code=301)
 
 
 @router.get("/abonnement", response_class=HTMLResponse)

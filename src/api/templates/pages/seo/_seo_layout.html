@@ -49,8 +49,9 @@
                 <a href="/ar/decouvrir" class="text-slate-700 hover:text-emerald-800 transition-colors">المميزات</a>
                 <a href="/secteurs" lang="fr" class="text-slate-700 hover:text-emerald-800 transition-colors">القطاعات</a>
                 <a href="/guides" lang="fr" class="text-slate-700 hover:text-emerald-800 transition-colors">أدلة</a>
+                <a href="/ar/contact" class="text-slate-700 hover:text-emerald-800 transition-colors">تواصل معنا</a>
                 <a href="{{ fr_url | default('/') }}" lang="fr" class="text-emerald-800 hover:underline">FR</a>
-                <a href="/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-colors">تجربة مجانية</a>
+                <a href="/ar/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-colors">تجربة مجانية</a>
                 {% else %}
                 <a href="/decouvrir" class="{{ 'text-emerald-800' if active_section == 'discover' else 'text-slate-700 hover:text-emerald-800' }} transition-colors">Découvrir</a>
                 <a href="/secteurs" class="{{ 'text-emerald-800' if active_section == 'secteurs' else 'text-slate-700 hover:text-emerald-800' }} transition-colors">Secteurs</a>

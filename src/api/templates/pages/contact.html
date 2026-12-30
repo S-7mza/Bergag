@@ -28,7 +28,14 @@
 <meta name="twitter:card" content="summary_large_image" />
 {% endblock %}
 
+{% block core_app_scripts %}{% endblock %}
+{% block icon_sprite %}{% endblock %}
+{% block toast_stack %}{% endblock %}
+{% block app_overlays %}{% endblock %}
+{% block app_css %}{% endblock %}
+
 {% block head_extra %}
+<style>[x-cloak] { display: none !important; }</style>
 {% endblock %}
 
 {% block shell %}

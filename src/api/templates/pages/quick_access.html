@@ -31,9 +31,17 @@
       "@type": "Organization",
       "@id": "https://mostachar.ma/#organization",
       "name": "Mostachar",
+      "alternateName": ["Mostachar Marchés Publics", "مستشار الصفقات العمومية"],
       "url": "https://mostachar.ma/",
       "logo": "https://mostachar.ma/static/icons/icon-512.png",
       "email": "contact@mostachar.ma",
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "contactType": "customer support",
+        "email": "contact@mostachar.ma",
+        "areaServed": "MA",
+        "availableLanguage": ["French", "Arabic"]
+      },
       "parentOrganization": { "@type": "Organization", "name": "NexenFlow" },
       "areaServed": { "@type": "Country", "name": "Morocco" }
     },
@@ -436,25 +444,40 @@
                 <strong class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">Mostachar</strong>
             </a>
 
-            <nav class="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-sm font-semibold">
+            <nav class="flex flex-wrap items-center gap-3.5 sm:gap-5 text-xs sm:text-sm font-semibold">
                 <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
-                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir Mostachar'">Découvrir Mostachar</a>
-                <a href="/contact" class="hidden sm:inline-block text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
-                   x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'">Contact commercial</a>
+                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir'">Découvrir</a>
+                <a href="/secteurs" class="hidden sm:inline-block text-slate-700 hover:text-emerald-800 dark:text-slate-300 dark:hover:text-emerald-300 transition-colors">Secteurs</a>
+                <a href="/guides" class="hidden sm:inline-block text-slate-700 hover:text-emerald-800 dark:text-slate-300 dark:hover:text-emerald-300 transition-colors">Guides</a>
+                <a href="/contact" class="hidden md:inline-block text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact'">Contact</a>
                 <div class="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#11141b] border border-slate-200 dark:border-white/10 p-0.5 text-[11px] font-bold">
                     <button type="button" @click="setLang('fr')"
                             :class="lang === 'fr' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'"
                             class="px-2.5 py-1 rounded-lg transition-colors">FR</button>
-                    <button type="button" @click="setLang('ar')"
-                            :class="lang === 'ar' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'"
-                            class="px-2.5 py-1 rounded-lg transition-colors">AR</button>
+                    <a href="/ar/" lang="ar"
+                       class="px-2.5 py-1 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors">AR</a>
                 </div>
             </nav>
         </div>
     </header>
 
+    <!-- Compact Above-the-Fold Hero Headline (Ensures H1 & core procurement topic sit above mobile fold) -->
+    <div class="max-w-6xl w-full mx-auto px-5 sm:px-8 pt-5 sm:pt-7 pb-1">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-center sm:text-start">
+            <div class="space-y-1">
+                <h1 class="text-2xl sm:text-3xl lg:text-[36px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
+                    x-text="lang === 'ar' ? 'الصفقات العمومية بالمغرب. باستهداف أدق.' : 'Les marchés publics au Maroc. Mieux ciblés.'">Les marchés publics au Maroc. Mieux ciblés.</h1>
+                <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300"
+                   x-text="lang === 'ar'
+                        ? 'تنبيهات طلبات العروض وسندات الطلب، الأسعار الممنوحة وتحليل المنافسين من marchespublics.gov.ma.'
+                        : 'Alertes appels d’offres & bons de commande, prix attribués et analyse des concurrents (marchespublics.gov.ma).'">Alertes appels d’offres &amp; bons de commande, prix attribués et analyse des concurrents (marchespublics.gov.ma).</p>
+            </div>
+        </div>
+    </div>
+
     <!-- Main Two-Column Centered Showcase & Login (Auth first on Mobile; Showcase Left + Auth Right on Desktop) -->
-    <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-10 lg:py-12 grid grid-cols-1 lg:grid-cols-2 gap-9 lg:gap-14 items-center">
+    <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-4 sm:py-6 lg:py-8 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-14 items-center">
 
         <!-- Showcase Column (Second on Mobile below Auth, Left on Desktop) -->
         <section id="qa-discover" class="qa-col-showcase order-2 lg:order-1 w-full max-w-[600px] mx-auto lg:mx-0 flex flex-col gap-5 pt-4 lg:pt-0 border-t border-slate-200/80 dark:border-white/[0.07] lg:border-t-0">
@@ -469,10 +492,10 @@
                              class="w-full h-full object-contain">
                     </div>
                     <div class="space-y-1.5 min-w-0">
-                        <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
-                             x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Mostachar'">Découvrir comment fonctionne Mostachar</div>
-                        <h1 class="text-2xl sm:text-4xl lg:text-[38px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
-                            x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'">Les marchés publics. Mieux ciblés.</h1>
+                        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                             x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Aperçu en direct par secteur'">Aperçu en direct par secteur</div>
+                        <h2 class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-snug"
+                            x-text="lang === 'ar' ? 'رصد الفرص، الأسعار الممنوحة وتحليل المنافسين' : 'Veille BDC & AO, prix attribués et concurrents'">Veille BDC &amp; AO, prix attribués et concurrents</h2>
                     </div>
                 </div>
                 <p class="text-sm sm:text-[16px] text-slate-600 dark:text-slate-300 leading-relaxed"
@@ -738,8 +761,8 @@
                                x-model="loginForm.username_or_email"
                                required
                                autocomplete="username"
-                               placeholder="ex: cactus ou vous@entreprise.ma"
-                               :placeholder="lang === 'ar' ? 'ex: cactus أو contact@entreprise.ma' : 'ex: cactus ou vous@entreprise.ma'"
+                               placeholder="ex: contact@entreprise.ma"
+                               :placeholder="lang === 'ar' ? 'مثال: contact@entreprise.ma' : 'ex: contact@entreprise.ma'"
                                class="qa-input w-full h-[46px] px-3.5 rounded-xl text-sm placeholder-slate-400" />
                     </div>
 
