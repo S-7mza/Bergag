@@ -264,10 +264,36 @@
     return `<div class="agent-md">${out.join("")}</div>`;
   }
 
-  const _MS_STATES = ["is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-ready", "is-speaking", "is-uncertain", "is-dossier-ready"];
+  const _MS_STATES = ["is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-writing", "is-ready", "is-speaking", "is-uncertain", "is-dossier-ready"];
+  let _msCurrentState = "is-idle";
+  let _msHoldUntil = 0;
+  let _emptyMascotInst = null;
+
+  const _STEP_TO_MS_STATE = {
+    start: "is-thinking",
+    deepen_diag: "is-thinking",
+    context: "is-thinking",
+    bpde: "is-researching",
+    dce: "is-researching",
+    deepen_dce: "is-researching",
+    law: "is-researching",
+    deepen_law: "is-researching",
+    ref_price: "is-comparing",
+    keyword_winners: "is-comparing",
+    similarity: "is-comparing",
+    deepen_radar: "is-comparing",
+    deepen_price: "is-comparing",
+    deepen_valid: "is-comparing",
+    model: "is-writing",
+  };
+
+  function mapAgentStepToMascotState(step) {
+    const key = String(step || "").trim().toLowerCase();
+    return _STEP_TO_MS_STATE[key] || "is-thinking";
+  }
 
   function _getAllMoustasharAvatars() {
-    const ids = ["ms-header-avatar", "ms-mobile-bar-avatar", "ms-desktop-launcher-avatar"];
+    const ids = ["ms-header-avatar", "ms-mobile-bar-avatar", "ms-desktop-launcher-avatar", "ms-activity-avatar"];
     const els = [];
     ids.forEach((id) => {
       const el = document.getElementById(id);
@@ -278,20 +304,29 @@
   }
 
   function setMoustasharState(msState) {
+    const next = msState || "is-idle";
+    _msCurrentState = next;
     const avatars = _getAllMoustasharAvatars();
-    if (!avatars.length) return;
     if (msReadyTimer) {
       clearTimeout(msReadyTimer);
       msReadyTimer = null;
     }
+    if (next === "is-ready" || next === "is-dossier-ready" || next === "is-uncertain") {
+      _msHoldUntil = Date.now() + (next === "is-dossier-ready" ? 4200 : next === "is-uncertain" ? 2600 : 2200);
+    } else {
+      _msHoldUntil = 0;
+    }
     avatars.forEach((el) => {
       _MS_STATES.forEach((cls) => el.classList.remove(cls));
-      el.classList.add(msState || "is-idle");
+      el.classList.add(next);
     });
-    if (msState === "is-ready" || msState === "is-dossier-ready") {
+    if (_emptyMascotInst && typeof _emptyMascotInst.setState === "function") {
+      try { _emptyMascotInst.setState(next); } catch {}
+    }
+    if (next === "is-ready" || next === "is-dossier-ready") {
       msReadyTimer = setTimeout(() => {
         if (!isStreaming) setMoustasharState("is-idle");
-      }, msState === "is-dossier-ready" ? 4200 : 2200);
+      }, next === "is-dossier-ready" ? 4200 : 2200);
     }
   }
 
@@ -299,7 +334,7 @@
     if (statusDot) {
       statusDot.className = "w-2 h-2 rounded-full shrink-0 " + (
         state === "ready" ? "bg-emerald-500" :
-        state === "thinking" ? "bg-amber-400 animate-pulse" :
+        state === "thinking" || state === "researching" || state === "comparing" || state === "writing" ? "bg-amber-400 animate-pulse" :
         "bg-rose-500"
       );
     }
@@ -307,8 +342,14 @@
     if (state === "thinking") setMoustasharState("is-thinking");
     else if (state === "researching") setMoustasharState("is-researching");
     else if (state === "comparing") setMoustasharState("is-comparing");
+    else if (state === "writing") setMoustasharState("is-writing");
     else if (state === "error" || state === "unavailable") setMoustasharState("is-uncertain");
-    else if (state === "ready" && label === "Prêt") setMoustasharState("is-idle");
+    else if (state === "ready" && label === "Prêt") {
+      // Do not clobber a transient completion nod / celebration / error alert triggered right before loadHealth() finishes.
+      if (!isStreaming && Date.now() >= _msHoldUntil) {
+        setMoustasharState("is-idle");
+      }
+    }
   }
 
   function authHeaders(jsonBody = false) {
@@ -1974,8 +2015,16 @@
     };
   }
 
+  function destroyEmptyMascot() {
+    if (_emptyMascotInst && typeof _emptyMascotInst.destroy === "function") {
+      try { _emptyMascotInst.destroy(); } catch {}
+    }
+    _emptyMascotInst = null;
+  }
+
   function renderEmptyState() {
     if (msgContainer.children.length > 0 && !msgContainer.querySelector("#bergag-agent-empty")) return;
+    destroyEmptyMascot();
     msgContainer.innerHTML = "";
     const wrap = document.createElement("div");
     wrap.id = "bergag-agent-empty";
@@ -1984,12 +2033,14 @@
     wrap.innerHTML = `
       <div class="flex items-center gap-3.5 p-3 rounded-2xl border"
            style="background: var(--chat-elevated); border-color: var(--chat-border);">
-        <img src="/static/img/mascot/mascot-med-384.webp"
-             alt="Mostachar"
-             width="68"
-             height="68"
-             decoding="async"
-             class="w-[68px] h-[68px] object-contain shrink-0 drop-shadow-md">
+        <div id="bergag-empty-mascot-host" class="w-[76px] h-[76px] shrink-0 flex items-center justify-center">
+          <img src="/static/img/mascot/mascot-med-384.webp"
+               alt="Mostachar"
+               width="76"
+               height="76"
+               decoding="async"
+               class="w-[76px] h-[76px] object-contain shrink-0 drop-shadow-md">
+        </div>
         <div class="min-w-0 space-y-0.5">
           <div class="text-sm font-semibold leading-snug" style="color: var(--chat-text);">${escapeHtml(ctxDef.heading)}</div>
           <div class="text-xs leading-snug" style="color: var(--chat-muted);">${escapeHtml(ctxDef.sub)}</div>
@@ -2008,9 +2059,24 @@
       btn.addEventListener("click", () => sendMessage(btn.dataset.prompt));
     });
     msgContainer.appendChild(wrap);
+    // Upgrade to full articulated T3 mascot (blink, breathe, gentle head tilt) when script is available
+    const host = wrap.querySelector("#bergag-empty-mascot-host");
+    if (host && window.MostacharMascot && typeof window.MostacharMascot.mount === "function") {
+      try {
+        host.innerHTML = "";
+        _emptyMascotInst = window.MostacharMascot.mount(host, {
+          state: _msCurrentState || "is-idle",
+          size: 76,
+          ariaLabel: "Mostachar — Conseiller marchés publics",
+        });
+      } catch {
+        _emptyMascotInst = null;
+      }
+    }
   }
 
   function clearEmptyState() {
+    destroyEmptyMascot();
     const el = msgContainer.querySelector("#bergag-agent-empty");
     if (el) el.remove();
   }
@@ -3111,7 +3177,7 @@
         actionsEl.classList.remove("hidden");
       }
       renderAnalysisBar({ ...cta, status: "ready", verdict: finalVerdict });
-      setMoustasharState("is-ready");
+      setMoustasharState("is-dossier-ready");
       if (panel.classList.contains("hidden") || (window.innerWidth < 768 && mobileSheetState === "closed")) {
         setUnreadState(true);
       }
@@ -3613,9 +3679,26 @@
     sendBtn.disabled = true;
 
     const activity = document.createElement("div");
-    activity.className = "flex items-center gap-2 text-xs px-2 py-1";
+    activity.className = "flex items-center gap-2.5 text-xs px-2.5 py-1.5 rounded-xl border w-fit max-w-full";
+    activity.style.background = "var(--chat-elevated)";
+    activity.style.borderColor = "var(--chat-border)";
     activity.style.color = "var(--chat-muted)";
-    activity.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span><span>Analyse du bordereau et du dossier…</span>`;
+    if (msAvatar) {
+      const mini = msAvatar.cloneNode(true);
+      mini.id = "ms-activity-avatar";
+      mini.style.width = "26px";
+      mini.style.height = "26px";
+      _MS_STATES.forEach((cls) => mini.classList.remove(cls));
+      mini.classList.add("is-thinking");
+      activity.appendChild(mini);
+    } else {
+      const dot = document.createElement("span");
+      dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0";
+      activity.appendChild(dot);
+    }
+    const activityTextNode = document.createElement("span");
+    activityTextNode.textContent = "Analyse du bordereau et du dossier…";
+    activity.appendChild(activityTextNode);
     msgContainer.appendChild(activity);
     scrollToBottom(true);
 
@@ -3667,11 +3750,22 @@
       const turnRisks = [];
       const turnCards = [];
       const turnConfirms = [];
-      const activityTextEl = activity.querySelector("span:last-child");
+      const activityTextEl = activityTextNode;
       const handlers = {
-        error: (d) => { gotErrorEvent = d; },
+        error: (d) => {
+          gotErrorEvent = d;
+          setMoustasharState("is-uncertain");
+        },
         status: (d) => {
-          if (d && d.label && activityTextEl) activityTextEl.textContent = d.label;
+          if (!d) return;
+          if (d.label && activityTextEl) activityTextEl.textContent = d.label;
+          if (d.step) {
+            const msNext = mapAgentStepToMascotState(d.step);
+            setMoustasharState(msNext);
+            if (statusText && d.label) {
+              statusText.textContent = d.label.length > 26 ? d.label.slice(0, 25) + "…" : d.label;
+            }
+          }
         },
         credit_estimate: (d) => {
           window.__BERGAG_LAST_CREDIT_ESTIMATE__ = d;
@@ -3742,8 +3836,14 @@
       activity.remove();
       if (gotErrorEvent) {
         appendErrorCard(gotErrorEvent);
+        setMoustasharState("is-uncertain");
       } else if (asstMsg) {
         appendMessage(asstMsg, turnCitations);
+        if (turnAppliedPricing.length > 0) {
+          setMoustasharState("is-dossier-ready");
+        } else if (!pendingStartAnalysis) {
+          setMoustasharState("is-ready");
+        }
         if (pendingStartAnalysis) {
           startAnalysisInline(pendingStartAnalysis);
           pendingStartAnalysis = null;
@@ -3776,6 +3876,9 @@
       activity.remove();
       if (e.name !== "AbortError") {
         appendErrorCard({ code: "PROVIDER_UNAVAILABLE", retryable: true, message: "Connexion interrompue. Vous pouvez réessayer." });
+        setMoustasharState("is-uncertain");
+      } else {
+        setMoustasharState("is-idle");
       }
     } finally {
       isStreaming = false;
@@ -3803,6 +3906,7 @@
         renderEmptyState();
         return;
       }
+      destroyEmptyMascot();
       msgContainer.innerHTML = "";
       allCitations = [];
       let lastFollowups = null;

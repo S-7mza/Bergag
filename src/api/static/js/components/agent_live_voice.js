@@ -216,6 +216,7 @@
         "is-thinking",
         "is-researching",
         "is-comparing",
+        "is-writing",
         "is-ready",
         "is-speaking",
         "is-uncertain",

@@ -12,26 +12,40 @@
          height="160"
          decoding="async"
          loading="eager"
-         class="ms-portrait-img ms-moustache ms-pupils">
+         class="ms-portrait-img">
   </span>
-  <!-- Lightweight SVG status ring + tool retrieval / comparison cues -->
+  <!-- Lightweight SVG status ring + action-specific cues (legible at 28–36px) -->
   <svg class="ms-state-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">
     <g class="ms-ring">
-      <circle cx="32" cy="32" r="30.5" stroke="#10b981" stroke-width="2.2" stroke-dasharray="28 164" stroke-linecap="round"/>
+      <circle class="ms-ring-arc" cx="32" cy="32" r="30.5" stroke-width="2.6" stroke-dasharray="32 160" stroke-linecap="round"/>
     </g>
-    <g class="ms-scan-bars" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round">
-      <line x1="2" y1="22" x2="7" y2="22"/>
-      <line x1="1" y1="28" x2="5" y2="28"/>
-      <line x1="57" y1="22" x2="62" y2="22"/>
-      <line x1="59" y1="28" x2="63" y2="28"/>
+    <g class="ms-think-dots">
+      <circle class="ms-dot-1" cx="48" cy="14" r="2.2" fill="#fbbf24"/>
+      <circle class="ms-dot-2" cx="54" cy="9" r="2.9" fill="#fbbf24"/>
+      <circle class="ms-dot-3" cx="59" cy="4" r="3.4" fill="#fde68a"/>
     </g>
-    <g class="ms-compare-lines" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="4,24 7,28 4,32"/>
-      <polyline points="60,24 57,28 60,32"/>
+    <g class="ms-scan-bars" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round">
+      <line x1="1.5" y1="22" x2="6.5" y2="22"/>
+      <line x1="0.5" y1="29" x2="5" y2="29"/>
+      <line x1="57.5" y1="22" x2="62.5" y2="22"/>
+      <line x1="59" y1="29" x2="63.5" y2="29"/>
+    </g>
+    <g class="ms-compare-lines" stroke="#2dd4bf" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="3,24 7,29 3,34"/>
+      <polyline points="61,24 57,29 61,34"/>
+    </g>
+    <g class="ms-write-badge">
+      <circle cx="52" cy="52" r="9.5" fill="#0f172a" stroke="#fbbf24" stroke-width="1.8"/>
+      <path d="M48 56l1.2-3.6 5.2-5.2a1.4 1.4 0 0 1 2 2l-5.2 5.2L48 56z" stroke="#fde68a" stroke-width="1.6" stroke-linejoin="round" fill="#f59e0b"/>
     </g>
     <g class="ms-ready-badge">
-      <circle cx="52" cy="52" r="9.5" fill="#17803d" stroke="#c9a23f" stroke-width="1.8"/>
+      <circle class="ms-ready-circle" cx="52" cy="52" r="9.5" fill="#17803d" stroke-width="1.8"/>
       <path d="M47.8 52.2l3 3 5.6-6.4" stroke="#fffdf6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="ms-alert-badge">
+      <circle cx="52" cy="12" r="8.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.6"/>
+      <line x1="52" y1="7.8" x2="52" y2="12.6" stroke="#0f172a" stroke-width="2.1" stroke-linecap="round"/>
+      <circle cx="52" cy="15.8" r="1.2" fill="#0f172a"/>
     </g>
   </svg>
 </span>

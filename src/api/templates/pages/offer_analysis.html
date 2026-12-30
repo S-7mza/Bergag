@@ -3,7 +3,7 @@
 {% block title %}Analyse Avant-Vente IA #{{ portal_id }} &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<link rel="stylesheet" href="/static/css/moustashar.css?v=20261229p3">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261230a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
 <script src="/static/js/pages/offer_analysis.js?v=20261230p13"></script>
@@ -161,11 +161,11 @@
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="shrink-0" :class="['moustashar-avatar', analysisMascotClass]" style="width:28px;height:28px;" aria-hidden="true">
                         <span class="ms-portrait-wrap ms-head">
-                            <img src="/static/img/mascot/mascot-bust-160.webp" alt="" width="160" height="160" decoding="async" loading="eager" class="ms-portrait-img ms-moustache ms-pupils">
+                            <img src="/static/img/mascot/mascot-bust-160.webp" alt="" width="160" height="160" decoding="async" loading="eager" class="ms-portrait-img">
                         </span>
                         <svg class="ms-state-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                            <g class="ms-ring"><circle cx="32" cy="32" r="30.5" stroke="#10b981" stroke-width="2.4" stroke-dasharray="28 164" stroke-linecap="round"/></g>
-                            <g class="ms-ready-badge"><circle cx="52" cy="52" r="9.5" fill="#17803d" stroke="#c9a23f" stroke-width="1.8"/><path d="M47.8 52.2l3 3 5.6-6.4" stroke="#fffdf6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+                            <g class="ms-ring"><circle class="ms-ring-arc" cx="32" cy="32" r="30.5" stroke-width="2.6" stroke-dasharray="32 160" stroke-linecap="round"/></g>
+                            <g class="ms-ready-badge"><circle class="ms-ready-circle" cx="52" cy="52" r="9.5" fill="#17803d" stroke-width="1.8"/><path d="M47.8 52.2l3 3 5.6-6.4" stroke="#fffdf6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
                         </svg>
                     </span>
                     <span class="text-[11px] font-semibold text-slate-300"

@@ -64,28 +64,42 @@ def test_r2_r3_moustashar_svg_motion_and_workspace():
     drawer = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
     js = Path("src/api/static/js/components/agent_chat.js").read_text(encoding="utf-8")
 
-    # Lightweight inline SVG (<= 6 KB), signature moustache & motion groups
+    # Lightweight inline SVG (<= 6 KB), illustrated portrait + action-specific motion overlays
     assert len(svg_tpl.encode("utf-8")) <= 6144
-    assert "ms-moustache" in svg_tpl
+    assert "ms-portrait-img" in svg_tpl
     assert "ms-head" in svg_tpl
-    assert "ms-pupils" in svg_tpl
-    assert "ms-ring" in svg_tpl
+    assert "ms-ring-arc" in svg_tpl
+    assert "ms-think-dots" in svg_tpl
+    assert "ms-scan-bars" in svg_tpl
+    assert "ms-compare-lines" in svg_tpl
+    assert "ms-write-badge" in svg_tpl
+    assert "ms-ready-badge" in svg_tpl
+    assert "ms-alert-badge" in svg_tpl
+    assert "ms-moustache" not in svg_tpl
+    assert "ms-pupils" not in svg_tpl
 
     # All core states + reduced-motion accessibility
-    for st in ("is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-ready", "is-uncertain"):
+    for st in ("is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-writing", "is-ready", "is-speaking", "is-uncertain", "is-dossier-ready"):
         assert f".{st}" in css
     assert "prefers-reduced-motion: reduce" in css
 
-    # Rebranded header + expand button + avatar wired
-    assert "MOUSTASHAR AI" in drawer
+    # Rebranded header + expand button + avatar + articulated hero mascot wired
+    assert "MOSTACHAR AI" in drawer
     assert "Votre conseiller marchés publics" in drawer
     assert "partials/moustashar_avatar.html" in drawer
+    assert "mostachar_mascot.js" in drawer
     assert "bergag-agent-expand-btn" in drawer
     assert "moustashar.css" in drawer
 
-    # JS state machine wired cleanly
+    # JS state machine + SSE step mapping wired cleanly
     assert "setMoustasharState" in js
+    assert "mapAgentStepToMascotState" in js
+    assert "MostacharMascot.mount" in js
     assert "is-listening" in js
     assert "is-thinking" in js
+    assert "is-researching" in js
+    assert "is-comparing" in js
+    assert "is-writing" in js
+    assert "is-ready" in js
     assert "is-uncertain" in js
     assert "expandBtn" in js

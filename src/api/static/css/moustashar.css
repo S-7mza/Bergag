@@ -60,25 +60,33 @@
   pointer-events: none;
 }
 
-.moustashar-avatar .ms-ready-badge {
+.moustashar-avatar .ms-ready-badge,
+.moustashar-avatar .ms-write-badge,
+.moustashar-avatar .ms-alert-badge {
   opacity: 0;
   transform-box: fill-box;
   transform-origin: center center;
   transform: scale(0.4);
   transition: opacity 220ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.moustashar-avatar .ms-ready-circle {
+  stroke: #34d399;
+}
 
 .moustashar-avatar.is-dossier-ready {
-  box-shadow: inset 0 0 0 1.5px rgba(201, 162, 63, 0.9), 0 0 16px rgba(201, 162, 63, 0.32);
+  box-shadow: inset 0 0 0 1.5px rgba(201, 162, 63, 0.9), 0 0 16px rgba(201, 162, 63, 0.35);
   animation: ms-dossier-celebrate 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
 }
 .moustashar-avatar.is-dossier-ready .ms-ready-badge {
   opacity: 1;
   transform: scale(1);
 }
+.moustashar-avatar.is-dossier-ready .ms-ready-circle {
+  stroke: #c9a23f;
+}
 @keyframes ms-dossier-celebrate {
   0% { transform: scale(1); }
-  40% { transform: scale(1.1); }
+  40% { transform: scale(1.12); }
   100% { transform: scale(1); }
 }
 
@@ -88,31 +96,19 @@
   transform-origin: center bottom;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.moustashar-avatar .ms-pupils {
-  transform-box: fill-box;
-  transform-origin: center center;
-  transition: transform 220ms ease;
-}
-.moustashar-avatar .ms-eyelids {
-  transform-box: fill-box;
-  transform-origin: center top;
-  transform: scaleY(0);
-}
-.moustashar-avatar .ms-brows {
-  transform-box: fill-box;
-  transform-origin: center center;
-  transition: transform 220ms ease;
-}
-.moustashar-avatar .ms-moustache {
-  transform-box: fill-box;
-  transform-origin: center top;
-  transition: transform 240ms ease;
-}
 .moustashar-avatar .ms-ring {
   opacity: 0;
   transform-box: fill-box;
   transform-origin: center center;
   transition: opacity 220ms ease;
+}
+.moustashar-avatar .ms-ring-arc {
+  stroke: #10b981;
+  transition: stroke 220ms ease;
+}
+.moustashar-avatar .ms-think-dots {
+  opacity: 0;
+  transition: opacity 200ms ease;
 }
 .moustashar-avatar .ms-scan-bars {
   opacity: 0;
@@ -123,21 +119,15 @@
   transition: opacity 200ms ease;
 }
 
-/* ── STATE: IDLE (Visibly alive & attentive even at 36px) ───────────── */
+/* ── STATE: IDLE (Calm, attentive halo — zero distracting bounce) ─────── */
 .moustashar-avatar.is-idle {
-  animation: ms-ring-breathe 3.6s ease-in-out infinite;
+  animation: ms-ring-breathe 3.8s ease-in-out infinite;
 }
 .moustashar-avatar.is-idle .ms-head {
-  animation: ms-breathe 3.6s ease-in-out infinite;
-}
-.moustashar-avatar.is-idle .ms-eyelids {
-  animation: ms-blink 5.2s ease-in-out infinite;
-}
-.moustashar-avatar.is-idle .ms-moustache {
-  animation: ms-stache-idle 3.6s ease-in-out infinite;
+  animation: ms-breathe 3.8s ease-in-out infinite;
 }
 
-/* ── STATE: LISTENING (Focused & gently pulsing — never frozen!) ─────── */
+/* ── STATE: LISTENING (Focused & gently pulsing) ─────────────────────── */
 .moustashar-avatar.is-listening {
   box-shadow: inset 0 0 0 1.5px rgba(16, 185, 129, 0.8), 0 0 0 3px rgba(16, 185, 129, 0.18);
   animation: ms-listen-pulse 2.2s ease-in-out infinite;
@@ -145,66 +135,105 @@
 .moustashar-avatar.is-listening .ms-head {
   animation: ms-breathe 2.6s ease-in-out infinite;
 }
-.moustashar-avatar.is-listening .ms-brows {
-  transform: translateY(-0.9px);
-}
-.moustashar-avatar.is-listening .ms-pupils {
-  transform: translateX(-0.7px);
-}
 
-/* ── STATE: THINKING (Reasoning) ─────────────────────────────────────── */
+/* ── STATE: THINKING (Amber orbit + thought dots + head tilt) ────────── */
 .moustashar-avatar.is-thinking {
-  box-shadow: inset 0 0 0 1.5px rgba(16, 185, 129, 0.75), 0 0 14px rgba(16, 185, 129, 0.25);
+  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.82), 0 0 14px rgba(245, 158, 11, 0.28);
 }
 .moustashar-avatar.is-thinking .ms-head {
-  animation: ms-think-tilt 2.8s ease-in-out infinite;
-}
-.moustashar-avatar.is-thinking .ms-pupils {
-  animation: ms-think-eyes 2.8s ease-in-out infinite;
-}
-.moustashar-avatar.is-thinking .ms-brows {
-  transform: translateY(-1px) rotate(-2deg);
+  animation: ms-think-tilt 2.2s ease-in-out infinite;
 }
 .moustashar-avatar.is-thinking .ms-ring {
   opacity: 1;
-  animation: ms-orbit 1.8s linear infinite;
+  animation: ms-orbit 1.6s linear infinite;
+}
+.moustashar-avatar.is-thinking .ms-ring-arc {
+  stroke: #f59e0b;
+}
+.moustashar-avatar.is-thinking .ms-think-dots {
+  opacity: 1;
+}
+.moustashar-avatar.is-thinking .ms-dot-1 {
+  animation: ms-dot-seq 1.4s ease-in-out 0s infinite;
+}
+.moustashar-avatar.is-thinking .ms-dot-2 {
+  animation: ms-dot-seq 1.4s ease-in-out 0.22s infinite;
+}
+.moustashar-avatar.is-thinking .ms-dot-3 {
+  animation: ms-dot-seq 1.4s ease-in-out 0.44s infinite;
 }
 
-/* ── STATE: RESEARCHING (Searching tools / documents) ────────────────── */
+/* ── STATE: RESEARCHING (Sky-blue radar orbit + side scan bars) ──────── */
 .moustashar-avatar.is-researching {
-  box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.75), 0 0 14px rgba(56, 189, 248, 0.22);
+  box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.85), 0 0 14px rgba(56, 189, 248, 0.28);
 }
-.moustashar-avatar.is-researching .ms-pupils {
-  animation: ms-scan-eyes 1.5s ease-in-out infinite;
+.moustashar-avatar.is-researching .ms-head {
+  animation: ms-scan-sway 1.6s ease-in-out infinite;
 }
 .moustashar-avatar.is-researching .ms-scan-bars {
   opacity: 1;
-  animation: ms-pulse-bars 1.2s ease-in-out infinite;
+  animation: ms-pulse-bars 1s ease-in-out infinite;
 }
 .moustashar-avatar.is-researching .ms-ring {
-  opacity: 0.85;
+  opacity: 1;
+  animation: ms-orbit 1.35s linear infinite;
+}
+.moustashar-avatar.is-researching .ms-ring-arc {
   stroke: #38bdf8;
-  animation: ms-orbit 2.2s linear infinite;
+  stroke-dasharray: 42 150;
 }
 
-/* ── STATE: COMPARING (Evaluating pricing / criteria) ────────────────── */
+/* ── STATE: COMPARING (Teal dual-arc + pulsing compare chevrons) ─────── */
 .moustashar-avatar.is-comparing {
-  box-shadow: inset 0 0 0 1.5px rgba(16, 185, 129, 0.8), 0 0 14px rgba(16, 185, 129, 0.22);
+  box-shadow: inset 0 0 0 1.5px rgba(45, 212, 191, 0.85), 0 0 14px rgba(45, 212, 191, 0.26);
 }
-.moustashar-avatar.is-comparing .ms-pupils {
-  animation: ms-compare-eyes 1.4s ease-in-out infinite;
+.moustashar-avatar.is-comparing .ms-head {
+  animation: ms-compare-sway 1.5s ease-in-out infinite;
 }
 .moustashar-avatar.is-comparing .ms-compare-lines {
   opacity: 1;
-  animation: ms-pulse-bars 1.1s ease-in-out infinite;
+  animation: ms-pulse-bars 0.95s ease-in-out infinite;
+}
+.moustashar-avatar.is-comparing .ms-ring {
+  opacity: 0.95;
+  animation: ms-orbit 2s linear infinite;
+}
+.moustashar-avatar.is-comparing .ms-ring-arc {
+  stroke: #2dd4bf;
+  stroke-dasharray: 34 62;
 }
 
-/* ── STATE: READY (Answer delivered — calm confident nod) ────────────── */
+/* ── STATE: WRITING (Drafting reply — gold nib badge + soft bob) ─────── */
+.moustashar-avatar.is-writing {
+  box-shadow: inset 0 0 0 1.5px rgba(251, 191, 36, 0.85), 0 0 12px rgba(251, 191, 36, 0.24);
+}
+.moustashar-avatar.is-writing .ms-head {
+  animation: ms-write-bob 1.1s ease-in-out infinite;
+}
+.moustashar-avatar.is-writing .ms-ring {
+  opacity: 0.9;
+  animation: ms-orbit 2.4s linear infinite;
+}
+.moustashar-avatar.is-writing .ms-ring-arc {
+  stroke: #fbbf24;
+  stroke-dasharray: 24 168;
+}
+.moustashar-avatar.is-writing .ms-write-badge {
+  opacity: 1;
+  transform: scale(1);
+  animation: ms-write-wiggle 0.9s ease-in-out infinite;
+}
+
+/* ── STATE: READY (Answer delivered — calm confident nod + check) ────── */
 .moustashar-avatar.is-ready .ms-head {
   animation: ms-nod 600ms cubic-bezier(0.22, 1, 0.36, 1) 1;
 }
 .moustashar-avatar.is-ready {
-  box-shadow: inset 0 0 0 1.5px rgba(16, 185, 129, 0.85), 0 0 10px rgba(16, 185, 129, 0.2);
+  box-shadow: inset 0 0 0 1.5px rgba(16, 185, 129, 0.9), 0 0 12px rgba(16, 185, 129, 0.28);
+}
+.moustashar-avatar.is-ready .ms-ready-badge {
+  opacity: 1;
+  transform: scale(1);
 }
 
 /* ── STATE: SPEAKING (Live Audio output active) ──────────────────────── */
@@ -217,8 +246,10 @@
 }
 .moustashar-avatar.is-speaking .ms-ring {
   opacity: 0.95;
-  stroke: #34d399;
   animation: ms-orbit 1.4s linear infinite;
+}
+.moustashar-avatar.is-speaking .ms-ring-arc {
+  stroke: #34d399;
 }
 
 /* Live Audio waveform bars */
@@ -253,13 +284,12 @@
 
 /* ── STATE: UNCERTAIN / ALERT (Risk or error) ────────────────────────── */
 .moustashar-avatar.is-uncertain {
-  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.75);
+  box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.85), 0 0 12px rgba(245, 158, 11, 0.25);
+  animation: ms-shake-once 420ms ease-in-out 1;
 }
-.moustashar-avatar.is-uncertain .ms-brows {
-  transform: translateY(-0.5px) rotate(3deg);
-}
-.moustashar-avatar.is-uncertain .ms-moustache {
-  transform: translateY(0.4px) scaleY(0.97);
+.moustashar-avatar.is-uncertain .ms-alert-badge {
+  opacity: 1;
+  transform: scale(1);
 }
 
 /* Truthful activity stepper pill */
@@ -282,47 +312,54 @@
   animation: ms-dot-pulse 1.2s ease-in-out infinite;
 }
 
-/* Keyframes */
+/* Keyframes (tuned so motion stays visible at 28–36px without jitter) */
 @keyframes ms-breathe {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-0.7px); }
-}
-@keyframes ms-stache-idle {
-  0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(1.02); }
-}
-@keyframes ms-blink {
-  0%, 92%, 100% { transform: scaleY(0); }
-  95%, 97% { transform: scaleY(1); }
+  50% { transform: translateY(-0.8px); }
 }
 @keyframes ms-think-tilt {
-  0%, 100% { transform: rotate(-1.5deg) translateY(-0.4px); }
-  50% { transform: rotate(2deg) translateY(-0.8px); }
+  0%, 100% { transform: rotate(-4deg) translateY(-0.6px); }
+  50% { transform: rotate(4deg) translateY(-1px); }
 }
-@keyframes ms-think-eyes {
-  0%, 100% { transform: translate(0.7px, -0.7px); }
-  50% { transform: translate(-0.8px, -0.9px); }
+@keyframes ms-scan-sway {
+  0%, 100% { transform: translateX(-1.4px) rotate(-2deg); }
+  50% { transform: translateX(1.4px) rotate(2deg); }
 }
-@keyframes ms-scan-eyes {
-  0%, 100% { transform: translateX(-1.3px); }
-  50% { transform: translateX(1.3px); }
+@keyframes ms-compare-sway {
+  0%, 38% { transform: rotate(-3.5deg) translateX(-1px); }
+  62%, 100% { transform: rotate(3.5deg) translateX(1px); }
 }
-@keyframes ms-compare-eyes {
-  0%, 40% { transform: translateX(-1.2px); }
-  60%, 100% { transform: translateX(1.2px); }
+@keyframes ms-write-bob {
+  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+  50% { transform: translateY(1.2px) rotate(1.5deg); }
+}
+@keyframes ms-write-wiggle {
+  0%, 100% { transform: scale(1) rotate(-6deg); }
+  50% { transform: scale(1.06) rotate(6deg); }
+}
+@keyframes ms-dot-seq {
+  0%, 100% { opacity: 0.25; transform: scale(0.75); }
+  45% { opacity: 1; transform: scale(1.15); }
+}
+@keyframes ms-shake-once {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-2.5px); }
+  45% { transform: translateX(2.5px); }
+  70% { transform: translateX(-1.5px); }
+  85% { transform: translateX(1.5px); }
 }
 @keyframes ms-orbit {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 @keyframes ms-pulse-bars {
-  0%, 100% { opacity: 0.45; }
+  0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }
 @keyframes ms-nod {
   0% { transform: translateY(0); }
-  35% { transform: translateY(1.8px); }
-  70% { transform: translateY(-0.5px); }
+  35% { transform: translateY(2.2px); }
+  70% { transform: translateY(-0.8px); }
   100% { transform: translateY(0); }
 }
 @keyframes ms-dot-pulse {
@@ -331,7 +368,7 @@
 }
 @keyframes ms-ring-breathe {
   0%, 100% { box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.32), 0 0 0 0 rgba(16, 185, 129, 0); }
-  50% { box-shadow: inset 0 0 0 1.5px rgba(52, 211, 153, 0.75), 0 0 0 4px rgba(16, 185, 129, 0.14); }
+  50% { box-shadow: inset 0 0 0 1.5px rgba(52, 211, 153, 0.72), 0 0 0 4px rgba(16, 185, 129, 0.14); }
 }
 @keyframes ms-listen-pulse {
   0%, 100% { box-shadow: inset 0 0 0 1.5px rgba(16, 185, 129, 0.65), 0 0 0 2px rgba(16, 185, 129, 0.12); }
@@ -340,16 +377,22 @@
 
 /* Accessibility: zero looping motion when reduced motion is requested */
 @media (prefers-reduced-motion: reduce) {
+  .moustashar-avatar.is-idle,
+  .moustashar-avatar.is-listening,
+  .moustashar-avatar.is-speaking,
+  .moustashar-avatar.is-uncertain,
   .moustashar-avatar.is-dossier-ready,
   .moustashar-avatar .ms-head,
-  .moustashar-avatar .ms-pupils,
-  .moustashar-avatar .ms-eyelids,
-  .moustashar-avatar .ms-brows,
-  .moustashar-avatar .ms-moustache,
   .moustashar-avatar .ms-ring,
+  .moustashar-avatar .ms-think-dots,
+  .moustashar-avatar .ms-dot-1,
+  .moustashar-avatar .ms-dot-2,
+  .moustashar-avatar .ms-dot-3,
   .moustashar-avatar .ms-scan-bars,
   .moustashar-avatar .ms-compare-lines,
+  .moustashar-avatar .ms-write-badge,
   .moustashar-avatar .ms-ready-badge,
+  .moustashar-avatar .ms-alert-badge,
   .moustashar-activity-dot {
     animation: none !important;
     transition: none !important;
