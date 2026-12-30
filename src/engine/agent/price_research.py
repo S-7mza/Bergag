@@ -577,7 +577,7 @@ async def _extract_offers_json(
     cfg_kwargs: Dict[str, Any] = {
         "system_instruction": STRUCTURED_EXTRACT_SYSTEM_PROMPT,
         "temperature": 0.0,
-        "max_output_tokens": 2500,
+        "max_output_tokens": 6000,
         "response_mime_type": "application/json",
     }
     resp = await asyncio.wait_for(

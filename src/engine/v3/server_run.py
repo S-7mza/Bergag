@@ -585,6 +585,24 @@ async def execute_server_ai_run(
                 except Exception as _hm_exc:
                     logger.debug("Hub compliance match skipped in server_run for #%s: %s", portal_id, _hm_exc)
 
+                # Emit live sub-step details inside `prix` so the user sees Vision / Web / WBS progress in real time
+                def _set_prix_detail(p_obj: Dict[str, Any], detail_txt: str) -> Dict[str, Any]:
+                    stages = []
+                    for st in (p_obj.get("stages") or []):
+                        if isinstance(st, dict) and st.get("id") == "prix":
+                            stages.append({**st, "detail": detail_txt})
+                        else:
+                            stages.append(st)
+                    return {**p_obj, "stages": stages}
+
+                def _add_finding(p_obj: Dict[str, Any], *, label: str, value: str, file: Optional[str] = None, page: Optional[int] = None) -> Dict[str, Any]:
+                    fs = list(p_obj.get("findings") or [])
+                    fs.append({"label": label, "value": value, "file": file, "page": page})
+                    return {**p_obj, "findings": fs[-12:]}
+
+                prog = _set_prix_detail(prog, "Analyse IA & détection Vision BPDE (pages scannées)…")
+                await _update_run_state(sf, run_id, tenant_id, mutate=lambda r: setattr(r, "progress_json", dict(prog)))
+
                 v3_res = await run_v3_analysis_pipeline(
                     tender=t,
                     source_type=source_type,
@@ -605,6 +623,18 @@ async def execute_server_ai_run(
                 # Run Unified Cost Orchestrator (identical to sync route: Tier 1..5 + canonical rollup + reconcile)
                 _srv_report = v3_res["report"]
                 _srv_stage_metrics = dict(v3_res.get("stage_metrics") or {})
+                _bpde_found_n = len((((_srv_report.get("pricing_limits") or {}).get("bpde_lines")) or []))
+                _bpde_auto = v3_res.get("bpde_auto_meta") or {}
+                if _bpde_found_n > 0:
+                    _pg_txt = f" (pages {_bpde_auto.get('pages_scanned')})" if _bpde_auto.get("pages_scanned") else ""
+                    prog = _add_finding(prog, label="BPDE vérifié", value=f"{_bpde_found_n} ligne(s){_pg_txt}")
+                prog = _set_prix_detail(
+                    prog,
+                    f"Recherche prix fournisseurs web & WBS PDF 3D ({_bpde_found_n} ligne(s) BPDE)…"
+                    if _bpde_found_n > 0
+                    else "Estimation coûts & vérification corridor Art. 44…",
+                )
+                await _update_run_state(sf, run_id, tenant_id, mutate=lambda r: setattr(r, "progress_json", dict(prog)))
                 try:
                     _orch_srv = await run_unified_cost_orchestration(
                         session,
@@ -626,6 +656,13 @@ async def execute_server_ai_run(
                     )
                     _srv_report = _orch_srv["report"]
                     _srv_stage_metrics["cost_orchestrator"] = _orch_srv.get("metrics") or {}
+                    _roll_srv = ((_srv_report.get("pricing_limits") or {}).get("bpde_cost_rollup")) or {}
+                    if _roll_srv.get("purchase_total_ht"):
+                        prog = _add_finding(
+                            prog,
+                            label="Coût achat HT",
+                            value=f"{int(round(float(_roll_srv['purchase_total_ht']))):,} DH · couverture {int(round(float(_roll_srv.get('grounded_spend_pct') or 0)))}%".replace(",", " "),
+                        )
                     # Persist updated BPDE overrides & PDF line plans
                     if _orch_srv.get("bpde_overrides_merged") or _orch_srv.get("bpde_line_plans"):
                         try:

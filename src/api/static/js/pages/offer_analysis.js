@@ -564,9 +564,10 @@ function offerAnalysisPage(portalId) {
                 const fLbl = active.units.file || 'document';
                 return `Lecture du ${fLbl}, page ${active.units.done || 0} sur ${active.units.total}`;
             }
+            if (active.detail) return active.detail;
             const verbs = {
                 eligibilite: 'Vérification des règles et de l’éligibilité…',
-                prix: 'Calcul du corridor et estimation des prix…',
+                prix: 'Extraction BPDE, prix marché & calcul du corridor…',
                 dossier: 'Vérification des pièces obligatoires…',
             };
             return verbs[active.id] || 'Analyse en cours…';
@@ -2591,6 +2592,17 @@ function offerAnalysisPage(portalId) {
                     ? 'Forensique post-mortem en cours (audit coût → WBS/web → scénarios → synthèse)…'
                     : 'Analyse pré-offre en cours (pièces → éligibilité → Art. 44 / prix → synthèse)…'
             );
+            // Optimistically display the sticky 3-segment progress bar immediately before 202 returns
+            this.serverRun = {
+                status: 'running',
+                stages: [
+                    { id: 'eligibilite', state: 'running', expected_s: 10, started_at: new Date().toISOString(), detail: 'Préparation et lecture du dossier DCE…' },
+                    { id: 'prix', state: 'pending', expected_s: 45 },
+                    { id: 'dossier', state: 'pending', expected_s: 15 },
+                ],
+                findings: [],
+            };
+            this._barMaxPct = 0;
             let attachedAsync = false;
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || null;
