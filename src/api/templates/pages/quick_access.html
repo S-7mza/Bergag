@@ -566,13 +566,13 @@
 
                 <!-- Pane 1: Scanning List Highlighting 1 High-Score Matched BDC or AO -->
                 <div class="qa-panel flex flex-col gap-2 relative overflow-hidden">
-                    <div class="qa-scan"></div>
+                    <div class="qa-scan z-0"></div>
 
-                    <div class="qa-row">
+                    <div class="qa-row relative z-10">
                         <div class="qa-skel-bar w-[78%]"></div>
                         <div class="qa-skel-bar w-[48%]"></div>
                     </div>
-                    <div class="qa-row">
+                    <div class="qa-row relative z-10">
                         <div class="qa-skel-bar w-[64%]"></div>
                         <div class="qa-skel-bar w-[38%]"></div>
                     </div>
@@ -580,7 +580,7 @@
                     <!-- Highlighted Matched Offer Card (Randomly Chosen High-Scoring BDC/AO -> Opens Offer Detail & Client Analysis Modal) -->
                     <button type="button"
                             @click="openOfferDetail()"
-                            class="qa-row qa-row-hit cursor-pointer text-left w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            class="qa-row qa-row-hit relative z-10 cursor-pointer text-left w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             :class="showcaseLoading ? 'opacity-60' : 'opacity-100'">
                         <div class="flex items-center justify-between gap-1.5 flex-wrap w-full">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide"
@@ -588,7 +588,7 @@
                                     ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/40'
                                     : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40'"
                                   x-text="currentOffer.source_label || 'Bon de commande'">{{ init_off.get('source_label') or 'Bon de commande' }}</span>
-                            <span class="px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-extrabold tabular-nums"
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-800 text-white text-[10px] font-extrabold tabular-nums"
                                   x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || 'Ciblé')">{{ (init_off.get('match_score') or 90) }}% · {{ init_off.get('verdict_label') or 'Ciblé' }}</span>
                         </div>
                         <div class="text-[12.5px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2"
@@ -601,7 +601,7 @@
                         </div>
                     </button>
 
-                    <div class="qa-row">
+                    <div class="qa-row relative z-10">
                         <div class="qa-skel-bar w-[70%]"></div>
                         <div class="qa-skel-bar w-[44%]"></div>
                     </div>
@@ -802,7 +802,7 @@
                             ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/40'
                             : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40'"
                           x-text="currentOffer.source_label || 'Bon de commande'"></span>
-                    <span class="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-extrabold tabular-nums"
+                    <span class="px-2.5 py-0.5 rounded-full bg-emerald-800 text-white text-[10.5px] font-extrabold tabular-nums"
                           x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || 'Ciblé')"></span>
                     <span class="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate"
                           x-text="(selectedSector.icon || '') + ' ' + (selectedSector.name || '')"></span>

@@ -143,4 +143,4 @@ def test_bpde_line_simulator_decision_first_hierarchy():
     assert "whitespace-nowrap tabular-nums" in html
     base = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
     assert "tailwind.min.css?v=20261226a" not in base
-    assert "tailwind.min.css?v=20261230a" in base
+    assert "tailwind.min.css?v=20261230b" in base
