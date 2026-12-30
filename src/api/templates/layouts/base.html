@@ -57,6 +57,7 @@
             }
         } catch (e) {}
     </script>
+    {% block core_app_scripts %}
     <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
     <script src="/static/js/core/api.js?v=20261230c" defer></script>
     <script src="/static/js/core/workspace_history.js?v=20261230a" defer></script>
@@ -70,6 +71,7 @@
     <script src="/static/js/core/ux_feedback.js?v=20261230c" defer></script>
     <script src="/static/js/core/title_preview.js?v=20261219a" defer></script>
     <script src="/static/js/core/markdown.js?v=20261229a" defer></script>
+    {% endblock %}
     {% block head_scripts %}{% endblock %}
 
     <!-- Alpine.js CDN -->
@@ -79,8 +81,9 @@
     {% block head_extra %}{% endblock %}
 </head>
 <body class="min-h-full font-sans antialiased bg-[#0a0c10] text-slate-200" x-data>
-    {% include "partials/_icon_sprite.html" %}
+    {% block icon_sprite %}{% include "partials/_icon_sprite.html" %}{% endblock %}
     <div class="min-h-full flex flex-col">
+        {% block toast_stack %}
         <!-- Global Toast Notification Stack -->
         <div class="fixed top-3 inset-x-3 sm:inset-x-auto sm:top-5 sm:right-5 z-50 flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none">
             <template x-for="t in $store.app.toasts" :key="t.id">
@@ -99,6 +102,7 @@
                 </div>
             </template>
         </div>
+        {% endblock %}
 
         {% block shell %}
             {% include "partials/_navbar.html" %}
@@ -106,6 +110,7 @@
                 {% block content %}{% endblock %}
             </main>
         {% endblock %}
+        {% block app_overlays %}
         {% include "partials/progress_center.html" %}
         <!-- Non-blocking Background Redis/Radar Prewarm Indicator -->
         <div x-show="$store.pwa && $store.pwa.prewarmStatus && $store.pwa.prewarmStatus.active"
@@ -114,6 +119,7 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
             <span class="truncate max-w-[260px]" x-text="$store.pwa.prewarmStatus.label || 'Préchargement Redis…'"></span>
         </div>
+        {% endblock %}
         {% if ssr_user is defined and ssr_user %}
         <!-- Phase 4: Small global comeback pill for active/stopped/incomplete AO analysis -->
         <div x-data="{

@@ -72,5 +72,46 @@ def test_mascot_containers_reserve_space_and_preload_lcp():
     assert "min-height: 204px;" in dec
 
     qa = Path("src/api/templates/pages/quick_access.html").read_text(encoding="utf-8")
-    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp?v=20261230e" fetchpriority="high"' in qa
+    assert 'rel="preload" as="image" href="/static/img/mascot/mascot-med-384.webp?v=20261230e" fetchpriority="high"' in qa
+    assert 'href="/static/img/mascot/hero/base.webp' not in qa
+    assert 'data-defer-mount="idle"' in qa
     assert "aspect-ratio: 1 / 1;" in qa
+
+
+def test_public_landing_pages_skip_authenticated_app_js():
+    client = TestClient(app)
+
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    home_html = r_home.text
+    assert "/static/js/core/api.js" in home_html
+    assert "/static/js/core/store.js" in home_html
+    for dropped in (
+        "htmx.min.js",
+        "/static/js/core/pwa.js",
+        "/static/js/core/notifications_center.js",
+        "/static/js/core/jobs_center.js",
+        "/static/js/core/markdown.js",
+        "/static/js/core/ux_feedback.js",
+        "/static/js/core/title_preview.js",
+        "/static/js/core/workspace_history.js",
+        "$store.jobs",
+        "$store.pwa",
+    ):
+        assert dropped not in home_html, f"unexpected {dropped} on /"
+
+    r_dec = client.get("/decouvrir")
+    assert r_dec.status_code == 200
+    dec_html = r_dec.text
+    for dropped in (
+        "htmx.min.js",
+        "/static/js/core/api.js",
+        "/static/js/core/store.js",
+        "/static/js/core/pwa.js",
+        "/static/js/core/notifications_center.js",
+        "/static/js/core/jobs_center.js",
+        "$store.app.toasts",
+        "$store.jobs",
+        "$store.pwa",
+    ):
+        assert dropped not in dec_html, f"unexpected {dropped} on /decouvrir"

@@ -562,16 +562,35 @@
     return { close };
   }
 
+  function mountEl(el) {
+    if (el.__mmMounted) return;
+    el.__mmMounted = true;
+    const inst = mount(el, {
+      state: el.dataset.state || "idle",
+      caption: el.dataset.caption || "",
+      ariaLabel: el.dataset.ariaLabel || "Mostachar — Conseiller marchés publics",
+    });
+    el.__mmInstance = inst;
+  }
+
   function autoMountAll() {
     document.querySelectorAll("[data-mostachar-mascot]").forEach((el) => {
-      if (el.__mmMounted) return;
-      el.__mmMounted = true;
-      const inst = mount(el, {
-        state: el.dataset.state || "idle",
-        caption: el.dataset.caption || "",
-        ariaLabel: el.dataset.ariaLabel || "Mostachar — Conseiller marchés publics",
-      });
-      el.__mmInstance = inst;
+      if (el.dataset.deferMount === "idle") {
+        const start = () => {
+          if ("requestIdleCallback" in window) {
+            window.requestIdleCallback(() => mountEl(el), { timeout: 2000 });
+          } else {
+            setTimeout(() => mountEl(el), 350);
+          }
+        };
+        if (document.readyState === "complete") {
+          start();
+        } else {
+          window.addEventListener("load", start, { once: true });
+        }
+        return;
+      }
+      mountEl(el);
     });
   }
 
