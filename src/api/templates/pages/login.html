@@ -7,23 +7,13 @@
 <link rel="canonical" href="https://mostachar.ma/login" />
 {% endblock %}
 
+{% block app_css %}{% endblock %}
 {% block head_extra %}
-<style>
-    .su-shell { background: #eef2f7; color: #0f172a; min-height: 100vh; }
-    html.dark .su-shell { background: #0a0c10; color: #f1f5f9; }
-    .su-card { background: #ffffff; border: 1px solid #dde4ee; box-shadow: 0 20px 45px rgba(15, 23, 42, 0.08); }
-    html.dark .su-card { background: #11141b; border-color: rgba(255, 255, 255, 0.08); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
-    .su-input { background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a; }
-    .su-input::placeholder { color: #64748b; }
-    .su-input:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15); outline: none; }
-    html.dark .su-input { background: #0a0c10; border-color: #1e293b; color: #ffffff; }
-    .su-divider { border-color: #e2e8f0; }
-    html.dark .su-divider { border-color: rgba(255, 255, 255, 0.07); }
-</style>
+<link rel="stylesheet" href="/static/css/public.css?v=20261230a">
 {% endblock %}
 
 {% block shell %}
-<div class="su-shell flex items-center justify-center px-4 py-10"
+<div class="pub-shell flex items-center justify-center px-4 py-10"
      x-data="{
         email: '',
         password: '',
@@ -64,7 +54,7 @@
             }
         }
      }">
-    <div class="su-card w-full max-w-md rounded-2xl p-7 space-y-6">
+    <div class="pub-card w-full max-w-md rounded-2xl p-7 space-y-6">
         <div class="flex flex-col items-center text-center gap-3 pb-1">
             <div class="w-20 h-20 rounded-full p-1 bg-slate-100 dark:bg-[#0f172a] border border-emerald-500/40 shadow-lg shadow-emerald-500/10 flex items-center justify-center overflow-hidden"
                  :class="loading ? 'ring-2 ring-emerald-400/60 animate-pulse' : ''">
@@ -84,7 +74,7 @@
                 <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Nom d'utilisateur ou E-mail</label>
                 <input id="login-email" type="text" x-model="email" required autocomplete="username"
                        placeholder="ex: cactus ou nom@entreprise.ma"
-                       class="su-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors" />
+                       class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors" />
             </div>
 
             <div>
@@ -92,7 +82,7 @@
                 <div class="relative">
                     <input id="login-password" :type="showPassword ? 'text' : 'password'" x-model="password" required autocomplete="current-password"
                            placeholder="••••••••"
-                           class="su-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors pr-20" />
+                           class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors pr-20" />
                     <button type="button" @click="showPassword = !showPassword"
                             :aria-pressed="showPassword"
                             :aria-label="showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
@@ -109,7 +99,7 @@
             </button>
         </form>
 
-        <div class="su-divider pt-4 border-t flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+        <div class="pub-border pt-4 border-t flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
             <a href="/mot-de-passe-oublie" class="hover:text-slate-900 dark:hover:text-white transition-colors">Mot de passe oublié ?</a>
             <a href="/inscription" class="font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors">
                 Créer un compte &rarr;
