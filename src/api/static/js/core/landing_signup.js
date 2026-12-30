@@ -29,6 +29,22 @@
         'Oriental',
     ];
 
+    const REGION_LABELS_AR = {
+        'Tout le Maroc': 'كل المغرب',
+        'Casablanca-Settat': 'الدار البيضاء - سطات',
+        'Rabat-Salé-Kénitra': 'الرباط - سلا - القنيطرة',
+        'Tanger-Tétouan-Al Hoceïma': 'طنجة - تطوان - الحسيمة',
+        'Marrakech-Safi': 'مراكش - آسفي',
+        'Fès-Meknès': 'فاس - مكناس',
+        'Souss-Massa': 'سوس - ماسة',
+        'Oriental': 'الشرق',
+        'Béni Mellal-Khénifra': 'بني ملال - خنيفرة',
+        'Drâa-Tafilalet': 'درعة - تافيلالت',
+        'Laâyoune-Sakia El Hamra': 'العيون - الساقية الحمراء',
+        'Guelmim-Oued Noun': 'كلميم - واد نون',
+        'Dakhla-Oued Ed-Dahab': 'الداخلة - وادي الذهب',
+    };
+
     window.landingSignupWidget = function ({ standalone = false, lang = 'fr' } = {}) {
         return {
             standalone,
@@ -108,11 +124,16 @@
                 return this.sectors.slice(0, 8);
             },
 
+            regionLabel(reg) {
+                if (this.lang === 'ar' && REGION_LABELS_AR[reg]) return REGION_LABELS_AR[reg];
+                return reg;
+            },
+
             selectedSectorMeta() {
                 return (
                     this.sectors.find((s) => s.id === this.form.sector_slug)
                     || this.sectors[0]
-                    || { id: this.form.sector_slug, name: 'Secteur principal', icon: '🏷️' }
+                    || { id: this.form.sector_slug, name: this.lang === 'ar' ? 'القطاع الرئيسي' : 'Secteur principal', icon: '🏷️' }
                 );
             },
 
@@ -208,19 +229,26 @@
 
             async submitRegister() {
                 this.error = '';
+                const isAr = this.lang === 'ar';
                 if (!this.isValidEmail(this.form.email)) {
                     this.step = 1;
-                    this.error = 'Veuillez saisir une adresse email professionnelle valide.';
+                    this.error = isAr
+                        ? 'يرجى إدخال بريد إلكتروني مهني صحيح.'
+                        : 'Veuillez saisir une adresse email professionnelle valide.';
                     return;
                 }
                 if ((this.form.password || '').length < 8) {
                     this.step = 1;
-                    this.error = 'Le mot de passe doit contenir au moins 8 caractères.';
+                    this.error = isAr
+                        ? 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.'
+                        : 'Le mot de passe doit contenir au moins 8 caractères.';
                     return;
                 }
                 if ((this.form.company_name || '').trim().length < 2) {
                     this.step = 2;
-                    this.error = 'Veuillez indiquer le nom de votre entreprise.';
+                    this.error = isAr
+                        ? 'يرجى إدخال اسم مقاولتك.'
+                        : 'Veuillez indiquer le nom de votre entreprise.';
                     return;
                 }
 
@@ -242,7 +270,7 @@
                     });
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok) {
-                        this.error = data.detail || `Inscription impossible (HTTP ${res.status}).`;
+                        this.error = data.detail || (isAr ? `تعذر إنشاء الحساب (HTTP ${res.status}).` : `Inscription impossible (HTTP ${res.status}).`);
                         if (res.status === 409) {
                             this.loginForm.username_or_email = this.form.email.trim();
                         }
@@ -250,7 +278,9 @@
                     }
                     this._completeAuth(data);
                 } catch (e) {
-                    this.error = 'Erreur réseau lors de la création de votre espace.';
+                    this.error = isAr
+                        ? 'حدث خطأ في الشبكة أثناء إنشاء حسابك.'
+                        : 'Erreur réseau lors de la création de votre espace.';
                 } finally {
                     this.loading = false;
                 }
@@ -258,10 +288,13 @@
 
             async submitLogin() {
                 this.error = '';
+                const isAr = this.lang === 'ar';
                 const identifier = (this.loginForm.username_or_email || '').trim();
                 const password = this.loginForm.password || '';
                 if (!identifier || !password) {
-                    this.error = 'Veuillez saisir votre email (ou identifiant) et votre mot de passe.';
+                    this.error = isAr
+                        ? 'يرجى إدخال البريد الإلكتروني (أو اسم المستخدم) وكلمة المرور.'
+                        : 'Veuillez saisir votre email (ou identifiant) et votre mot de passe.';
                     return;
                 }
 
@@ -275,12 +308,14 @@
                     });
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok) {
-                        this.error = data.detail || 'Identifiants incorrects.';
+                        this.error = data.detail || (isAr ? 'بيانات الدخول غير صحيحة.' : 'Identifiants incorrects.');
                         return;
                     }
                     this._completeAuth(data);
                 } catch (e) {
-                    this.error = 'Erreur réseau lors de la connexion.';
+                    this.error = isAr
+                        ? 'حدث خطأ في الشبكة أثناء تسجيل الدخول.'
+                        : 'Erreur réseau lors de la connexion.';
                 } finally {
                     this.loading = false;
                 }

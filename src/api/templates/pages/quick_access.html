@@ -35,8 +35,8 @@
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="Mostachar — Appels d'Offres &amp; Bons de Commande Maroc" />
-<meta name="twitter:description" content="Repérez les appels d'offres et bons de commande de votre secteur au Maroc, consultez les prix attribués et préparez vos dossiers." />
+<meta name="twitter:title" content="{{ ar_page.title if (is_ar and ar_page) else "Mostachar — Appels d'Offres &amp; Bons de Commande Maroc" }}" />
+<meta name="twitter:description" content="{{ ar_page.description if (is_ar and ar_page) else "Repérez les appels d'offres et bons de commande de votre secteur au Maroc, consultez les prix attribués et préparez vos dossiers." }}" />
 <meta name="twitter:image" content="https://mostachar.ma/og-image.png" />
 <script type="application/ld+json">
 {
@@ -74,13 +74,13 @@
       "applicationCategory": "BusinessApplication",
       "operatingSystem": "Web",
       "url": "https://mostachar.ma/",
-      "description": "Plateforme d'alertes et de suivi des appels d'offres, bons de commande et prix attribués des marchés publics au Maroc (marchespublics.gov.ma).",
+      "description": "{{ ar_page.description if (is_ar and ar_page) else "Plateforme d'alertes et de suivi des appels d'offres, bons de commande et prix attribués des marchés publics au Maroc (marchespublics.gov.ma)." }}",
       "inLanguage": ["fr-MA", "ar-MA"],
       "offers": {
         "@type": "Offer",
         "price": "0",
         "priceCurrency": "MAD",
-        "description": "Essai gratuit de 30 jours sans carte bancaire"
+        "description": "{{ "تجربة مجانية لمدة 30 يوماً بدون بطاقة بنكية" if is_ar else "Essai gratuit de 30 jours sans carte bancaire" }}"
       },
       "provider": { "@id": "https://mostachar.ma/#organization" }
     }
@@ -445,7 +445,7 @@
         async loadShowcaseForSector(sectorId, lastToken = null) {
             this.showcaseLoading = true;
             try {
-                const params = new URLSearchParams({ sector: sectorId });
+                const params = new URLSearchParams({ sector: sectorId, lang: this.lang });
                 if (lastToken) params.set('last_token', String(lastToken));
                 const res = await fetch('/api/auth/public-showcase?' + params.toString(), { credentials: 'same-origin' });
                 if (res.ok) {
@@ -593,8 +593,8 @@
                         ? 'ترصد منصة Mostachar سندات الطلب وطلبات العروض في المغرب، وتحسب توافقها مع نشاطك وتكشف مؤشرات العميل والمنافسين قبل التقديم.'
                         : 'Mostachar surveille les bons de commande et appels d’offres au Maroc, repère ceux adaptés à votre activité et analyse l’acheteur et la concurrence. Choisissez un secteur ci-dessous :'">Mostachar surveille les bons de commande et appels d’offres au Maroc, repère ceux adaptés à votre activité et analyse l’acheteur et la concurrence. Choisissez un secteur ci-dessous :</p>
                 <div class="lg:hidden pt-0.5">
-                    <a href="/decouvrir" class="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline">
-                        <span x-text="lang === 'ar' ? 'اكتشف كل المزايا ←' : 'Voir la présentation complète →'">Voir la présentation complète →</span>
+                    <a href="{{ '/ar/decouvrir' if is_ar else '/decouvrir' }}" class="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline">
+                        <span x-text="lang === 'ar' ? 'اكتشف كل المزايا ←' : 'Voir la présentation complète →'">{{ 'اكتشف كل المزايا ←' if is_ar else 'Voir la présentation complète →' }}</span>
                     </a>
                 </div>
             </div>
@@ -616,7 +616,7 @@
                         @click="sectorDropdownOpen = !sectorDropdownOpen"
                         :aria-expanded="sectorDropdownOpen"
                         aria-haspopup="listbox"
-                        class="w-full bg-white dark:bg-[#11141b] border-2 rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-3 text-left transition-all"
+                        class="w-full bg-white dark:bg-[#11141b] border-2 rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-3 text-start transition-all"
                         :class="sectorDropdownOpen ? 'border-emerald-500 ring-4 ring-emerald-500/15' : 'border-[#cbd5e1] dark:border-white/10 hover:border-emerald-500/70'">
                     <div class="flex items-center gap-3 min-w-0">
                         <span class="qa-sec-badge w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
@@ -663,7 +663,7 @@
                                             role="option"
                                             :aria-selected="sec.id === selectedSectorId"
                                             @click="selectSector(sec.id)"
-                                            class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors"
+                                            class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-start transition-colors"
                                             :class="sec.id === selectedSectorId
                                                 ? 'bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-400/70 text-slate-900 dark:text-white'
                                                 : 'hover:bg-slate-50 dark:hover:bg-white/[0.04] border border-transparent text-slate-700 dark:text-slate-200'">
@@ -684,8 +684,9 @@
                                 </template>
                             </div>
                         </template>
-                        <div x-show="filteredSectors.length === 0" class="py-4 text-center text-xs text-slate-500">
-                            Aucun secteur trouvé
+                        <div x-show="filteredSectors.length === 0" class="py-4 text-center text-xs text-slate-500"
+                             x-text="lang === 'ar' ? 'لم يتم العثور على أي قطاع' : 'Aucun secteur trouvé'">
+                            {{ 'لم يتم العثور على أي قطاع' if is_ar else 'Aucun secteur trouvé' }}
                         </div>
                     </div>
                 </div>
@@ -712,7 +713,7 @@
                     <!-- Highlighted Matched Offer Card (Randomly Chosen High-Scoring BDC/AO -> Opens Offer Detail & Client Analysis Modal) -->
                     <button type="button"
                             @click="openOfferDetail()"
-                            class="qa-row qa-row-hit relative z-10 cursor-pointer text-left w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            class="qa-row qa-row-hit relative z-10 cursor-pointer text-start w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             :class="showcaseLoading ? 'opacity-60' : 'opacity-100'">
                         <div class="flex items-center justify-between gap-1.5 flex-wrap w-full">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide"
@@ -772,7 +773,7 @@
                         </template>
                         <div class="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400 truncate pt-0.5 max-w-full">
                             <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
-                            <span class="truncate" x-text="currentOffer.client_report?.locked_hint || 'Historique complet sur compte'">{{ (init_off.get('client_report') or {}).get('locked_hint') or 'Historique complet sur compte' }}</span>
+                            <span class="truncate" x-text="currentOffer.client_report?.locked_hint || (lang === 'ar' ? 'السجل الكامل متاح على الحساب' : 'Historique complet sur compte')">{{ (init_off.get('client_report') or {}).get('locked_hint') or ('السجل الكامل متاح على الحساب' if is_ar else 'Historique complet sur compte') }}</span>
                         </div>
                     </div>
 
@@ -784,7 +785,7 @@
                                         x-text="lang === 'ar' ? 'تقرير المنافسين (مقتطف)' : 'Rapport Concurrents'">Rapport Concurrents</strong>
                                 <span class="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                                     <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
-                                    <span>Aperçu</span>
+                                    <span x-text="lang === 'ar' ? 'مقتطف' : 'Aperçu'">{{ 'مقتطف' if is_ar else 'Aperçu' }}</span>
                                 </span>
                             </div>
                             {% set init_cp_pts = (init_off.get('competitors_report') or {}).get('points') or [] %}
@@ -804,7 +805,7 @@
                             </template>
                             <div class="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400 truncate max-w-full">
                                 <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
-                                <span class="truncate" x-text="currentOffer.competitors_report?.locked_hint || 'Prix & marges réservés aux membres'">{{ (init_off.get('competitors_report') or {}).get('locked_hint') or 'Prix & marges réservés aux membres' }}</span>
+                                <span class="truncate" x-text="currentOffer.competitors_report?.locked_hint || (lang === 'ar' ? 'الأثمان والهوامش مخصصة للأعضاء' : 'Prix & marges réservés aux membres')">{{ (init_off.get('competitors_report') or {}).get('locked_hint') or ('الأثمان والهوامش مخصصة للأعضاء' if is_ar else 'Prix & marges réservés aux membres') }}</span>
                             </div>
                         </div>
 
@@ -940,9 +941,9 @@
                           :class="currentOffer.source_type === 'ao'
                             ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/40'
                             : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40'"
-                          x-text="currentOffer.source_label || 'Bon de commande'"></span>
+                          x-text="currentOffer.source_label || (lang === 'ar' ? 'سند طلب' : 'Bon de commande')"></span>
                     <span class="px-2.5 py-0.5 rounded-full bg-emerald-800 text-white text-[10.5px] font-extrabold tabular-nums"
-                          x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || 'Ciblé')"></span>
+                          x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || (lang === 'ar' ? 'موجه' : 'Ciblé'))"></span>
                     <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">
                         <svg class="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <use :href="sectorIconHref(selectedSector)"></use>
@@ -952,7 +953,8 @@
                 </div>
                 <button type="button"
                         @click="offerDetailOpen = false"
-                        aria-label="Fermer l’aperçu"
+                        :aria-label="lang === 'ar' ? 'إغلاق المعاينة' : 'Fermer l’aperçu'"
+                        aria-label="{{ 'إغلاق المعاينة' if is_ar else 'Fermer l’aperçu' }}"
                         class="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center justify-center text-lg shrink-0">&times;</button>
             </div>
 
@@ -964,7 +966,7 @@
                         <span class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400"
                               x-text="lang === 'ar' ? '01 · تفاصيل الصفقة' : '01 · Détail de la consultation'"></span>
                         <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                              x-text="currentOffer.main_category || 'Prestations'"></span>
+                              x-text="currentOffer.main_category || (lang === 'ar' ? 'خدمات' : 'Prestations')"></span>
                     </div>
 
                     <h3 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white leading-snug"
@@ -973,11 +975,11 @@
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
                         <span class="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
                             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>
-                            <span x-text="currentOffer.buyer_name || 'Acheteur public'"></span>
+                            <span x-text="currentOffer.buyer_name || (lang === 'ar' ? 'مشتري عمومي' : 'Acheteur public')"></span>
                         </span>
                         <span class="inline-flex items-center gap-1">
                             <svg class="w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-map-pin"></use></svg>
-                            <span x-text="currentOffer.location || 'Maroc'"></span>
+                            <span x-text="currentOffer.location || (lang === 'ar' ? 'المغرب' : 'Maroc')"></span>
                         </span>
                     </div>
 
@@ -1012,14 +1014,18 @@
                                 </div>
                             </template>
                             <div x-show="!(currentOffer.line_items_preview || []).length" class="px-3.5 py-2.5 text-xs text-slate-500">
-                                Consultation dans la catégorie <strong class="text-slate-700 dark:text-slate-200" x-text="currentOffer.prestation_type || currentOffer.main_category"></strong>.
+                                <span x-text="lang === 'ar' ? 'استشارة في فئة ' : 'Consultation dans la catégorie '"></span><strong class="text-slate-700 dark:text-slate-200" x-text="currentOffer.prestation_type || currentOffer.main_category"></strong>.
                             </div>
                         </div>
                         <div class="px-3.5 py-2 bg-slate-100/80 dark:bg-white/[0.03] border-t border-slate-200 dark:border-white/[0.07] text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                             <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
                             <span x-text="currentOffer.remaining_items_count > 0
-                                ? ('+ ' + currentOffer.remaining_items_count + ' autre(s) article(s), spécifications & DCE téléchargeable après connexion')
-                                : 'Spécifications détaillées, estimation des prix & DCE ZIP débloqués sur votre compte'"></span>
+                                ? (lang === 'ar'
+                                    ? ('+ ' + currentOffer.remaining_items_count + ' مادة أخرى، المواصفات وملف DCE للتحميل بعد تسجيل الدخول')
+                                    : ('+ ' + currentOffer.remaining_items_count + ' autre(s) article(s), spécifications & DCE téléchargeable après connexion'))
+                                : (lang === 'ar'
+                                    ? 'المواصفات المفصلة، تقدير الأثمان وملف DCE ZIP متاحة في حسابك'
+                                    : 'Spécifications détaillées, estimation des prix & DCE ZIP débloqués sur votre compte')"></span>
                         </div>
                     </div>
                 </div>
@@ -1042,7 +1048,7 @@
                         </div>
                         <div class="pt-1.5 border-t border-emerald-200/80 dark:border-emerald-500/20 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                             <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
-                            <span x-text="currentOffer.client_report?.locked_hint || 'Plafonds annuels & historique complet client sur compte'"></span>
+                            <span x-text="currentOffer.client_report?.locked_hint || (lang === 'ar' ? 'السقوف السنوية والسجل الكامل للعميل متاحة في الحساب' : 'Plafonds annuels & historique complet client sur compte')"></span>
                         </div>
                     </div>
 
@@ -1059,7 +1065,7 @@
                         </div>
                         <div class="pt-1.5 border-t border-slate-200 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                             <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
-                            <span x-text="currentOffer.competitors_report?.locked_hint || 'Prix attribués, marges estimées & concurrents réservés aux membres'"></span>
+                            <span x-text="currentOffer.competitors_report?.locked_hint || (lang === 'ar' ? 'الأثمان الممنوحة والهوامش التقديرية والمنافسون مخصصون للأعضاء' : 'Prix attribués, marges estimées & concurrents réservés aux membres')"></span>
                         </div>
                     </div>
                 </div>
@@ -1075,7 +1081,7 @@
                     <span x-text="lang === 'ar' ? 'عرض صفقة أخرى' : 'Autre offre'"></span>
                 </button>
 
-                <div class="flex flex-wrap items-center gap-2 ml-auto">
+                <div class="flex flex-wrap items-center gap-2 ms-auto">
                     <button type="button"
                             @click="connectFromDetail()"
                             class="px-3.5 py-2 rounded-xl border border-emerald-600/35 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 text-xs font-bold text-emerald-800 dark:text-emerald-300 transition-colors">

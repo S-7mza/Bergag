@@ -755,7 +755,7 @@ async def render_quick_access_home(
         }
     else:
         try:
-            initial_showcase = await get_public_showcase_payload(session, sector=default_sector["id"])
+            initial_showcase = await get_public_showcase_payload(session, sector=default_sector["id"], lang=initial_lang)
         except Exception:
             initial_showcase = {
                 "sector": default_sector,

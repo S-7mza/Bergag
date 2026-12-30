@@ -1670,10 +1670,86 @@ async def _fetch_showcase_candidates(session: AsyncSession, selected_sector: Dic
     return top_pool
 
 
+def _localize_showcase_offer_ar(sanitized: Dict[str, Any]) -> Dict[str, Any]:
+    """Translate wrapper UI labels in a sanitized showcase payload to Arabic (keeps real tender data intact)."""
+    st = str(sanitized.get("source_type") or "bdc").lower()
+    out = dict(sanitized)
+    out["source_label"] = "طلب عروض" if st == "ao" else "سند طلب"
+    v_lbl = str(out.get("verdict_label") or "")
+    v_low = v_lbl.lower()
+    if "priorit" in v_low or "fort" in v_low or "go" in v_low:
+        out["verdict_label"] = "أولوية عالية"
+    elif "cibl" in v_low or "pertin" in v_low:
+        out["verdict_label"] = "فرصة موجهة"
+    else:
+        out["verdict_label"] = "فرصة مطابقة"
+
+    if str(out.get("published_display") or "").strip() == "Récent":
+        out["published_display"] = "حديث"
+    if str(out.get("deadline_display") or "").strip() == "En cours":
+        out["deadline_display"] = "قيد الإجراء"
+    if str(out.get("main_category") or "").strip() in ("Prestations", "Fournitures"):
+        out["main_category"] = "خدمات" if out["main_category"] == "Prestations" else "توريدات"
+    if str(out.get("location") or "").strip() == "Maroc":
+        out["location"] = "المغرب"
+    if str(out.get("buyer_name") or "").strip() == "Acheteur public":
+        out["buyer_name"] = "مشتري عمومي"
+
+    dl_h = str(out.get("deadline_hint") or "")
+    m_days = re.search(r"(\d+)\s*jour", dl_h, re.I)
+    if m_days:
+        n_d = int(m_days.group(1))
+        out["deadline_hint"] = f"ينتهي خلال {n_d} يوم" if n_d > 2 else ("ينتهي خلال يومين" if n_d == 2 else "ينتهي غداً")
+    elif "aujourd" in dl_h.lower() or "24h" in dl_h.lower():
+        out["deadline_hint"] = "ينتهي اليوم"
+    elif "clôtur" in dl_h.lower() or "expir" in dl_h.lower():
+        out["deadline_hint"] = "مغلق"
+    elif "cours" in dl_h.lower():
+        out["deadline_hint"] = "مفتوح حالياً"
+
+    def _tr_pt(pt: Dict[str, Any]) -> Dict[str, Any]:
+        tx = str(pt.get("text") or "")
+        m_aw = re.match(r"^(\d+)\s+attributions?\s+observ[ée]es?\s*(?:\((\d+)\s+dans ce secteur\)|chez ce client)?$", tx, re.I)
+        if m_aw:
+            n1 = m_aw.group(1)
+            n2 = m_aw.group(2)
+            ntx = f"{n1} صفقة مسندة مرصودة" + (f" ({n2} في هذا القطاع)" if n2 else " لدى هذا المشتري")
+            return {**pt, "text": ntx}
+        if tx.startswith("Activité : "):
+            return {**pt, "text": "النشاط: " + tx[len("Activité : "):]}
+        if tx.startswith("Zone : "):
+            return {**pt, "text": "الجهة: " + tx[len("Zone : "):]}
+        if tx == dl_h and out.get("deadline_hint"):
+            return {**pt, "text": out["deadline_hint"]}
+        m_avg = re.search(r"~(\d+)\s*devis\s*/\s*avis", tx, re.I)
+        if m_avg:
+            return {**pt, "text": f"متوسط المنافسة: ~{m_avg.group(1)} عرض / إعلان"}
+        if tx.startswith("Segment : "):
+            return {**pt, "text": "القطاع: " + tx[len("Segment : "):]}
+        m_act = re.match(r"^Acteur actif \(([^)]+)\)\s*·\s*(\d+)\s*attributaires?$", tx, re.I)
+        if m_act:
+            return {**pt, "text": f"فاعل نشيط ({m_act.group(1)}) · {m_act.group(2)} متنافساً فائزاً"}
+        if "Concurrence & attributaires" in tx:
+            return {**pt, "text": "تم تحليل المنافسة والشركات الفائزة في القطاع"}
+        return pt
+
+    cl = dict(out.get("client_report") or {})
+    cl["points"] = [_tr_pt(p) for p in (cl.get("points") or [])]
+    cl["locked_hint"] = "السجل الكامل، السقوف السنوية ووتيرة المشتري متاحة في الحساب"
+    out["client_report"] = cl
+
+    cp = dict(out.get("competitors_report") or {})
+    cp["points"] = [_tr_pt(p) for p in (cp.get("points") or [])]
+    cp["locked_hint"] = "المنافسون، الأثمان الممنوحة والهوامش مخصصة للأعضاء"
+    out["competitors_report"] = cp
+    return out
+
+
 async def _enrich_client_and_competitors_teaser(
     session: AsyncSession,
     offer: Dict[str, Any],
     sector_slug: str,
+    lang: str = "fr",
 ) -> Dict[str, Any]:
     """Builds sanitized aggregate partial Client and Competitors report snippets without exposing raw DB rows."""
     from sqlalchemy import func
@@ -1819,6 +1895,8 @@ async def _enrich_client_and_competitors_teaser(
         },
         "requires_auth_for_full_report": True,
     }
+    if str(lang or "fr").lower() == "ar":
+        return _localize_showcase_offer_ar(sanitized)
     return sanitized
 
 
@@ -1830,8 +1908,10 @@ async def get_public_showcase_payload(
     session: AsyncSession,
     sector: Optional[str] = None,
     last_token: Optional[str] = None,
+    lang: str = "fr",
 ) -> Dict[str, Any]:
     """Selects 1 random high-scoring open BDC/AO preview with partial Client & Competitors reports (no bulk dump)."""
+    eff_lang = "ar" if str(lang or "fr").lower() == "ar" else "fr"
     sectors = _list_public_signup_sectors()
     if not sectors:
         sectors = [
@@ -1848,7 +1928,7 @@ async def get_public_showcase_payload(
     selected = by_id.get((sector or "").strip()) or by_id.get("special_ai_hybrid") or sectors[0]
 
     clean_tok = (last_token or "").strip()
-    cache_key = selected["id"]
+    cache_key = f"{selected['id']}:{eff_lang}"
     use_cache = not clean_tok and not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = _SHOWCASE_PAYLOAD_CACHE.get(cache_key)
@@ -1865,7 +1945,7 @@ async def get_public_showcase_payload(
     else:
         chosen_raw = _fallback_showcase_offer(selected)
 
-    sanitized_offer = await _enrich_client_and_competitors_teaser(session, chosen_raw, selected["id"])
+    sanitized_offer = await _enrich_client_and_competitors_teaser(session, chosen_raw, selected["id"], lang=eff_lang)
     payload = {
         "sector": selected,
         "offer": sanitized_offer,
@@ -1880,6 +1960,7 @@ async def public_sector_showcase(
     request: Request,
     sector: Optional[str] = Query(default=None, description="Selected sector profile slug"),
     last_token: Optional[str] = Query(default=None, max_length=24, description="Opaque preview token to avoid immediate repeat"),
+    lang: str = Query(default="fr", description="UI language code: fr or ar"),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """
@@ -1887,4 +1968,4 @@ async def public_sector_showcase(
     returns 1 randomly drawn high-scoring BDC or AO for the selected sector with partial Client & Competitors teaser.
     """
     _check_showcase_rate_limit(_client_ip_from_request(request))
-    return await get_public_showcase_payload(session, sector=sector, last_token=last_token)
+    return await get_public_showcase_payload(session, sector=sector, last_token=last_token, lang=lang)

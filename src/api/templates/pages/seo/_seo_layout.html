@@ -48,8 +48,8 @@
             <nav class="flex flex-wrap items-center gap-4 sm:gap-5 text-xs sm:text-sm font-semibold">
                 {% if html_lang == 'ar' %}
                 <a href="/ar/decouvrir" class="text-slate-700 hover:text-emerald-800 transition-colors">المميزات</a>
-                <a href="/secteurs" lang="fr" class="text-slate-700 hover:text-emerald-800 transition-colors">القطاعات</a>
-                <a href="/guides" lang="fr" class="text-slate-700 hover:text-emerald-800 transition-colors">أدلة</a>
+                <a href="/secteurs" class="text-slate-700 hover:text-emerald-800 transition-colors">القطاعات</a>
+                <a href="/guides" class="text-slate-700 hover:text-emerald-800 transition-colors">الأدلة</a>
                 <a href="/ar/contact" class="text-slate-700 hover:text-emerald-800 transition-colors">تواصل معنا</a>
                 <a href="{{ fr_url | default('/') }}" lang="fr" class="text-emerald-800 hover:underline">FR</a>
                 <a href="/ar/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-colors">تجربة مجانية</a>
@@ -71,10 +71,20 @@
     <footer class="w-full border-t border-slate-200 bg-white">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs sm:text-sm text-slate-600">
             <div class="space-y-1">
-                <div class="font-bold text-slate-900">Mostachar — NexenFlow</div>
-                <div>{{ 'معلومات استرشادية — لا تُعد استشارة قانونية.' if html_lang == 'ar' else (legal_notice ~ ' · Données issues du portail officiel marchespublics.gov.ma.') }}</div>
+                <div class="font-bold text-slate-900">{{ 'Mostachar — مستشار الصفقات العمومية (NexenFlow)' if html_lang == 'ar' else 'Mostachar — NexenFlow' }}</div>
+                <div>{{ 'معلومات استرشادية — لا تُعد استشارة قانونية · بيانات مستمدة من البوابة الرسمية marchespublics.gov.ma.' if html_lang == 'ar' else (legal_notice ~ ' · Données issues du portail officiel marchespublics.gov.ma.') }}</div>
             </div>
             <nav class="flex flex-wrap items-center gap-4 font-medium">
+                {% if html_lang == 'ar' %}
+                <a href="/ar/" class="text-emerald-800 hover:underline">الرئيسية</a>
+                <a href="/ar/decouvrir" class="text-emerald-800 hover:underline">المميزات</a>
+                <a href="/secteurs" class="text-emerald-800 hover:underline">القطاعات</a>
+                <a href="/guides" class="text-emerald-800 hover:underline">الأدلة</a>
+                <a href="{{ fr_url | default('/') }}" lang="fr" class="text-emerald-800 hover:underline">Français</a>
+                <a href="/ar/contact" class="text-emerald-800 hover:underline">تواصل معنا</a>
+                <a href="/conditions" class="text-slate-600 hover:underline">الشروط</a>
+                <a href="/confidentialite" class="text-slate-600 hover:underline">الخصوصية</a>
+                {% else %}
                 <a href="/" class="text-emerald-800 hover:underline">Accueil</a>
                 <a href="/decouvrir" class="text-emerald-800 hover:underline">Découvrir</a>
                 <a href="/secteurs" class="text-emerald-800 hover:underline">Secteurs</a>
@@ -83,6 +93,7 @@
                 <a href="/contact" class="text-emerald-800 hover:underline">Contact</a>
                 <a href="/conditions" class="text-slate-600 hover:underline">Conditions</a>
                 <a href="/confidentialite" class="text-slate-600 hover:underline">Confidentialité</a>
+                {% endif %}
             </nav>
         </div>
     </footer>

@@ -63,14 +63,83 @@
 {% block app_css %}{% endblock %}
 
 {% block head_extra %}
-<style>[x-cloak] { display: none !important; }</style>
+<style>
+    [x-cloak] { display: none !important; }
+    .su-shell {
+        min-height: 100vh;
+        background: radial-gradient(circle at 14% 18%, rgba(16, 185, 129, 0.08), transparent 42%), #eef2f7;
+        color: #0f172a;
+    }
+    html.dark .su-shell {
+        background: radial-gradient(circle at 14% 18%, rgba(16, 185, 129, 0.10), transparent 42%), #0a0c10;
+        color: #f1f5f9;
+    }
+    .su-header {
+        background: rgba(255, 255, 255, 0.94);
+        border-bottom: 1px solid #dde4ee;
+        backdrop-filter: blur(12px);
+    }
+    html.dark .su-header {
+        background: rgba(14, 17, 23, 0.94);
+        border-bottom-color: rgba(255, 255, 255, 0.08);
+    }
+    .su-card {
+        background: #ffffff;
+        border: 1px solid #dde4ee;
+        box-shadow: 0 20px 45px rgba(15, 23, 42, 0.08);
+    }
+    html.dark .su-card {
+        background: #11141b;
+        border-color: rgba(255, 255, 255, 0.08);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .su-input {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        color: #0f172a;
+    }
+    .su-input::placeholder { color: #64748b; }
+    .su-input:focus {
+        border-color: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+        outline: none;
+    }
+    html.dark .su-input {
+        background: #0a0c10;
+        border-color: #1e293b;
+        color: #ffffff;
+    }
+    html.dark .su-input::placeholder { color: #64748b; }
+    .su-tile {
+        background: #f8fafc;
+        border-color: #dbe3ee;
+        color: #334155;
+    }
+    .su-tile:hover { border-color: #94a3b8; }
+    html.dark .su-tile {
+        background: #0a0c10;
+        border-color: #1e293b;
+        color: #cbd5e1;
+    }
+    html.dark .su-tile:hover { border-color: #334155; }
+    .su-tile-active {
+        background: #ecfdf5;
+        border-color: #10b981;
+        color: #064e3b;
+    }
+    html.dark .su-tile-active {
+        background: rgba(16, 185, 129, 0.15);
+        border-color: #10b981;
+        color: #ffffff;
+    }
+</style>
 {% endblock %}
 
 {% block head_scripts %}
 <script>
     window.__BERGAG_STANDALONE_SIGNUP__ = true;
 </script>
-<script src="/static/js/core/landing_signup.js?v=20261230d" defer></script>
+<script src="/static/js/core/landing_signup.js?v=20261230e" defer></script>
 {% endblock %}
 
 {% block shell %}
@@ -228,7 +297,7 @@
                             <template x-for="reg in regions" :key="'su-reg-' + reg">
                                 <button type="button" @click="form.region = reg"
                                         :class="form.region === reg ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold' : 'bg-slate-950 text-slate-300 border-slate-800 font-medium'"
-                                        class="px-3 py-1.5 rounded-full border text-xs transition-colors" x-text="reg"></button>
+                                        class="px-3 py-1.5 rounded-full border text-xs transition-colors" x-text="regionLabel(reg)"></button>
                             </template>
                         </div>
                     </div>
@@ -245,7 +314,7 @@
                         </span>
                         <div class="min-w-0">
                             <div class="font-bold text-white truncate" x-text="form.company_name"></div>
-                            <div class="text-[11px] text-emerald-300 truncate" x-text="selectedSectorMeta().name + ' · ' + form.region"></div>
+                            <div class="text-[11px] text-emerald-300 truncate" x-text="selectedSectorMeta().name + ' · ' + regionLabel(form.region)"></div>
                         </div>
                     </div>
                     <div class="flex items-center gap-2.5 pt-1">
