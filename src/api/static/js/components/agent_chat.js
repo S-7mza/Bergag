@@ -573,21 +573,155 @@
     }
   }
 
+  const PENDING_GUIDE_KEY = "bergag_pending_ui_guide";
+
   function persistOpenState(isOpen) {
     const val = isOpen ? "1" : "0";
-    try { localStorage.setItem("bergag_agent_open", val); } catch {}
+    // Tab-scoped sessionStorage prevents cross-tab flicker; mirror only when explicitly closing/opening
     try { sessionStorage.setItem("bergag_agent_open", val); } catch {}
   }
 
   function readOpenState() {
     try {
-      const lv = localStorage.getItem("bergag_agent_open");
-      if (lv === "1" || lv === "0") return lv;
-    } catch {}
-    try {
-      return sessionStorage.getItem("bergag_agent_open");
+      const sv = sessionStorage.getItem("bergag_agent_open");
+      if (sv === "1" || sv === "0") return sv;
     } catch {}
     return null;
+  }
+
+  function hasPendingUiGuide() {
+    try {
+      const raw = sessionStorage.getItem(PENDING_GUIDE_KEY);
+      if (!raw) return false;
+      const g = JSON.parse(raw);
+      return Boolean(g && (!g.expiresAt || g.expiresAt > Date.now()));
+    } catch {
+      return false;
+    }
+  }
+
+  function queuePendingUiGuide(guide, navUrl) {
+    if (!guide || !guide.target) return;
+    try {
+      const payload = {
+        target: String(guide.target),
+        tooltip: String(guide.tooltip || ""),
+        tab: guide.tab ? String(guide.tab) : null,
+        doc_type: guide.doc_type ? String(guide.doc_type) : null,
+        urlPath: navUrl ? new URL(navUrl, location.origin).pathname : null,
+        expiresAt: Date.now() + 60000,
+      };
+      sessionStorage.setItem(PENDING_GUIDE_KEY, JSON.stringify(payload));
+    } catch {}
+  }
+
+  function clearSpotlight() {
+    document.querySelectorAll("[data-agent-spotlight-active]").forEach((el) => {
+      el.removeAttribute("data-agent-spotlight-active");
+      el.classList.remove("ring-4", "ring-emerald-400", "ring-offset-2", "ring-offset-slate-950", "animate-pulse");
+    });
+    const oldTip = document.getElementById("bergag-agent-spotlight-tip");
+    if (oldTip) oldTip.remove();
+  }
+
+  function renderSpotlightOnElement(el, tooltip) {
+    clearSpotlight();
+    if (!el) return;
+    el.setAttribute("data-agent-spotlight-active", "1");
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("ring-4", "ring-emerald-400", "ring-offset-2", "ring-offset-slate-950");
+
+    if (tooltip) {
+      const tip = document.createElement("div");
+      tip.id = "bergag-agent-spotlight-tip";
+      tip.setAttribute("role", "status");
+      tip.setAttribute("aria-live", "polite");
+      tip.className = "fixed z-[75] max-w-xs px-3.5 py-2.5 rounded-xl border border-emerald-400/70 bg-slate-950/95 text-slate-100 text-xs shadow-2xl flex items-start gap-2.5";
+      tip.innerHTML = `<span class="text-emerald-400 font-bold shrink-0">→</span>
+        <span class="flex-1 leading-snug">${escapeHtml(tooltip)}</span>
+        <button type="button" aria-label="Fermer l'indication" class="text-slate-400 hover:text-white text-xs font-bold shrink-0">✕</button>`;
+      tip.querySelector("button")?.addEventListener("click", () => clearSpotlight());
+      document.body.appendChild(tip);
+
+      const positionTip = () => {
+        if (!document.body.contains(tip) || !document.body.contains(el)) return;
+        const r = el.getBoundingClientRect();
+        const tw = tip.offsetWidth || 260;
+        const th = tip.offsetHeight || 60;
+        let top = r.bottom + 10;
+        if (top + th > window.innerHeight - 16) top = Math.max(12, r.top - th - 10);
+        let left = Math.max(12, Math.min(r.left, window.innerWidth - tw - 16));
+        tip.style.top = `${Math.round(top)}px`;
+        tip.style.left = `${Math.round(left)}px`;
+      };
+      requestAnimationFrame(positionTip);
+      setTimeout(positionTip, 400);
+      el.addEventListener("click", () => clearSpotlight(), { once: true });
+      setTimeout(() => {
+        el.classList.remove("animate-pulse");
+      }, 4500);
+      setTimeout(() => {
+        if (el.getAttribute("data-agent-spotlight-active") === "1") clearSpotlight();
+      }, 15000);
+    }
+  }
+
+  function consumePendingUiGuideIfAny() {
+    let guide = null;
+    try {
+      const raw = sessionStorage.getItem(PENDING_GUIDE_KEY);
+      if (!raw) return;
+      guide = JSON.parse(raw);
+      if (!guide || (guide.expiresAt && guide.expiresAt < Date.now())) {
+        sessionStorage.removeItem(PENDING_GUIDE_KEY);
+        return;
+      }
+      if (guide.urlPath && location.pathname !== guide.urlPath && !location.pathname.startsWith(guide.urlPath)) {
+        return;
+      }
+      sessionStorage.removeItem(PENDING_GUIDE_KEY);
+    } catch {
+      return;
+    }
+
+    const selector = /^[a-zA-Z0-9_-]{1,64}$/.test(guide.target)
+      ? `[data-agent-target="${guide.target}"], #${guide.target}`
+      : null;
+    if (!selector) return;
+
+    const tryFind = () => {
+      const nodes = Array.from(document.querySelectorAll(selector));
+      return nodes.find((n) => n && n.offsetParent !== null) || nodes[0] || null;
+    };
+
+    const hitNow = tryFind();
+    if (hitNow && hitNow.offsetParent !== null) {
+      setTimeout(() => renderSpotlightOnElement(hitNow, guide.tooltip), 180);
+      return;
+    }
+
+    // Async Alpine load wait (up to 8s) for tabs/modals/tables populated after API calls
+    const started = Date.now();
+    const obs = new MutationObserver(() => {
+      const found = tryFind();
+      if (found && found.offsetParent !== null) {
+        obs.disconnect();
+        clearInterval(iv);
+        setTimeout(() => renderSpotlightOnElement(found, guide.tooltip), 180);
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
+    const iv = setInterval(() => {
+      const found = tryFind();
+      if (found && found.offsetParent !== null) {
+        obs.disconnect();
+        clearInterval(iv);
+        setTimeout(() => renderSpotlightOnElement(found, guide.tooltip), 180);
+      } else if (Date.now() - started > 8000) {
+        obs.disconnect();
+        clearInterval(iv);
+      }
+    }, 250);
   }
 
   function setMobileSheetState(nextState, opts = {}) {
@@ -3217,6 +3351,20 @@
     }
     if (action.type === "navigate" && action.url && String(action.url).startsWith("/")) {
       const navUrl = String(action.url);
+      let samePageOnlyGuide = false;
+      try {
+        const parsedNav = new URL(navUrl, location.origin);
+        samePageOnlyGuide =
+          Boolean(action.guide && action.guide.target) &&
+          parsedNav.pathname === location.pathname &&
+          !parsedNav.searchParams.get("action") &&
+          !parsedNav.searchParams.get("doc");
+      } catch {}
+      if (samePageOnlyGuide) {
+        queuePendingUiGuide(action.guide, navUrl);
+        consumePendingUiGuideIfAny();
+        return;
+      }
       let cancelled = false;
       clearEmptyState();
       const navCard = document.createElement("div");
@@ -3240,10 +3388,22 @@
           if (cancelled) return;
           try {
             if (threadId) sessionStorage.setItem(LAST_THREAD_KEY, String(threadId));
+            // Keep active thread across the redirect without silently wiping it
+            sessionStorage.setItem("bergag_agent_keep_thread_once", "1");
+            if (action.guide) queuePendingUiGuide(action.guide, navUrl);
             persistOpenState(true);
           } catch {}
           location.href = navUrl;
         }, 1100);
+      } else if (action.guide) {
+        navCard.querySelector("a[href]")?.addEventListener("click", () => {
+          try {
+            if (threadId) sessionStorage.setItem(LAST_THREAD_KEY, String(threadId));
+            sessionStorage.setItem("bergag_agent_keep_thread_once", "1");
+            queuePendingUiGuide(action.guide, navUrl);
+            persistOpenState(true);
+          } catch {}
+        });
       }
       return;
     }
@@ -3634,7 +3794,7 @@
 
   function isSupportingPage(pathname) {
     const p = String(pathname || "");
-    return p === "/" || /^\/(app|documents|radar|pipeline|notifications|tuner|comparateur|offres)(\/|$)/.test(p);
+    return p === "/" || /^\/(app|documents|radar|pipeline|notifications|tuner|comparateur|offres|admin|profile|pricing|help)(\/|$)/.test(p) || /^\/dossier\/\d+/.test(p);
   }
 
   function getCurrentPageCtx() {
@@ -3817,25 +3977,32 @@
     loadHealth();
     await loadAgentContext();
 
-    // Dual-Context continuity: keep pinned offer thread when navigating to supporting pages (Radar, Pipeline, etc.)
+    // Dual-Context continuity: keep active conversation thread intact across agent-requested navigations!
     let prevPortalRaw = null;
     let pinnedRaw = null;
+    let keepThreadOnce = false;
     try {
       prevPortalRaw = sessionStorage.getItem(LAST_PORTAL_KEY);
       pinnedRaw = sessionStorage.getItem(PINNED_PORTAL_KEY);
+      keepThreadOnce = sessionStorage.getItem("bergag_agent_keep_thread_once") === "1";
+      if (keepThreadOnce) sessionStorage.removeItem("bergag_agent_keep_thread_once");
     } catch {}
     const onSupportingPage = isSupportingPage(location.pathname);
     let effectivePortalId = portalId ? String(portalId) : "";
     if (portalId) {
-      pinnedRaw = String(portalId);
-      try { sessionStorage.setItem(PINNED_PORTAL_KEY, pinnedRaw); } catch {}
+      if (!keepThreadOnce || !pinnedRaw) {
+        pinnedRaw = String(portalId);
+        try { sessionStorage.setItem(PINNED_PORTAL_KEY, pinnedRaw); } catch {}
+      } else {
+        effectivePortalId = String(pinnedRaw);
+      }
     } else if (onSupportingPage && pinnedRaw) {
       effectivePortalId = String(pinnedRaw);
     } else if (!onSupportingPage) {
       pinnedRaw = null;
       try { sessionStorage.removeItem(PINNED_PORTAL_KEY); } catch {}
     }
-    const portalChanged = prevPortalRaw !== null && prevPortalRaw !== effectivePortalId;
+    const portalChanged = !keepThreadOnce && prevPortalRaw !== null && prevPortalRaw !== effectivePortalId;
     try { sessionStorage.setItem(LAST_PORTAL_KEY, effectivePortalId); } catch {}
     if (portalChanged) {
       threadId = null;
@@ -3843,6 +4010,30 @@
       messageCount = 0;
     }
     renderDualContextChips(effectivePortalId || null, getCurrentPageCtx());
+
+    // When agent navigated user to a detail page while keeping their old thread, offer explicit 1-click context switch
+    if (keepThreadOnce && portalId && String(portalId) !== String(effectivePortalId)) {
+      const oldChipBar = msgContainer?.parentElement?.querySelector("[data-dual-ctx-bar]");
+      if (oldChipBar && !oldChipBar.querySelector("[data-switch-portal-ctx]")) {
+        const sw = document.createElement("button");
+        sw.type = "button";
+        sw.setAttribute("data-switch-portal-ctx", "1");
+        sw.className = "ml-auto px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25";
+        sw.textContent = `Basculer sur #${portalId}`;
+        sw.onclick = () => {
+          try {
+            sessionStorage.setItem(PINNED_PORTAL_KEY, String(portalId));
+            sessionStorage.setItem(LAST_PORTAL_KEY, String(portalId));
+            sessionStorage.removeItem(LAST_THREAD_KEY);
+          } catch {}
+          threadId = null;
+          allCitations = [];
+          messageCount = 0;
+          openPanel(undefined, { isRestore: false });
+        };
+        oldChipBar.appendChild(sw);
+      }
+    }
 
     // Always restore active/latest thread across page navigations (so moving between pages never wipes chat)
     try {
@@ -3889,7 +4080,11 @@
     if (portalChanged) {
       showContextSwitchBanner(prevPortalRaw || null, effectivePortalId || null);
     }
-    if (window.innerWidth >= 768) input?.focus();
+    // Never steal focus away from a freshly opened page modal or active UI spotlight guide on restore
+    const guideActive = hasPendingUiGuide() || Boolean(document.querySelector("[data-agent-spotlight-active]"));
+    if (window.innerWidth >= 768 && !opts.isRestore && !guideActive) {
+      input?.focus();
+    }
   }
 
   function isLiveVoiceActive() {
@@ -4241,10 +4436,20 @@
 
   // Persist open drawer across page navigations (e.g. Avis -> Préparer -> Analyse -> AO) & bfcache restores
   function restoreOpenStateIfNeeded() {
-    if (root.dataset.defaultClosed === "1") return; // Home workspace (/app): always start hidden until clicked
-    if (window.innerWidth >= 768 && readOpenState() === "1") {
-      // Auto-restore docked panel on desktop/tablet only; on mobile keep sheet closed until tapped so Back & navigation stay clean
-      openPanel("expanded", { pushHistory: false, instant: true, scrollPage: false });
+    const pendingGuide = hasPendingUiGuide();
+    if (pendingGuide) {
+      consumePendingUiGuideIfAny();
+    }
+    const explicitOpen = readOpenState() === "1";
+    // Honor defaultClosed ONLY when there is no active session navigation handover / guide
+    if (root.dataset.defaultClosed === "1" && !explicitOpen && !pendingGuide) return;
+    if (explicitOpen || pendingGuide) {
+      if (window.innerWidth >= 768) {
+        openPanel("expanded", { pushHistory: false, instant: true, scrollPage: false, isRestore: true });
+      } else if (pendingGuide) {
+        // On mobile, keep split sheet open so user sees both the spotlighted target and instructions
+        openPanel("split", { pushHistory: false, instant: true, scrollPage: false, isRestore: true });
+      }
     }
   }
   restoreOpenStateIfNeeded();

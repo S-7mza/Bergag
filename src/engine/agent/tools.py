@@ -2891,6 +2891,7 @@ class NavigateToPageArgs(_StrictArgs):
     folder_code: Optional[str] = Field(default=None, max_length=96)
     doc_type: Optional[str] = Field(default=None, max_length=80)
     doc_action: Optional[Literal["upload", "renew", "guide", "open"]] = None
+    auto_navigate: Optional[bool] = None
 
 
 async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> Dict[str, Any]:
@@ -2901,6 +2902,8 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
     page = args.page
     url: Optional[str] = None
     label: str = page
+    guide_payload: Optional[Dict[str, Any]] = None
+    auto_nav: bool = bool(args.auto_navigate) if args.auto_navigate is not None else (page != "download_dce")
 
     if page == "offers":
         from src.engine.agent.feed_filter_service import build_offers_url, summarize_filter_label, merge_feed_filters
@@ -2934,22 +2937,78 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
         url, label = "/pipeline", "Mes Dossiers"
     elif page == "documents":
         from src.engine.agent.documents_tools import build_documents_deep_link, normalize_doc_type_alias
-        from src.engine.compliance.taxonomy import get_folder_code_for_doc_type, get_label_for_doc_type
+        from src.engine.compliance.taxonomy import (
+            get_folder_code_for_doc_type,
+            get_label_for_doc_type,
+            get_sensitivity_for_doc_type,
+        )
+
+        raw_doc = (args.doc_type or "").strip().lower()
+        # Disambiguate "RC" when user is on an active tender (could be Modèle 9 OR Règlement de Consultation!)
+        if raw_doc == "rc" and ctx.portal_id:
+            return {
+                "ok": False,
+                "needs_clarification": True,
+                "message": (
+                    "« RC » est ambigu sur un dossier actif : s'agit-il du Registre de Commerce (Modèle 9, dans le Coffre Entreprise) "
+                    "ou du Règlement de Consultation signé (CPS/RC, spécifique à l'offre) ? Précisez lequel ouvrir."
+                ),
+                "choices": [
+                    {"doc_type": "rc_modele_9", "label": "Registre de Commerce — Modèle 9 (Coffre Entreprise)"},
+                    {"doc_type": "cps_rc_signed", "label": f"Règlement de Consultation signé (Dossier #{int(ctx.portal_id)})"},
+                ],
+            }
 
         norm_doc = normalize_doc_type_alias(args.doc_type) if args.doc_type else None
         f_code = args.folder_code or (get_folder_code_for_doc_type(norm_doc) if norm_doc else None)
-        tab = args.documents_tab or ("vault" if (f_code or norm_doc or args.doc_action) else "readiness")
+        eff_action = args.doc_action
+        user_role = str(getattr(ctx, "role", "") or "").lower()
+        if eff_action in ("upload", "renew") and user_role == "viewer":
+            eff_action = "guide"
+        if norm_doc and eff_action in ("upload", "renew"):
+            sens = get_sensitivity_for_doc_type(norm_doc)
+            if sens in ("financial_legal", "strict_hr_payroll") and user_role not in ("admin", "analyst"):
+                eff_action = "guide"
+
+        tab = args.documents_tab or ("vault" if (f_code or norm_doc or eff_action) else "readiness")
+        ret_to: Optional[str] = None
+        if pid:
+            ret_to = f"/dossier/{int(pid)}/preparer"
+
         url = build_documents_deep_link(
             tab=tab,
             folder_code=f_code,
             doc_type_code=norm_doc,
-            action=args.doc_action,
+            action=eff_action,
+            return_to=ret_to,
         )
+        doc_lbl = get_label_for_doc_type(norm_doc) if norm_doc else None
         label = (
-            f"Coffre Documents · {get_label_for_doc_type(norm_doc)}"
-            if norm_doc
+            f"Coffre Documents · {doc_lbl}"
+            if doc_lbl
             else f"Coffre Documents ({tab})"
         )
+        # Informational "guide" questions shouldn't yank users off the page unexpectedly
+        if args.auto_navigate is None and eff_action == "guide":
+            auto_nav = False
+
+        if eff_action in ("upload", "renew"):
+            guide_payload = {
+                "target": "upload-btn",
+                "tab": tab,
+                "doc_type": norm_doc,
+                "tooltip": (
+                    f"Déposez ou mettez à jour « {doc_lbl} » ici (la version précédente est conservée en historique)."
+                    if doc_lbl
+                    else "Cliquez ici pour téléverser votre document dans le Coffre."
+                ),
+            }
+        elif tab == "requests":
+            guide_payload = {"target": "tab-requests", "tooltip": "Suivez ici vos demandes de renouvellement et brouillons."}
+        elif tab == "entities":
+            guide_payload = {"target": "tab-entities", "tooltip": "Gérez ici votre entité légale, forme juridique et personnel clé."}
+        elif tab == "vault":
+            guide_payload = {"target": "upload-btn", "tooltip": "Utilisez ce bouton pour déposer une pièce ou filtrer par dossier à gauche."}
     elif page == "radar":
         url, label = "/radar", "Prix attribués & Concurrence (Radar)"
     elif page == "settings":
@@ -3006,13 +3065,16 @@ async def _tool_navigate_to_page(ctx: ToolContext, args: NavigateToPageArgs) -> 
     if not url or not url.startswith("/"):
         return {"ok": False, "error": "Destination non autorisée."}
 
-    ctx.pending_ui_actions.append({
+    nav_ui_action: Dict[str, Any] = {
         "type": "navigate",
         "url": url,
         "label": label,
-        "auto": page != "download_dce",
-    })
-    return {"ok": True, "page": page, "url": url, "label": label, "status": "navigating"}
+        "auto": auto_nav,
+    }
+    if guide_payload:
+        nav_ui_action["guide"] = guide_payload
+    ctx.pending_ui_actions.append(nav_ui_action)
+    return {"ok": True, "page": page, "url": url, "label": label, "auto": auto_nav, "status": "navigating" if auto_nav else "link_ready"}
 
 
 TOOL_REGISTRY["navigate_to_page"] = (

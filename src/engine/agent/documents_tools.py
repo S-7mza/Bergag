@@ -163,6 +163,7 @@ def build_documents_deep_link(
     folder_code: Optional[str] = None,
     doc_type_code: Optional[str] = None,
     action: Optional[str] = None,
+    return_to: Optional[str] = None,
 ) -> str:
     params: Dict[str, str] = {}
     if tab and tab in ("readiness", "vault", "requests", "entities", "audit"):
@@ -173,6 +174,8 @@ def build_documents_deep_link(
         params["doc"] = doc_type_code
     if action and action in ("upload", "renew", "guide", "open"):
         params["action"] = action
+    if return_to and return_to.startswith("/") and not return_to.startswith("//"):
+        params["return_to"] = return_to
     qs = urlencode(params)
     return f"/documents?{qs}" if qs else "/documents"
 

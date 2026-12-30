@@ -1301,13 +1301,36 @@
             <button type="button" data-nav-cancel class="px-2 py-0.5 rounded border text-[10.5px]" style="border-color: var(--chat-border); color: var(--chat-muted);">Annuler</button>
             <a href="${esc(navUrl)}" class="px-2 py-0.5 rounded text-[10.5px] font-semibold" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Ouvrir</a>
           </span>`;
+        const persistHandover = () => {
+          try {
+            if (activeThreadId) {
+              sessionStorage.setItem("bergag_agent_last_thread_id", String(activeThreadId));
+            }
+            sessionStorage.setItem("bergag_agent_open", "1");
+            sessionStorage.setItem("bergag_agent_keep_thread_once", "1");
+            if (msg.guide && msg.guide.target) {
+              sessionStorage.setItem("bergag_pending_ui_guide", JSON.stringify({
+                ...msg.guide,
+                urlPath: new URL(navUrl, location.origin).pathname,
+                expiresAt: Date.now() + 60000,
+              }));
+            }
+          } catch {}
+        };
         navCard.querySelector("[data-nav-cancel]")?.addEventListener("click", () => {
           cancelled = true;
           navCard.remove();
         });
+        navCard.querySelector("a[href]")?.addEventListener("click", persistHandover);
         msgContainer?.appendChild(navCard);
         if (msgContainer) msgContainer.scrollTop = msgContainer.scrollHeight;
-        setTimeout(() => { if (!cancelled) location.href = navUrl; }, 1100);
+        if (msg.auto !== false) {
+          setTimeout(() => {
+            if (cancelled) return;
+            persistHandover();
+            location.href = navUrl;
+          }, 1100);
+        }
       } else if (msg.type === "tool_start") {
         inServerTool = true;
         clearThinkingFallback();

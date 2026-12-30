@@ -264,7 +264,19 @@ window.documentsHubApp = function (initialTab = "readiness") {
         }
       }
       if (action === "upload" || action === "renew") {
-        const existing = docType ? this.documents.find((d) => d.document_type_code === docType) : null;
+        const userRole = Alpine.store("app")?.currentUser?.role || "viewer";
+        if (userRole === "viewer") {
+          this.notify("Votre profil Observateur ne permet pas de téléverser ou renouveler des documents. Demandez l'accès à un administrateur.", "error");
+          return;
+        }
+        let existing = docType ? this.documents.find((d) => d.document_type_code === docType) : null;
+        // Fallback lookup across all active documents (avoids duplicate upload when a folder filter hid v1!)
+        if (!existing && docType) {
+          try {
+            const checkRes = await this._fetchJson(`/api/documents/items?document_type_code=${encodeURIComponent(docType)}`);
+            existing = (checkRes.documents || [])[0] || null;
+          } catch (_) {}
+        }
         if (action === "renew" && existing) {
           this.openReplaceVersion(existing);
         } else {
