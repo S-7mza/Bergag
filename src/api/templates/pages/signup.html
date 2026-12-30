@@ -179,10 +179,24 @@
         </div>
     </header>
 
-    <!-- Focused 3-Step Social Registration Card (2-column zero-scroll on desktop when FAQs are present) -->
-    <main id="signup-form" class="{{ 'max-w-5xl' if (is_ar and ar_page and ar_page.faqs) else 'max-w-lg' }} w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 flex-1 flex flex-col justify-center">
-        <div class="{{ 'grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center' if (is_ar and ar_page and ar_page.faqs) else '' }}">
-        <div class="{{ 'lg:col-span-7' if (is_ar and ar_page and ar_page.faqs) else '' }}">
+    <!-- Focused 3-Step Social Registration Card (2-column zero-scroll on desktop with FAQ accordion) -->
+    {% set signup_faqs = ar_page.faqs if (is_ar and ar_page and ar_page.faqs) else [
+        {
+            'q': 'Ai-je besoin d’une carte bancaire pour démarrer l’essai gratuit ?',
+            'a': 'Non, l’inscription est entièrement gratuite pendant 30 jours et ne nécessite aucun moyen de paiement.'
+        },
+        {
+            'q': 'Quelles informations sont demandées pour créer mon compte ?',
+            'a': 'Uniquement le nom de votre entreprise, votre e-mail professionnel, votre secteur d’activité et votre région au Maroc.'
+        },
+        {
+            'q': 'Puis-je modifier mes secteurs de veille et mots-clés plus tard ?',
+            'a': 'Oui, vous pouvez mettre à jour vos secteurs, mots-clés et alertes à tout moment depuis votre espace de travail.'
+        }
+    ] %}
+    <main id="signup-form" class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 flex-1 flex flex-col justify-center">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
+        <div class="lg:col-span-7">
         <div x-show="activeSessionEmail" x-cloak
              class="mb-3 px-4 py-2.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span class="text-slate-700 dark:text-slate-200">
@@ -338,11 +352,10 @@
         </div>
         </div>
 
-        {% if is_ar and ar_page and ar_page.faqs %}
         <aside class="lg:col-span-5 space-y-2.5">
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">أسئلة شائعة حول التسجيل</h2>
+            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">{{ 'أسئلة شائعة حول التسجيل' if is_ar else 'Questions fréquentes sur l’inscription' }}</h2>
             <div class="space-y-2">
-                {% for f in ar_page.faqs %}
+                {% for f in signup_faqs %}
                 <details class="su-card group rounded-2xl overflow-hidden" {% if loop.first %}open{% endif %}>
                     <summary class="px-4 py-3 cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-slate-100 select-none">
                         <span>{{ f.q }}</span>
@@ -353,7 +366,6 @@
                 {% endfor %}
             </div>
         </aside>
-        {% endif %}
         </div>
     </main>
 
