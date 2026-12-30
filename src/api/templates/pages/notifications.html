@@ -12,7 +12,7 @@
     <div class="bg-[#11141b] rounded-3xl border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
             <div class="flex items-center gap-2">
-                <h1 class="text-lg font-extrabold text-white tracking-tight">🔔 Centre de Notifications Avant-Vente</h1>
+                <h1 class="text-lg font-extrabold text-white tracking-tight"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg> Centre de Notifications Avant-Vente</h1>
                 <span x-show="p0UnreadCount > 0" x-cloak
                       class="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[11px] font-bold"
                       x-text="p0UnreadCount + ' urgent(s)'"></span>
@@ -25,15 +25,15 @@
         <div class="flex flex-wrap items-center gap-2">
             <button type="button" @click="syncNow()" :disabled="syncing"
                     class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold disabled:opacity-50 tap-scale">
-                <span x-text="syncing ? 'Recherche...' : '🔄 Nouveautés'"></span>
+                <span x-text="syncing ?'Recherche...':'Nouveautés'"></span>
             </button>
             <button type="button" @click="clearAll()" :disabled="clearing || (items.length === 0 && unreadCount === 0)"
                     class="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] text-slate-200 hover:text-rose-200 text-xs font-semibold disabled:opacity-40 tap-scale">
-                <span x-text="clearing ? '...' : '🧹 Nettoyer la liste'"></span>
+                <span x-text="clearing ?'...':'Nettoyer la liste'"></span>
             </button>
             <a href="/profil/alertes"
                class="px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-semibold tap-scale">
-                ⚙️ Mes Règles &amp; Secteurs
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg> Mes Règles &amp; Secteurs
             </a>
         </div>
     </div>
@@ -48,13 +48,13 @@
             </button>
             <button type="button" @click="tab = 'outcomes'; loadItems()"
                     :class="tab === 'outcomes' ? 'bg-rose-500/20 text-rose-200 border border-rose-500/30' : 'text-slate-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">🏆 Résultats &amp; Prix Suivis</button>
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trophy"></use></svg> Résultats &amp; Prix Suivis</button>
             <button type="button" @click="tab = 'matches'; loadItems()"
                     :class="tab === 'matches' ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/30' : 'text-slate-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">🎯 Nouvelles Offres</button>
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg> Nouvelles Offres</button>
             <button type="button" @click="tab = 'documents'; loadItems()"
                     :class="tab === 'documents' ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'text-slate-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">📄 Documents</button>
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Documents</button>
             <button type="button" @click="tab = 'all'; loadItems()"
                     :class="tab === 'all' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">Historique</button>
@@ -82,7 +82,7 @@
 
     <div x-show="!loading && items.length === 0" x-cloak
          class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-8 text-center space-y-3">
-        <div class="text-3xl">🔕</div>
+        <div class="text-3xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg></div>
         <div class="text-sm font-bold text-white">Aucune notification dans cette vue</div>
         <p class="text-xs text-slate-400 max-w-md mx-auto">
             Configurez vos secteurs prioritaires et mots-clés dans votre profil, ou lancez une analyse immédiate de vos dossiers suivis.
@@ -131,7 +131,7 @@
                             <div class="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
                                 <template x-if="item.payload.winner_name">
                                     <span class="px-2.5 py-1 rounded-lg bg-[#0a0c10] border border-white/10 text-amber-300"
-                                          x-text="'🏆 ' + item.payload.winner_name"></span>
+                                          x-text="''+ item.payload.winner_name"></span>
                                 </template>
                                 <template x-if="item.payload.awarded_amount_ttc">
                                     <span class="px-2.5 py-1 rounded-lg bg-[#0a0c10] border border-white/10 text-emerald-300"
@@ -181,7 +181,7 @@
                         <button x-show="!item.is_read" type="button" @click="markRead(item)"
                                 class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] text-slate-300 text-[11px]" title="Marquer comme lu">✓</button>
                         <button x-show="item.portal_id" type="button" @click="muteTender(item)"
-                                class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/20 text-slate-400 hover:text-amber-300 text-[11px]" title="Couper les alertes sur ce dossier">🔕</button>
+                                class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/20 text-slate-400 hover:text-amber-300 text-[11px]" title="Couper les alertes sur ce dossier"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg></button>
                         <button type="button" @click="archive(item)"
                                 class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 text-[11px]" title="Archiver">✕</button>
                     </div>

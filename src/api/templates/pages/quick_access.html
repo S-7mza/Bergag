@@ -3,6 +3,10 @@
 {% set is_ar = (initial_lang | default('fr')) == 'ar' %}
 {% block title %}{{ ar_page.title if (is_ar and ar_page) else "Mostachar — Appels d'Offres & Bons de Commande Maroc" }}{% endblock %}
 
+{% block head_scripts %}
+<script src="/static/js/core/google_auth.js?v=20261230a" defer></script>
+{% endblock %}
+
 {% block og_meta %}
 {% if is_ar and ar_page %}
 <meta name="description" content="{{ ar_page.description }}" />
@@ -471,6 +475,7 @@
             const curTok = this.currentOffer?.preview_token || null;
             this.loadShowcaseForSector(this.selectedSectorId, curTok);
         },
+        googleEnabled: false,
         async init() {
             this.hydrated = true;
             try {
@@ -478,9 +483,49 @@
                     const ok = await $store.app.initAuth();
                     if (ok) {
                         window.location.replace(this.safeNextUrl());
+                        return;
                     }
                 }
             } catch (e) {}
+            this.$nextTick(async () => {
+                if (window.MostacharGoogleAuth && this.$refs.qaGoogleBtnHost) {
+                    const res = await window.MostacharGoogleAuth.mountButton(this.$refs.qaGoogleBtnHost, {
+                        text: 'continue_with',
+                        locale: this.lang === 'ar' ? 'ar' : 'fr',
+                        onCredential: (cred) => this.submitGoogleCredential(cred),
+                    });
+                    this.googleEnabled = Boolean(res?.enabled);
+                }
+            });
+        },
+        async submitGoogleCredential(credential) {
+            this.error = '';
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/google', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        credential,
+                        sector_slug: this.selectedSectorId || 'special_ai_hybrid',
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || (this.lang === 'ar' ? 'تعذر الدخول عبر Google.' : 'Échec de la connexion Google.');
+                    return;
+                }
+                if (data.token && data.user) {
+                    window.BergagAPI.syncUserSession(data.user, data.token);
+                    if (data.user?.default_profile) window.BergagAPI.setActiveProfile(data.user.default_profile);
+                    window.location.href = this.safeNextUrl();
+                }
+            } catch (e) {
+                this.error = this.lang === 'ar' ? 'تعذر الاتصال بالخادم.' : 'Erreur réseau lors de la connexion Google.';
+            } finally {
+                this.loading = false;
+            }
         },
         async submitLogin() {
             this.error = '';
@@ -857,6 +902,15 @@
                 <div x-show="error" x-cloak role="alert" aria-live="polite"
                      class="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 font-medium"
                      x-text="error"></div>
+
+                <div x-show="googleEnabled" x-cloak class="space-y-3">
+                    <div x-ref="qaGoogleBtnHost" class="w-full flex justify-center min-h-[42px]"></div>
+                    <div class="flex items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
+                        <span x-text="lang === 'ar' ? 'أو' : 'OU'">OU</span>
+                        <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
+                    </div>
+                </div>
 
                 <form @submit.prevent="submitLogin()" class="space-y-3.5">
                     <div class="space-y-1.5">

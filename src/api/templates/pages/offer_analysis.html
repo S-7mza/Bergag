@@ -519,7 +519,7 @@
                                             <td class="px-2.5 py-2 text-slate-200 max-w-xs space-y-0.5">
                                                 <div x-show="ev.qty !== null" class="font-mono text-[10px] text-slate-300" x-text="ev.qty + ' ' + (ev.unit || '')"></div>
                                                 <template x-for="d in (ev.deltas || [])" :key="d"><div class="text-[10px] text-cyan-200" x-text="'Δ ' + d"></div></template>
-                                                <template x-for="mm in (ev.internal_mismatches || [])" :key="mm"><div class="text-[10px] text-amber-300" x-text="'⚠ ' + mm"></div></template>
+                                                <template x-for="mm in (ev.internal_mismatches || [])" :key="mm"><div class="text-[10px] text-amber-300" x-text="''+ mm"></div></template>
                                                 <div x-show="ev.motive_text" class="text-[10px] italic text-slate-400" x-text="ev.motive_text"></div>
                                             </td>
                                             <td class="px-2.5 py-2 text-right whitespace-nowrap">
@@ -547,7 +547,7 @@
             <!-- Fallback Markdown Brief when v3 JSON is missing but ao_brief exists -->
             <div x-show="!report && aoBrief?.summary" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-6 space-y-3">
                 <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                    <h2 class="text-sm font-bold text-white">📝 Dernière Synthèse Markdown enregistrée</h2>
+                    <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg> Dernière Synthèse Markdown enregistrée</h2>
                     <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold"
                           :class="verdictBadgeClass(aoBrief?.decision)"
                           x-text="verdictLabel(aoBrief?.decision)"></span>
@@ -613,7 +613,7 @@
                         <!-- International Source Fallback Disclosure (no public price found in Morocco) -->
                         <div x-show="pmInternationalFallbackNote" x-cloak
                              class="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                            <span class="shrink-0">🌍</span>
+                            <span class="shrink-0"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"></use></svg></span>
                             <span x-text="pmInternationalFallbackNote"></span>
                         </div>
 
@@ -768,7 +768,7 @@
                         <button type="button" @click="pmDetailsOpen = !pmDetailsOpen"
                                 class="w-full px-4 sm:px-6 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/60 dark:hover:bg-slate-800/40 transition-colors">
                             <span class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
-                                📊 Voir le détail complet du calcul (tâches, tableau de marges, profil du gagnant)
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg> Voir le détail complet du calcul (tâches, tableau de marges, profil du gagnant)
                             </span>
                             <span class="text-xs font-semibold text-indigo-600 dark:text-indigo-300 shrink-0"
                                   x-text="pmDetailsOpen ? 'Masquer ▴' : 'Ouvrir ▾'"></span>
@@ -995,7 +995,7 @@
                                  :class="hasTruncatedCoverage ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-100' : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <span class="font-bold uppercase tracking-wider text-[10px]">
-                                        <span x-show="hasTruncatedCoverage">⚠ Couverture IA partielle (pièces tronquées ou non incluses)</span>
+                                        <span x-show="hasTruncatedCoverage"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Couverture IA partielle (pièces tronquées ou non incluses)</span>
                                         <span x-show="!hasTruncatedCoverage">✓ Couverture IA complète des pièces lues</span>
                                     </span>
                                     <button type="button" @click="askMostacharToVerify('Fais un audit de couverture des pièces non lues ou tronquées et vérifie s’il manque une clause importante (BPDE, délai, garantie, pénalités, qualification)')"
@@ -1195,7 +1195,7 @@
                                                             <div class="text-[10px] text-cyan-200" x-text="'Δ ' + d"></div>
                                                         </template>
                                                         <template x-for="mm in (ev.internal_mismatches || [])" :key="mm">
-                                                            <div class="text-[10px] text-amber-300" x-text="'⚠ ' + mm"></div>
+                                                            <div class="text-[10px] text-amber-300" x-text="''+ mm"></div>
                                                         </template>
                                                         <div x-show="ev.motive_text" class="text-[10px] italic text-slate-400" x-text="ev.motive_text"></div>
                                                     </td>
@@ -1223,7 +1223,7 @@
                         <!-- Next 3 Urgent Actions -->
                         <div x-show="(summary.next_three_actions || []).length > 0"
                              class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
-                            <h2 class="text-sm font-bold text-white">🎯 3 Actions Prioritaires Immédiates</h2>
+                            <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg> 3 Actions Prioritaires Immédiates</h2>
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                                 <template x-for="(act, aIdx) in (summary.next_three_actions || [])" :key="'na-' + aIdx">
                                     <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2.5">
@@ -1239,7 +1239,7 @@
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3"
                              x-show="(decision.reasons_for_participation || []).length > 0 || (decision.reasons_against_participation || []).length > 0">
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
-                                <h3 class="text-sm font-bold text-emerald-300">✅ Pourquoi participer</h3>
+                                <h3 class="text-sm font-bold text-emerald-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-check-circle"></use></svg> Pourquoi participer</h3>
                                 <ul class="space-y-1.5 text-xs text-slate-200 list-disc list-inside" x-show="(decision.reasons_for_participation || []).length > 0">
                                     <template x-for="(r, i) in decision.reasons_for_participation" :key="'rf-' + i">
                                         <li x-text="r"></li>
@@ -1248,7 +1248,7 @@
                                 <p x-show="!(decision.reasons_for_participation || []).length" class="text-xs text-slate-500">Aucun argument favorable confirmé à ce stade.</p>
                             </div>
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
-                                <h3 class="text-sm font-bold text-rose-300">⚠️ Points de vigilance / Contre</h3>
+                                <h3 class="text-sm font-bold text-rose-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Points de vigilance / Contre</h3>
                                 <ul class="space-y-1.5 text-xs text-slate-200 list-disc list-inside" x-show="(decision.reasons_against_participation || []).length > 0">
                                     <template x-for="(r, i) in decision.reasons_against_participation" :key="'ra-' + i">
                                         <li x-text="r"></li>
@@ -1261,7 +1261,7 @@
                         <!-- 12 Structured Pre-Sales Questions & Answers -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h2 class="text-sm font-bold text-white">💬 Réponses Avant-Vente (Questions Clés)</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-send"></use></svg> Réponses Avant-Vente (Questions Clés)</h2>
                                 <div class="flex flex-wrap items-center gap-1">
                                     <button type="button" @click="qaFilter = 'all'"
                                             :class="qaFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-slate-950 text-slate-400 border-slate-800'"
@@ -1298,7 +1298,7 @@
                         <!-- Legal & Eligibility Summary -->
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
-                                <h2 class="text-sm font-bold text-white">⚖️ Cadre Légal &amp; Procédure</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Cadre Légal &amp; Procédure</h2>
                                 <div class="grid grid-cols-2 gap-2 text-xs">
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800" title="Bon de commande encadré par l'Article 91 du Décret n° 2-22-431 (plafond 500 000 DH TTC/an par nature et par ordonnateur).">
                                         <span class="block text-[10px] text-slate-400">Procédure</span>
@@ -1319,7 +1319,7 @@
                                 </div>
                             </div>
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
-                                <h2 class="text-sm font-bold text-white">🏢 Éligibilité Entreprise</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg> Éligibilité Entreprise</h2>
                                 <div class="grid grid-cols-2 gap-2 text-xs">
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                                         <span class="block text-[10px] text-slate-400">Adéquation profil</span>
@@ -1344,7 +1344,7 @@
                         <!-- 4+1 Interactive Document Register -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-4">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h2 class="text-sm font-bold text-white">📑 Registre Documentaire Interactif (4+1 Catégories)</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg> Registre Documentaire Interactif (4+1 Catégories)</h2>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <span x-show="canEditEvidence" class="text-[11px] text-emerald-300">
                                         ✓ Modifier un statut recalcule instantanément le verdict (0 coût IA)
@@ -1352,7 +1352,7 @@
                                     <a x-show="canEditEvidence"
                                        :href="'/api/dossier/' + portalId + '/preparer/download/pack_enveloppes_zip'"
                                        class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold whitespace-nowrap">
-                                        ⬇ Pack ZIP par Enveloppes (1692-23)
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Pack ZIP par Enveloppes (1692-23)
                                     </a>
                                     <button type="button"
                                             x-show="canEditEvidence"
@@ -1369,7 +1369,7 @@
                                  class="rounded-xl border border-emerald-500/35 bg-emerald-950/25 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                                 <div class="min-w-0 space-y-0.5">
                                     <div class="font-bold text-emerald-200 flex items-center gap-1.5 flex-wrap">
-                                        <span>📂 Dossier dédié :</span>
+                                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-folder"></use></svg> Dossier dédié :</span>
                                         <span class="truncate max-w-[260px] sm:max-w-md text-white" x-text="prepFolder?.display_name"></span>
                                     </div>
                                     <div class="text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -1397,21 +1397,21 @@
                                 <button type="button" @click="docTierFilter = 'VAULT'"
                                         class="px-2.5 py-1 rounded-lg border font-semibold transition"
                                         :class="docTierFilter === 'VAULT' ? 'bg-indigo-500/30 text-indigo-100 border-indigo-400' : 'bg-slate-950 border-slate-800 text-indigo-300 hover:border-indigo-500/40'"
-                                        x-text="'🏛 Coffre permanent (' + (documentation.tier_summary?.vault_present || 0) + '/' + (documentation.tier_summary?.vault_total || 0) + ')'"></button>
+                                        x-text="'Coffre permanent ('+ (documentation.tier_summary?.vault_present || 0) +'/'+ (documentation.tier_summary?.vault_total || 0) +')'"></button>
                                 <button type="button" @click="docTierFilter = 'TENDER_GEN'"
                                         class="px-2.5 py-1 rounded-lg border font-semibold transition"
                                         :class="docTierFilter === 'TENDER_GEN' ? 'bg-emerald-500/30 text-emerald-100 border-emerald-400' : 'bg-slate-950 border-slate-800 text-emerald-300 hover:border-emerald-500/40'"
-                                        x-text="'📄 À générer pour ce marché (' + (documentation.tier_summary?.tender_gen_total || 0) + ')'"></button>
+                                        x-text="'À générer pour ce marché ('+ (documentation.tier_summary?.tender_gen_total || 0) +')'"></button>
                                 <button type="button" @click="docTierFilter = 'EXTERNAL'"
                                         class="px-2.5 py-1 rounded-lg border font-semibold transition"
                                         :class="docTierFilter === 'EXTERNAL' ? 'bg-amber-500/30 text-amber-100 border-amber-400' : 'bg-slate-950 border-slate-800 text-amber-300 hover:border-amber-500/40'"
-                                        x-text="'🏦 Externe · Portail / Tiers (' + (documentation.tier_summary?.external_total || 0) + ')'"></button>
+                                        x-text="'Externe · Portail / Tiers ('+ (documentation.tier_summary?.external_total || 0) +')'"></button>
                                 <button type="button"
                                         x-show="activeLens && activeLens !== 'all' && activeLens !== 'gm'"
                                         @click="docPriorityOnly = !docPriorityOnly"
                                         class="px-2.5 py-1 rounded-lg border font-semibold transition"
                                         :class="docPriorityOnly ? 'bg-cyan-500/30 text-cyan-100 border-cyan-400' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-cyan-500/40'">
-                                    <span x-text="docPriorityOnly ? '★ Mes pièces prioritaires (actif)' : '☆ Mes pièces prioritaires'"></span>
+                                    <span x-text="docPriorityOnly ?'Mes pièces prioritaires (actif)':'Mes pièces prioritaires'"></span>
                                 </button>
                                 <a :href="'/documents?return_to=' + encodeURIComponent(window.location.pathname)"
                                    class="ml-auto text-[10px] font-semibold text-indigo-300 hover:underline whitespace-nowrap">
@@ -1433,10 +1433,10 @@
                                               x-text="'✓ ' + (documentation.pdf_grounded_count || 0) + ' pièces lues · DCE vérifié'"></span>
                                         <span x-show="documentation?.envelopes_summary"
                                               class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200 font-semibold whitespace-nowrap"
-                                              x-text="portalChecklistSummary.isTwoEnv ? '📦 2 enveloppes portail' : '📦 3 enveloppes portail'"></span>
+                                              x-text="portalChecklistSummary.isTwoEnv ?'2 enveloppes portail':'3 enveloppes portail'"></span>
                                         <span x-show="requiresIndividualPortalESign"
                                               class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold whitespace-nowrap">
-                                            ✍ Signature individuelle portail
+                                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg> Signature individuelle portail
                                         </span>
                                     </div>
                                     <details x-show="vectorAuditSummary.verified" class="text-[10px] text-slate-400">
@@ -1470,7 +1470,7 @@
                                 <!-- Row 3: Real critical missing warning ONLY (no false basename mismatch!) -->
                                 <p x-show="vectorAuditSummary.criticalMissing.length > 0"
                                    class="text-amber-300 font-semibold text-[10px]"
-                                   x-text="'⚠ Pièce critique non indexée : ' + vectorAuditSummary.criticalMissing.join(', ')"></p>
+                                   x-text="'Pièce critique non indexée :'+ vectorAuditSummary.criticalMissing.join(',')"></p>
 
                                 <!-- Row 4: Official buyer-provided PDFs surfaced as 1-click downloads -->
                                 <div x-show="vectorAuditSummary.officialTemplates.length > 0"
@@ -1480,7 +1480,7 @@
                                         <a :href="getAttachmentFileUrl(tpl.filename, false)"
                                            target="_blank" rel="noopener"
                                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-100 text-[10px] font-semibold whitespace-nowrap transition-colors">
-                                            <span>⬇</span>
+                                            <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg></span>
                                             <span x-text="tpl.label"></span>
                                         </a>
                                     </template>
@@ -1506,20 +1506,20 @@
                                                                   x-text="getDisplayEnvelopeLabel(doc)"></span>
                                                             <span x-show="docRequiresPortalESign(doc)" x-cloak
                                                                   class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold whitespace-nowrap">
-                                                                ✍ e-Sign portail
+                                                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg> e-Sign portail
                                                             </span>
                                                             <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold">PDF</span>
                                                             <span x-show="getFolderFileForDoc(doc)" x-cloak
                                                                   class="px-1.5 py-0.5 rounded border font-bold whitespace-nowrap"
                                                                   :class="getFolderFileForDoc(doc)?.is_signed_final ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200' : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'"
-                                                                  x-text="(getFolderFileForDoc(doc)?.is_signed_final ? '✓ Signé v' : '📄 Brouillon v') + (getFolderFileForDoc(doc)?.version_number || 1) + (getFolderFileForDoc(doc)?.scenario_name ? ' · ' + getFolderFileForDoc(doc).scenario_name : '')"></span>
+                                                                  x-text="(getFolderFileForDoc(doc)?.is_signed_final ?'✓ Signé v':'Brouillon v') + (getFolderFileForDoc(doc)?.version_number || 1) + (getFolderFileForDoc(doc)?.scenario_name ?'·'+ getFolderFileForDoc(doc).scenario_name :'')"></span>
                                                             <span x-show="doc.vault_status && doc.vault_status !== 'NOT_APPLICABLE'"
                                                                   class="px-1.5 py-0.5 rounded border font-semibold whitespace-nowrap"
                                                                   :class="vaultBadgeClass(doc.vault_status)"
                                                                   x-text="vaultBadgeLabel(doc.vault_status)"></span>
                                                             <span x-show="doc.access_restricted"
                                                                   class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold">
-                                                                🔒 Accès restreint
+                                                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg> Accès restreint
                                                             </span>
                                                         </div>
                                                     </div>
@@ -1552,25 +1552,25 @@
                                                             x-show="canEditEvidence && getWizardKindForDoc(doc)"
                                                             @click="openDocWizard(doc)"
                                                             class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors">
-                                                        <span x-text="getWizardKindForDoc(doc) === 'devis' ? '✨ Préparer Devis (3 scénarios)' : (getFolderFileForDoc(doc) ? '✨ Regénérer' : '✨ Préparer / Créer')"></span>
+                                                        <span x-text="getWizardKindForDoc(doc) ==='devis'?'Préparer Devis (3 scénarios)': (getFolderFileForDoc(doc) ?'Regénérer':'Préparer / Créer')"></span>
                                                     </button>
                                                     <button type="button"
                                                             x-show="canEditEvidence && !doc.access_restricted"
                                                             @click="openInlineVaultUpload(doc, (getFolderFileForDoc(doc)?.id || doc.matched_vault_doc_id || null))"
                                                             class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/45 text-cyan-100 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors">
-                                                        <span x-text="(getFolderFileForDoc(doc) || doc.matched_vault_doc_id) ? '⬆ Déposer v+1 (signé)' : '⬆ Déposer fichier'"></span>
+                                                        <span x-text="(getFolderFileForDoc(doc) || doc.matched_vault_doc_id) ? 'Déposer v+1 (signé)' : 'Déposer fichier'"></span>
                                                     </button>
                                                     <a x-show="getOfficialTemplateForDoc(doc)"
                                                        :href="getAttachmentFileUrl(getOfficialTemplateForDoc(doc)?.filename, false)"
                                                        target="_blank" rel="noopener"
                                                        class="px-2.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/35 text-cyan-200 text-[11px] font-semibold whitespace-nowrap">
-                                                        ⬇ Modèle / Original
+                                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Modèle / Original
                                                     </a>
                                                     <a x-show="(getFolderFileForDoc(doc)?.download_url) || (doc.matched_vault_doc_id && !doc.access_restricted)"
                                                        :href="getFolderFileForDoc(doc)?.download_url || ('/api/documents/items/' + doc.matched_vault_doc_id + '/download')"
                                                        target="_blank" rel="noopener"
                                                        class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold whitespace-nowrap">
-                                                        👁 Voir
+                                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-eye"></use></svg> Voir
                                                     </a>
                                                     <button type="button"
                                                             x-show="doc.vault_status === 'AWAITING_VERIFICATION' && canVerifyVaultDocs && doc.matched_vault_doc_id && !doc.access_restricted"
@@ -1583,7 +1583,7 @@
                                                             x-show="canEditEvidence && (doc.access_restricted || ['MISSING_IN_VAULT', 'EXPIRED'].includes(doc.vault_status))"
                                                             @click="requestVaultDoc(doc)"
                                                             class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[11px] font-semibold whitespace-nowrap"
-                                                            x-text="doc.access_restricted ? '📩 Demander accès' : '📝 Demander'">
+                                                            x-text="doc.access_restricted ?'Demander accès':'Demander'">
                                                     </button>
                                                     <button type="button"
                                                             @click="toggleDocGuide(grp.key + '-' + dIdx)"
@@ -1615,7 +1615,7 @@
                                                         <template x-for="tpl in getDocGuide(doc).templates" :key="tpl.url">
                                                             <a :href="tpl.url" target="_blank" rel="noopener"
                                                                class="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1"
-                                                               x-text="'⬇ ' + tpl.label"></a>
+                                                               x-text="'' + tpl.label"></a>
                                                         </template>
                                                         <a x-show="getDocGuide(doc).portal_url"
                                                            :href="getDocGuide(doc).portal_url" target="_blank" rel="noopener"
@@ -2006,7 +2006,7 @@
                         <!-- SECTION 2: 3 Clickable Selling Price Scenarios + Direct Devis Download + Compact Treasury Strip -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h2 class="text-sm font-bold text-white">💰 Scénarios de Prix &amp; Marges</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg> Scénarios de Prix &amp; Marges</h2>
                                 <span class="text-[11px] text-slate-400"
                                       x-text="'Cliquez un scénario pour le devis · Base marge : ' + (commercial.margin_basis || 'SELLING_PRICE')"></span>
                             </div>
@@ -2062,7 +2062,7 @@
                                     <button type="button" @click="devisMenuOpen = !devisMenuOpen"
                                             :disabled="!!devisDownloading"
                                             class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm">
-                                        <span x-text="devisDownloading ? 'Génération…' : '📥 Télécharger le devis'">📥 Télécharger le devis</span>
+                                        <span x-text="devisDownloading ?'Génération…':'Télécharger le devis'"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Télécharger le devis</span>
                                         <span class="text-[10px] opacity-90">▾</span>
                                     </button>
                                     <div x-show="devisMenuOpen" x-cloak @click.away="devisMenuOpen = false"
@@ -2103,7 +2103,7 @@
                         <div x-show="!(pricingLimits?.bpde_lines || []).length && (commercial.line_costs || []).length > 0"
                              class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h2 class="text-sm font-bold text-white">🏭 Détail des Lignes &amp; Devis Fournisseurs (RFQ)</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-factory"></use></svg> Détail des Lignes &amp; Devis Fournisseurs (RFQ)</h2>
                                 <span class="text-[11px] text-amber-300 font-semibold"
                                       x-text="(sourcing.critical_quotes_required || []).length + ' devis critique(s) à demander'"></span>
                             </div>
@@ -2639,7 +2639,7 @@
                     <!-- TAB 4: RISQUES & PLAN D'ACTION -->
                     <section x-show="activeTab === 'risks'" x-cloak class="space-y-3">
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
-                            <h2 class="text-sm font-bold text-white">⚠️ Registre des Risques</h2>
+                            <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Registre des Risques</h2>
                             <div class="space-y-2" x-show="(report.risk_register || []).length > 0">
                                 <template x-for="rk in (report.risk_register || [])" :key="rk.risk_id">
                                     <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
@@ -2664,7 +2664,7 @@
                         <!-- Phased Action Plan & Checklist -->
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
-                                <h2 class="text-sm font-bold text-white">🗺️ Plan d'Action Structuré</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg> Plan d'Action Structuré</h2>
                                 <div class="space-y-2 text-xs">
                                     <div x-show="(actionPlan.before_internal_approval || []).length > 0">
                                         <div class="text-[10px] font-bold uppercase text-amber-300 mb-1">Avant validation interne</div>
@@ -2688,7 +2688,7 @@
                             </div>
 
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
-                                <h2 class="text-sm font-bold text-white">✅ Checklist Pré-Soumission</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-check-circle"></use></svg> Checklist Pré-Soumission</h2>
                                 <div class="space-y-1.5" x-show="(report.submission_checklist || []).length > 0">
                                     <template x-for="t in (report.submission_checklist || [])" :key="t.task_id">
                                         <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-2 text-xs">
@@ -2706,7 +2706,7 @@
                     <section x-show="activeTab === 'audit'" x-cloak class="space-y-3">
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h2 class="text-sm font-bold text-white">⚔️ Concurrence &amp; Comparables Historiques</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-swords"></use></svg> Concurrence &amp; Comparables Historiques</h2>
                                 <span class="text-[11px] text-slate-400" x-text="competition.win_probability_method"></span>
                             </div>
                             <div class="overflow-x-auto rounded-xl border border-slate-800"
@@ -2736,7 +2736,7 @@
                         <!-- Audit Switcher: 15 Sections / Markdown / Raw JSON -->
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h2 class="text-sm font-bold text-white">📚 Rapport Complet (15 Sections) &amp; Audit</h2>
+                                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg> Rapport Complet (15 Sections) &amp; Audit</h2>
                                 <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold">
                                     <button type="button" @click="auditView = 'sections'"
                                             :class="auditView === 'sections' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
@@ -2783,7 +2783,7 @@
                                 <div class="flex justify-end">
                                     <button type="button" @click="downloadJson()"
                                             class="px-3 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold">
-                                        ⬇ Télécharger JSON
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Télécharger JSON
                                     </button>
                                 </div>
                                 <pre class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-[55vh]"
@@ -2806,7 +2806,7 @@
                  class="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-[#0d111a] border border-amber-500/40 shadow-2xl overflow-hidden">
                 <div class="shrink-0 px-4 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-amber-300">📥</span>
+                        <span class="text-amber-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg></span>
                         <span class="text-xs sm:text-sm font-black text-white truncate">Dossier DCE (.ZIP) — Offre #{{ portal_id }}</span>
                     </div>
                     <button type="button" :disabled="dceUploading" @click="dceModalOpen = false"
@@ -2819,12 +2819,12 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <a x-show="dceModalUrl" :href="dceModalUrl" target="_blank" rel="noopener noreferrer"
                            class="min-h-[42px] px-3 py-2 rounded-xl border border-cyan-500/50 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors">
-                            <span>1 · 📥</span>
+                            <span>1 · <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg></span>
                             <span>Télécharger DCE (TGR) ↗</span>
                         </a>
                         <label class="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                                :class="[dceModalUrl ? '' : 'sm:col-span-2', dceUploading ? 'opacity-60 pointer-events-none' : '']">
-                            <span x-text="dceUploading ? ('⏳ ' + dceUploadPct + '% · Import…') : '2 · 📤 Importer le .ZIP DCE'"></span>
+                            <span x-text="dceUploading ? ('…'+ dceUploadPct +'% · Import…') :'2 · Importer le .ZIP DCE'"></span>
                             <input type="file" accept=".zip,application/zip" class="hidden" :disabled="dceUploading" @change="uploadDceAndRun($event)">
                         </label>
                     </div>
@@ -2897,12 +2897,12 @@
                     <label class="flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer"
                            :class="inlineVaultScope === 'vault' ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
                         <input type="radio" value="vault" x-model="inlineVaultScope" class="mt-0.5">
-                        <span><strong>🏛 Coffre permanent (réutilisable)</strong><br>Partagé automatiquement sur tous vos futurs AO et BDC.</span>
+                        <span><strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-landmark"></use></svg> Coffre permanent (réutilisable)</strong><br>Partagé automatiquement sur tous vos futurs AO et BDC.</span>
                     </label>
                     <label class="flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer"
                            :class="inlineVaultScope === 'tender' ? 'border-cyan-500/60 bg-cyan-500/10 text-cyan-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
                         <input type="radio" value="tender" x-model="inlineVaultScope" class="mt-0.5">
-                        <span><strong>📄 Spécifique à ce marché #<span x-text="portalId"></span></strong><br>Isolé à cette consultation (caution, acte d'engagement, BPDE).</span>
+                        <span><strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Spécifique à ce marché #<span x-text="portalId"></span></strong><br>Isolé à cette consultation (caution, acte d'engagement, BPDE).</span>
                     </label>
                 </div>
                 <input type="file" @change="inlineVaultFile = $event.target.files[0]" class="w-full text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-2">
@@ -2926,7 +2926,7 @@
             <div class="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 p-4 sm:p-5 space-y-4 text-xs shadow-2xl">
                 <div class="flex items-start justify-between gap-2">
                     <div>
-                        <h3 class="text-sm font-bold text-white" x-text="'✨ ' + (docWizardCtx?.label || docWizardDoc?.document_name || 'Préparer le document')"></h3>
+                        <h3 class="text-sm font-bold text-white" x-text="''+ (docWizardCtx?.label || docWizardDoc?.document_name ||'Préparer le document')"></h3>
                         <p class="text-[11px] text-slate-400 mt-0.5">Enregistré automatiquement dans le dossier dédié du marché #<span x-text="portalId"></span> (historique v1, v2…)</p>
                     </div>
                     <button type="button" @click="docWizardOpen = false" class="text-slate-400 hover:text-white text-base leading-none">✕</button>
@@ -2942,7 +2942,7 @@
                             <div class="flex items-center justify-between gap-2">
                                 <span class="font-bold text-slate-100 uppercase tracking-wider text-[10px]">1. Quel scénario de prix appliquer ?</span>
                                 <span x-show="docWizardCtx.unquoted_lines_count > 0" class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-semibold"
-                                      x-text="'⚠ ' + docWizardCtx.unquoted_lines_count + ' ligne(s) sans devis'"></span>
+                                      x-text="''+ docWizardCtx.unquoted_lines_count +'ligne(s) sans devis'"></span>
                             </div>
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" x-show="(docWizardCtx.scenarios || []).length > 0">
                                 <template x-for="sc in (docWizardCtx.scenarios || [])" :key="sc.key">
@@ -3010,25 +3010,25 @@
                             <div class="flex flex-wrap gap-2">
                                 <a :href="docWizardResult?.document?.download_url" target="_blank" rel="noopener"
                                    class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
-                                    ⬇ Télécharger le brouillon (v<span x-text="docWizardResult?.document?.version_number || 1"></span>)
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Télécharger le brouillon (v<span x-text="docWizardResult?.document?.version_number || 1"></span>)
                                 </a>
                                 <a x-show="docWizardResult?.synced_acte" :href="docWizardResult?.synced_acte?.download_url" target="_blank" rel="noopener"
                                    class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold">
-                                    ⬇ Acte d'engagement sync.
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Acte d'engagement sync.
                                 </a>
                                 <a :href="docWizardResult?.folder?.hub_url || '/documents'"
                                    class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold">
-                                    📂 Ouvrir le dossier
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-folder"></use></svg> Ouvrir le dossier
                                 </a>
                             </div>
-                            <p class="text-[10px] text-slate-300">Une fois signé et cacheté, utilisez <strong>« ⬆ Déposer v+1 (signé) »</strong> sur la ligne du document.</p>
+                            <p class="text-[10px] text-slate-300">Une fois signé et cacheté, utilisez <strong>« <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-upload"></use></svg> Déposer v+1 (signé) »</strong> sur la ligne du document.</p>
                         </div>
 
                         <div class="flex justify-end gap-2 pt-1">
                             <button type="button" @click="docWizardOpen = false" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold">Fermer</button>
                             <button type="button" @click="submitDocWizard()" :disabled="docWizardSubmitting"
                                     class="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold disabled:opacity-50 cursor-pointer"
-                                    x-text="docWizardSubmitting ? 'Génération…' : '✨ Générer &amp; enregistrer dans le dossier'"></button>
+                                    x-text="docWizardSubmitting ?'Génération…':'Générer &amp; enregistrer dans le dossier'"></button>
                         </div>
                     </div>
                 </template>

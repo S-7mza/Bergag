@@ -192,7 +192,7 @@
                                      ? 'ocr-reader-alert-high border-amber-500/40 bg-amber-500/10 text-amber-200'
                                      : 'ocr-reader-alert-medium border-slate-700 bg-slate-800/70 text-slate-300')">
                             <div class="min-w-0 leading-snug">
-                                <span class="font-bold" x-text="(al.priority === 'critical' ? '⛔ ' : (al.priority === 'high' ? '⚠️ ' : 'ℹ️ ')) + al.label"></span>
+                                <span class="font-bold" x-text="(al.priority ==='critical'?'': (al.priority ==='high'?'':'ℹ️')) + al.label"></span>
                                 <span class="opacity-90 ml-1" x-text="al.detail"></span>
                             </div>
                             <button type="button"
@@ -256,7 +256,7 @@
                     <!-- TAB 2: TABLEAUX (Real HTML tables + layout warning) -->
                     <div x-show="ocrTab === 'tables'" class="space-y-4">
                         <div class="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                            <strong>⚠️ Vérification recommandée :</strong> structure extraite automatiquement — confirmez les colonnes, unités et quantités sur le scan original à gauche.
+                            <strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Vérification recommandée :</strong> structure extraite automatiquement — confirmez les colonnes, unités et quantités sur le scan original à gauche.
                         </div>
                         <template x-for="(tbl, ti) in (docPreviewData?.tables || [])" :key="ti">
                             <div class="rounded-xl border border-slate-800 overflow-x-auto bg-slate-950/60">

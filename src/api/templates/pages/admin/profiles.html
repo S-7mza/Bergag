@@ -22,11 +22,11 @@
             <div class="flex items-center gap-2 flex-wrap shrink-0">
                 <button type="button" @click="syncSectorsDb(false)" :disabled="sectorSyncLoading"
                         class="px-3.5 py-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold shadow transition-colors">
-                    <span x-text="sectorSyncLoading ? ('⏳ Secteurs ' + sectorSyncProgress.pct + '%...') : '🔄 Synchroniser Secteurs DB'"></span>
+                    <span x-text="sectorSyncLoading ? ('Secteurs'+ sectorSyncProgress.pct +'%...') :'Synchroniser Secteurs DB'"></span>
                 </button>
                 <button type="button" @click="openArt91Modal()"
                         class="px-3.5 py-2 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold shadow transition-colors">
-                    ⚖️ Mappings Art. 91 (Annexe 4)
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Mappings Art. 91 (Annexe 4)
                 </button>
                 <button type="button" @click="openCreateModal('')"
                         class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow transition-colors">
@@ -55,7 +55,7 @@
                 <div class="flex items-center gap-2 font-mono text-[11px] shrink-0">
                     <span class="text-slate-300" x-text="(sectorSyncProgress.pct || 0) + '% · ' + (sectorSyncProgress.elapsed || '0.0s')"></span>
                     <button x-show="sectorSyncProgress.status === 'error'" type="button" @click="syncSectorsDb(false)"
-                            class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[10px]">🔄 Réessayer</button>
+                            class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[10px]"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Réessayer</button>
                     <button x-show="sectorSyncProgress.status !== 'loading'" type="button" @click="sectorSyncProgress.status = 'idle'"
                             class="text-slate-400 hover:text-white px-1">&times;</button>
                 </div>
@@ -81,12 +81,12 @@
                 <button type="button" @click="statusFilter = 'active'"
                         :class="statusFilter === 'active' ? 'bg-emerald-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'"
                         class="px-3 py-1.5 rounded-lg transition-colors">
-                    🟢 Actifs (<span x-text="activeProfilesCount"></span>)
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-check-circle"></use></svg> Actifs (<span x-text="activeProfilesCount"></span>)
                 </button>
                 <button type="button" @click="statusFilter = 'inactive'"
                         :class="statusFilter === 'inactive' ? 'bg-amber-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'"
                         class="px-3 py-1.5 rounded-lg transition-colors">
-                    ⏸ Inactifs / Réserve (<span x-text="inactiveProfilesCount"></span>)
+                    Inactifs / Réserve (<span x-text="inactiveProfilesCount"></span>)
                 </button>
             </div>
             <span x-show="statusFilter === 'inactive'" x-cloak class="text-[11px] text-amber-300/90">
@@ -115,10 +115,10 @@
                                       x-text="prof.file_name || (prof.id + '.yaml')"></span>
                                 <span class="text-[10px] px-2 py-0.5 rounded font-bold border"
                                       :class="prof.scoring_mode === 'hybrid' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'"
-                                      x-text="prof.scoring_mode === 'hybrid' ? '⚡ Hybride IA' : '📊 Cascade'"></span>
+                                      x-text="prof.scoring_mode ==='hybrid'?'Hybride IA':'Cascade'"></span>
                                 <span x-show="prof.radar?.enabled !== false"
                                       class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300"
-                                      x-text="'🎯 ' + (prof.radar?.short_label || prof.profile_name)"></span>
+                                      x-text="''+ (prof.radar?.short_label || prof.profile_name)"></span>
                             </div>
                         </div>
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 border"
@@ -148,10 +148,10 @@
                     <div class="bg-slate-900/90 rounded-lg p-2.5 border border-slate-800/80 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
                         <div class="flex items-center gap-2 font-mono">
                             <template x-if="prof.scoring_mode === 'hybrid'">
-                                <span>🧠 IA: <strong class="text-amber-300" x-text="Math.round((prof.scoring_weights?.ai_engine_weight ?? 0.5) * 100) + '%'"></strong> &bull; Cascade: <strong class="text-emerald-300" x-text="Math.round((prof.scoring_weights?.cascade_weight ?? 0.5) * 100) + '%'"></strong></span>
+                                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-brain"></use></svg> IA: <strong class="text-amber-300" x-text="Math.round((prof.scoring_weights?.ai_engine_weight ?? 0.5) * 100) + '%'"></strong> &bull; Cascade: <strong class="text-emerald-300" x-text="Math.round((prof.scoring_weights?.cascade_weight ?? 0.5) * 100) + '%'"></strong></span>
                             </template>
                             <template x-if="prof.scoring_mode !== 'hybrid'">
-                                <span>📦 Devis: <strong class="text-emerald-300" x-text="Math.round((prof.scoring_weights?.line_item_coverage ?? 0.4) * 100) + '%'"></strong> &bull; Sém.: <strong class="text-indigo-300" x-text="Math.round((prof.scoring_weights?.semantic_similarity ?? 0.3) * 100) + '%'"></strong></span>
+                                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-package"></use></svg> Devis: <strong class="text-emerald-300" x-text="Math.round((prof.scoring_weights?.line_item_coverage ?? 0.4) * 100) + '%'"></strong> &bull; Sém.: <strong class="text-indigo-300" x-text="Math.round((prof.scoring_weights?.semantic_similarity ?? 0.3) * 100) + '%'"></strong></span>
                             </template>
                         </div>
                         <span class="text-[10px] font-mono text-slate-400"
@@ -171,20 +171,20 @@
                                 type="button"
                                 @click="activateProfile(prof.id)"
                                 class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold transition-all">
-                            🎯 Opportunités
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg> Opportunités
                         </button>
                         <a x-show="prof.is_active !== false"
                            :href="'/tuner?profile=' + encodeURIComponent(prof.id)"
                            class="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition-all">
-                            🧠 Tune
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-brain"></use></svg> Tune
                         </a>
                         <button type="button" @click="openCreateModal(prof.id)"
                                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold">
-                            📄 Cloner
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Cloner
                         </button>
                         <button type="button" @click="openEditModal(prof)"
                                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold">
-                            ✏️ YAML / Params
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg> YAML / Params
                         </button>
                         <button x-show="prof.is_active !== false && prof.id !== 'special_ai_hybrid'"
                                 type="button"
@@ -192,7 +192,7 @@
                                 :disabled="saving"
                                 title="Passer ce secteur en inactif sans supprimer son YAML"
                                 class="px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[11px] font-semibold">
-                            ⏸ Désactiver
+                            Désactiver
                         </button>
                         <button x-show="!['all','it_hardware','software_data','cctv_security'].includes(prof.id)"
                                 type="button"
@@ -200,7 +200,7 @@
                                 :disabled="saving"
                                 title="Supprimer le fichier YAML"
                                 class="px-2 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] ml-auto">
-                            🗑️
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg>
                         </button>
                     </div>
                 </div>
@@ -241,7 +241,7 @@
                     </div>
                     <div>
                         <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Icône</label>
-                        <input type="text" x-model="createForm.icon" placeholder="🏷️"
+                        <input type="text" x-model="createForm.icon" placeholder=""
                                class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100 outline-none" />
                     </div>
                 </div>
@@ -259,7 +259,7 @@
                         <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Statut initial</label>
                         <label class="flex items-center gap-2 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer">
                             <input type="checkbox" x-model="createForm.is_active" class="rounded accent-emerald-500" />
-                            <span x-text="createForm.is_active ? '🟢 Actif immédiatement' : '⏸ Brouillon inactif (à activer plus tard)'"></span>
+                            <span x-text="createForm.is_active ?'Actif immédiatement':'Brouillon inactif (à activer plus tard)'"></span>
                         </label>
                     </div>
                 </div>
@@ -365,11 +365,11 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <label class="flex items-center gap-2 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer">
                             <input type="checkbox" x-model="editForm.is_active" class="rounded accent-emerald-500" />
-                            <span x-text="editForm.is_active ? '🟢 Profil Actif' : '⏸ Profil Inactif'"></span>
+                            <span x-text="editForm.is_active ?'Profil Actif':'Profil Inactif'"></span>
                         </label>
                         <label class="flex items-center gap-2 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer">
                             <input type="checkbox" x-model="editForm.radar_enabled" class="rounded accent-indigo-500" />
-                            <span>🎯 Affiché dans le Radar Art. 91</span>
+                            <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg> Affiché dans le Radar Art. 91</span>
                         </label>
                     </div>
 
@@ -453,7 +453,7 @@
         <div @click.away="art91Open = false" class="w-full max-w-3xl bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
             <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
                 <div>
-                    <h2 class="text-sm font-bold text-white">⚖️ Mappings Légaux Art. 91 (Décret 2-22-431 · Annexe 4)</h2>
+                    <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Mappings Légaux Art. 91 (Décret 2-22-431 · Annexe 4)</h2>
                     <p class="text-[11px] text-slate-400">Gérer <code class="font-mono">src/profiles/art91_mappings.yaml</code> : ordonnateurs &amp; natures officielles.</p>
                 </div>
                 <button type="button" @click="art91Open = false" class="text-slate-400 hover:text-white text-lg px-2">&times;</button>
@@ -462,22 +462,22 @@
             <div class="px-5 pt-3 flex items-center gap-2 border-b border-slate-800/80 text-xs">
                 <button type="button" @click="art91Tab = 'authorities'"
                         :class="art91Tab === 'authorities' ? 'border-b-2 border-amber-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                        class="pb-2 px-2">🏛️ Ordonnateurs (<span x-text="Object.keys(art91Authorities || {}).length"></span>)</button>
+                        class="pb-2 px-2"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-landmark"></use></svg> Ordonnateurs (<span x-text="Object.keys(art91Authorities || {}).length"></span>)</button>
                 <button type="button" @click="art91Tab = 'natures'"
                         :class="art91Tab === 'natures' ? 'border-b-2 border-emerald-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                        class="pb-2 px-2">📜 Natures Annexe 4 (<span x-text="Object.keys(art91Natures || {}).length"></span>)</button>
+                        class="pb-2 px-2"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Natures Annexe 4 (<span x-text="Object.keys(art91Natures || {}).length"></span>)</button>
                 <button type="button" @click="art91Tab = 'yaml'"
                         :class="art91Tab === 'yaml' ? 'border-b-2 border-indigo-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                        class="pb-2 px-2">📄 YAML brut</button>
+                        class="pb-2 px-2"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> YAML brut</button>
                 <button type="button" @click="art91Tab = 'requests'"
                         :class="art91Tab === 'requests' ? 'border-b-2 border-cyan-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                        class="pb-2 px-2">🤖 Demandes &amp; Prompt IA (<span x-text="art91Requests.length"></span>)</button>
+                        class="pb-2 px-2"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sparkles"></use></svg> Demandes &amp; Prompt IA (<span x-text="art91Requests.length"></span>)</button>
                 <button type="button" @click="art91Tab = 'unclassified'; loadArt91Unclassified()"
                         :class="art91Tab === 'unclassified' ? 'border-b-2 border-rose-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                        class="pb-2 px-2">📊 Rapport Non Classés (<span x-text="art91UnclassifiedStats ? art91UnclassifiedStats.distinct : '…'"></span>)</button>
+                        class="pb-2 px-2"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg> Rapport Non Classés (<span x-text="art91UnclassifiedStats ? art91UnclassifiedStats.distinct : '…'"></span>)</button>
                 <button type="button" @click="art91Tab = 'review'; loadArt91Review()"
                         :class="art91Tab === 'review' ? 'border-b-2 border-amber-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
-                        class="pb-2 px-2">⚖️ Cas Ambigus (<span x-text="art91ReviewStats ? art91ReviewItems.length : '…'"></span>)</button>
+                        class="pb-2 px-2"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Cas Ambigus (<span x-text="art91ReviewStats ? art91ReviewItems.length : '…'"></span>)</button>
             </div>
 
             <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
@@ -503,7 +503,7 @@
                             <span x-show="art91Progress.status === 'loading'" class="font-mono text-[11px] font-bold text-indigo-300" x-text="(art91Progress.pct || 0) + '%'"></span>
                             <button x-show="art91Progress.status === 'error'" type="button" @click="openArt91Modal()"
                                     class="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white text-[11px] font-bold">
-                                🔄 Réessayer
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Réessayer
                             </button>
                         </div>
                     </div>
@@ -583,7 +583,7 @@
                         <span class="text-[10px] text-slate-400">Valide le YAML, met à jour la base et invalide le cache Radar.</span>
                         <button type="button" @click="saveAndSyncArt91Mappings()" :disabled="saving"
                                 class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
-                            <span x-text="saving ? 'Traitement en cours...' : '🚀 Enregistrer YAML & Lancer Sync DB'"></span>
+                            <span x-text="saving ?'Traitement en cours...':'Enregistrer YAML & Lancer Sync DB'"></span>
                         </button>
                     </div>
                 </div>
@@ -594,7 +594,7 @@
                         <span class="text-[11px] text-slate-300" x-text="art91Requests.length + ' demande(s) consolidée(s) depuis /radar'"></span>
                         <button type="button" @click="copyArt91AiPrompt()"
                                 class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold">
-                            📋 Copier le Prompt Complet pour IA
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg> Copier le Prompt Complet pour IA
                         </button>
                     </div>
                     <div class="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 max-h-40 overflow-y-auto">
@@ -609,7 +609,7 @@
                             </div>
                         </template>
                         <div x-show="art91Requests.length === 0" class="px-3 py-3 text-center text-slate-500">
-                            Aucune demande en attente. Utilisez « ✏️ Catégorie » dans /radar → Historique Contrats.
+                            Aucune demande en attente. Utilisez « <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-pen"></use></svg> Catégorie » dans /radar → Historique Contrats.
                         </div>
                     </div>
                     <div>
@@ -627,7 +627,7 @@
                                   :class="art91UnclassifiedScope === 'closed_avis'
                                       ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
                                       : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'"
-                                  x-text="art91UnclassifiedScope === 'closed_avis' ? '📂 Avis Clôturés (Non-Actifs)' : '🏆 BDC Attribués'"></span>
+                                  x-text="art91UnclassifiedScope ==='closed_avis'?'Avis Clôturés (Non-Actifs)':'BDC Attribués'"></span>
                             <span class="text-slate-300">Couverture YAML : <strong class="text-emerald-400" x-text="(art91UnclassifiedStats?.coverage_pct ?? 0) + '%'"></strong></span>
                             <span class="text-slate-400">Classés : <strong class="text-white" x-text="art91UnclassifiedStats?.classified ?? '—'"></strong></span>
                             <span class="text-rose-300">Non classés : <strong x-text="art91UnclassifiedStats?.unclassified ?? '—'"></strong></span>
@@ -654,15 +654,15 @@
                                         ? 'bg-cyan-600 hover:bg-cyan-500 text-white border-cyan-400'
                                         : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/40'"
                                     class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border disabled:opacity-50">
-                                <span x-text="art91UnclassifiedScope === 'closed_avis' ? '🏆 Voir BDC Attribués' : '📂 Analyser Avis Clôturés (Non-Actifs)'"></span>
+                                <span x-text="art91UnclassifiedScope ==='closed_avis'?'Voir BDC Attribués':'Analyser Avis Clôturés (Non-Actifs)'"></span>
                             </button>
                             <button type="button" @click="loadArt91Unclassified(true)" :disabled="art91UnclassifiedLoading"
                                     class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold border border-slate-700 disabled:opacity-50">
-                                <span x-text="art91UnclassifiedLoading ? 'Analyse...' : '🔄 Actualiser'"></span>
+                                <span x-text="art91UnclassifiedLoading ?'Analyse...':'Actualiser'"></span>
                             </button>
                             <button type="button" @click="generateAndCopyMissingArt91Prompt()" :disabled="art91UnclassifiedLoading"
                                     class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold">
-                                <span x-text="'✨ Copier Prompt (' + (art91UnclassifiedStats?.returned ?? art91Unclassified.length) + ' / ' + (art91UnclassifiedStats?.distinct ?? '—') + ')'"></span>
+                                <span x-text="'Copier Prompt ('+ (art91UnclassifiedStats?.returned ?? art91Unclassified.length) +'/'+ (art91UnclassifiedStats?.distinct ??'—') +')'"></span>
                             </button>
                         </div>
                     </div>
@@ -682,7 +682,7 @@
                                 <span x-show="art91UnclassifiedProgress.status === 'success'"
                                       class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/25 border border-emerald-400/60 text-emerald-300 text-xs font-bold shrink-0">✓</span>
                                 <span x-show="art91UnclassifiedProgress.status === 'error'"
-                                      class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 text-xs font-bold shrink-0">⚠️</span>
+                                      class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 text-xs font-bold shrink-0"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg></span>
                                 <div class="min-w-0">
                                     <div class="font-semibold text-xs truncate" x-text="art91UnclassifiedProgress.message"></div>
                                     <div x-show="art91UnclassifiedProgress.detail" class="text-[11px] opacity-85 truncate" x-text="art91UnclassifiedProgress.detail"></div>
@@ -702,7 +702,7 @@
                                 <button x-show="art91UnclassifiedProgress.status === 'error'" type="button"
                                         @click="loadArt91Unclassified(true)"
                                         class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-sans text-[11px] font-bold">
-                                    🔄 Réessayer
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Réessayer
                                 </button>
                             </div>
                         </div>
@@ -731,7 +731,7 @@
                             <p class="text-rose-300 font-semibold" x-text="art91UnclassifiedProgress.detail || 'Une erreur est survenue pendant l’analyse.'"></p>
                             <button type="button" @click="loadArt91Unclassified(true)"
                                     class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold">
-                                🔄 Relancer l'analyse
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Relancer l'analyse
                             </button>
                         </div>
                         <template x-for="u in filteredArt91Unclassified" :key="'uncls-' + u.key">
@@ -746,15 +746,15 @@
                                         <span class="font-semibold text-slate-100" x-text="u.sample_title"></span>
                                     </div>
                                     <div x-show="u.detail_snippet" class="text-[10px] text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1"
-                                         x-text="'📋 Détail Avis : ' + u.detail_snippet"></div>
+                                         x-text="'Détail Avis :'+ u.detail_snippet"></div>
                                     <div x-show="u.miss_reason || u.nearest_code" class="flex flex-wrap items-center gap-1.5 text-[10px]">
                                         <span x-show="u.nearest_code"
                                               :class="u.nearest_confirmable === false ? 'bg-amber-500/10 border-amber-500/35 text-amber-200' : 'bg-indigo-500/15 border-indigo-500/35 text-indigo-200'"
                                               class="px-1.5 py-0.5 rounded border font-mono"
-                                              x-text="(u.nearest_confirmable === false ? '⚠️ Piste incompatible : ' : '🎯 Plus proche : ') + u.nearest_code + ' (' + (u.nearest_raw_score ?? 0) + ')'"></span>
+                                              x-text="(u.nearest_confirmable === false ?'Piste incompatible :':'Plus proche :') + u.nearest_code +'('+ (u.nearest_raw_score ?? 0) +')'"></span>
                                         <span x-show="u.miss_reason"
                                               class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200"
-                                              x-text="'❓ ' + u.miss_reason"></span>
+                                              x-text="''+ u.miss_reason"></span>
                                         <span x-show="(u.nearest_signals || []).length > 0"
                                               class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono"
                                               x-text="'Signaux: ' + (u.nearest_signals || []).join(', ')"></span>
@@ -773,7 +773,7 @@
                                         <span x-show="u.nearest_code && u.nearest_confirmable === false"
                                               class="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px]"
                                               title="Macro/action incompatible ou veto actif — enrichir le YAML au lieu de confirmer">
-                                            ⚠️ Non confirmable
+                                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Non confirmable
                                         </span>
                                         <a x-show="u.portal_id" :href="'/avis/' + u.portal_id" target="_blank"
                                            class="inline-block px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-indigo-300 text-[10px]">Avis →</a>
@@ -803,7 +803,7 @@
                         </div>
                         <button type="button" @click="loadArt91Review(true)" :disabled="art91ReviewLoading"
                                 class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">
-                            <span x-text="art91ReviewLoading ? 'Analyse...' : '🔄 Actualiser'"></span>
+                            <span x-text="art91ReviewLoading ?'Analyse...':'Actualiser'"></span>
                         </button>
                     </div>
 
@@ -822,7 +822,7 @@
                                 <span x-show="art91ReviewProgress.status === 'success'"
                                       class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/25 border border-emerald-400/60 text-emerald-300 text-xs font-bold shrink-0">✓</span>
                                 <span x-show="art91ReviewProgress.status === 'error'"
-                                      class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 text-xs font-bold shrink-0">⚠️</span>
+                                      class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 text-xs font-bold shrink-0"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg></span>
                                 <div class="min-w-0">
                                     <div class="font-semibold text-xs truncate" x-text="art91ReviewProgress.message"></div>
                                     <div x-show="art91ReviewProgress.detail" class="text-[11px] opacity-85 truncate" x-text="art91ReviewProgress.detail"></div>
@@ -842,7 +842,7 @@
                                 <button x-show="art91ReviewProgress.status === 'error'" type="button"
                                         @click="loadArt91Review(true)"
                                         class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-sans text-[11px] font-bold">
-                                    🔄 Réessayer
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Réessayer
                                 </button>
                             </div>
                         </div>
@@ -871,7 +871,7 @@
                             <p class="text-rose-300 font-semibold" x-text="art91ReviewProgress.detail || 'Une erreur est survenue pendant l’analyse.'"></p>
                             <button type="button" @click="loadArt91Review(true)"
                                     class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold">
-                                🔄 Relancer l'analyse
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Relancer l'analyse
                             </button>
                         </div>
                         <template x-for="rv in filteredArt91Review" :key="'rev-' + rv.award_id">
@@ -880,10 +880,10 @@
                                     <div class="min-w-0 flex-1 space-y-0.5">
                                         <div class="flex flex-wrap items-center gap-1.5">
                                             <span x-show="rv.match_status === 'review'" class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-mono text-[10px]">
-                                                ⚖️ Marge <span x-text="rv.margin"></span>
+                                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Marge <span x-text="rv.margin"></span>
                                             </span>
                                             <span x-show="rv.multi_nature_flag" class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 font-mono text-[10px]">
-                                                🔀 Multi-natures
+                                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg> Multi-natures
                                             </span>
                                             <span class="font-semibold text-slate-100" x-text="rv.title"></span>
                                         </div>
@@ -914,13 +914,13 @@
             <div class="px-5 py-3.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-950/70">
                 <button type="button" @click="syncArt91Db()" :disabled="saving"
                         class="px-3.5 py-2 rounded-xl bg-indigo-600/85 hover:bg-indigo-500 text-white text-xs font-bold">
-                    🔄 Synchroniser DB (sans ré-ingestion)
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Synchroniser DB (sans ré-ingestion)
                 </button>
                 <div class="flex items-center gap-2">
                     <button type="button" @click="art91Open = false" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs">Fermer</button>
                     <button type="button" @click="saveArt91Mappings()" :disabled="saving"
                             class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
-                        <span x-text="saving ? 'Enregistrement...' : '💾 Enregistrer YAML'"></span>
+                        <span x-text="saving ?'Enregistrement...':'Enregistrer YAML'"></span>
                     </button>
                 </div>
             </div>

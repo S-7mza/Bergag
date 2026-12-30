@@ -12,14 +12,30 @@
 <link rel="stylesheet" href="/static/css/public.css?v=20261230a">
 {% endblock %}
 
+{% block head_scripts %}
+<script src="/static/js/core/google_auth.js?v=20261230a" defer></script>
+{% endblock %}
+
 {% block shell %}
 <div class="pub-shell flex items-center justify-center px-4 py-10"
      x-data="{
+        authMode: 'password',
         email: '',
         password: '',
         showPassword: false,
+        otpSent: false,
+        otpCode: '',
+        otpCooldown: 0,
+        _otpTimer: null,
+        googleEnabled: false,
+        googleOnboardingToken: '',
+        googleEmail: '',
+        googleCompany: '',
+        googleSector: 'special_ai_hybrid',
+        sectors: [],
         loading: false,
         error: '',
+        info: '',
         safeNextUrl() {
             const params = new URLSearchParams(window.location.search);
             const raw = params.get('next') || '/app';
@@ -29,10 +45,41 @@
             const ok = await $store.app.initAuth();
             if (ok) {
                 window.location.href = this.safeNextUrl();
+                return;
             }
+            this.$nextTick(async () => {
+                if (window.MostacharGoogleAuth && this.$refs.googleBtnHost) {
+                    const res = await window.MostacharGoogleAuth.mountButton(this.$refs.googleBtnHost, {
+                        text: 'continue_with',
+                        locale: 'fr',
+                        onCredential: (cred) => this.submitGoogleCredential(cred),
+                    });
+                    this.googleEnabled = Boolean(res?.enabled);
+                }
+            });
+        },
+        async loadSectors() {
+            if (this.sectors.length) return;
+            try {
+                const res = await fetch('/api/auth/signup-options');
+                if (res.ok) {
+                    const d = await res.json();
+                    this.sectors = d.sectors || [];
+                    if (this.sectors.length && !this.googleSector) this.googleSector = this.sectors[0].id;
+                }
+            } catch (e) {}
+        },
+        startOtpCooldown(sec) {
+            this.otpCooldown = Math.max(0, Number(sec || 60));
+            if (this._otpTimer) clearInterval(this._otpTimer);
+            this._otpTimer = setInterval(() => {
+                if (this.otpCooldown > 0) this.otpCooldown -= 1;
+                else { clearInterval(this._otpTimer); this._otpTimer = null; }
+            }, 1000);
         },
         async submit() {
             this.error = '';
+            this.info = '';
             this.loading = true;
             try {
                 const res = await fetch('/api/auth/login', {
@@ -52,9 +99,126 @@
             } finally {
                 this.loading = false;
             }
+        },
+        async requestOtpLogin() {
+            this.error = '';
+            this.info = '';
+            const clean = (this.email || '').trim().toLowerCase();
+            if (!clean || !clean.includes('@')) {
+                this.error = 'Veuillez saisir votre adresse e-mail.';
+                return;
+            }
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/otp/login-request', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: clean }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || 'Impossible d\'envoyer le code.';
+                    return;
+                }
+                this.otpSent = true;
+                this.info = data.message || 'Un code à 6 chiffres a été envoyé à votre adresse e-mail.';
+                this.startOtpCooldown(data.retry_after || 60);
+            } catch (e) {
+                this.error = 'Erreur réseau lors de l\'envoi du code.';
+            } finally {
+                this.loading = false;
+            }
+        },
+        onOtpInput() {
+            this.otpCode = String(this.otpCode || '').replace(/\D/g, '').slice(0, 6);
+            if (this.otpCode.length === 6 && !this.loading) {
+                this.verifyOtpLogin();
+            }
+        },
+        async verifyOtpLogin() {
+            this.error = '';
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/otp/login-verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: (this.email || '').trim().toLowerCase(), code: this.otpCode }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || 'Code invalide ou expiré.';
+                    return;
+                }
+                window.BergagAPI.syncUserSession(data.user, data.token);
+                window.location.href = this.safeNextUrl();
+            } catch (e) {
+                this.error = 'Erreur réseau lors de la vérification du code.';
+            } finally {
+                this.loading = false;
+            }
+        },
+        async submitGoogleCredential(credential) {
+            this.error = '';
+            this.info = '';
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/google', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ credential }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || 'Échec de la connexion Google.';
+                    return;
+                }
+                if (data.status === 'needs_onboarding' && data.onboarding_token) {
+                    this.googleOnboardingToken = data.onboarding_token;
+                    this.googleEmail = data.email || '';
+                    this.googleCompany = data.full_name || '';
+                    await this.loadSectors();
+                    return;
+                }
+                window.BergagAPI.syncUserSession(data.user, data.token);
+                window.location.href = this.safeNextUrl();
+            } catch (e) {
+                this.error = 'Erreur réseau lors de la connexion Google.';
+            } finally {
+                this.loading = false;
+            }
+        },
+        async completeGoogleOnboarding() {
+            this.error = '';
+            if (!this.googleCompany.trim()) {
+                this.error = 'Indiquez le nom de votre entreprise.';
+                return;
+            }
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/google/complete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        onboarding_token: this.googleOnboardingToken,
+                        company_name: this.googleCompany.trim(),
+                        sector_slug: this.googleSector || 'special_ai_hybrid',
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || 'Impossible de finaliser la création du compte.';
+                    return;
+                }
+                window.BergagAPI.syncUserSession(data.user, data.token);
+                window.location.href = this.safeNextUrl();
+            } catch (e) {
+                this.error = 'Erreur réseau lors de la finalisation.';
+            } finally {
+                this.loading = false;
+            }
         }
      }">
-    <div class="pub-card w-full max-w-md rounded-2xl p-7 space-y-6">
+    <div class="pub-card w-full max-w-md rounded-2xl p-7 space-y-5">
         <div class="flex flex-col items-center text-center gap-3 pb-1">
             <div class="w-20 h-20 rounded-full p-1 bg-slate-100 dark:bg-[#0f172a] border border-emerald-500/40 shadow-lg shadow-emerald-500/10 flex items-center justify-center overflow-hidden"
                  :class="loading ? 'ring-2 ring-emerald-400/60 animate-pulse' : ''">
@@ -68,36 +232,112 @@
         </div>
 
         <div x-show="error" x-cloak role="alert" aria-live="polite" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 font-medium" x-text="error"></div>
+        <div x-show="info && !error" x-cloak class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-300 font-medium" x-text="info"></div>
 
-        <form @submit.prevent="submit()" class="space-y-4">
-            <div>
-                <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Nom d'utilisateur ou E-mail</label>
-                <input id="login-email" type="text" x-model="email" required autocomplete="username"
-                       placeholder="ex: cactus ou nom@entreprise.ma"
-                       class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors" />
+        <!-- 1-Step Google Onboarding (only for brand-new Google users) -->
+        <form x-show="googleOnboardingToken" x-cloak @submit.prevent="completeGoogleOnboarding()" class="space-y-4">
+            <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200">
+                Compte Google vérifié : <strong x-text="googleEmail"></strong>. Finalisez votre espace en 10 secondes.
             </div>
-
             <div>
-                <label for="login-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Mot de passe</label>
-                <div class="relative">
-                    <input id="login-password" :type="showPassword ? 'text' : 'password'" x-model="password" required autocomplete="current-password"
-                           placeholder="••••••••"
-                           class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors pr-20" />
-                    <button type="button" @click="showPassword = !showPassword"
-                            :aria-pressed="showPassword"
-                            :aria-label="showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
-                            class="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[44px] px-2.5 inline-flex items-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white text-xs">
-                        <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
-                    </button>
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Nom de votre entreprise</label>
+                <input type="text" x-model="googleCompany" required placeholder="Ex: Atlas Solutions SARL"
+                       class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs" />
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Secteur principal</label>
+                <select x-model="googleSector" class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs">
+                    <template x-for="sec in sectors" :key="sec.id">
+                        <option :value="sec.id" x-text="sec.name"></option>
+                    </template>
+                </select>
+            </div>
+            <button type="submit" :disabled="loading"
+                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors">
+                <span x-text="loading ? 'Création...' : 'Créer mon espace Mostachar →'"></span>
+            </button>
+        </form>
+
+        <!-- Standard Login (Google + Password / Email OTP tabs) -->
+        <div x-show="!googleOnboardingToken" class="space-y-4">
+            <div x-show="googleEnabled" x-cloak class="space-y-3">
+                <div x-ref="googleBtnHost" class="w-full flex justify-center min-h-[42px]"></div>
+                <div class="flex items-center gap-3 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
+                    <span>OU</span>
+                    <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
                 </div>
             </div>
 
-            <button type="submit" :disabled="loading"
-                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors flex items-center justify-center gap-2">
-                <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
-                <span x-text="loading ? 'Connexion...' : 'Se connecter'"></span>
-            </button>
-        </form>
+            <!-- Mode Toggle: Password vs 6-Digit Email Code -->
+            <div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-white/10 text-xs font-semibold">
+                <button type="button" @click="authMode = 'password'; error = ''; info = ''"
+                        :class="authMode === 'password' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'"
+                        class="py-1.5 rounded-lg transition-colors">Mot de passe</button>
+                <button type="button" @click="authMode = 'otp'; error = ''; info = ''"
+                        :class="authMode === 'otp' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'"
+                        class="py-1.5 rounded-lg transition-colors">Code par e-mail</button>
+            </div>
+
+            <form x-show="authMode === 'password'" @submit.prevent="submit()" class="space-y-4">
+                <div>
+                    <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Nom d'utilisateur ou E-mail</label>
+                    <input id="login-email" type="text" x-model="email" required autocomplete="username"
+                           placeholder="ex: cactus ou nom@entreprise.ma"
+                           class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors" />
+                </div>
+
+                <div>
+                    <label for="login-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Mot de passe</label>
+                    <div class="relative">
+                        <input id="login-password" :type="showPassword ? 'text' : 'password'" x-model="password" required autocomplete="current-password"
+                               placeholder="••••••••"
+                               class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors pr-20" />
+                        <button type="button" @click="showPassword = !showPassword"
+                                :aria-pressed="showPassword"
+                                :aria-label="showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
+                                class="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[44px] px-2.5 inline-flex items-center text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white text-xs">
+                            <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <button type="submit" :disabled="loading"
+                        class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors flex items-center justify-center gap-2">
+                    <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                    <span x-text="loading ? 'Connexion...' : 'Se connecter'"></span>
+                </button>
+            </form>
+
+            <!-- Passwordless 6-Digit Email OTP Form -->
+            <form x-show="authMode === 'otp'" x-cloak @submit.prevent="otpSent ? verifyOtpLogin() : requestOtpLogin()" class="space-y-4">
+                <div>
+                    <label for="login-otp-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Adresse e-mail</label>
+                    <input id="login-otp-email" type="text" inputmode="email" x-model="email" required autocomplete="email"
+                           placeholder="nom@entreprise.ma"
+                           class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs transition-colors" />
+                </div>
+
+                <div x-show="otpSent" x-cloak class="space-y-2">
+                    <label for="login-otp-code" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">Code à 6 chiffres</label>
+                    <input id="login-otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+                           x-model="otpCode" @input="onOtpInput()" placeholder="000000"
+                           class="pub-input w-full px-3.5 py-2.5 rounded-xl font-mono text-lg font-bold tracking-[0.3em] text-center" />
+                    <div class="flex justify-end">
+                        <button type="button" @click="requestOtpLogin()" :disabled="loading || otpCooldown > 0"
+                                class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50">
+                            <span x-text="otpCooldown > 0 ? ('Renvoyer dans ' + otpCooldown + 's') : 'Renvoyer un code'"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <button type="submit" :disabled="loading || (otpSent && otpCode.length !== 6)"
+                        class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors flex items-center justify-center gap-2">
+                    <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                    <span x-text="loading ? 'En cours...' : (otpSent ? 'Valider le code' : 'Recevoir un code par e-mail')"></span>
+                </button>
+            </form>
+        </div>
 
         <div class="pub-border pt-4 border-t flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
             <a href="/mot-de-passe-oublie" class="hover:text-slate-900 dark:hover:text-white transition-colors">Mot de passe oublié ?</a>

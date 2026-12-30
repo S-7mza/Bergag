@@ -50,7 +50,7 @@
                  class="w-8 h-8 rounded-full object-cover shrink-0 ring-1 ring-emerald-500/35">
             <div class="min-w-0">
                 <div class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>🔒 Fiche Observatoire Partagée &middot; Lecture Seule</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg> Fiche Observatoire Partagée &middot; Lecture Seule</span>
                 </div>
                 <div class="text-[11px] text-slate-400 truncate"
                      x-text="shareMeta?.label ? (shareMeta.label + (expiresText ? ' · Expire le ' + expiresText : '')) : (expiresText ? 'Expire le ' + expiresText : 'Accès sécurisé temporaire')"></div>
@@ -60,11 +60,11 @@
             <button type="button" @click="toggleTheme()"
                     aria-label="Basculer thème clair ou sombre"
                     class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-semibold text-slate-200 transition-colors"
-                    x-text="theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'"></button>
+                    x-text="theme ==='dark'?'Clair':'Sombre'"></button>
             <template x-if="loaded && !blockedReason && !needsPin && canExportPdf">
                 <a :href="pdfUrl"
                    class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors">
-                    <span>📄</span> <span>Télécharger PDF A4</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg></span> <span>Télécharger PDF A4</span>
                 </a>
             </template>
         </div>
@@ -72,7 +72,7 @@
 
     <!-- Expired / Revoked / Not Found -->
     <div x-show="blockedReason" x-cloak class="rounded-2xl bg-slate-900 border border-rose-500/30 p-8 text-center space-y-2">
-        <div class="text-2xl">🔐</div>
+        <div class="text-2xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-key"></use></svg></div>
         <h1 class="text-base font-bold text-white" x-text="blockedTitle"></h1>
         <p class="text-xs text-slate-400 max-w-md mx-auto" x-text="blockedDetail"></p>
     </div>
@@ -80,7 +80,7 @@
     <!-- PIN Gate -->
     <div x-show="needsPin && !blockedReason" x-cloak class="max-w-sm mx-auto rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-xl">
         <div class="text-center space-y-1">
-            <div class="text-2xl">🔑</div>
+            <div class="text-2xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-key"></use></svg></div>
             <h1 class="text-sm font-bold text-white">Code PIN requis</h1>
             <p class="text-xs text-slate-400">Saisissez le code PIN communiqué pour consulter cette fiche 360°.</p>
         </div>
@@ -110,7 +110,7 @@
                     <div class="flex items-start gap-3 min-w-0">
                         <div class="w-11 h-11 rounded-xl flex items-center justify-center font-mono text-sm font-black shrink-0"
                              :class="isBuyer ? 'bg-gradient-to-br from-emerald-500/20 to-teal-500/20 border border-emerald-500/35 text-emerald-300' : 'bg-gradient-to-br from-indigo-500/20 to-cyan-500/20 border border-indigo-500/35 text-indigo-300'"
-                             x-text="isBuyer ? '🏛️' : companyInitials(shareMeta?.entity_name)"></div>
+                             x-text="isBuyer ?'': companyInitials(shareMeta?.entity_name)"></div>
                         <div class="min-w-0 space-y-1">
                             <div class="flex flex-wrap items-center gap-1.5">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
@@ -298,15 +298,15 @@
                 <!-- Chart A: 12-Month Cadence -->
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 flex flex-col justify-between space-y-3">
                     <div class="flex items-center justify-between gap-2">
-                        <h2 class="text-xs font-bold text-white">📅 Activité Mensuelle</h2>
+                        <h2 class="text-xs font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-calendar"></use></svg> Activité Mensuelle</h2>
                         <div class="flex items-center gap-1.5">
                             <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold">
                                 <button type="button" @click="chartMetric = 'count'"
                                         :class="chartMetric === 'count' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'"
-                                        class="px-1.5 py-0.5 rounded transition-colors">📊 Nb</button>
+                                        class="px-1.5 py-0.5 rounded transition-colors"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg> Nb</button>
                                 <button type="button" @click="chartMetric = 'mad'"
                                         :class="chartMetric === 'mad' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
-                                        class="px-1.5 py-0.5 rounded transition-colors">💰 DH</button>
+                                        class="px-1.5 py-0.5 rounded transition-colors"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg> DH</button>
                             </div>
                             <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold"
                                   x-text="'T4 : ' + (chartMetric === 'count' ? (profile.monthly_trend?.q4_count_pct ?? profile.monthly_trend?.q4_share_pct ?? 0) : (profile.monthly_trend?.q4_mad_pct ?? profile.monthly_trend?.q4_share_pct ?? 0)) + '%'"></span>
@@ -341,7 +341,7 @@
                 <!-- Chart B: Ticket Size Distribution -->
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
                     <div class="flex items-center justify-between gap-2">
-                        <h2 class="text-xs font-bold text-white">💰 Tranches de Montants</h2>
+                        <h2 class="text-xs font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg> Tranches de Montants</h2>
                         <span class="text-[10px] font-mono text-slate-400"
                               x-text="profile.price_corridor?.min_mad ? (fmtMad(profile.price_corridor.min_mad) + ' – ' + fmtMad(profile.price_corridor.max_mad)) : 'Montants N/P'"></span>
                     </div>
@@ -370,7 +370,7 @@
                 <!-- Chart C: Sector Breakdown (Clickable) -->
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
                     <div class="flex items-center justify-between gap-2">
-                        <h2 class="text-xs font-bold text-white" x-text="isBuyer ? '🧭 Secteurs d\'Achat' : '🧭 Spécialisation Secteurs'"></h2>
+                        <h2 class="text-xs font-bold text-white" x-text="isBuyer ?'Secteurs d\'Achat':'Spécialisation Secteurs'"></h2>
                         <span class="text-[10px] text-slate-400">Cliquer pour filtrer</span>
                     </div>
                     <div class="space-y-2 max-h-44 overflow-y-auto pr-1">
@@ -415,7 +415,7 @@
                     <template x-if="activeSourceType === 'ao'">
                         <div class="space-y-2.5">
                             <div class="flex items-center justify-between gap-2">
-                                <h2 class="text-xs font-bold text-white">📉 Distribution Décotes AO vs Est. MO</h2>
+                                <h2 class="text-xs font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trending-down"></use></svg> Distribution Décotes AO vs Est. MO</h2>
                                 <span x-show="profile.ao_analytics?.discount_stats?.sample_size > 0"
                                       class="px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono text-[10px] font-bold"
                                       x-text="profile.ao_analytics.discount_stats.under_est_pct + '% sous Est.'"></span>
@@ -442,7 +442,7 @@
                     <template x-if="activeSourceType !== 'ao'">
                         <div class="space-y-2.5">
                             <div class="flex items-center justify-between gap-2">
-                                <h2 class="text-xs font-bold text-white">⚖️ Répartition selon Nombre de Devis</h2>
+                                <h2 class="text-xs font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Répartition selon Nombre de Devis</h2>
                                 <span x-show="profile.price_compression_pct !== null && profile.price_compression_pct !== undefined"
                                       class="px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold"
                                       :class="(profile.price_compression_pct || 0) <= -10
@@ -476,7 +476,7 @@
                     <template x-if="!isBuyer">
                         <div class="space-y-2.5">
                             <div class="flex items-center justify-between gap-2">
-                                <h2 class="text-xs font-bold text-white">📈 Trajectoire Pluriannuelle</h2>
+                                <h2 class="text-xs font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trending-up"></use></svg> Trajectoire Pluriannuelle</h2>
                                 <div class="flex items-center gap-1.5">
                                     <span x-show="profile.yearly_trend?.yoy_delta_pct !== null && profile.yearly_trend?.yoy_delta_pct !== undefined"
                                           class="px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold"
@@ -509,7 +509,7 @@
                     <template x-if="isBuyer">
                         <div class="space-y-2.5">
                             <div class="flex items-center justify-between gap-2">
-                                <h2 class="text-xs font-bold text-white">🔓 Consultations Ouvertes en Cours</h2>
+                                <h2 class="text-xs font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg> Consultations Ouvertes en Cours</h2>
                                 <span class="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-mono text-[10px] font-bold"
                                       x-text="(profile.active_tenders || []).length + ' active(s)'"></span>
                             </div>
@@ -540,21 +540,21 @@
                         <button type="button" @click="subTab = 'partners'"
                                 :class="subTab === 'partners' || (!isBuyer && subTab === 'winners') || (isBuyer && subTab === 'winners') ? (isBuyer ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white') : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                 class="px-3 py-1.5 rounded-xl whitespace-nowrap"
-                                x-text="isBuyer ? ('🏆 Titulaires Gagnants (' + (profile.top_winners || []).length + ')') : ('🏛️ Acheteurs Clients (' + (profile.top_client_buyers_detail || []).length + ')')"></button>
+                                x-text="isBuyer ? ('Titulaires Gagnants ('+ (profile.top_winners || []).length +')') : ('Acheteurs Clients ('+ (profile.top_client_buyers_detail || []).length +')')"></button>
                         <button type="button" x-show="isBuyer && activeSourceType !== 'ao' && shareMeta?.include_art91 !== false" @click="subTab = 'art91'"
                                 :class="subTab === 'art91' ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                 class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                            ⚖️ Plafonds Art. 91 (<span x-text="buyerArt91Lines.length"></span>)
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-scale"></use></svg> Plafonds Art. 91 (<span x-text="buyerArt91Lines.length"></span>)
                         </button>
                         <button type="button" @click="subTab = 'contracts'"
                                 :class="subTab === 'contracts' ? (isBuyer ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white') : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                 class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                            📜 Historique Contrats (<span x-text="filteredContracts.length"></span>)
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Historique Contrats (<span x-text="filteredContracts.length"></span>)
                         </button>
                         <button type="button" x-show="!isBuyer" @click="subTab = 'rivals'"
                                 :class="subTab === 'rivals' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                 class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                            ⚔️ Rivaux Directs (<span x-text="(profile.rivals_summary || []).length"></span>)
+                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-swords"></use></svg> Rivaux Directs (<span x-text="(profile.rivals_summary || []).length"></span>)
                         </button>
                     </div>
 
@@ -569,13 +569,13 @@
                         </div>
                         <div class="inline-flex items-center gap-0.5 rounded-lg bg-slate-950/90 border border-slate-800 p-0.5 select-none">
                             <button type="button" @click="setAwardSort('date')" :class="awardSort === 'date' ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md whitespace-nowrap">
-                                🕒 Date <span x-show="awardSort === 'date'" x-text="awardSortDir === 'desc' ? '↓' : '↑'"></span>
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg> Date <span x-show="awardSort === 'date'" x-text="awardSortDir === 'desc' ? '↓' : '↑'"></span>
                             </button>
                             <button type="button" @click="setAwardSort('amount')" :class="awardSort === 'amount' ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md whitespace-nowrap">
-                                💰 Montant <span x-show="awardSort === 'amount'" x-text="awardSortDir === 'desc' ? '↓' : '↑'"></span>
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg> Montant <span x-show="awardSort === 'amount'" x-text="awardSortDir === 'desc' ? '↓' : '↑'"></span>
                             </button>
                             <button type="button" @click="setAwardSort('devis')" :class="awardSort === 'devis' ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md whitespace-nowrap">
-                                🎯 Devis <span x-show="awardSort === 'devis'" x-text="awardSortDir === 'asc' ? '↑' : '↓'"></span>
+                                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg> Devis <span x-show="awardSort === 'devis'" x-text="awardSortDir === 'asc' ? '↑' : '↓'"></span>
                             </button>
                         </div>
                         <button type="button" x-show="sectorFilter !== 'all'" @click="sectorFilter = 'all'"
@@ -692,7 +692,7 @@
                                                         x-show="(bdc.line_items_preview || []).length > 0 || bdc.detail_snippet"
                                                         @click="toggleBdcLines('art91-' + lIdx + '-' + bIdx)"
                                                         class="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 text-[10px] font-semibold"
-                                                        x-text="(expandedBdcLines['art91-' + lIdx + '-' + bIdx] ? '− ' : '+ ') + '📋 Détail lignes'"></button>
+                                                        x-text="(expandedBdcLines['art91-'+ lIdx +'-'+ bIdx] ?'−':'+') +'Détail lignes'"></button>
                                             </div>
                                             <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="fmtMad(bdc.amount_ttc)"></span>
                                         </div>

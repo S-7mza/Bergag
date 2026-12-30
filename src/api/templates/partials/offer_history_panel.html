@@ -163,7 +163,7 @@
                                     <div class="text-cyan-200" x-text="'Δ ' + d"></div>
                                 </template>
                                 <template x-for="mm in (ev.internal_mismatches || [])" :key="mm">
-                                    <div class="text-amber-300" x-text="'⚠ ' + mm"></div>
+                                    <div class="text-amber-300" x-text="''+ mm"></div>
                                 </template>
                                 <div x-show="ev.motive_text" class="italic text-slate-400" x-text="ev.motive_text"></div>
                             </div>

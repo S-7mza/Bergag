@@ -1,0 +1,355 @@
+<!-- Persistent Deferred 12h Email OTP Verification Bar + Post-12h Soft-Lock Modal -->
+<div x-data="{
+        user: null,
+        code: '',
+        submitting: false,
+        resending: false,
+        cooldown: 0,
+        error: '',
+        info: '',
+        editEmailOpen: false,
+        newEmail: '',
+        savingEmail: false,
+        secondsLeft: null,
+        _timer: null,
+        _cooldownTimer: null,
+        get isVisible() {
+            return Boolean(this.user && this.user.email && this.user.email_verified === false);
+        },
+        get isLocked() {
+            if (!this.isVisible) return false;
+            if (this.user.verification_locked) return true;
+            return this.secondsLeft !== null && this.secondsLeft <= 0;
+        },
+        get formattedCountdown() {
+            if (this.secondsLeft === null || this.secondsLeft <= 0) return '0 min';
+            const hrs = Math.floor(this.secondsLeft / 3600);
+            const mins = Math.floor((this.secondsLeft % 3600) / 60);
+            if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+            const secs = this.secondsLeft % 60;
+            return `${mins}m ${String(secs).padStart(2, '0')}s`;
+        },
+        _syncUser(u) {
+            if (!u || !u.email) {
+                this.user = null;
+                this.secondsLeft = null;
+                return;
+            }
+            this.user = u;
+            this.newEmail = u.email || '';
+            if (u.email_verified === false && u.verification_deadline_at) {
+                const ms = Date.parse(u.verification_deadline_at) - Date.now();
+                this.secondsLeft = Math.max(0, Math.floor(ms / 1000));
+            } else if (typeof u.verification_seconds_remaining === 'number') {
+                this.secondsLeft = Math.max(0, u.verification_seconds_remaining);
+            } else {
+                this.secondsLeft = null;
+            }
+        },
+        async refreshMe() {
+            const tok = localStorage.getItem('bergag_token') || '';
+            if (!tok) {
+                try {
+                    const cached = JSON.parse(localStorage.getItem('bergag_user') || 'null');
+                    if (cached && cached.email_verified === false) this._syncUser(cached);
+                } catch (e) {}
+            }
+            try {
+                const headers = tok ? { 'Authorization': 'Bearer ' + tok } : {};
+                const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
+                if (res.ok) {
+                    const data = await res.json();
+                    this._syncUser(data);
+                    try { localStorage.setItem('bergag_user', JSON.stringify(data)); } catch (e) {}
+                }
+            } catch (e) {}
+        },
+        onCodeInput() {
+            this.code = String(this.code || '').replace(/\D/g, '').slice(0, 6);
+            this.error = '';
+            if (this.code.length === 6 && !this.submitting) {
+                this.verifyCode();
+            }
+        },
+        async verifyCode() {
+            const clean = String(this.code || '').replace(/\D/g, '');
+            if (clean.length !== 6) {
+                this.error = 'Saisissez les 6 chiffres reçus par e-mail.';
+                return;
+            }
+            const wasLocked = this.isLocked;
+            this.submitting = true;
+            this.error = '';
+            this.info = '';
+            try {
+                const tok = localStorage.getItem('bergag_token') || '';
+                const res = await fetch('/api/auth/otp/verify-email', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}),
+                    },
+                    body: JSON.stringify({ code: clean }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = (typeof data.detail === 'string' ? data.detail : data.detail?.message) || 'Code invalide ou expiré.';
+                    return;
+                }
+                if (data.user) {
+                    this._syncUser(data.user);
+                    window.BergagAPI?.syncUserSession?.(data.user);
+                    if (window.Alpine?.store?.('app')) {
+                        Alpine.store('app').currentUser = data.user;
+                        Alpine.store('app').showToast?.('Adresse e-mail vérifiée !', 'success');
+                    } else if (window.__BERGAG_SHOW_TOAST__) {
+                        window.__BERGAG_SHOW_TOAST__('Adresse e-mail vérifiée !', 'success');
+                    }
+                    window.dispatchEvent(new CustomEvent('bergag:user-updated', { detail: { user: data.user } }));
+                }
+                this.code = '';
+                if (wasLocked) {
+                    window.location.reload();
+                }
+            } catch (e) {
+                this.error = 'Erreur réseau lors de la vérification.';
+            } finally {
+                this.submitting = false;
+            }
+        },
+        startCooldown(sec) {
+            this.cooldown = Math.max(0, Number(sec || 60));
+            if (this._cooldownTimer) clearInterval(this._cooldownTimer);
+            this._cooldownTimer = setInterval(() => {
+                if (this.cooldown > 0) this.cooldown -= 1;
+                else { clearInterval(this._cooldownTimer); this._cooldownTimer = null; }
+            }, 1000);
+        },
+        async resendCode() {
+            if (this.resending || this.cooldown > 0) return;
+            this.resending = true;
+            this.error = '';
+            this.info = '';
+            try {
+                const tok = localStorage.getItem('bergag_token') || '';
+                const res = await fetch('/api/auth/otp/resend-verification', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: tok ? { 'Authorization': 'Bearer ' + tok } : {},
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = (typeof data.detail === 'string' ? data.detail : data.detail?.message) || 'Impossible de renvoyer le code.';
+                    return;
+                }
+                this.info = data.message || 'Nouveau code envoyé par e-mail.';
+                this.startCooldown(data.retry_after || 60);
+            } catch (e) {
+                this.error = 'Erreur réseau lors de l\'envoi.';
+            } finally {
+                this.resending = false;
+            }
+        },
+        async saveNewEmail() {
+            const cleaned = (this.newEmail || '').trim().toLowerCase();
+            if (!cleaned || !cleaned.includes('@')) {
+                this.error = 'Saisissez une adresse e-mail valide.';
+                return;
+            }
+            this.savingEmail = true;
+            this.error = '';
+            this.info = '';
+            try {
+                const tok = localStorage.getItem('bergag_token') || '';
+                const res = await fetch('/api/auth/me/change-unverified-email', {
+                    method: 'PATCH',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}),
+                    },
+                    body: JSON.stringify({ email: cleaned }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = (typeof data.detail === 'string' ? data.detail : data.detail?.message) || 'Impossible de modifier l\'e-mail.';
+                    return;
+                }
+                if (data.user) {
+                    this._syncUser(data.user);
+                    window.BergagAPI?.syncUserSession?.(data.user, data.token || null);
+                    if (window.Alpine?.store?.('app')) {
+                        Alpine.store('app').currentUser = data.user;
+                    }
+                }
+                this.editEmailOpen = false;
+                this.code = '';
+                this.info = data.message || 'E-mail corrigé et nouveau code envoyé.';
+                this.startCooldown(60);
+            } catch (e) {
+                this.error = 'Erreur réseau lors de la mise à jour.';
+            } finally {
+                this.savingEmail = false;
+            }
+        },
+        async logoutNow() {
+            try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) {}
+            try {
+                localStorage.removeItem('bergag_token');
+                localStorage.removeItem('bergag_user');
+            } catch (e) {}
+            window.location.href = '/connexion';
+        },
+        init() {
+            try {
+                const cached = JSON.parse(localStorage.getItem('bergag_user') || 'null');
+                if (cached && cached.email_verified === false) this._syncUser(cached);
+            } catch (e) {}
+            this.refreshMe();
+            window.addEventListener('bergag:auth-success', (ev) => {
+                if (ev?.detail?.user) this._syncUser(ev.detail.user);
+            });
+            window.addEventListener('bergag:user-updated', (ev) => {
+                if (ev?.detail?.user) this._syncUser(ev.detail.user);
+            });
+            this._timer = setInterval(() => {
+                if (this.secondsLeft !== null && this.secondsLeft > 0) {
+                    this.secondsLeft -= 1;
+                }
+            }, 1000);
+        }
+     }"
+     x-show="isVisible"
+     x-cloak
+     class="no-print">
+
+    <!-- State A: Non-blocking live 12h verification bar -->
+    <div x-show="isVisible && !isLocked"
+         class="bg-amber-950/95 border-b border-amber-500/35 text-amber-100 px-3.5 sm:px-6 py-2">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                <span class="leading-snug">
+                    <strong class="font-semibold text-white">Vérifiez votre e-mail</strong>
+                    <span class="text-amber-200/90" x-text="'(' + (user?.email || '') + ')'"></span>
+                    <span x-show="secondsLeft !== null" class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 font-mono text-[10px] font-bold text-amber-200 tabular-nums"
+                          x-text="'Reste ' + formattedCountdown"></span>
+                </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <form @submit.prevent="verifyCode()" class="flex items-center gap-1.5">
+                    <input type="text"
+                           inputmode="numeric"
+                           autocomplete="one-time-code"
+                           maxlength="6"
+                           x-model="code"
+                           @input="onCodeInput()"
+                           placeholder="Code 6 chiffres"
+                           aria-label="Code de vérification à 6 chiffres"
+                           class="w-32 px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-amber-400/40 text-white font-mono text-xs tracking-[0.2em] text-center placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/80" />
+                    <button type="submit"
+                            :disabled="submitting || code.length !== 6"
+                            class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs transition-colors whitespace-nowrap">
+                        <span x-text="submitting ? '...' : 'Valider'"></span>
+                    </button>
+                </form>
+
+                <button type="button"
+                        @click="resendCode()"
+                        :disabled="resending || cooldown > 0"
+                        class="px-2.5 py-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 text-amber-100 font-medium text-[11px] whitespace-nowrap transition-colors">
+                    <span x-text="cooldown > 0 ? ('Renvoyer (' + cooldown + 's)') : (resending ? 'Envoi...' : 'Renvoyer')"></span>
+                </button>
+
+                <button type="button"
+                        @click="editEmailOpen = !editEmailOpen; error = ''; info = ''"
+                        class="text-[11px] underline text-amber-200 hover:text-white whitespace-nowrap">
+                    Corriger l'e-mail
+                </button>
+            </div>
+        </div>
+
+        <!-- Inline email typo correction -->
+        <div x-show="editEmailOpen" x-cloak class="max-w-7xl mx-auto mt-2 pt-2 border-t border-amber-500/25 flex flex-wrap items-center gap-2 text-xs">
+            <input type="email" x-model="newEmail" placeholder="nouveau@entreprise.ma"
+                   class="w-64 max-w-full px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-amber-400/40 text-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-400/80" />
+            <button type="button" @click="saveNewEmail()" :disabled="savingEmail"
+                    class="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs disabled:opacity-50">
+                <span x-text="savingEmail ? 'Mise à jour...' : 'Enregistrer & envoyer le code'"></span>
+            </button>
+            <button type="button" @click="editEmailOpen = false" class="text-[11px] text-amber-200 hover:text-white">Annuler</button>
+        </div>
+
+        <div x-show="error || info" x-cloak class="max-w-7xl mx-auto mt-1.5 text-[11px] font-medium"
+             :class="error ? 'text-rose-300' : 'text-emerald-300'"
+             x-text="error || info"></div>
+    </div>
+
+    <!-- State B: Post-12h Soft-Lock Blocking Overlay -->
+    <div x-show="isLocked"
+         role="dialog"
+         aria-modal="true"
+         aria-label="Validation de l'adresse e-mail requise"
+         class="fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="w-full max-w-md rounded-2xl bg-[#11141b] border border-white/15 shadow-2xl p-6 space-y-4 text-slate-100">
+            <div class="space-y-1.5">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-[11px] font-bold text-amber-300">
+                    Validation requise · Délai 12h expiré
+                </span>
+                <h2 class="text-lg font-bold text-white">Activez votre compte Mostachar</h2>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Pour protéger votre espace et débloquer l'accès complet, saisissez le code à 6 chiffres envoyé à
+                    <strong class="text-white" x-text="user?.email"></strong>.
+                </p>
+            </div>
+
+            <div x-show="error" x-cloak role="alert" class="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200 font-medium" x-text="error"></div>
+            <div x-show="info && !error" x-cloak class="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 font-medium" x-text="info"></div>
+
+            <form @submit.prevent="verifyCode()" class="space-y-3">
+                <input type="text"
+                       inputmode="numeric"
+                       autocomplete="one-time-code"
+                       maxlength="6"
+                       x-model="code"
+                       @input="onCodeInput()"
+                       placeholder="000000"
+                       aria-label="Code à 6 chiffres"
+                       class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-white/15 text-white font-mono text-2xl font-bold tracking-[0.35em] text-center focus:outline-none focus:ring-2 focus:ring-emerald-400/80" />
+                <button type="submit"
+                        :disabled="submitting || code.length !== 6"
+                        class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm transition-colors">
+                    <span x-text="submitting ? 'Vérification...' : 'Débloquer mon compte'"></span>
+                </button>
+            </form>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <button type="button" @click="resendCode()" :disabled="resending || cooldown > 0"
+                        class="text-emerald-400 hover:text-emerald-300 font-semibold disabled:opacity-50">
+                    <span x-text="cooldown > 0 ? ('Renvoyer dans ' + cooldown + 's') : (resending ? 'Envoi...' : 'Renvoyer un nouveau code')"></span>
+                </button>
+                <button type="button" @click="editEmailOpen = !editEmailOpen; error = ''; info = ''"
+                        class="text-slate-300 hover:text-white underline">
+                    Corriger mon e-mail
+                </button>
+            </div>
+
+            <div x-show="editEmailOpen" x-cloak class="pt-2 border-t border-white/10 space-y-2">
+                <input type="email" x-model="newEmail" placeholder="nom@entreprise.ma"
+                       class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-400/80" />
+                <button type="button" @click="saveNewEmail()" :disabled="savingEmail"
+                        class="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs disabled:opacity-50">
+                    <span x-text="savingEmail ? 'Mise à jour...' : 'Mettre à jour l\'e-mail et envoyer un code'"></span>
+                </button>
+            </div>
+
+            <div class="pt-2 border-t border-white/10 flex justify-end">
+                <button type="button" @click="logoutNow()" class="text-xs text-slate-400 hover:text-rose-300">
+                    Se déconnecter
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

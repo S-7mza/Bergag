@@ -30,10 +30,10 @@
             <div class="flex items-center gap-1 shrink-0">
                 <button type="button" @click="submitAlignmentVote(tender?.portal_id, true)"
                         :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned' ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-950 text-slate-300 border border-slate-700 hover:border-emerald-500/50'"
-                        class="px-1.5 py-0.5 rounded-md text-[10px] leading-tight transition-colors" title="Pertinent pour votre profil (Oui)">👍 Oui</button>
+                        class="px-1.5 py-0.5 rounded-md text-[10px] leading-tight transition-colors" title="Pertinent pour votre profil (Oui)"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-check"></use></svg> Oui</button>
                 <button type="button" @click="submitAlignmentVote(tender?.portal_id, false)"
                         :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? 'bg-rose-500 text-white font-extrabold' : 'bg-slate-950 text-slate-300 border border-slate-700 hover:border-rose-500/50'"
-                        class="px-1.5 py-0.5 rounded-md text-[10px] leading-tight transition-colors" title="Hors profil (Non)">👎 Non</button>
+                        class="px-1.5 py-0.5 rounded-md text-[10px] leading-tight transition-colors" title="Hors profil (Non)"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg> Non</button>
             </div>
         </div>
 
@@ -47,7 +47,7 @@
                         : (ocrStatus?.status === 'needs_ocr_unavailable'
                             ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
                             : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-slate-700'))">
-            <span class="shrink-0" x-text="ocrStatus?.status === 'ready' ? '✓' : (ocrStatus?.status === 'running' ? '⏳' : (ocrStatus?.status === 'needs_ocr_unavailable' ? '⚠️' : '📎'))"></span>
+            <span class="shrink-0" x-text="ocrStatus?.status ==='ready'?'✓': (ocrStatus?.status ==='running'?'…': (ocrStatus?.status ==='needs_ocr_unavailable'?'':''))"></span>
             <span class="truncate font-semibold"
                   x-text="ocrStatus?.status === 'ready'
                       ? ((ocrStatus.ocr_applied ? 'OCR ' : 'Texte PDF ') + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
@@ -64,7 +64,7 @@
                 :class="similarAwards?.price_estimation?.sample_size > 0 || buyerArt91Hint?.found
                     ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
                     : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-slate-700'">
-            <span class="shrink-0" x-text="(similarAwards?.price_estimation?.sample_size > 0 || buyerArt91Hint?.found) ? '✓' : '📊'"></span>
+            <span class="shrink-0" x-text="(similarAwards?.price_estimation?.sample_size > 0 || buyerArt91Hint?.found) ?'✓':''"></span>
             <span class="truncate font-semibold"
                   x-text="(similarAwards?.price_estimation?.median_mad ?? similarAwards?.price_estimation?.median_amount_mad)
                       ? ('Méd. ' + Math.round(similarAwards.price_estimation.median_mad ?? similarAwards.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH')
@@ -77,7 +77,7 @@
                 :class="aoPromptText
                     ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200'
                     : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-indigo-500/30'">
-            <span class="shrink-0" x-text="aoPromptLoading ? '⏳' : (aoPromptText ? '✨' : '🪄')"></span>
+            <span class="shrink-0" x-text="aoPromptLoading ?'…': (aoPromptText ?'':'')"></span>
             <span class="truncate font-semibold"
                   x-text="aoPromptLoading
                       ? 'Génération...'

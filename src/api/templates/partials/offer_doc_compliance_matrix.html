@@ -159,7 +159,7 @@
                         <td class="py-2 pr-3 text-slate-300 whitespace-nowrap" x-text="stageFr(row.required_stage)"></td>
                         <td class="py-2 pr-3 text-slate-400" x-text="row.entity_scope"></td>
                         <td class="py-2 pr-3 text-slate-300">
-                            <div x-show="row.access_restricted" class="text-[11px] text-amber-300 font-semibold">🔒 Accès restreint (RH / Finance)</div>
+                            <div x-show="row.access_restricted" class="text-[11px] text-amber-300 font-semibold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg> Accès restreint (RH / Finance)</div>
                             <div x-show="!row.access_restricted" x-text="row.matched_document_title || '—'"></div>
                             <div x-show="row.document_issue_date || row.document_expiry_condition" class="text-[10px] text-slate-500 font-mono"
                                  x-text="(row.document_issue_date ? 'Ém: ' + row.document_issue_date : '') + (row.document_expiry_condition ? ' · ' + row.document_expiry_condition : '')"></div>
@@ -207,12 +207,12 @@
                 <label class="flex items-start gap-2 p-2 rounded-lg border cursor-pointer"
                        :class="uploadScope === 'vault' ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
                     <input type="radio" value="vault" x-model="uploadScope" class="mt-0.5">
-                    <span><strong>🏛 Coffre permanent (recommandé pour attestations/statuts/CV)</strong><br>Réutilisable automatiquement sur tous vos futurs AO/BDC.</span>
+                    <span><strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-landmark"></use></svg> Coffre permanent (recommandé pour attestations/statuts/CV)</strong><br>Réutilisable automatiquement sur tous vos futurs AO/BDC.</span>
                 </label>
                 <label class="flex items-start gap-2 p-2 rounded-lg border cursor-pointer"
                        :class="uploadScope === 'tender' ? 'border-cyan-500/60 bg-cyan-500/10 text-cyan-100' : 'border-slate-800 bg-slate-950 text-slate-400'">
                     <input type="radio" value="tender" x-model="uploadScope" class="mt-0.5">
-                    <span><strong>📄 Spécifique à ce marché #{{ portal_id }}</strong><br>Isolé à cette consultation (caution, acte d'engagement, BPDE signé).</span>
+                    <span><strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Spécifique à ce marché #{{ portal_id }}</strong><br>Isolé à cette consultation (caution, acte d'engagement, BPDE signé).</span>
                 </label>
             </div>
             <input type="file" @change="uploadFile = $event.target.files[0]" class="w-full text-slate-300">

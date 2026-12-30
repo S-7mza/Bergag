@@ -11,7 +11,7 @@
     <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-6">
         <div>
             <div class="flex items-center gap-2">
-                <span class="text-xl">💰</span>
+                <span class="text-xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-coins"></use></svg></span>
                 <h1 class="text-base font-bold text-white">Simulateur de Prix &amp; Chiffrage de Marge — Décret 2-22-431</h1>
             </div>
             <p class="text-xs text-slate-400 mt-1">Établissez votre corridor de prix, ajustez votre marge brute et vérifiez la conformité au plafond légal de 500 000 DH (Article 91)</p>
@@ -75,14 +75,14 @@
                         <span class="text-[10px] text-slate-500 uppercase font-bold block">Plafond BDC Art. 91</span>
                         <span class="text-lg font-mono font-black text-slate-200 mt-1 block">500 000 DH</span>
                         <span class="text-[10px] font-bold" :class="studioRecommendedBid <= 500000 ? 'text-emerald-400' : 'text-rose-400'"
-                              x-text="studioRecommendedBid <= 500000 ? '✅ Sous le plafond légal' : '🚨 Dépassement plafond !'"></span>
+                              x-text="studioRecommendedBid <= 500000 ?'Sous le plafond légal':'Dépassement plafond !'"></span>
                     </div>
                 </div>
 
                 <div class="p-4 rounded-xl border text-xs"
                      :class="studioRecommendedBid <= 500000 ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' : 'bg-rose-950/40 border-rose-500/30 text-rose-300'">
                     <div class="flex items-center gap-2 font-bold mb-1">
-                        <span x-text="studioRecommendedBid <= 500000 ? '🛡️ Conformité Bon de Commande (BDC)' : '⚠️ Alerte Juridique Décret 2-22-431'"></span>
+                        <span x-text="studioRecommendedBid <= 500000 ?'Conformité Bon de Commande (BDC)':'Alerte Juridique Décret 2-22-431'"></span>
                     </div>
                     <p class="text-[11px] opacity-90"
                        x-text="studioRecommendedBid <= 500000 ? 'Votre offre conseillée est parfaitement éligible à la procédure allégée de Bon de Commande (Art. 91, plafond de 500 000 DH TTC par an et par ordonnateur).' : 'Cette consultation dépasse le seuil réglementaire des bons de commande (500 000 DH TTC). L\'administration doit impérativement lancer un Appel d\'Offres ouvert pour éviter tout risque de fractionnement illégal.'"></p>

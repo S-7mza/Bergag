@@ -24,14 +24,14 @@
                     <div class="text-xs text-slate-400 mt-0.5 truncate" x-text="(profile.prenom || '') + ' ' + (profile.nom || '') + (profile.email ? ' • ' + profile.email : '')"></div>
                     <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-mono text-slate-400">
                         <span x-show="profile.ice" x-text="'ICE: ' + profile.ice"></span>
-                        <span x-show="profile.ville" x-text="'📍 ' + profile.ville"></span>
+                        <span x-show="profile.ville" x-text="''+ profile.ville"></span>
                     </div>
                 </div>
             </div>
 
             <button type="button" @click="downloadUserscript()"
                     class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors shrink-0 tap-scale flex items-center justify-center gap-1.5">
-                <span>🧩</span> Script Tampermonkey (.user.js)
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-package"></use></svg></span> Script Tampermonkey (.user.js)
             </button>
         </div>
     </div>
@@ -161,7 +161,7 @@
             <div class="flex justify-end pt-2">
                 <button type="submit" :disabled="saving"
                         class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs">
-                    <span x-text="saving ? 'Enregistrement...' : '💾 Enregistrer le Profil'"></span>
+                    <span x-text="saving ?'Enregistrement...':'Enregistrer le Profil'"></span>
                 </button>
             </div>
         </form>
@@ -172,7 +172,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
                 <h2 class="text-sm font-bold text-white flex items-center gap-2">
-                    <span>🧭</span> Guide Visuel : Configurer le Téléchargement DCE en 1 Clic
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg></span> Guide Visuel : Configurer le Téléchargement DCE en 1 Clic
                 </h2>
                 <p class="text-xs text-slate-400 mt-1">
                     Suivez ces 4 étapes une seule fois sur votre navigateur pour contourner le blocage Atexo et débloquer automatiquement vos DCE dans Mostachar.
@@ -180,7 +180,7 @@
             </div>
             <span class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0"
                   :class="profileReady ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'"
-                  x-text="profileReady ? '✅ Profil prêt pour Tampermonkey' : '⚠️ Complétez les champs * ci-dessus'"></span>
+                  x-text="profileReady ?'Profil prêt pour Tampermonkey':'Complétez les champs * ci-dessus'"></span>
         </div>
 
         <!-- 4-Step Visual Cards -->
@@ -198,15 +198,15 @@
                     <a href="https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo"
                        target="_blank" rel="noopener noreferrer"
                        class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold inline-flex items-center gap-1.5 transition-colors">
-                        <span>🧩</span> Ouvrir Chrome Web Store ↗
+                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-package"></use></svg></span> Ouvrir Chrome Web Store ↗
                     </a>
                     <button type="button" @click="copyExtensionsUrl()"
                             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition-colors">
-                        <span x-text="copiedExtUrl ? '✅ Copié !' : '📋 Copier chrome://extensions'"></span>
+                        <span x-text="copiedExtUrl ?'Copié !':'Copier chrome://extensions'"></span>
                     </button>
                 </div>
                 <div class="bg-amber-500/10 border border-amber-500/25 rounded-lg p-2.5 text-[11px] text-amber-200 space-y-1">
-                    <div class="font-bold">⚠️ Réglage Chrome indispensable :</div>
+                    <div class="font-bold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Réglage Chrome indispensable :</div>
                     <div>Ouvrez <code class="text-amber-100">chrome://extensions</code> → activez <strong>Mode développeur</strong> (en haut à droite) → cliquez sur <strong>Détails</strong> de Tampermonkey → activez <strong>Autoriser les scripts utilisateur (Allow User Scripts)</strong>.</div>
                 </div>
             </div>
@@ -223,15 +223,15 @@
                 <div class="flex flex-wrap items-center gap-2">
                     <button type="button" @click="downloadUserscript()"
                             class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1.5 transition-colors">
-                        <span>📥</span> Télécharger (.user.js)
+                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg></span> Télécharger (.user.js)
                     </button>
                     <button type="button" @click="copyUserscript()"
                             class="px-3 py-1.5 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-white font-bold inline-flex items-center gap-1.5 transition-colors">
-                        <span x-text="copiedScript ? '✅ Code JS copié !' : '📋 Copier le Script JS'"></span>
+                        <span x-text="copiedScript ?'Code JS copié !':'Copier le Script JS'"></span>
                     </button>
                     <button type="button" @click="showScriptCode = !showScriptCode"
                             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition-colors">
-                        <span x-text="showScriptCode ? '🙈 Masquer le code' : '👁️ Voir le code JS'"></span>
+                        <span x-text="showScriptCode ?'Masquer le code':'Voir le code JS'"></span>
                     </button>
                 </div>
                 <div class="text-[11px] text-slate-400">
@@ -249,7 +249,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-[11px]">
                 <div class="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-1">
                     <div class="font-bold text-emerald-300">① Clic dans Mostachar</div>
-                    <div class="text-slate-400">Sur un AO, cliquez sur <strong>📥 Télécharger DCE (Atexo) ↗</strong>.</div>
+                    <div class="text-slate-400">Sur un AO, cliquez sur <strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Télécharger DCE (Atexo) ↗</strong>.</div>
                 </div>
                 <div class="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-1">
                     <div class="font-bold text-cyan-300">② Popup Atexo auto</div>
@@ -265,7 +265,7 @@
                 </div>
             </div>
             <p class="text-[11px] text-slate-400">
-                💡 <strong>Premier lancement :</strong> Si Tampermonkey affiche une alerte vous demandant l'autorisation de contacter votre domaine Mostachar, cliquez sur <strong class="text-slate-200">Toujours autoriser le domaine (Always allow domain)</strong>.
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lightbulb"></use></svg> <strong>Premier lancement :</strong> Si Tampermonkey affiche une alerte vous demandant l'autorisation de contacter votre domaine Mostachar, cliquez sur <strong class="text-slate-200">Toujours autoriser le domaine (Always allow domain)</strong>.
             </p>
         </div>
 
@@ -275,7 +275,7 @@
                 <span class="font-bold text-cyan-300">Aperçu complet du Script JS généré avec votre profil (<code>mostachar_atexo_dce.user.js</code>)</span>
                 <button type="button" @click="copyUserscript()"
                         class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold">
-                    <span x-text="copiedScript ? '✅ Copié' : '📋 Copier tout'"></span>
+                    <span x-text="copiedScript ?'Copié':'Copier tout'"></span>
                 </button>
             </div>
             <pre class="bg-slate-950 border border-slate-800 rounded-xl p-4 text-[11px] leading-relaxed text-emerald-300 font-mono overflow-x-auto max-h-96"><code x-text="loadingScript ? 'Chargement du script...' : (userscriptCode || 'Enregistrez votre profil pour générer le script.')"></code></pre>

@@ -41,7 +41,7 @@
                 <div class="flex items-center gap-1.5 shrink-0 relative">
                     <button type="button" @click="savePreparation()" :disabled="saving"
                             class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold whitespace-nowrap">
-                        <span x-text="saving ? '⏳...' : '💾 Enregistrer'"></span>
+                        <span x-text="saving ?'…...':'Enregistrer'"></span>
                     </button>
                     <button type="button" @click="headerMenuOpen = !headerMenuOpen"
                             aria-label="Outils et export du dossier"
@@ -99,7 +99,7 @@
                      :class="readiness.is_ready_to_submit ? 'border-emerald-500/40' : 'border-amber-500/30'">
                     <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div class="flex items-center gap-2 min-w-0">
-                            <span x-text="readiness.is_ready_to_submit ? '✅' : '🧭'"></span>
+                            <span x-text="readiness.is_ready_to_submit ? 'OK' : 'Go'"></span>
                             <button type="button" @click="if ((readiness.blockers || []).length) blockersOpen = !blockersOpen"
                                     class="px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1"
                                     :class="readiness.is_ready_to_submit ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'">
@@ -123,7 +123,7 @@
                         <template x-for="(blk, bi) in (readiness.blockers || [])" :key="bi">
                             <button type="button" @click="jumpToBlocker(blk)"
                                     class="text-left px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-[11px] text-amber-200 transition-colors">
-                                <span x-text="'⚠️ ' + blk + ' →'"></span>
+                                <span x-text="''+ blk +'→'"></span>
                             </button>
                         </template>
                     </div>
@@ -261,13 +261,13 @@
                                         <span x-show="chk.optional || chk.category === 'optionnel' || chk.category === 'apres_attribution'" class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-cyan-500/15 text-cyan-200 border border-cyan-500/30">Optionnel</span>
                                         <span x-show="chk.source === 'ai_v3'" class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/15 text-indigo-200 border border-indigo-500/30">Analyse IA</span>
                                         <a x-show="chk.template_doc_type" :href="getTemplateDownloadUrl(chk.template_doc_type)" target="_blank" rel="noopener"
-                                           class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35">⬇ Modèle</a>
+                                           class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg> Modèle</a>
                                         <span x-show="chk.status === 'in_progress'" class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300">En cours</span>
                                         <span x-show="chk.status === 'na'" class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-400">N/A</span>
                                     </div>
                                     <div class="font-bold text-slate-100 leading-snug" :class="chk.status === 'done' ? 'line-through text-slate-400' : ''" x-text="chk.title"></div>
                                     <p x-show="chk.description" class="text-[11px] text-slate-400" x-text="chk.description"></p>
-                                    <div x-show="chk.notes && !expandedChecks[chk.id]" class="text-[11px] text-emerald-300/90 truncate" x-text="'📝 ' + chk.notes"></div>
+                                    <div x-show="chk.notes && !expandedChecks[chk.id]" class="text-[11px] text-emerald-300/90 truncate" x-text="''+ chk.notes"></div>
                                 </div>
                                 <button type="button" @click="expandedChecks[chk.id] = !expandedChecks[chk.id]"
                                         class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[10px] text-slate-300 shrink-0"
@@ -354,7 +354,7 @@
                 </div>
 
                 <div x-show="readiness.exceeds_art91" class="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-[11px] font-semibold">
-                    🚨 Dépassement plafond BDC Article 91 (500 000 DH TTC) : vérifiez vos prix unitaires ou marges avant soumission.
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Dépassement plafond BDC Article 91 (500 000 DH TTC) : vérifiez vos prix unitaires ou marges avant soumission.
                 </div>
 
                 <div class="space-y-3">
@@ -374,16 +374,16 @@
                                 <div class="shrink-0">
                                     <button type="button" @click="openSourcingMenuId = (openSourcingMenuId === it.id ? null : it.id)"
                                             class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-cyan-300 font-bold">
-                                        🔍 Sourcer ▾
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-search"></use></svg> Sourcer ▾
                                     </button>
                                     <div x-show="openSourcingMenuId === it.id" x-cloak @click.away="openSourcingMenuId = null"
                                          class="absolute right-0 top-9 w-52 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-1.5 space-y-1 z-30">
                                         <a :href="it.search_links?.google_morocco" target="_blank" rel="noopener noreferrer"
-                                           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-cyan-300 text-xs font-semibold">🔍 Grossiste Maroc ↗</a>
+                                           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-cyan-300 text-xs font-semibold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-search"></use></svg> Grossiste Maroc ↗</a>
                                         <a :href="it.search_links?.google_datasheet" target="_blank" rel="noopener noreferrer"
-                                           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold">📄 Fiche Technique ↗</a>
+                                           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> Fiche Technique ↗</a>
                                         <button type="button" @click="openSourcingMenuId = null; downloadDoc('rfq_docx', `RFQ_Article_${idx+1}_${portalId}.docx`, it.id)"
-                                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold">📨 Demande de prix (.docx)</button>
+                                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-mail"></use></svg> Demande de prix (.docx)</button>
                                         <button type="button" @click="openSourcingMenuId = null; removeSourcingItem(idx)"
                                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold">✕ Supprimer l'article</button>
                                     </div>
@@ -396,10 +396,10 @@
                                     <label class="text-[10px] text-slate-400 font-semibold block mb-1">Statut Fournisseur</label>
                                     <select x-model="it.source_mode" @change="recomputeLocalFinancials()"
                                             class="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none">
-                                        <option value="to_source">⏳ À rechercher</option>
-                                        <option value="quoted">💬 Devis reçu</option>
-                                        <option value="stock">📦 En stock</option>
-                                        <option value="ordered">✅ Prêt / Validé</option>
+                                        <option value="to_source">À rechercher</option>
+                                        <option value="quoted">Devis reçu</option>
+                                        <option value="stock">En stock</option>
+                                        <option value="ordered">Prêt / Validé</option>
                                     </select>
                                 </div>
                                 <div class="sm:col-span-2">
@@ -481,7 +481,7 @@
                     </p>
                     <button type="button" @click="toggleHubPersonnelPicker()"
                             class="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold">
-                        <span x-text="showHubPersonnelPicker ? '▾ Masquer le Coffre RH' : '🏛 Importer depuis le Coffre RH'"></span>
+                        <span x-text="showHubPersonnelPicker ?'▾ Masquer le Coffre RH':'Importer depuis le Coffre RH'"></span>
                     </button>
                 </div>
 
@@ -530,7 +530,7 @@
                                 <div class="flex items-center gap-1.5 shrink-0">
                                     <a :href="cv.linkedin_query || linkedinUrl(cv.role, cv.diploma)" target="_blank" rel="noopener noreferrer"
                                        class="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px]">
-                                        🔎 LinkedIn ↗
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-search"></use></svg> LinkedIn ↗
                                     </a>
                                     <button type="button" @click="removeProfileCv(idx)" class="p-1.5 text-slate-500 hover:text-rose-400" title="Supprimer">✕</button>
                                 </div>
@@ -541,9 +541,9 @@
                                     <label class="text-[10px] text-slate-400 block mb-1">Origine</label>
                                     <select x-model="cv.source_mode" @change="savePreparation(true)"
                                             class="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white outline-none">
-                                        <option value="freelance_to_find">🔎 À sourcer</option>
-                                        <option value="internal">🏢 Interne</option>
-                                        <option value="sourced">✅ Sourcé</option>
+                                        <option value="freelance_to_find">À sourcer</option>
+                                        <option value="internal">Interne</option>
+                                        <option value="sourced">Sourcé</option>
                                     </select>
                                 </div>
                                 <label class="min-h-[38px] flex items-center justify-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer">
@@ -604,9 +604,9 @@
                                     <label class="text-[10px] text-slate-400 block mb-1">Mode</label>
                                     <select x-model="eq.source_mode" @change="savePreparation(true)"
                                             class="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white outline-none">
-                                        <option value="rent_or_buy">🛠️ À louer / acheter</option>
-                                        <option value="owned">🏢 Parc propre</option>
-                                        <option value="sourced">✅ Réservé</option>
+                                        <option value="rent_or_buy">À louer / acheter</option>
+                                        <option value="owned">Parc propre</option>
+                                        <option value="sourced">Réservé</option>
                                     </select>
                                 </div>
                                 <div>
@@ -650,7 +650,7 @@
                 <div x-show="(readiness.missing_company_fields || []).length > 0"
                      class="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex flex-wrap items-center justify-between gap-2">
                     <div class="text-[11px]">
-                        <strong>⚠️ Infos légales incomplètes</strong> (<span x-text="readiness.missing_company_fields.join(', ')"></span>).
+                        <strong><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Infos légales incomplètes</strong> (<span x-text="readiness.missing_company_fields.join(', ')"></span>).
                         Complétez-les pour auto-remplir vos documents sans <code>[À COMPLÉTER]</code>.
                     </div>
                     <a href="/admin/profil-entreprise" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-[11px]">Profil Entreprise →</a>
@@ -662,23 +662,23 @@
                         <button type="button" @click="downloadDoc('pack_internal_zip', `Dossier_Interne_Confidentiel_${portalId}.zip`)" :disabled="!!downloading"
                                 class="px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 disabled:opacity-60 text-amber-200 font-bold text-xs flex items-center justify-center gap-1.5"
                                 title="Confidentiel : calcul interne, marges, preuves de prix & demandes de devis fournisseurs">
-                            <span x-text="downloading === 'pack_internal_zip' ? '⏳ Interne...' : '🔒 Pack Interne (.ZIP)'"></span>
+                            <span x-text="downloading ==='pack_internal_zip'?'Interne...':'Pack Interne (.ZIP)'"></span>
                         </button>
                         <button type="button" @click="downloadDoc('pack_enveloppes_zip', `Pack_Soumission_1692-23_${portalId}.zip`)" :disabled="!!downloading"
                                 class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm"
                                 title="Pack Soumission Final Arrêté 1692-23 : priorise vos versions modifiées/signées + pièces vérifiées du Coffre">
-                            <span x-text="downloading === 'pack_enveloppes_zip' ? '⏳ Génération Pack...' : '📦 Pack Soumission Final (1692-23 .ZIP)'"></span>
+                            <span x-text="downloading ==='pack_enveloppes_zip'?'Génération Pack...':'Pack Soumission Final (1692-23 .ZIP)'"></span>
                         </button>
                     </div>
                     <button type="button" @click="markBiddedInPipeline()"
                             class="sm:order-1 px-4 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 font-bold text-xs">
-                        📌 Synchroniser Montant vers Mes Dossiers
+                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-map-pin"></use></svg> Synchroniser Montant vers Mes Dossiers
                     </button>
                 </div>
 
                 <!-- Round-Trip Explanation Banner -->
                 <div class="px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
-                    <span>💡 <strong class="text-slate-200">Cycle complet :</strong> Téléchargez le modèle, modifiez/signez hors-ligne, puis <strong class="text-emerald-300">ré-importez (v+1)</strong> sur la même carte — votre version signée remplacera automatiquement le brouillon dans le Pack Final.</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lightbulb"></use></svg> <strong class="text-slate-200">Cycle complet :</strong> Téléchargez le modèle, modifiez/signez hors-ligne, puis <strong class="text-emerald-300">ré-importez (v+1)</strong> sur la même carte — votre version signée remplacera automatiquement le brouillon dans le Pack Final.</span>
                 </div>
 
                 <!-- Individual Documents with Full Round-Trip (Download Template -> Edit Offline -> Re-upload / Replace v+1 -> Versions) -->
@@ -708,7 +708,7 @@
                                     <template x-if="tenderDocsByType[card.code]">
                                         <a :href="'/api/documents/items/' + tenderDocsByType[card.code].id + '/download'" target="_blank" rel="noopener"
                                            class="flex-1 text-center px-2.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] whitespace-nowrap">
-                                            👁️ Voir / Télécharger v<span x-text="tenderDocsByType[card.code]?.current_version?.version_number || 1"></span>
+                                            <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-eye"></use></svg> Voir / Télécharger v<span x-text="tenderDocsByType[card.code]?.current_version?.version_number || 1"></span>
                                         </a>
                                     </template>
                                     <button type="button"
@@ -716,14 +716,14 @@
                                             :disabled="!!downloading"
                                             class="px-2.5 py-2 rounded-xl font-bold text-[11px] whitespace-nowrap disabled:opacity-60 transition-colors"
                                             :class="tenderDocsByType[card.code] ? 'bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300' : (card.primary ? 'flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950' : 'flex-1 bg-slate-800 hover:bg-slate-700 text-white')"
-                                            x-text="downloading === card.docType ? '⏳...' : (tenderDocsByType[card.code] ? 'Modèle vierge' : '⬇ Modèle ' + card.ext)"></button>
+                                            x-text="downloading === card.docType ? '…...' : (tenderDocsByType[card.code] ? 'Modèle vierge' : 'Modèle ' + card.ext)"></button>
                                 </div>
 
                                 <!-- Row 2: Re-upload modified/signed OR Replace (v+1) + Version history -->
                                 <div class="flex items-center gap-1.5">
                                     <label class="flex-1 text-center px-2.5 py-1.5 rounded-xl border cursor-pointer text-[11px] font-semibold transition-colors"
                                            :class="tenderDocsByType[card.code] ? 'bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-500/40 text-indigo-200' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-200'">
-                                        <span x-text="uploadingSlotType === card.code ? '⏳ Envoi…' : (tenderDocsByType[card.code] ? '↻ Remplacer (v+1)' : '⬆ Ré-importer modifié / signé')"></span>
+                                        <span x-text="uploadingSlotType === card.code ? 'Envoi…' : (tenderDocsByType[card.code] ? '↻ Remplacer (v+1)' : 'Ré-importer modifié / signé')"></span>
                                         <input type="file" accept=".pdf,.docx,.xlsx,.doc,.xls,.png,.jpg" class="hidden"
                                                :disabled="uploadingSlotType === card.code"
                                                @change="uploadModifiedDeliverable(card.code, card.title, $event)">
@@ -732,7 +732,7 @@
                                             @click="openSlotVersions(card.code, card.title)"
                                             title="Voir l'historique des versions (v1, v2…)"
                                             class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-semibold shrink-0">
-                                        📜
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg>
                                     </button>
                                 </div>
                             </div>
@@ -769,12 +769,12 @@
                     <!-- 6. Demande Prix Fournisseurs -->
                     <div class="bg-slate-950 border border-indigo-500/30 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
                         <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">📨 Demande de Prix Fournisseur</div>
+                            <div class="text-xs sm:text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-mail"></use></svg> Demande de Prix Fournisseur</div>
                             <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Lettre de demande de prix des articles à envoyer aux grossistes.</p>
                         </div>
                         <button type="button" @click="downloadDoc('rfq_docx', `Demande_Prix_Fournisseur_${portalId}.docx`)" :disabled="!!downloading"
                                 class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold whitespace-nowrap"
-                                x-text="downloading === 'rfq_docx' ? '⏳...' : '⬇ Demande prix'"></button>
+                                x-text="downloading === 'rfq_docx' ? '…...' : 'Demande prix'"></button>
                     </div>
                 </div>
             </div>
@@ -823,7 +823,7 @@
                 <span class="text-xs font-semibold text-emerald-100 whitespace-nowrap">Modifications non enregistrées</span>
                 <button type="button" @click="savePreparation()" :disabled="saving"
                         class="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black whitespace-nowrap shrink-0">
-                    <span x-text="saving ? '⏳...' : '💾 Enregistrer'"></span>
+                    <span x-text="saving ?'…...':'Enregistrer'"></span>
                 </button>
             </div>
         </div>
@@ -834,7 +834,7 @@
          class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
         <div @click.stop class="w-full max-w-2xl bg-[#11141b] border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 sm:p-5 pb-safe space-y-3.5 shadow-2xl max-h-[90vh] overflow-y-auto text-xs">
             <div class="flex items-center justify-between">
-                <h2 class="text-sm font-bold text-white">🤖 Extraction IA Hybride (Pièces, Produits &amp; CVs)</h2>
+                <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sparkles"></use></svg> Extraction IA Hybride (Pièces, Produits &amp; CVs)</h2>
                 <button type="button" @click="showPromptModal = false" aria-label="Fermer la fenêtre d'extraction IA"
                         class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg px-2">&times;</button>
             </div>
@@ -844,7 +844,7 @@
             <div class="space-y-1.5">
                 <div class="flex justify-between items-center">
                     <label for="prep-extraction-prompt" class="font-bold text-indigo-300">Trame d'extraction prête à copier</label>
-                    <button type="button" @click="copyExtractionPrompt()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">📋 Copier Trame</button>
+                    <button type="button" @click="copyExtractionPrompt()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg> Copier Trame</button>
                 </div>
                 <textarea id="prep-extraction-prompt" readonly rows="5" x-model="extractionPrompt" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-[10px] text-slate-300"></textarea>
             </div>
@@ -857,7 +857,7 @@
                 <button type="button" @click="showPromptModal = false" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-semibold">Fermer</button>
                 <button type="button" @click="importPastedJson()" :disabled="importingJson"
                         class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">
-                    <span x-text="importingJson ? 'Import...' : '✨ Importer & Remplir'"></span>
+                    <span x-text="importingJson ?'Import...':'Importer & Remplir'"></span>
                 </button>
             </div>
         </div>

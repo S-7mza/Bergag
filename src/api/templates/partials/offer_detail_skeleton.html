@@ -77,7 +77,7 @@
                     <h1 class="text-base sm:text-xl font-bold text-white leading-snug tracking-tight">{{ ssr_tender.title }}</h1>
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5 text-xs">
                         <span class="font-bold text-indigo-300">{{ ssr_tender.buyer_name }}</span>
-                        <span class="text-slate-300 text-[11px]">📍 {{ ssr_tender.execution_location or 'Maroc' }}</span>
+                        <span class="text-slate-300 text-[11px]"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-map-pin"></use></svg> {{ ssr_tender.execution_location or 'Maroc' }}</span>
                         <span class="px-2 py-0.5 rounded doc-inset font-mono text-[11px] text-slate-200">Limite : <strong>{{ ssr_tender.deadline_display }}</strong></span>
                     </div>
                     {% if bdc_caution_intel %}

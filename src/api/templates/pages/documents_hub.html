@@ -100,7 +100,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                     <div class="flex items-center gap-2">
-                        <h2 class="text-sm font-bold text-white">🏛 Socle permanent du Coffre (Réutilisable sur tout AO &amp; BDC)</h2>
+                        <h2 class="text-sm font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-landmark"></use></svg> Socle permanent du Coffre (Réutilisable sur tout AO &amp; BDC)</h2>
                         <span class="px-2 py-0.5 rounded-full text-[11px] font-bold"
                               :class="(readiness.starter_vault?.ready_count || 0) >= (readiness.starter_vault?.total_count || 7) ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/40'"
                               x-text="(readiness.starter_vault?.ready_count || 0) + ' / ' + (readiness.starter_vault?.total_count || 7) + ' prêtes'"></span>
@@ -412,7 +412,7 @@
                             <tr>
                                 <td colspan="6" class="px-4 py-10 text-center space-y-3">
                                     <div x-show="restrictedHiddenCount > 0" class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-medium">
-                                        <span>🔒</span>
+                                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg></span>
                                         <span x-text="restrictedHiddenCount + ' document(s) confidentiel(s) archivé(s) dans ce périmètre — accès réservé Finance / RH / DG.'"></span>
                                     </div>
                                     <div x-show="!restrictedHiddenCount" class="text-slate-400">Aucun document dans cette vue.</div>
@@ -426,7 +426,7 @@
                         <template x-if="documents.length && restrictedHiddenCount > 0">
                             <tr class="bg-amber-500/5">
                                 <td colspan="6" class="px-4 py-2 text-[11px] text-amber-200">
-                                    🔒 <span x-text="restrictedHiddenCount + ' autre(s) document(s) confidentiel(s) masqué(s) selon votre profil (RH / Finance).'"></span>
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg> <span x-text="restrictedHiddenCount + ' autre(s) document(s) confidentiel(s) masqué(s) selon votre profil (RH / Finance).'"></span>
                                 </td>
                             </tr>
                         </template>

@@ -87,7 +87,7 @@
                                             :title="isPrincipalProfile(p.id) ? 'Secteur principal actuel de votre compte' : 'Définir comme secteur principal permanent'"
                                             :class="isPrincipalProfile(p.id) ? 'bg-amber-500/20 border-amber-400/40 text-amber-300 font-bold' : 'bg-slate-950 hover:bg-amber-500/15 border-slate-800 hover:border-amber-500/35 text-slate-400 hover:text-amber-300'"
                                             class="px-2 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">
-                                        <span x-text="savingDefaultProfileId === p.id ? '...' : (isPrincipalProfile(p.id) ? '★ Principal' : '☆ Principal')"></span>
+                                        <span x-text="savingDefaultProfileId === p.id ?'...': (isPrincipalProfile(p.id) ?'Principal':'Principal')"></span>
                                     </button>
                                 </div>
                             </template>
@@ -124,7 +124,7 @@
                                 <div class="flex items-center gap-1.5 min-w-0">
                                     <span class="text-xs font-extrabold text-white">Notifications</span>
                                     <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 text-[10px] font-semibold truncate max-w-[140px]"
-                                          x-text="$store.notifications?.sectorLabel ? $store.notifications.sectorLabel() : '🌐 Tous'"></span>
+                                          x-text="$store.notifications?.sectorLabel ? $store.notifications.sectorLabel() :'Tous'"></span>
                                     <span x-show="($store.notifications?.unreadCount || 0) > 0"
                                           class="px-1.5 py-0.5 rounded bg-white/[0.07] text-slate-300 text-[10px] font-semibold tabular-nums whitespace-nowrap"
                                           x-text="$store.notifications.unreadCount + ' non lue' + ($store.notifications.unreadCount > 1 ? 's' : '')"></span>
@@ -136,18 +136,18 @@
                                     <button type="button" @click="$store.notifications.syncNow()" :disabled="$store.notifications?.syncing"
                                             class="px-2 sm:px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold disabled:opacity-50 whitespace-nowrap"
                                             title="Récupérer uniquement les nouveaux Avis/AO et résultats des dossiers suivis">
-                                        <span x-text="$store.notifications?.syncing ? '⏳...' : '🔄'" class="sm:hidden"></span>
-                                        <span x-text="$store.notifications?.syncing ? 'Recherche...' : '🔄 Nouveautés'" class="hidden sm:inline"></span>
+                                        <span x-text="$store.notifications?.syncing ? '...' : 'MAJ'" class="sm:hidden"></span>
+                                        <span x-text="$store.notifications?.syncing ?'Recherche...':'Nouveautés'" class="hidden sm:inline"></span>
                                     </button>
                                     <button type="button" @click="$store.notifications.clearAll()" :disabled="$store.notifications?.clearing || (($store.notifications?.items || []).length === 0 && ($store.notifications?.unreadCount || 0) === 0)"
                                             class="px-2 sm:px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-rose-500/15 border border-white/[0.08] text-slate-200 hover:text-rose-200 font-semibold disabled:opacity-40 whitespace-nowrap"
                                             title="Nettoyer la liste pour ne garder que les prochains nouveaux événements">
-                                        <span x-text="$store.notifications?.clearing ? '...' : '🧹'" class="sm:hidden"></span>
-                                        <span x-text="$store.notifications?.clearing ? '...' : '🧹 Nettoyer'" class="hidden sm:inline"></span>
+                                        <span x-text="$store.notifications?.clearing ? '...' : 'Vider'" class="sm:hidden"></span>
+                                        <span x-text="$store.notifications?.clearing ?'...':'Nettoyer'" class="hidden sm:inline"></span>
                                     </button>
                                     <a href="/profil/alertes" @click="$store.notifications.popoverOpen = false"
                                        class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.10] text-indigo-300 font-semibold" title="Règles &amp; Secteurs">
-                                        ⚙️
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg>
                                     </a>
                                     <button type="button" @click="$store.notifications.popoverOpen = false; $store.notifications.openMenuId = null"
                                             class="sm:hidden px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-200 font-bold"
@@ -175,12 +175,12 @@
                             <div style="flex:1 1 0%;min-height:0;" class="bergag-notif-list overflow-y-auto">
                                 <div x-show="$store.notifications?.loading" class="py-12 text-center text-xs text-slate-400">Chargement...</div>
                                 <div x-show="!$store.notifications?.loading && ($store.notifications?.items || []).length === 0" class="py-10 px-5 text-center space-y-2.5">
-                                    <div class="text-2xl">✨</div>
+                                    <div class="text-2xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sparkles"></use></svg></div>
                                     <div class="text-xs font-bold text-slate-200">Liste propre — Aucune nouvelle alerte</div>
                                     <p class="text-[11px] text-slate-400 max-w-xs mx-auto">Seuls les nouveaux Avis/AO correspondants et les attributions/annulations de vos dossiers suivis s'afficheront ici.</p>
                                     <button type="button" @click="$store.notifications.syncNow()"
                                             class="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
-                                        🔄 Vérifier les nouveautés
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Vérifier les nouveautés
                                     </button>
                                 </div>
 
@@ -236,7 +236,7 @@
                                                     <button x-show="!it.is_read" type="button" @click.stop="$store.notifications.markRead(it); $store.notifications.openMenuId = null"
                                                             class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-slate-200">✓ Marquer comme lu</button>
                                                     <button x-show="it.portal_id" type="button" @click.stop="$store.notifications.muteTender(it)"
-                                                            class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-amber-300">🔕 Couper ce dossier</button>
+                                                            class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-amber-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg> Couper ce dossier</button>
                                                     <button type="button" @click.stop="$store.notifications.archive(it)"
                                                             class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-rose-300">✕ Archiver</button>
                                                 </div>
@@ -309,7 +309,7 @@
                         'bg-amber-500/20 text-amber-400 border border-amber-500/30': $store.app.isAuthenticated && $store.app.currentUser.role === 'viewer',
                         'bg-slate-800 text-slate-300 border border-slate-700': !$store.app.isAuthenticated
                      }"
-                     x-text="$store.app.isAuthenticated && $store.app.currentUser.full_name ? $store.app.currentUser.full_name.substring(0, 2) : '🔐'">
+                     x-text="$store.app.isAuthenticated && $store.app.currentUser.full_name ? $store.app.currentUser.full_name.substring(0, 2) :'Compte'">
                 </div>
                 <div class="text-left text-xs hidden sm:block leading-tight">
                     <div class="font-bold text-white text-[12px] leading-tight"
@@ -339,7 +339,7 @@
                          class="bg-slate-900 rounded-3xl shadow-2xl border border-slate-800 max-w-md w-full p-6 space-y-5">
                         <div class="flex justify-between items-center border-b border-slate-800 pb-3">
                             <div class="flex items-center gap-2.5">
-                                <span class="text-lg">🔐</span>
+                                <span class="text-lg"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-key"></use></svg></span>
                                 <div>
                                     <h3 class="font-bold text-white text-base"
                                         x-text="(!$store.app.isAuthenticated || $store.app.showLoginForm) ? 'Authentification Mostachar' : 'Session &amp; Contrôle d\'Accès'"></h3>
@@ -376,14 +376,14 @@
                                     <button type="button" @click="$store.app.showLoginPassword = !$store.app.showLoginPassword"
                                             class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
                                             :title="$store.app.showLoginPassword ? 'Masquer' : 'Afficher'">
-                                        <span x-text="$store.app.showLoginPassword ? '🙈' : '👁️'"></span>
+                                        <span x-text="showLoginPassword ? 'Masquer' : 'Voir'"></span>
                                     </button>
                                 </div>
                             </div>
 
                             <button type="submit" :disabled="$store.app.loginLoading"
                                     class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm transition-colors shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2">
-                                <span x-show="$store.app.loginLoading" class="animate-spin">⏳</span>
+                                <span x-show="$store.app.loginLoading" class="animate-spin"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg></span>
                                 <span x-text="$store.app.loginLoading ? 'Vérification...' : 'Se connecter'"></span>
                             </button>
 
@@ -433,7 +433,7 @@
                             <div class="space-y-2.5">
                                 <a href="/profil" @click="$store.app.authModalOpen = false"
                                    class="w-full py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold text-xs transition-colors border border-emerald-500/30 flex items-center justify-center gap-1.5">
-                                    <span>👤 Mon Profil &amp; Préférences</span>
+                                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-users"></use></svg> Mon Profil &amp; Préférences</span>
                                 </a>
 
                                 <a x-show="$store.app.currentUser?.role === 'admin'" x-cloak
@@ -448,12 +448,12 @@
                                 <button type="button"
                                         @click="$store.app.showLoginForm = true; $store.app.loginError = ''; $store.app.loginForm = { username_or_email: '', password: '' }"
                                         class="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors border border-slate-700">
-                                    🔄 Changer de compte
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg> Changer de compte
                                 </button>
                                 <button type="button"
                                         @click="$store.app.logout()"
                                         class="flex-1 py-2.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-semibold text-xs transition-colors border border-rose-500/30">
-                                    🚪 Se déconnecter
+                                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-external-link"></use></svg> Se déconnecter
                                 </button>
                             </div>
                         </div>
@@ -470,7 +470,7 @@
      class="bg-amber-500/10 border-b border-amber-500/25 px-3.5 sm:px-6 py-2 text-xs text-amber-200">
     <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-            <span aria-hidden="true">📧</span>
+            <span aria-hidden="true"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-mail"></use></svg></span>
             <span class="truncate sm:whitespace-normal">
                 Compte connecté par identifiant (<strong class="font-mono" x-text="'@' + ($store.app.currentUser.username || $store.app.currentUser.email)"></strong>) : renseignez votre e-mail dans les paramètres pour recevoir les alertes et digests.
             </span>
@@ -593,7 +593,7 @@
                     <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); desktopMoreOpen = false"
                             class="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0a0c10] hover:bg-white/[0.04] border border-white/[0.07] text-left transition-colors">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-sm shrink-0">📲</span>
+                            <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-sm shrink-0"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-external-link"></use></svg></span>
                             <div class="min-w-0">
                                 <div class="text-xs font-bold text-white truncate">Télécharger l'App (PWA)</div>
                                 <div class="text-[10px] text-slate-400 truncate"
@@ -610,7 +610,7 @@
                             <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
                                     class="flex items-center gap-2.5 min-w-0 text-left flex-1">
                                 <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0"
-                                      :class="$store.pwa?.notifEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/[0.05] text-slate-300 border border-white/[0.08]'">🔔</span>
+                                      :class="$store.pwa?.notifEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/[0.05] text-slate-300 border border-white/[0.08]'"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg></span>
                                 <div class="min-w-0">
                                     <div class="text-xs font-bold text-white truncate">Alertes BDC &amp; AO &ge; 70%</div>
                                     <div class="text-[10px] text-slate-400 truncate"
@@ -634,7 +634,7 @@
                         <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
                         <div x-show="$store.app.currentUser?.is_platform_admin" x-cloak class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
                             <span class="text-slate-400 truncate"
-                                  x-text="$store.pwa?.activeBatchSummary ? ('⏳ ' + $store.pwa.activeBatchSummary.domLabel + ' ' + $store.pwa.activeBatchSummary.progress_pct + '% · ' + $store.pwa.activeBatchSummary.batch_id) : 'Progression lot d’ingestion actif'"></span>
+                                  x-text="$store.pwa?.activeBatchSummary ? ('… ' + $store.pwa.activeBatchSummary.domLabel + ' ' + $store.pwa.activeBatchSummary.progress_pct + '% · ' + $store.pwa.activeBatchSummary.batch_id) : 'Progression lot d’ingestion actif'"></span>
                             <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"
                                     class="px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0"
                                     :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
@@ -662,12 +662,12 @@
                             <button type="button" @click="$store.app.setTheme('light')"
                                     :class="$store.app.theme !== 'dark' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-400'"
                                     class="px-2.5 py-1 rounded-md inline-flex items-center gap-1">
-                                <span>☀️</span><span>White</span>
+                                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sun"></use></svg></span><span>White</span>
                             </button>
                             <button type="button" @click="$store.app.setTheme('dark')"
                                     :class="$store.app.theme === 'dark' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400'"
                                     class="px-2.5 py-1 rounded-md inline-flex items-center gap-1">
-                                <span>🌙</span><span>Black</span>
+                                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-moon"></use></svg></span><span>Black</span>
                             </button>
                         </div>
                     </div>
@@ -778,12 +778,12 @@
             </a>
             <a x-show="$store.app.hasPermission('radar:view_all') || $store.app.hasPermission('radar:view_competitors')" x-cloak
                href="/radar" @click="mobileMoreOpen = false" class="flex items-center justify-between px-3.5 py-3 text-sm font-semibold text-slate-100 hover:bg-white/[0.04]">
-                <span class="flex items-center gap-3"><span>📊</span><span>Prix &amp; Marché</span></span>
+                <span class="flex items-center gap-3"><span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg></span><span>Prix &amp; Marché</span></span>
                 <span class="text-slate-500 text-xs">›</span>
             </a>
             <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
                href="/tuner" @click="mobileMoreOpen = false" class="flex items-center justify-between px-3.5 py-3 text-sm font-semibold text-slate-100 hover:bg-white/[0.04]">
-                <span class="flex items-center gap-3"><span>⚙</span><span>Préférences</span></span>
+                <span class="flex items-center gap-3"><span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg></span><span>Préférences</span></span>
                 <span class="text-slate-500 text-xs">›</span>
             </a>
         </div>
@@ -822,12 +822,12 @@
                 <button type="button" @click="$store.app.setTheme('dark')"
                         :class="$store.app.theme !== 'light' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400'"
                         class="px-3 py-1.5 rounded-lg tap-scale inline-flex items-center gap-1.5">
-                    <span>🌙</span><span>Black</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-moon"></use></svg></span><span>Black</span>
                 </button>
                 <button type="button" @click="$store.app.setTheme('light')"
                         :class="$store.app.theme === 'light' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-400'"
                         class="px-3 py-1.5 rounded-lg tap-scale inline-flex items-center gap-1.5">
-                    <span>☀️</span><span>White</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sun"></use></svg></span><span>White</span>
                 </button>
             </div>
         </div>
@@ -837,7 +837,7 @@
             <div class="flex items-center justify-between gap-3">
                 <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
                         class="flex items-center gap-2.5 min-w-0 text-left flex-1 tap-scale">
-                    <span class="text-base shrink-0">🔔</span>
+                    <span class="text-base shrink-0"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bell"></use></svg></span>
                     <span class="min-w-0">
                         <span class="block text-xs font-bold text-white truncate">Alertes BDC &amp; AO &ge; 70%</span>
                         <span class="block text-[10px] text-slate-400 truncate"
@@ -866,12 +866,12 @@
             <div class="grid grid-cols-2 gap-2">
                 <a href="/profil" @click="mobileMoreOpen = false"
                    class="col-span-2 p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-100 flex items-center gap-2 tap-scale">
-                    <span>👤</span> <span class="truncate">Profil &amp; App</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-users"></use></svg></span> <span class="truncate">Profil &amp; App</span>
                 </a>
                 <button type="button" x-show="$store.jobs && $store.jobs.hasJobs" x-cloak
                         @click="$store.jobs.expanded = true; mobileMoreOpen = false"
                         class="col-span-2 p-3 rounded-2xl bg-[#0a0c10] border border-emerald-500/25 text-xs font-semibold text-emerald-300 flex items-center justify-between gap-2 tap-scale">
-                    <span>⚡ Tâches en cours</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg> Tâches en cours</span>
                     <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-500/15" x-text="$store.jobs?.activeCount || $store.jobs?.jobs?.length || 0"></span>
                 </button>
             </div>
@@ -881,7 +881,7 @@
                     @click="$store.pwa && $store.pwa.promptInstall(); mobileMoreOpen = false"
                     class="w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-indigo-500/10 border border-emerald-500/25 text-xs font-semibold text-white tap-scale">
                 <span class="flex items-center gap-2.5 min-w-0">
-                    <span>📲</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-external-link"></use></svg></span>
                     <span class="truncate">Installer l'App (PWA)</span>
                 </span>
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-slate-950 shrink-0"
@@ -910,17 +910,17 @@
             <div class="rounded-2xl bg-[#0a0c10] border border-white/[0.07] overflow-hidden">
                 <button type="button" @click="adminOpen = !adminOpen"
                         class="w-full flex items-center justify-between p-3 text-xs font-bold text-slate-300 tap-scale">
-                    <span class="flex items-center gap-2"><span>⚙️</span><span x-text="$store.app.currentUser.is_platform_admin ? 'Administration (6 modules)' : 'Administration Entreprise'"></span></span>
+                    <span class="flex items-center gap-2"><span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg></span><span x-text="$store.app.currentUser.is_platform_admin ? 'Administration (6 modules)' : 'Administration Entreprise'"></span></span>
                     <span class="text-slate-500 transition-transform duration-150" :class="adminOpen ? 'rotate-180' : ''">▾</span>
                 </button>
                 <div x-show="adminOpen" x-cloak class="grid grid-cols-2 gap-2 p-2.5 pt-0">
-                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale">🛡️ Plateforme Admin</a>
-                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/ingestion" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
-                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Collecte Portail TGR</a>
-                    <a href="/admin/profils" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏷️ Profils YAML</a>
-                    <a href="/admin/equipe" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">👥 Équipe &amp; RBAC</a>
-                    <a href="/admin/emails" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">✉️ E-mails</a>
-                    <a href="/admin/profil-entreprise" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏢 Entreprise &amp; DCE</a>
+                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg> Plateforme Admin</a>
+                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/ingestion" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg> Couverture &amp; Lots</a>
+                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"></use></svg> Collecte Portail TGR</a>
+                    <a href="/admin/profils" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-tag"></use></svg> Profils YAML</a>
+                    <a href="/admin/equipe" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-users"></use></svg> Équipe &amp; RBAC</a>
+                    <a href="/admin/emails" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-mail"></use></svg> E-mails</a>
+                    <a href="/admin/profil-entreprise" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg> Entreprise &amp; DCE</a>
                 </div>
             </div>
         </template>

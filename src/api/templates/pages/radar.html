@@ -345,7 +345,7 @@
                                                   @keydown.enter.stop="setBuyerSector(b.main_sector_slug || b.main_sector_label)"
                                                   title="Filtrer par ce secteur principal"
                                                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-medium text-slate-300 hover:text-emerald-200 transition-colors">
-                                                <span x-text="b.main_sector_icon || '📦'"></span>
+                                                <span x-text="b.main_sector_icon ||''"></span>
                                                 <span x-text="b.main_sector_short_label || b.main_sector_label"></span>
                                                 <span x-show="b.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + b.main_sector_share_pct + '%'"></span>
                                             </span>
@@ -431,7 +431,7 @@
                                               role="button" tabindex="0"
                                               @keydown.enter.stop="setBuyerSector(b.main_sector_slug || b.main_sector_label)"
                                               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-medium text-slate-300 hover:text-emerald-200 transition-colors">
-                                            <span x-text="b.main_sector_icon || '📦'"></span>
+                                            <span x-text="b.main_sector_icon ||''"></span>
                                             <span x-text="b.main_sector_short_label || b.main_sector_label"></span>
                                             <span x-show="b.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + b.main_sector_share_pct + '%'"></span>
                                         </span>
@@ -624,7 +624,7 @@
                                                       @keydown.enter.stop="setCompetitorSector(c.main_sector_slug || c.main_sector_label)"
                                                       title="Filtrer par ce secteur principal"
                                                       class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-medium text-slate-300 hover:text-emerald-200 transition-colors">
-                                                    <span x-text="c.main_sector_icon || '📦'"></span>
+                                                    <span x-text="c.main_sector_icon ||''"></span>
                                                     <span x-text="c.main_sector_short_label || c.main_sector_label"></span>
                                                     <span x-show="c.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + c.main_sector_share_pct + '%'"></span>
                                                 </span>
@@ -751,7 +751,7 @@
                                               role="button" tabindex="0"
                                               @keydown.enter.stop="setCompetitorSector(c.main_sector_slug || c.main_sector_label)"
                                               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-medium text-slate-300 hover:text-emerald-200 transition-colors">
-                                            <span x-text="c.main_sector_icon || '📦'"></span>
+                                            <span x-text="c.main_sector_icon ||''"></span>
                                             <span x-text="c.main_sector_short_label || c.main_sector_label"></span>
                                             <span x-show="c.main_sector_share_pct" class="text-slate-500 tabular-nums" x-text="'· ' + c.main_sector_share_pct + '%'"></span>
                                         </span>

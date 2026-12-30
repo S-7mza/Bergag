@@ -20,17 +20,17 @@
             <button type="button" @click="activeTab = 'company'; previewResult = null"
                     :class="activeTab === 'company' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
                     class="px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap tap-scale">
-                🏢 Entreprise
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg> Entreprise
             </button>
             <button type="button" @click="activeTab = 'personal'; previewResult = null"
                     :class="activeTab === 'personal' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
                     class="px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap tap-scale">
-                👤 Mon Compte
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-users"></use></svg> Mon Compte
             </button>
             <button type="button" @click="activeTab = 'history'; previewResult = null"
                     :class="activeTab === 'history' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
                     class="px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap tap-scale">
-                📬 Historique (<span x-text="emailHistory.length"></span>)
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-mail"></use></svg> Historique (<span x-text="emailHistory.length"></span>)
             </button>
         </div>
     </div>
@@ -77,7 +77,7 @@
             <!-- Timing -->
             <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
                 <div class="flex items-center justify-between">
-                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">⏱️ Timing &amp; Fréquence d'envoi</h3>
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg> Timing &amp; Fréquence d'envoi</h3>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.05] text-slate-400" x-text="policy.timezone"></span>
                 </div>
 
@@ -162,7 +162,7 @@
 
             <!-- Recipients -->
             <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">👥 Destinataires dans l'entreprise</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-users"></use></svg> Destinataires dans l'entreprise</h3>
 
                 <div class="space-y-2 text-xs">
                     <select x-model="policy.recipient_mode" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-white outline-none">
@@ -218,7 +218,7 @@
 
         <!-- Matching & Content Parameters -->
         <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">🎯 Paramètres des consultations incluses (Entreprise)</h3>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg> Paramètres des consultations incluses (Entreprise)</h3>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div>
@@ -303,11 +303,11 @@
             <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-white/[0.06]">
                 <button type="button" @click="previewEmailMatches('company')" :disabled="previewLoading"
                         class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/10 text-xs font-semibold text-slate-200 disabled:opacity-50">
-                    <span x-text="previewLoading ? 'Analyse...' : '👁️ Prévisualiser les offres'"></span>
+                    <span x-text="previewLoading ?'Analyse...':'Prévisualiser les offres'"></span>
                 </button>
                 <button type="button" @click="sendTestEmail('company')" :disabled="testSending"
                         class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50">
-                    <span x-text="testSending ? 'Envoi...' : '✉️ M’envoyer un e-mail test'"></span>
+                    <span x-text="testSending ?'Envoi...':'M’envoyer un e-mail test'"></span>
                 </button>
                 <button type="button" @click="saveCompanyPolicy()" :disabled="savingCompany"
                         class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-50">
@@ -354,7 +354,7 @@
         <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4"
              :class="(personal.inherit_company_policy || policy.override_mode === 'enforce_company_policy') ? 'opacity-65' : ''">
             <div class="flex items-center justify-between">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">⏱️ Mon Planning &amp; Mes Critères</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg> Mon Planning &amp; Mes Critères</h3>
                 <span x-show="personal.inherit_company_policy || policy.override_mode === 'enforce_company_policy'"
                       class="text-[11px] text-emerald-300 font-medium">Hérite actuellement de la politique entreprise</span>
             </div>
@@ -455,11 +455,11 @@
             <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-white/[0.06]">
                 <button type="button" @click="previewEmailMatches('personal')" :disabled="previewLoading"
                         class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/10 text-xs font-semibold text-slate-200 disabled:opacity-50">
-                    <span x-text="previewLoading ? 'Analyse...' : '👁️ Prévisualiser pour mon compte'"></span>
+                    <span x-text="previewLoading ?'Analyse...':'Prévisualiser pour mon compte'"></span>
                 </button>
                 <button type="button" @click="sendTestEmail('personal')" :disabled="testSending"
                         class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50">
-                    <span x-text="testSending ? 'Envoi...' : '✉️ M’envoyer un e-mail test'"></span>
+                    <span x-text="testSending ?'Envoi...':'M’envoyer un e-mail test'"></span>
                 </button>
                 <button type="button" @click="savePersonalOverride()" :disabled="savingPersonal"
                         class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-50">
@@ -510,7 +510,7 @@
                 </button>
                 <button type="button" @click="triggerDailyDigestNow()" :disabled="digestTriggering"
                         class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors">
-                    <span x-text="digestTriggering ? 'Envoi en cours...' : '📧 Envoyer Digest Maintenant'"></span>
+                    <span x-text="digestTriggering ?'Envoi en cours...':'Envoyer Digest Maintenant'"></span>
                 </button>
             </div>
         </div>

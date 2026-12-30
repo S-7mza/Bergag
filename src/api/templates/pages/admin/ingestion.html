@@ -14,7 +14,7 @@
             <button type="button" @click="ingestionDomain = 'dashboard'; setDomain('dashboard')"
                     :class="ingestionDomain === 'dashboard' ? 'bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/40' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
-                <span>🏠</span> <span>Dashboard</span>
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg> <span>Dashboard</span>
                 <span x-show="(ingestionData?.retry_queue?.pending_count || 0) > 0"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/25 text-amber-300 font-mono"
                       x-text="ingestionData?.retry_queue?.pending_count"></span>
@@ -23,7 +23,7 @@
             <button type="button" @click="ingestionDomain = 'bdc'; setDomain('bdc')"
                     :class="ingestionDomain === 'bdc' ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
-                <span>📑</span> <span>BDC</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg></span> <span>BDC</span>
                 <span x-show="liveBdcRun" x-cloak class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono text-[10px] font-bold">
                     <span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400"></span></span>
                     <span x-text="Math.round(liveBdcRun?.progress_pct || 0) + '%'"></span>
@@ -36,7 +36,7 @@
             <button type="button" @click="ingestionDomain = 'ao'; setDomain('ao')"
                     :class="ingestionDomain === 'ao' ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
-                <span>🏛️</span> <span>AO</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-landmark"></use></svg></span> <span>AO</span>
                 <span x-show="liveAoRun" x-cloak class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-mono text-[10px] font-bold">
                     <span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-80"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400"></span></span>
                     <span x-text="Math.round((liveAoRun?.missing_only ? liveAoRun?.missing_achievement_pct : liveAoRun?.progress_pct) || 0) + '%'"></span>
@@ -49,7 +49,7 @@
             <button type="button" @click="ingestionDomain = 'awards'; setDomain('awards')"
                     :class="ingestionDomain === 'awards' ? 'bg-purple-500/15 text-purple-300 font-bold border border-purple-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
-                <span>🏆</span> <span>Attributions</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trophy"></use></svg></span> <span>Attributions</span>
                 <span x-show="liveAwardsRun" x-cloak class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-300 font-mono text-[10px] font-bold">
                     <span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-80"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-purple-400"></span></span>
                     <span x-text="Math.round(liveAwardsRun?.progress_pct || 0) + '%'"></span>
@@ -62,7 +62,7 @@
             <button type="button" @click="ingestionDomain = 'plan'; setDomain('plan')"
                     :class="ingestionDomain === 'plan' ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
-                <span>📅</span> <span>Plan &amp; Calendrier</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-calendar"></use></svg></span> <span>Plan &amp; Calendrier</span>
                 <span x-show="(dailyPlan?.summary?.issues_count || 0) > 0"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/25 text-rose-300 font-mono font-bold"
                       x-text="dailyPlan?.summary?.issues_count"></span>
@@ -71,7 +71,7 @@
 
         <div class="flex items-center gap-1.5 shrink-0">
             <a href="/" class="hidden md:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] text-amber-300 font-semibold tap-scale" title="Voir les nouveaux avis dans le flux">
-                <span>✨</span> <span>Nouveautés</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sparkles"></use></svg></span> <span>Nouveautés</span>
             </a>
             <button type="button" @click="fetchDailyVolume(dailyDays); fetchDailyPlan(); fetchIngestionDashboard(); fetchAoStatus(); fetchAwardsData()"
                     class="w-9 h-9 sm:w-auto sm:px-3 sm:py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-800 flex items-center justify-center gap-1.5 shrink-0 tap-scale"
@@ -86,7 +86,7 @@
          class="rounded-2xl bg-indigo-950/60 border border-indigo-500/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
         <div class="space-y-0.5 min-w-0">
             <div class="font-bold text-indigo-200 flex items-center gap-2">
-                <span class="animate-pulse">⏳</span>
+                <span class="animate-pulse"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg></span>
                 <span x-text="queuedNotice?.message"></span>
             </div>
             <div x-show="queuedNotice?.activeConflict?.batch_id" class="text-[11px] font-mono text-slate-300 truncate"
@@ -96,7 +96,7 @@
             <button type="button" x-show="queuedNotice?.forceFn"
                     @click="const fn = queuedNotice?.forceFn; queuedNotice = null; if (fn) fn();"
                     class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs tap-scale">
-                ⚡ Forcer maintenant (arrêter l’actuel)
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg> Forcer maintenant (arrêter l’actuel)
             </button>
             <button type="button" @click="queuedNotice = null"
                     class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs">
@@ -116,7 +116,7 @@
                         <span class="px-2 py-0.5 rounded-md font-mono font-bold uppercase border"
                               :class="rb.domain === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' : (rb.domain === 'awards' ? 'bg-purple-500/15 text-purple-300 border-purple-500/35' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35')"
                               x-text="(rb.domain || 'bdc').toUpperCase()"></span>
-                        <span class="font-mono font-bold text-white" x-text="'⏸ Lot interrompu récupérable : ' + rb.batch_id"></span>
+                        <span class="font-mono font-bold text-white" x-text="'Lot interrompu récupérable : ' + rb.batch_id"></span>
                         <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-[10px] font-semibold"
                               x-text="stopReasonLabel(rb.crawl_stop_reason)"></span>
                     </div>
@@ -166,7 +166,7 @@
                           x-text="Math.round((primaryLiveRun?.missing_only ? primaryLiveRun?.missing_achievement_pct : primaryLiveRun?.progress_pct) || 0) + '%'"></span>
                     <span x-show="primaryLiveRun?.missing_only && (primaryLiveRun?.missing_target || 0) > 0"
                           class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/35 font-bold"
-                          x-text="'🎯 ' + (primaryLiveRun?.missing_reached || 0) + ' / ' + (primaryLiveRun?.missing_target || 0) + ' AO manquants'"></span>
+                          x-text="''+ (primaryLiveRun?.missing_reached || 0) +'/'+ (primaryLiveRun?.missing_target || 0) +'AO manquants'"></span>
                 </div>
                 <div class="text-xs text-slate-300 break-words" x-text="primaryLiveRun?.phase_label"></div>
             </div>
@@ -179,7 +179,7 @@
                 </button>
                 <button type="button" @click="pauseBatch(primaryLiveRun?.batch_id)" :disabled="pausingBatchId === primaryLiveRun?.batch_id"
                         class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold tap-scale">
-                    <span x-text="pausingBatchId === primaryLiveRun?.batch_id ? '⏳ Pause...' : '⏸ Pause propre'"></span>
+                    <span x-text="pausingBatchId === primaryLiveRun?.batch_id ? 'Pause...' : 'Pause propre'"></span>
                 </button>
                 <button type="button" @click="primaryLiveRun?.domain === 'ao' ? abortAoSync() : (primaryLiveRun?.domain === 'awards' ? abortAwardsSync() : abortActiveBatch(primaryLiveRun?.batch_id))"
                         class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 text-xs font-bold tap-scale">
@@ -216,7 +216,7 @@
         <div class="rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
             <div class="flex flex-wrap items-center gap-2 min-w-0">
                 <span class="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 font-bold inline-flex items-center gap-1">
-                    <span>📄</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg></span>
                     <span x-text="primaryLiveRun?.pages_detail_text || 'Initialisation...'"></span>
                 </span>
                 <span x-show="primaryLiveRun?.active_window"
@@ -240,11 +240,11 @@
         <!-- Telemetry Strip + Expandable Live Event Log -->
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 pt-0.5">
             <div class="flex flex-wrap items-center gap-3">
-                <span>⚡ <strong class="text-white" x-text="(primaryLiveRun?.throughput_per_min || 0) + ' avis/min'"></strong></span>
-                <span>⏱️ ETA : <strong class="text-cyan-300" x-text="formatEta(primaryLiveRun?.eta_seconds)"></strong></span>
-                <span>💾 Checkpoint : <strong class="text-emerald-300" x-text="timeAgoIso(primaryLiveRun?.last_checkpoint_at)"></strong></span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg> <strong class="text-white" x-text="(primaryLiveRun?.throughput_per_min || 0) + ' avis/min'"></strong></span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg> ETA : <strong class="text-cyan-300" x-text="formatEta(primaryLiveRun?.eta_seconds)"></strong></span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg> Checkpoint : <strong class="text-emerald-300" x-text="timeAgoIso(primaryLiveRun?.last_checkpoint_at)"></strong></span>
                 <span x-show="(ingestionData?.queued_jobs?.length || 0) > 0" class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30"
-                      x-text="'⏳ ' + (ingestionData?.queued_jobs?.length || 0) + ' job(s) reporté(s) en attente du verrou'"></span>
+                      x-text="''+ (ingestionData?.queued_jobs?.length || 0) +'job(s) reporté(s) en attente du verrou'"></span>
             </div>
             <button type="button" @click="showLiveEvents = !showLiveEvents"
                     class="text-indigo-300 hover:text-indigo-200 underline">
@@ -263,7 +263,7 @@
                     <span x-show="(primaryLiveRun?.skipped_count || 0) > 0" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400"
                           x-text="'↷ Déjà en base : ' + (primaryLiveRun?.skipped_count || 0)"></span>
                     <span x-show="(primaryLiveRun?.errors_count || 0) > 0" class="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold"
-                          x-text="'⚠ Erreurs : ' + (primaryLiveRun?.errors_count || 0)"></span>
+                          x-text="'Erreurs :'+ (primaryLiveRun?.errors_count || 0)"></span>
                 </div>
                 <div class="flex items-center gap-1 text-[10px]">
                     <button type="button" @click="liveEventFilter = 'all'"
@@ -274,16 +274,16 @@
                             class="px-2 py-0.5 rounded">✓ Ingérés</button>
                     <button type="button" @click="liveEventFilter = 'issues'"
                             :class="liveEventFilter === 'issues' ? 'bg-rose-500/20 text-rose-300 font-bold' : 'text-slate-400 hover:text-slate-200'"
-                            class="px-2 py-0.5 rounded">⚠ Alertes</button>
+                            class="px-2 py-0.5 rounded"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Alertes</button>
                     <button type="button" @click="copyLiveJournal()"
                             class="ml-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300"
-                            title="Copier le journal">📋</button>
+                            title="Copier le journal"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg></button>
                 </div>
             </div>
 
             <!-- Live Element Being Processed -->
             <div x-show="primaryLiveRun?.current_item" class="px-2 py-1.5 rounded-lg bg-indigo-950/35 border border-indigo-500/25 text-indigo-200 truncate">
-                <span class="text-indigo-400 font-bold">⚡ En cours : </span>
+                <span class="text-indigo-400 font-bold"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg> En cours : </span>
                 <span x-text="primaryLiveRun?.current_item"></span>
             </div>
 
@@ -329,17 +329,17 @@
             <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <button type="button" @click="ingestionDomain = 'plan'; setDomain('plan')"
                         class="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 tap-scale">
-                    <span>📅</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-calendar"></use></svg></span>
                     <span x-text="(dailyPlan?.summary?.issues_count || 0) > 0 ? (dailyPlan.summary.issues_count + ' incident(s) plan') : ('Plan : ' + (dailyPlan?.summary?.completed_count || 0) + '/' + (dailyPlan?.summary?.planned_total || 0))"></span>
                 </button>
                 <button type="button" @click="showRestartModal = true"
                         class="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-bold text-rose-300 inline-flex items-center gap-1.5 tap-scale">
-                    <span>🔄</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg></span>
                     <span>Redémarrer Service</span>
                 </button>
                 <button type="button" @click="ingestionDomain = 'bdc'; setDomain('bdc')"
                         class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300 tap-scale">
-                    📑 Gérer BDC &rarr;
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg> Gérer BDC &rarr;
                 </button>
             </div>
         </div>
@@ -359,18 +359,18 @@
                              x-text="(ingestionData?.freshness?.db_ingested_total ?? ingestionData?.freshness?.total_db_tenders ?? 0).toLocaleString('fr-FR') + ' avis'"></div>
                         <div class="text-[11px] font-mono truncate"
                              :class="!activeAudit ? 'text-slate-400' : ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400')"
-                             x-text="!activeAudit ? 'Cliquer 🔍 pour auditer' : ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0).toLocaleString('fr-FR') + ' manquant(s)' + (activeAudit?.portal_total ? ' / ' + Number(activeAudit.portal_total).toLocaleString('fr-FR') : '')) : ('✓ 100% couvert' + (activeAudit?.portal_total ? ' (' + Number(activeAudit.portal_total).toLocaleString('fr-FR') + ')' : '')))"></div>
+                             x-text="!activeAudit ?'Cliquer pour auditer': ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0).toLocaleString('fr-FR') +'manquant(s)'+ (activeAudit?.portal_total ?'/'+ Number(activeAudit.portal_total).toLocaleString('fr-FR') :'')) : ('✓ 100% couvert'+ (activeAudit?.portal_total ?'('+ Number(activeAudit.portal_total).toLocaleString('fr-FR') +')':'')))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
                     <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="syncingAllActive ? '⏳ Sync...' : ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ('🎯 Rattraper (' + (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ')') : '🛡️ Sync 100%')"></span>
+                        <span x-text="syncingAllActive ?'Sync...': ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ('Rattraper ('+ (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) +')') :'Sync 100%')"></span>
                     </button>
                     <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
                             title="Audit complet des pages actives">
-                        <span x-text="auditingActive ? '⏳' : '🔍'"></span>
+                        <span x-text="auditingActive ?'…':''"></span>
                     </button>
                 </div>
             </div>
@@ -394,12 +394,12 @@
                 <div class="flex items-center gap-1.5 pt-0.5">
                     <button type="button" @click="triggerAoMissingCatchup()" :disabled="aoSyncing || aoStatus?.is_running"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('🎯 Rattraper (-' + (aoAudit?.missing_ao_count || 0) + ')') : '🛡️ Sync 100% AO')"></span>
+                        <span x-text="(aoSyncing || aoStatus?.is_running) ?'Sync AO...': ((aoAudit?.missing_ao_count || 0) > 0 ? ('Rattraper (-'+ (aoAudit?.missing_ao_count || 0) +')') :'Sync 100% AO')"></span>
                     </button>
                     <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
                             title="Auditer couverture Atexo">
-                        <span x-text="auditingAo ? '⏳' : '🔍'"></span>
+                        <span x-text="auditingAo ?'…':''"></span>
                     </button>
                 </div>
             </div>
@@ -417,7 +417,7 @@
                              x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR') + (awardsAudit?.tgr_total_bdc_awards ? (' / ' + Number(awardsAudit.tgr_total_bdc_awards).toLocaleString('fr-FR') + ' TGR') : '')"></div>
                         <div class="text-[11px] font-mono truncate"
                              :class="awardsSyncState?.is_running ? 'text-purple-300' : (((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? 'text-amber-300 font-bold' : (awardsAudit?.is_fully_covered ? 'text-emerald-400' : 'text-slate-400'))"
-                             x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : ((awardsAudit?.missing_bdc_awards || 0) > 0 ? ((awardsAudit.missing_bdc_awards).toLocaleString('fr-FR') + ' manquant(s) · ' + (awardsAudit?.coverage_pct ?? 0) + '%') : ((awardsAudit?.page1_missing_count || 0) > 0 ? (awardsAudit.page1_missing_count + ' manquant(s) p.1 TGR') : (awardsAudit?.is_fully_covered ? ('✓ 100% TGR · AO ' + (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')) : ('Avis ' + (awardsStats?.total_bdc_awards || 0).toLocaleString('fr-FR') + ' · AO ' + (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')))))"></div>
+                             x-text="awardsSyncState?.is_running ?'Sync en cours...': ((awardsAudit?.missing_bdc_awards || 0) > 0 ? ((awardsAudit.missing_bdc_awards).toLocaleString('fr-FR') +'manquant(s) ·'+ (awardsAudit?.coverage_pct ?? 0) +'%') : ((awardsAudit?.page1_missing_count || 0) > 0 ? (awardsAudit.page1_missing_count +'manquant(s) p.1 TGR') : (awardsAudit?.is_fully_covered ? ('✓ 100% TGR · AO'+ (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')) : ('Avis'+ (awardsStats?.total_bdc_awards || 0).toLocaleString('fr-FR') +'· AO'+ (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')))))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
@@ -425,12 +425,12 @@
                             @click="((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? catchupMissingAwards() : triggerAwardsSync(50)"
                             :disabled="awardsSyncState?.is_running"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="awardsSyncState?.is_running ? '⏳ Sync...' : (((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? ('🎯 Rattraper (-' + ((awardsAudit?.missing_bdc_awards || 0) > 0 ? awardsAudit.missing_bdc_awards : awardsAudit.page1_missing_count) + ')') : '🛡️ Sync (50p)')"></span>
+                        <span x-text="awardsSyncState?.is_running ?'Sync...': (((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? ('Rattraper (-'+ ((awardsAudit?.missing_bdc_awards || 0) > 0 ? awardsAudit.missing_bdc_awards : awardsAudit.page1_missing_count) +')') :'Sync (50p)')"></span>
                     </button>
                     <button type="button" @click="auditAwardsTgr(true)" :disabled="auditingAwards"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
                             title="Vérifier précision TGR">
-                        <span x-text="auditingAwards ? '⏳' : '🔍'"></span>
+                        <span x-text="auditingAwards ?'…':''"></span>
                     </button>
                 </div>
             </div>
@@ -454,7 +454,7 @@
                 </div>
                 <button type="button" @click="ingestionDomain = 'bdc'; setDomain('bdc'); showRetryQueue = true"
                         class="w-full px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] font-semibold text-slate-300 tap-scale">
-                    🛠️ File &amp; Watchdog
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-wrench"></use></svg> File &amp; Watchdog
                 </button>
             </div>
         </div>
@@ -543,7 +543,7 @@
             <div class="border-t border-slate-800/80 pt-3">
                 <button type="button" @click="showDailyTable = !showDailyTable"
                         class="w-full flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white py-1">
-                    <span>📋 Détail jour par jour (<span x-text="dailySeriesNewestFirst.length"></span> jours)</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg> Détail jour par jour (<span x-text="dailySeriesNewestFirst.length"></span> jours)</span>
                     <span class="font-mono text-slate-400" x-text="showDailyTable ? '▲ Masquer' : '▼ Afficher'"></span>
                 </button>
 
@@ -565,7 +565,7 @@
                                 <div class="text-right shrink-0">
                                     <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border"
                                           :class="day.health_status === 'ok' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : (day.health_status === 'low' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' : (day.health_status === 'weekend' ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-rose-500/15 text-rose-300 border-rose-500/30'))"
-                                          x-text="day.health_status === 'ok' ? ('✓ ' + day.total) : (day.health_status === 'low' ? ('⚠ Bas (' + day.total + ')') : (day.health_status === 'weekend' ? 'Week-end' : '0 ingéré'))"></span>
+                                          x-text="day.health_status ==='ok'? ('✓'+ day.total) : (day.health_status ==='low'? ('Bas ('+ day.total +')') : (day.health_status ==='weekend'?'Week-end':'0 ingéré'))"></span>
                                 </div>
                             </div>
                         </template>
@@ -614,7 +614,7 @@
         <!-- BDC Action Console -->
         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 space-y-3.5 min-w-0 overflow-hidden">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
-                <h2 class="text-base font-bold text-white break-words">📑 Collecte &amp; Réconciliation BDC (TGR)</h2>
+                <h2 class="text-base font-bold text-white break-words"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-layers"></use></svg> Collecte &amp; Réconciliation BDC (TGR)</h2>
                 <span x-show="(activeAudit?.missing_count || 0) > 0" x-cloak class="self-start px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/35 text-xs font-mono font-bold shrink-0"
                       x-text="(activeAudit?.missing_count || 0) + ' avis actif(s) manquant(s)'"></span>
             </div>
@@ -622,11 +622,11 @@
             <div class="flex flex-wrap items-center gap-2 min-w-0">
                 <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
                         class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm">
-                    <span x-text="syncingAllActive ? '⏳ Mise en file...' : ('🛡️ Synchroniser à 100%' + ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ' (' + (activeAudit.total_unimported_count || activeAudit.missing_count) + ' restants)' : ''))"></span>
+                    <span x-text="$store.notifications?.syncing ? '...' : 'MAJ'"></span>
                 </button>
                 <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-semibold text-xs border border-slate-700">
-                    <span x-text="auditingActive ? 'Audit complet...' : '🔍 Auditer Actifs'"></span>
+                    <span x-text="auditingActive ?'Audit complet...':'Auditer Actifs'"></span>
                 </button>
             </div>
 
@@ -634,7 +634,7 @@
             <div class="pt-2 border-t border-slate-800/80">
                 <button type="button" @click="showBdcManualTools = !showBdcManualTools"
                         class="w-full flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white py-1">
-                    <span>⚙️ Collecte manuelle &amp; Rattrapage par date</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg> Collecte manuelle &amp; Rattrapage par date</span>
                     <span class="font-mono text-slate-400" x-text="showBdcManualTools ? '▲ Masquer' : '▼ Ouvrir'"></span>
                 </button>
 
@@ -648,7 +648,7 @@
                         </select>
                         <button type="button" @click="triggerIncrementalBatch()"
                                 class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5">
-                            <span>⚡</span> <span>Lancer Lot BDC</span>
+                            <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg></span> <span>Lancer Lot BDC</span>
                         </button>
                     </div>
                     <div class="pt-2.5 border-t border-slate-800/60 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
@@ -663,7 +663,7 @@
                     <!-- Seeker Position per Year (BDC) -->
                     <div class="pt-2.5 border-t border-slate-800/60 space-y-2">
                         <div class="flex items-center justify-between text-[11px]">
-                            <span class="font-bold text-slate-300">🧭 Position Avis Seeker par Année (BDC)</span>
+                            <span class="font-bold text-slate-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg> Position Avis Seeker par Année (BDC)</span>
                             <button type="button" @click="fetchSeekerOverview()" class="text-indigo-300 hover:text-indigo-200 font-mono">↻ Actualiser</button>
                         </div>
                         <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
@@ -693,7 +693,7 @@
                                             <td class="py-1.5 px-2.5 text-right space-x-1 whitespace-nowrap">
                                                 <button type="button" @click="seekBdcYear(row.year)" :disabled="seekerBusyKey === ('bdc:' + row.year)"
                                                         class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700">
-                                                    <span x-text="seekerBusyKey === ('bdc:' + row.year) ? '⏳' : '🧭 Chercher'"></span>
+                                                    <span x-text="seekerBusyKey === ('bdc:'+ row.year) ?'…':'Chercher'"></span>
                                                 </button>
                                                 <button x-show="row.status !== 'complete'" type="button" @click="resumeBdcYearFromSeeker(row)"
                                                         class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35 font-bold"
@@ -708,7 +708,7 @@
                     <div class="pt-2.5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <button type="button" @click="locateFirstMissingBdc()" :disabled="locatingBdc"
                                 class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-indigo-300 font-semibold inline-flex items-center gap-1.5 tap-scale">
-                            <span>🧭</span>
+                            <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg></span>
                             <span x-text="locatingBdc ? 'Recherche dichotomique...' : 'Localiser le 1er BDC manquant (Dichotomie)'"></span>
                         </button>
                         <div x-show="bdcLocateResult" x-cloak class="font-mono text-[11px]"
@@ -725,7 +725,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <button type="button" @click="showRetryQueue = !showRetryQueue" class="text-left min-w-0 flex-1">
                     <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                        <span>🛡️ File Zéro-Perte &amp; Auto-Retry PostgreSQL</span>
+                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg> File Zéro-Perte &amp; Auto-Retry PostgreSQL</span>
                         <span class="text-xs font-mono text-slate-400" x-text="showRetryQueue ? '▲' : '▼'"></span>
                     </h3>
                     <p class="text-[11px] text-slate-400 font-mono"
@@ -734,11 +734,11 @@
                 <div class="flex flex-wrap items-center gap-2">
                     <button x-show="(ingestionData?.retry_queue?.pending_count || 0) > 0" type="button" @click="drainRetryQueue()" :disabled="drainingRetry"
                             class="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold">
-                        <span x-text="drainingRetry ? 'Rattrapage...' : '⚡ Vider la File Retry'"></span>
+                        <span x-text="drainingRetry ?'Rattrapage...':'Vider la File Retry'"></span>
                     </button>
                     <button type="button" @click="runWatchdogRecovery()" :disabled="runningWatchdog"
                             class="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold">
-                        <span x-text="runningWatchdog ? 'Watchdog...' : '🛠️ Watchdog'"></span>
+                        <span x-text="runningWatchdog ?'Watchdog...':'Watchdog'"></span>
                     </button>
                 </div>
             </div>
@@ -770,31 +770,31 @@
     <div x-show="ingestionDomain === 'awards'" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-6 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-                <h2 class="text-base font-bold text-white">🏆 Archive des Attributions (Awards)</h2>
+                <h2 class="text-base font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trophy"></use></svg> Archive des Attributions (Awards)</h2>
                 <p class="text-xs text-slate-400">Données historiques des attributaires pour le Radar &amp; Concurrence.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button" @click="catchupMissingAwards()" :disabled="awardsSyncState?.is_running"
                         x-show="(awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0"
                         class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5">
-                    <span>🎯</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg></span>
                     <span x-text="'Rattraper manquants (' + ((awardsAudit?.missing_bdc_awards || 0) > 0 ? awardsAudit.missing_bdc_awards : (awardsAudit?.page1_missing_count || 0)) + ')'"></span>
                 </button>
                 <button type="button" @click="auditAwardsTgr(true)" :disabled="auditingAwards"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
-                    <span x-text="auditingAwards ? 'Vérification TGR...' : '🔍 Vérifier Précision TGR'"></span>
+                    <span x-text="auditingAwards ?'Vérification TGR...':'Vérifier Précision TGR'"></span>
                 </button>
                 <button type="button" @click="seekAwardsYear(null)" :disabled="seekerBusyKey === 'awards:all'"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-indigo-300 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
-                    <span x-text="seekerBusyKey === 'awards:all' ? '⏳ Recherche O(log P)...' : '🧭 Localiser 1er manquant'"></span>
+                    <span x-text="seekerBusyKey ==='awards:all'?'Recherche O(log P)...':'Localiser 1er manquant'"></span>
                 </button>
                 <button type="button" @click="triggerAwardsSync(50)" :disabled="awardsSyncState?.is_running"
                         class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold">
-                    <span x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : '🛡️ Synchroniser (50 pages)'"></span>
+                    <span x-text="awardsSyncState?.is_running ?'Sync en cours...':'Synchroniser (50 pages)'"></span>
                 </button>
                 <button type="button" @click="triggerAwardsSync(5)" :disabled="awardsSyncState?.is_running"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold">
-                    ⚡ Sync Rapide (5p)
+                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg> Sync Rapide (5p)
                 </button>
             </div>
         </div>
@@ -838,7 +838,7 @@
         <!-- Seeker Position per Year (Awards) -->
         <div class="pt-2 border-t border-slate-800/70 space-y-2">
             <div class="flex items-center justify-between text-[11px]">
-                <span class="font-bold text-slate-300">🧭 Position Seeker par Année (Attributions TGR)</span>
+                <span class="font-bold text-slate-300"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg> Position Seeker par Année (Attributions TGR)</span>
                 <button type="button" @click="fetchSeekerOverview()" class="text-purple-300 hover:text-purple-200 font-mono">↻ Actualiser</button>
             </div>
             <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
@@ -867,7 +867,7 @@
                                 <td class="py-1.5 px-2.5 text-right space-x-1 whitespace-nowrap">
                                     <button type="button" @click="seekAwardsYear(row.year)" :disabled="seekerBusyKey === ('awards:' + row.year)"
                                             class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700">
-                                        <span x-text="seekerBusyKey === ('awards:' + row.year) ? '⏳' : '🧭 Chercher'"></span>
+                                        <span x-text="seekerBusyKey === ('awards:'+ row.year) ?'…':'Chercher'"></span>
                                     </button>
                                     <button x-show="row.status !== 'complete'" type="button" @click="resumeAwardsYearFromSeeker(row)"
                                             class="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/35 font-bold"
@@ -887,18 +887,18 @@
     <div x-show="ingestionDomain === 'ao'" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-6 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-                <h2 class="text-base font-bold text-white">🏛️ Appels d'Offres Formels (AOO / AOR)</h2>
+                <h2 class="text-base font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-landmark"></use></svg> Appels d'Offres Formels (AOO / AOR)</h2>
                 <p class="text-xs text-slate-400">Audit de couverture Atexo et synchronisation des lots actifs.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button" @click="triggerAoMissingCatchup()" :disabled="aoSyncing || aoStatus?.is_running"
                         class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
-                    <span>🎯</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-target"></use></svg></span>
                     <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Rattrapage AO en cours...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('Rattraper 100% manquants (' + (aoAudit?.missing_ao_count || 0) + ')') : 'Vérifier &amp; Rattraper 100% AO')"></span>
                 </button>
                 <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
-                    <span x-text="auditingAo ? 'Audit Atexo...' : '🔍 Auditer Actifs AO'"></span>
+                    <span x-text="auditingAo ?'Audit Atexo...':'Auditer Actifs AO'"></span>
                 </button>
             </div>
         </div>
@@ -914,7 +914,7 @@
             <button x-show="(aoAudit?.healable_now || 0) > 0 || (aoAudit?.missing_ao_count || 0) > 0"
                     type="button" @click="healAoActive()" :disabled="healingAo"
                     class="px-3 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold shrink-0">
-                <span x-text="healingAo ? 'Réparation...' : ((aoAudit?.healable_now || 0) > 0 ? ('⚡ Réparer +' + aoAudit.healable_now + ' AO en DB') : '⚡ Auto-diagnostiquer DB')"></span>
+                <span x-text="healingAo ?'Réparation...': ((aoAudit?.healable_now || 0) > 0 ? ('Réparer +'+ aoAudit.healable_now +'AO en DB') :'Auto-diagnostiquer DB')"></span>
             </button>
         </div>
 
@@ -941,7 +941,7 @@
         <div class="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-3.5 min-w-0">
             <button type="button" @click="showAoAdvancedTools = !showAoAdvancedTools"
                     class="w-full flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white cursor-pointer py-1">
-                <span>⚙️ Outils avancés (Lot rapide, Awards 2026, Boîte DCE &amp; OCR JAL)</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg> Outils avancés (Lot rapide, Awards 2026, Boîte DCE &amp; OCR JAL)</span>
                 <span class="font-mono text-slate-400" x-text="showAoAdvancedTools ? '▲ Masquer' : '▼ Ouvrir'"></span>
             </button>
 
@@ -962,27 +962,27 @@
                     </label>
                     <button type="button" @click="triggerAoSync()" :disabled="aoSyncing || aoStatus?.is_running"
                             class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-cyan-300 border border-cyan-500/35 text-xs font-bold inline-flex items-center gap-1.5">
-                        <span>🚀</span>
+                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-rocket"></use></svg></span>
                         <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO...' : ('Lot rapide (' + aoPages + 'p)')"></span>
                     </button>
                     <button type="button" @click="triggerAoAwardsCatchup(300)" :disabled="aoSyncing || aoBackfilling || aoStatus?.is_running"
                             class="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 disabled:opacity-50 text-indigo-200 border border-indigo-500/40 text-xs font-bold inline-flex items-center gap-1.5">
-                        <span>📥</span>
+                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download"></use></svg></span>
                         <span>Rattraper Awards 2026 (300p)</span>
                     </button>
                     <button type="button" @click="scanAoDceInbox()" :disabled="scanningDceInbox"
                             class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-emerald-300 font-semibold inline-flex items-center gap-1.5">
-                        <span x-text="scanningDceInbox ? 'Scan DCE...' : '📂 Scanner Boîte DCE'"></span>
+                        <span x-text="scanningDceInbox ?'Scan DCE...':'Scanner Boîte DCE'"></span>
                     </button>
                     <button type="button" @click="locateFirstMissingAo()" :disabled="locatingAo"
                             class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 border border-slate-700 text-xs text-amber-300 font-semibold inline-flex items-center gap-1.5">
-                        <span>🧭</span>
+                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-compass"></use></svg></span>
                         <span x-text="locatingAo ? 'Dichotomie AO...' : 'Localiser le 1er AO manquant'"></span>
                     </button>
                 </div>
                 <div x-show="aoLocateResult" x-cloak class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2"
                      :class="aoLocateResult?.found ? 'text-amber-300' : 'text-emerald-300'">
-                    <span x-text="aoLocateResult?.found && aoLocateResult.first_missing_window ? ('🎯 1er bloc manquant : ' + aoLocateResult.first_missing_window.start_date + ' → ' + aoLocateResult.first_missing_window.end_date + ' (-' + (aoLocateResult.first_missing_window.deficit || 0) + ' AO, ' + aoLocateResult.probes + ' sondes)') : ('Couvert ✓ (' + (aoLocateResult?.probes || 0) + ' sondes)')"></span>
+                    <span x-text="aoLocateResult?.found && aoLocateResult.first_missing_window ? ('1er bloc manquant :'+ aoLocateResult.first_missing_window.start_date +'→'+ aoLocateResult.first_missing_window.end_date +'(-'+ (aoLocateResult.first_missing_window.deficit || 0) +'AO,'+ aoLocateResult.probes +'sondes)') : ('Couvert ✓ ('+ (aoLocateResult?.probes || 0) +'sondes)')"></span>
                     <button x-show="aoLocateResult?.found" type="button" @click="triggerAoMissingCatchup()"
                             class="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[10px]">
                         ▶ Rattraper maintenant
@@ -1010,7 +1010,7 @@
                                class="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-1.5 text-slate-200 placeholder-slate-500">
                         <button type="button" @click="triggerAoBackfill()" :disabled="aoBackfilling || aoSyncing || aoStatus?.is_running"
                                 class="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-200 border border-amber-500/40 text-xs font-bold inline-flex items-center gap-1.5">
-                            <span>🏆</span>
+                            <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trophy"></use></svg></span>
                             <span x-text="aoBackfilling ? 'En file...' : ('Enrichir Attributaires JAL (' + aoBackfillLimit + ')')"></span>
                         </button>
                     </div>
@@ -1038,7 +1038,7 @@
                     </div>
                     <div class="flex flex-wrap items-center gap-1">
                         <button type="button" @click="batchFilter = 'all'" :class="batchFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
-                        <button type="button" @click="batchFilter = 'auto'" :class="batchFilter === 'auto' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">🤖 Auto</button>
+                        <button type="button" @click="batchFilter = 'auto'" :class="batchFilter === 'auto' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sparkles"></use></svg> Auto</button>
                         <button type="button" @click="batchFilter = 'completed'" :class="batchFilter === 'completed' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Terminés</button>
                         <button type="button" @click="batchFilter = 'historical'" :class="batchFilter === 'historical' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Historique</button>
                         <button type="button" @click="batchFilter = 'errors'" :class="batchFilter === 'errors' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Incidents</button>
@@ -1078,7 +1078,7 @@
                              x-text="'IDs AO : ' + b.aoIdsRangeLabel"></div>
                         <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id)" x-cloak
                              class="pt-2 mt-1 border-t border-slate-800/80 text-[11px] space-y-1.5">
-                            <div x-show="b.issue_summary" class="text-rose-300 break-words" x-text="'⚠ ' + b.issue_summary"></div>
+                            <div x-show="b.issue_summary" class="text-rose-300 break-words" x-text="''+ b.issue_summary"></div>
                             <div x-show="b.current_step" class="text-slate-300 break-words" x-text="b.current_step"></div>
                             <div x-show="b.source_kind === 'ao' && ((b.consideredAoIdsCount || 0) > 0 || (b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)"
                                  class="bg-slate-900/90 border border-slate-800 rounded-lg p-2 space-y-1 font-mono text-[10px]">
@@ -1214,7 +1214,7 @@
         <!-- Header, 14-Day Calendar (2x7) & Day KPIs -->
         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <h2 class="text-base font-bold text-white">📅 Plan Quotidien &amp; Suivi Automatique</h2>
+                <h2 class="text-base font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-calendar"></use></svg> Plan Quotidien &amp; Suivi Automatique</h2>
                 <div class="flex flex-wrap items-center gap-2">
                     <input type="date" x-model="planDate" @change="fetchDailyPlan(planDate)"
                            class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono">
@@ -1268,13 +1268,13 @@
             <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <button type="button" @click="showPlanTimeline = !showPlanTimeline"
                         class="text-sm font-bold text-white flex items-center gap-2">
-                    <span>⏱️ Programme Heure par Heure (<span x-text="filteredPlanSlots.length"></span> créneaux)</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg> Programme Heure par Heure (<span x-text="filteredPlanSlots.length"></span> créneaux)</span>
                     <span class="text-xs font-mono text-slate-400" x-text="showPlanTimeline ? '▲' : '▼'"></span>
                 </button>
                 <div x-show="showPlanTimeline" class="flex items-center gap-1 text-xs">
                     <button type="button" @click="planFilter = 'all'" :class="planFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
                     <button type="button" @click="planFilter = 'completed'" :class="planFilter === 'completed' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">✓ Vert (OK)</button>
-                    <button type="button" @click="planFilter = 'issues'" :class="planFilter === 'issues' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">⚠ Incidents</button>
+                    <button type="button" @click="planFilter = 'issues'" :class="planFilter === 'issues' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Incidents</button>
                 </div>
             </div>
 
@@ -1291,7 +1291,7 @@
                                   x-text="s.planned_time"></span>
                             <div class="min-w-0 space-y-0.5">
                                 <div class="font-semibold text-white" x-text="s.title"></div>
-                                <div x-show="s.issue_summary" class="text-[11px] font-mono text-rose-300 break-words" x-text="'⚠ ' + s.issue_summary"></div>
+                                <div x-show="s.issue_summary" class="text-[11px] font-mono text-rose-300 break-words" x-text="''+ s.issue_summary"></div>
                                 <div x-show="!s.issue_summary && s.actual_time" class="text-[11px] font-mono text-slate-400"
                                      x-text="'Exécuté à ' + s.actual_time + (s.ingested > 0 ? (' · +' + s.ingested + ' ingéré(s)') : '')"></div>
                             </div>
@@ -1301,7 +1301,7 @@
                             <span x-show="s.ingested > 0" class="font-mono text-[11px] text-emerald-300 font-bold" x-text="'+' + s.ingested"></span>
                             <span class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border"
                                   :class="s.status === 'completed' ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : (s.status === 'partial' ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : (['failed', 'missed'].includes(s.status) ? 'bg-rose-500/20 border-rose-500/40 text-rose-300' : (s.status === 'running' ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300 animate-pulse' : 'bg-slate-800 border-slate-700 text-slate-400')))"
-                                  x-text="s.status === 'completed' ? '✓ Terminé' : (s.status === 'partial' ? '⚠ Partiel' : (s.status === 'failed' ? '✕ Échec' : (s.status === 'missed' ? '✕ Manqué' : (s.status === 'running' ? '⏳ En cours' : '○ Planifié'))))"></span>
+                                  x-text="s.status ==='completed'?'✓ Terminé': (s.status ==='partial'?'Partiel': (s.status ==='failed'?'✕ Échec': (s.status ==='missed'?'✕ Manqué': (s.status ==='running'?'En cours':'○ Planifié'))))"></span>
                         </div>
                     </div>
                 </template>
@@ -1322,7 +1322,7 @@
                     <div class="flex items-center gap-2">
                         <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/35"
                               x-text="(batchConflictModal?.conflict?.domain || 'bdc').toUpperCase()"></span>
-                        <h3 class="text-sm sm:text-base font-bold text-white">⚠️ Un autre lot est déjà en cours</h3>
+                        <h3 class="text-sm sm:text-base font-bold text-white"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert-triangle"></use></svg> Un autre lot est déjà en cours</h3>
                     </div>
                     <p class="text-xs text-slate-400" x-text="batchConflictModal?.message"></p>
                 </div>
@@ -1376,23 +1376,23 @@
                 </button>
                 <button type="button" @click="showRestartModal = true" :disabled="conflictActionBusy"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs inline-flex items-center gap-1.5 tap-scale">
-                    <span>🔄</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg></span>
                     <span>Redémarrer Service</span>
                 </button>
                 <button type="button" @click="resolveConflictAndStart('queue')" :disabled="conflictActionBusy"
                         class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
-                    <span>⏳</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg></span>
                     <span>Attendre la fin &amp; Lancer</span>
                 </button>
                 <button x-show="batchConflictModal?.conflict?.can_pause" type="button"
                         @click="resolveConflictAndStart('pause')" :disabled="conflictActionBusy"
                         class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
-                    <span>⏸</span>
+                    <span></span>
                     <span x-text="conflictActionBusy ? 'Traitement...' : 'Mettre en pause &amp; Lancer'"></span>
                 </button>
                 <button type="button" @click="resolveConflictAndStart('abort')" :disabled="conflictActionBusy"
                         class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
-                    <span>⚡</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zap"></use></svg></span>
                     <span x-text="conflictActionBusy ? 'Traitement...' : 'Forcer l’arrêt &amp; Lancer'"></span>
                 </button>
             </div>
@@ -1406,7 +1406,7 @@
         <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-rose-500/40 shadow-2xl p-5 space-y-4">
             <div class="flex items-start justify-between gap-3">
                 <div class="flex items-center gap-2.5">
-                    <span class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-lg">🔄</span>
+                    <span class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-lg"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg></span>
                     <div>
                         <h3 class="text-sm font-bold text-white">Redémarrer le service d’ingestion</h3>
                         <p class="text-[11px] text-slate-400">Réinitialisation complète des lots actifs, verrous Redis &amp; files ARQ</p>
@@ -1443,7 +1443,7 @@
                 </button>
                 <button type="button" @click="restartIngestionService()" :disabled="restartingService"
                         class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
-                    <span>🔄</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg></span>
                     <span x-text="restartingService ? 'Redémarrage...' : 'Confirmer le redémarrage'"></span>
                 </button>
             </div>

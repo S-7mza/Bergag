@@ -35,7 +35,7 @@
                  class="w-8 h-8 rounded-full object-cover shrink-0 ring-1 ring-emerald-500/35">
             <div class="min-w-0">
                 <div class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>🔒 Vue Partagée &middot; Lecture Seule</span>
+                    <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg> Vue Partagée &middot; Lecture Seule</span>
                 </div>
                 <div class="text-[11px] text-slate-400 truncate" x-text="shareMeta?.label ? (shareMeta.label + (expiresText ? ' · Expire le ' + expiresText : '')) : (expiresText ? 'Expire le ' + expiresText : 'Accès sécurisé temporaire')"></div>
             </div>
@@ -43,11 +43,11 @@
         <div class="flex items-center gap-2">
             <a x-show="zipUrl" :href="zipUrl" download
                class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1">
-                <span>📦</span> <span>Télécharger .ZIP</span>
+                <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-package"></use></svg></span> <span>Télécharger .ZIP</span>
             </a>
             <button type="button" x-show="tender" onclick="window.print()"
                     class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold">
-                🖨️ PDF
+                <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file-text"></use></svg> PDF
             </button>
         </div>
     </header>
@@ -55,7 +55,7 @@
     <!-- Expired / Revoked / Not Found -->
     <template x-if="shareState !== 'ok'">
         <div class="doc-sheet rounded-2xl p-8 text-center space-y-3">
-            <div class="text-3xl">🔒</div>
+            <div class="text-3xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg></div>
             <h1 class="text-lg font-bold text-white"
                 x-text="shareState === 'revoked' ? 'Ce lien de partage a été révoqué' : (shareState === 'expired' ? 'Ce lien de partage a expiré' : 'Lien de partage introuvable')"></h1>
             <p class="text-xs text-slate-400 max-w-md mx-auto">
@@ -68,7 +68,7 @@
     <template x-if="shareState === 'ok' && pinRequired">
         <div class="doc-sheet rounded-2xl p-6 sm:p-8 max-w-md mx-auto space-y-4">
             <div class="text-center space-y-1">
-                <div class="text-2xl">🔐</div>
+                <div class="text-2xl"><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-key"></use></svg></div>
                 <h1 class="text-base font-bold text-white">Dossier protégé par code PIN</h1>
                 <p class="text-xs text-slate-400">Saisissez le code PIN communiqué avec ce lien pour consulter le dossier.</p>
             </div>
@@ -134,8 +134,8 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                    <span class="font-bold text-indigo-300" x-text="'🏛️ ' + (tender.buyer_name || 'Organisme Public')"></span>
-                    <span class="text-slate-300 text-[11px]" x-text="'📍 ' + (tender.execution_location || 'Maroc')"></span>
+                    <span class="font-bold text-indigo-300" x-text="''+ (tender.buyer_name ||'Organisme Public')"></span>
+                    <span class="text-slate-300 text-[11px]" x-text="''+ (tender.execution_location ||'Maroc')"></span>
                 </div>
 
                 <!-- Vital Signs -->
@@ -185,13 +185,13 @@
                                         </template>
                                     </ul>
                                     <div x-show="analysis.antigravity_study.bid_strategy" class="p-2.5 rounded-lg bg-indigo-950/30 border border-indigo-500/20 text-indigo-200 text-[11px]"
-                                         x-text="'💡 Stratégie : ' + analysis.antigravity_study.bid_strategy"></div>
+                                         x-text="'Stratégie :'+ analysis.antigravity_study.bid_strategy"></div>
                                 </div>
                             </template>
 
                             <template x-if="analysis.ao_brief && analysis.ao_brief.summary">
                                 <div class="p-2.5 rounded-lg bg-emerald-950/20 border border-emerald-500/25 text-slate-200 text-[11px]"
-                                     x-text="'📝 Note Expert : ' + analysis.ao_brief.summary"></div>
+                                     x-text="'Note Expert :'+ analysis.ao_brief.summary"></div>
                             </template>
 
                             <!-- Collapsible Full AI Prompt -->
@@ -203,7 +203,7 @@
                                     </button>
                                     <button type="button" @click="copyPrompt()"
                                             class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">
-                                        📋 Copier Trame
+                                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg> Copier Trame
                                     </button>
                                 </div>
                                 <pre x-show="showPrompt" x-cloak
