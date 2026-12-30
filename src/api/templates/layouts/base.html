@@ -14,7 +14,8 @@
     {% block og_meta %}{% endblock %}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
     <link rel="icon" type="image/png" sizes="64x64" href="/static/icons/favicon-64.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
 
@@ -57,18 +58,18 @@
         } catch (e) {}
     </script>
     <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
-    <script src="/static/js/core/api.js?v=20261230c"></script>
+    <script src="/static/js/core/api.js?v=20261230c" defer></script>
     <script src="/static/js/core/workspace_history.js?v=20261230a" defer></script>
-    <script src="/static/js/core/labels.js?v=20261225a"></script>
-    <script src="/static/js/core/icons.js?v=20261214a"></script>
-    <script src="/static/js/core/ao_types.js?v=20261225a"></script>
-    <script src="/static/js/core/store.js?v=20261229p8"></script>
-    <script src="/static/js/core/notifications_center.js?v=20261217a"></script>
-    <script src="/static/js/core/jobs_center.js?v=20261218b"></script>
-    <script src="/static/js/core/pwa.js?v=20261223b"></script>
+    <script src="/static/js/core/labels.js?v=20261225a" defer></script>
+    <script src="/static/js/core/icons.js?v=20261214a" defer></script>
+    <script src="/static/js/core/ao_types.js?v=20261225a" defer></script>
+    <script src="/static/js/core/store.js?v=20261229p8" defer></script>
+    <script src="/static/js/core/notifications_center.js?v=20261217a" defer></script>
+    <script src="/static/js/core/jobs_center.js?v=20261218b" defer></script>
+    <script src="/static/js/core/pwa.js?v=20261223b" defer></script>
     <script src="/static/js/core/ux_feedback.js?v=20261230c" defer></script>
     <script src="/static/js/core/title_preview.js?v=20261219a" defer></script>
-    <script src="/static/js/core/markdown.js?v=20261229a"></script>
+    <script src="/static/js/core/markdown.js?v=20261229a" defer></script>
     {% block head_scripts %}{% endblock %}
 
     <!-- Alpine.js CDN -->

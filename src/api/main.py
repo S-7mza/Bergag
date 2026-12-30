@@ -164,6 +164,19 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
+    # Long-lived immutable caching for versioned /static/ assets (fixes Lighthouse "Use efficient cache lifetimes")
+    path = request.url.path
+    if path.startswith("/static/") and "cache-control" not in {k.lower() for k in response.headers.keys()}:
+        if path.endswith("/sw.js"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        elif path.endswith("/manifest.json"):
+            response.headers["Cache-Control"] = "public, max-age=3600"
+        elif "v" in request.query_params:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif path.startswith(("/static/img/", "/static/icons/")):
+            response.headers["Cache-Control"] = "public, max-age=2592000"
+        else:
+            response.headers["Cache-Control"] = "public, max-age=86400"
     if elapsed_ms >= 500.0:
         logger.warning(f"Slow request [{req_id}] {request.method} {request.url.path} took {elapsed_ms:.1f}ms")
     return response
@@ -430,7 +443,7 @@ def load_dashboard_html() -> str:
         import re
         html = re.sub(
             r"<!--\s*Tailwind CSS CDN\s*-->.*?<script>\s*tailwind\.config\s*=.*?</script>",
-            '<link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261216b">',
+            '<link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261230a">',
             html,
             count=1,
             flags=re.DOTALL,
