@@ -118,7 +118,7 @@ def test_bpde_line_simulator_decision_first_hierarchy():
     assert "bpdeSimStepLabel(ln, idx)" in html
     assert "ln.ref || ('L' + (idx + 1))" not in html
     # Tier 1 price & validation core precedes blocking gaps, chips, and raw PDF excerpts
-    pu_idx = html.index("PU achat HT retenu (DH)")
+    pu_idx = html.index("PU achat HT retenu")
     val_idx = html.index("validateCurrentBpdeLineAndNext()")
     gaps_idx = html.index("À confirmer avant offre")
     wbs_idx = html.index("bpdeSimHasWbs && bpdeSimCurrentPlan?.previous_plan_summary")
@@ -137,3 +137,10 @@ def test_bpde_line_simulator_decision_first_hierarchy():
     assert "bpdeSimStepLabel(ln, idx)" in js
     assert "bpdeSimShortSource(file, article)" in js
     assert "get bpdeSimMarketDeltaPct()" in js
+
+    # Ensure valid Tailwind v3 opacity utilities and busted CSS cache tag
+    assert "bg-rose-500/8" not in html
+    assert "whitespace-nowrap tabular-nums" in html
+    base = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert "tailwind.min.css?v=20261226a" not in base
+    assert "tailwind.min.css?v=20261230a" in base

@@ -43,7 +43,7 @@
             </div>
 
             <!-- Active Line Workspace -->
-            <div x-show="bpdeSimCurrentLine" class="rounded-2xl bg-analysis-inset border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
+            <div x-show="bpdeSimCurrentLine" class="rounded-2xl bg-slate-50/70 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800/80 p-3 sm:p-4 space-y-3">
                 <!-- Line Header (Quiet secondary AI re-analyze button — never competes with primary Valider CTA) -->
                 <div class="flex items-start justify-between gap-2.5">
                     <div class="min-w-0 flex-1 space-y-1">
@@ -68,54 +68,57 @@
                     <button type="button" @click="analyzeCurrentBpdeLine(!!bpdeSimCurrentPlan)"
                             :disabled="!!bpdeSimAnalyzingRef"
                             title="Relancer l'extraction IA des PDF pour cette ligne"
-                            class="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-indigo-400 disabled:opacity-50 text-slate-700 dark:text-slate-200 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors">
+                            class="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 disabled:opacity-50 text-slate-700 dark:text-slate-200 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors">
                         <span x-text="bpdeSimAnalyzingRef === bpdeSimCurrentRef
                             ? 'Analyse…'
                             : (bpdeSimCurrentPlan ? '↻ Ré-analyser' : '✨ Analyser PDF')"></span>
                     </button>
                 </div>
 
-                <div x-show="bpdeSimError" x-cloak class="rounded-lg bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200" x-text="bpdeSimError"></div>
+                <div x-show="bpdeSimError" x-cloak class="rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200" x-text="bpdeSimError"></div>
 
                 <!-- TIER 1: PRICE & VALIDATION CORE (Top priority — immediately visible above the fold!) -->
-                <div class="rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 p-3 sm:p-3.5 space-y-3 shadow-sm">
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
-                        <!-- PU input -->
-                        <label class="md:col-span-4 space-y-1 flex flex-col justify-between">
-                            <span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">PU achat HT retenu (DH)</span>
-                            <input type="number" min="1" step="any" x-model="bpdeSimDraftPuHt"
-                                   class="w-full px-3 py-2 rounded-lg bg-analysis-inset border border-emerald-500/45 font-mono text-base font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40">
+                <div class="rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/35 p-3 sm:p-4 space-y-3 shadow-sm">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-stretch">
+                        <!-- PU input with inline DH suffix -->
+                        <label class="lg:col-span-4 space-y-1 flex flex-col">
+                            <span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">PU achat HT retenu</span>
+                            <div class="relative flex items-center">
+                                <input type="number" min="1" step="any" x-model="bpdeSimDraftPuHt"
+                                       class="w-full min-h-[44px] pl-3 pr-11 py-2 rounded-lg bg-analysis-inset border border-emerald-500/45 font-mono text-base font-extrabold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40">
+                                <span class="pointer-events-none absolute right-3 text-[11px] font-mono font-bold text-slate-400">DH</span>
+                            </div>
                         </label>
-                        <!-- Live Total HT -->
-                        <div class="md:col-span-3 space-y-1 flex flex-col justify-between">
+                        <!-- Live Total HT (matched height, never wraps) -->
+                        <div class="lg:col-span-3 space-y-1 flex flex-col">
                             <span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total ligne HT</span>
-                            <div class="px-3 py-2 rounded-lg bg-analysis-inset border font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums"
+                            <div class="min-h-[44px] px-3 py-2 rounded-lg bg-analysis-inset border border-slate-200/80 dark:border-slate-800 flex items-center font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
                                  x-text="bpdeSimDraftLineTotal != null ? formatMad(bpdeSimDraftLineTotal) + ' HT' : '—'"></div>
                         </div>
                         <!-- Market Anchor / Unit Suggestion side-by-side -->
-                        <div class="md:col-span-5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div class="sm:col-span-2 lg:col-span-5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2.5">
                             <template x-if="!bpdeSimHasWbs && bpdeSimCurrentPlan?.unit_estimate_ht?.base > 0">
                                 <div class="min-w-0 flex-1 space-y-0.5">
                                     <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
                                         <span>Repère marché vérifié</span>
                                         <span x-show="bpdeSimMarketDeltaPct !== null && bpdeSimMarketDeltaPct !== 0"
-                                              class="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold normal-case"
+                                              class="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold normal-case whitespace-nowrap"
                                               :class="bpdeSimMarketDeltaPct < 0 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'"
                                               x-text="(bpdeSimMarketDeltaPct > 0 ? '+' : '') + bpdeSimMarketDeltaPct + '% vs médiane'"></span>
                                     </div>
-                                    <div class="font-mono text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white"
+                                    <div class="font-mono text-sm font-extrabold text-slate-900 dark:text-white whitespace-nowrap tabular-nums"
                                          x-text="formatMad(bpdeSimCurrentPlan.unit_estimate_ht.base) + ' HT / ' + (bpdeSimCurrentLine?.unit || 'unité')"></div>
                                     <div x-show="bpdeSimCurrentPlan.unit_estimate_ht.low > 0 && bpdeSimCurrentPlan.unit_estimate_ht.high > 0"
-                                         class="text-[10px] text-slate-500 font-mono"
+                                         class="text-[10px] text-slate-500 font-mono whitespace-nowrap"
                                          x-text="'Fourchette : ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.low) + ' – ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.high) + ' HT'"></div>
                                 </div>
                             </template>
                             <template x-if="bpdeSimHasWbs">
                                 <div class="min-w-0 flex-1 space-y-0.5">
                                     <div class="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">P80 recommandé (WBS)</div>
-                                    <div class="font-mono text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300"
+                                    <div class="font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-300 whitespace-nowrap tabular-nums"
                                          x-text="formatMad(bpdeSimPertStats.p80Ht) + ' HT'"></div>
-                                    <div class="text-[10px] text-slate-500 font-mono"
+                                    <div class="text-[10px] text-slate-500 font-mono whitespace-nowrap"
                                          x-text="'O: ' + formatMad(bpdeSimPertStats.lowHt) + ' · P: ' + formatMad(bpdeSimPertStats.highHt)"></div>
                                 </div>
                             </template>
@@ -128,28 +131,32 @@
                             <button type="button"
                                     x-show="!bpdeSimHasWbs && bpdeSimCurrentPlan?.unit_estimate_ht?.base > 0 && Math.round(Number(bpdeSimDraftPuHt || 0)) !== Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base || 0))"
                                     @click="bpdeSimDraftPuHt = Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base))"
-                                    class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-100 hover:opacity-90 text-white dark:text-slate-900 text-[11px] font-bold shrink-0">
+                                    class="min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 hover:opacity-90 text-white dark:text-slate-900 text-[11px] font-bold shrink-0 whitespace-nowrap">
                                 Appliquer
                             </button>
                             <button type="button"
                                     x-show="bpdeSimHasWbs"
                                     @click="applyP80ToDraft()"
-                                    class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0">
+                                    class="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 whitespace-nowrap">
                                 Appliquer P80
                             </button>
                         </div>
                     </div>
 
                     <!-- Note + Primary Validate CTA -->
-                    <div class="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                         <input type="text" x-model="bpdeSimDraftNote" placeholder="Justification / note (ex: devis fournisseur, équipe interne…)"
-                               class="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg bg-analysis-inset border text-xs text-slate-800 dark:text-slate-100">
+                               class="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg bg-analysis-inset border border-slate-200/80 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100">
                         <div class="flex items-center gap-2 shrink-0">
                             <button type="button" @click="selectBpdeSimLine(bpdeSimIdx - 1, true)" :disabled="bpdeSimIdx <= 0"
                                     aria-label="Ligne précédente"
-                                    class="min-h-[38px] px-3 py-1.5 rounded-lg border bg-analysis-inset text-xs font-bold disabled:opacity-40">←</button>
+                                    class="min-h-[40px] min-w-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-analysis-inset text-slate-700 dark:text-slate-200 inline-flex items-center justify-center disabled:opacity-40">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M15 18l-6-6 6-6"/>
+                                </svg>
+                            </button>
                             <button type="button" @click="validateCurrentBpdeLineAndNext()" :disabled="bpdeSimValidating"
-                                    class="flex-1 sm:flex-none min-h-[38px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap shadow-sm">
+                                    class="flex-1 sm:flex-none min-h-[40px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap shadow-sm">
                                 <span x-text="bpdeSimValidating
                                     ? 'Enregistrement…'
                                     : (bpdeSimIdx < bpdeSimLines.length - 1 ? '✓ Valider & ligne suivante →' : '✓ Valider cette ligne')"></span>
@@ -158,9 +165,9 @@
                     </div>
                 </div>
 
-                <!-- TIER 2: BLOCKING GAPS (Single crisp alert — only when PDF is missing critical details) -->
+                <!-- TIER 2: BLOCKING GAPS (Single crisp alert — valid Tailwind v3 tint) -->
                 <div x-show="bpdeSimMissingItems.length > 0" x-cloak
-                     class="rounded-xl bg-rose-500/8 border border-rose-500/35 px-3 py-2.5 space-y-1">
+                     class="rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/35 px-3.5 py-2.5 space-y-1">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="text-[11px] font-bold text-rose-700 dark:text-rose-300"
                               x-text="'⚠️ À confirmer avant offre (' + bpdeSimMissingItems.length + ')'"></span>
@@ -179,13 +186,15 @@
                     </ul>
                 </div>
 
-                <!-- TIER 2: HIDDEN / ANCILLARY COSTS (Compact scannable chips instead of tall yellow block) -->
-                <div x-show="bpdeSimHiddenFlags.length > 0" x-cloak class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span class="text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300 shrink-0 mr-0.5">Coûts annexes :</span>
-                    <template x-for="(fl, fIdx) in bpdeSimHiddenFlags" :key="'bfl-' + fIdx">
-                        <span class="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 leading-snug"
-                              x-text="fl"></span>
-                    </template>
+                <!-- TIER 2: HIDDEN / ANCILLARY COSTS (Clean rounded-lg tags that wrap gracefully) -->
+                <div x-show="bpdeSimHiddenFlags.length > 0" x-cloak class="space-y-1">
+                    <div class="text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">Coûts annexes détectés</div>
+                    <div class="flex flex-wrap gap-1.5 text-[11px]">
+                        <template x-for="(fl, fIdx) in bpdeSimHiddenFlags" :key="'bfl-' + fIdx">
+                            <span class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 leading-snug"
+                                  x-text="fl"></span>
+                        </template>
+                    </div>
                 </div>
 
                 <!-- Engineering Sanity Checks & Snapshot Drift (only when applicable) -->
