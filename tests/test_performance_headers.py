@@ -21,7 +21,7 @@ def test_base_html_defers_core_scripts_and_async_fonts():
         "icons.js?v=20261214a",
         "ao_types.js?v=20261225a",
         "store.js?v=20261229p8",
-        "notifications_center.js?v=20261217a",
+        "notifications_center.js?v=20261230d",
         "jobs_center.js?v=20261218b",
         "pwa.js?v=20261223b",
         "markdown.js?v=20261229a",

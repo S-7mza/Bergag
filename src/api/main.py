@@ -164,6 +164,8 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
     # Long-lived immutable caching for versioned /static/ assets (fixes Lighthouse "Use efficient cache lifetimes")
     path = request.url.path
     if path.startswith("/static/") and "cache-control" not in {k.lower() for k in response.headers.keys()}:

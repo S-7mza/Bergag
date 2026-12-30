@@ -243,14 +243,15 @@ document.addEventListener('alpine:init', () => {
         },
 
         async _bootstrap() {
+            if (!this._hasAuthContext()) {
+                return;
+            }
             const prevUnread = this.unreadCount;
             const ok = await this.refreshUnreadCount();
             if (ok && this.unreadCount > 0 && this.unreadCount !== prevUnread && this.items.length === 0) {
                 this.silentRefresh({ withItems: true });
             }
-            if (!ok && !this._hasAuthContext()) {
-                setTimeout(() => this._bootstrap(), 2500);
-            } else {
+            if (ok) {
                 await this.loadWatches();
             }
             if (!this._pollTimer) {

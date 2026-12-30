@@ -1567,15 +1567,15 @@ html.light .hub-toast--error { background-color: #fff1f2 !important; border-colo
 
 /* Ensure dark backdrop modals stay readable in light mode */
 html.light .hub-modal-backdrop { background-color: rgba(15, 23, 42, 0.55) !important; }
-/* Ensure primary emerald buttons always keep crisp dark/white contrast */
+/* Ensure primary emerald buttons always keep crisp WCAG AA dark/white contrast (5.48:1) */
 html.light .bg-emerald-500.text-zinc-950,
 html.light .bg-emerald-500.text-slate-950 {
-    background-color: #059669 !important;
+    background-color: #047857 !important;
     color: #ffffff !important;
 }
 html.light .bg-emerald-500.text-zinc-950:hover,
 html.light .bg-emerald-500.text-slate-950:hover {
-    background-color: #047857 !important;
+    background-color: #065f46 !important;
 }
 
 /* Deterministic layout helpers (avoid uncompiled Tailwind arbitrary classes in prod) */

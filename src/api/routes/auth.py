@@ -1815,6 +1815,10 @@ async def _enrich_client_and_competitors_teaser(
     return sanitized
 
 
+_SHOWCASE_PAYLOAD_CACHE: Dict[str, tuple[float, Dict[str, Any]]] = {}
+_SHOWCASE_CACHE_TTL_SEC = 180.0
+
+
 async def get_public_showcase_payload(
     session: AsyncSession,
     sector: Optional[str] = None,
@@ -1834,9 +1838,16 @@ async def get_public_showcase_payload(
     by_id = {s["id"]: s for s in sectors}
     selected = by_id.get((sector or "").strip()) or by_id.get("special_ai_hybrid") or sectors[0]
 
+    clean_tok = (last_token or "").strip()
+    cache_key = selected["id"]
+    use_cache = not clean_tok and not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = _SHOWCASE_PAYLOAD_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _SHOWCASE_CACHE_TTL_SEC:
+            return cached[1]
+
     pool = await _fetch_showcase_candidates(session, selected)
     if pool:
-        clean_tok = (last_token or "").strip()
         filtered = [
             it for it in pool
             if not clean_tok or _opaque_preview_token(it.get("_portal_id"), selected["id"]) != clean_tok
@@ -1846,10 +1857,13 @@ async def get_public_showcase_payload(
         chosen_raw = _fallback_showcase_offer(selected)
 
     sanitized_offer = await _enrich_client_and_competitors_teaser(session, chosen_raw, selected["id"])
-    return {
+    payload = {
         "sector": selected,
         "offer": sanitized_offer,
     }
+    if use_cache:
+        _SHOWCASE_PAYLOAD_CACHE[cache_key] = (time.monotonic(), payload)
+    return payload
 
 
 @router.get("/public-showcase")

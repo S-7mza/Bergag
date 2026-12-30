@@ -165,9 +165,9 @@
         <div class="mm-glow" aria-hidden="true"></div>
         <img class="mm-fallback" src="${FALLBACK_SRC}" alt="" width="384" height="384" decoding="async">
         <div class="mm-layers" aria-hidden="true">
-          <img class="mm-layer mm-base" src="${HERO_BASE}/base.webp" alt="" decoding="async">
-          <img class="mm-part mm-head" src="${HERO_BASE}/head.webp" alt="" decoding="async" style="${pctStyle(BOX.head)}${originStyle(HP, BOX.head)}">
-          <img class="mm-part mm-point" src="${HERO_BASE}/point.webp" alt="" decoding="async" style="${pctStyle(BOX.point)}${originStyle(PP, BOX.point)}">
+          <img class="mm-layer mm-base" src="${HERO_BASE}/base.webp" alt="" width="384" height="384" decoding="async">
+          <img class="mm-part mm-head" src="${HERO_BASE}/head.webp" alt="" width="179" height="207" decoding="async" style="${pctStyle(BOX.head)}${originStyle(HP, BOX.head)}">
+          <img class="mm-part mm-point" src="${HERO_BASE}/point.webp" alt="" width="98" height="144" decoding="async" style="${pctStyle(BOX.point)}${originStyle(PP, BOX.point)}">
         </div>
         <svg class="mm-svg mm-mid-svg" viewBox="0 0 1024 1024" aria-hidden="true">
           <defs>
@@ -218,7 +218,7 @@
           </g>
         </svg>
         <div class="mm-layers" aria-hidden="true">
-          <img class="mm-part mm-pen" src="${HERO_BASE}/pen.webp" alt="" decoding="async" style="${pctStyle(BOX.pen)}${originStyle(WR, BOX.pen)}">
+          <img class="mm-part mm-pen" src="${HERO_BASE}/pen.webp" alt="" width="142" height="137" decoding="async" style="${pctStyle(BOX.pen)}${originStyle(WR, BOX.pen)}">
         </div>
       </div>
       <div class="mm-caption" style="display:none" aria-live="polite"></div>
