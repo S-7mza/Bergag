@@ -1,8 +1,22 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Mostachar — Appels d'Offres &amp; Bons de Commande Maroc{% endblock %}
+{% set is_ar = (initial_lang | default('fr')) == 'ar' %}
+{% block title %}{{ ar_page.title if (is_ar and ar_page) else "Mostachar — Appels d'Offres & Bons de Commande Maroc" }}{% endblock %}
 
 {% block og_meta %}
+{% if is_ar and ar_page %}
+<meta name="description" content="{{ ar_page.description }}" />
+<link rel="canonical" href="https://mostachar.ma/ar/" />
+<link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/" />
+<link rel="alternate" hreflang="ar-MA" href="https://mostachar.ma/ar/" />
+<link rel="alternate" hreflang="x-default" href="https://mostachar.ma/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Mostachar" />
+<meta property="og:locale" content="ar_MA" />
+<meta property="og:url" content="https://mostachar.ma/ar/" />
+<meta property="og:title" content="{{ ar_page.title }}" />
+<meta property="og:description" content="{{ ar_page.description }}" />
+{% else %}
 <meta name="description" content="Alertes appels d'offres et bons de commande au Maroc (marchespublics.gov.ma) : prix attribués, concurrents et préparation de vos dossiers." />
 <link rel="canonical" href="https://mostachar.ma/" />
 <link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/" />
@@ -14,6 +28,7 @@
 <meta property="og:url" content="https://mostachar.ma/" />
 <meta property="og:title" content="Mostachar — Appels d'Offres &amp; Bons de Commande Maroc" />
 <meta property="og:description" content="Repérez les appels d'offres et bons de commande de votre secteur au Maroc, consultez les prix attribués et préparez vos dossiers." />
+{% endif %}
 <meta property="og:image" content="https://mostachar.ma/og-image.png" />
 <meta property="og:image:secure_url" content="https://mostachar.ma/og-image.png" />
 <meta property="og:image:type" content="image/png" />
@@ -303,10 +318,13 @@
         26%, 94% { transform: translateX(6px); }
         100% { transform: translateX(0); }
     }
-    [dir="rtl"] @keyframes qaHitSlide {
+    @keyframes qaHitSlideRtl {
         0%, 18% { transform: translateX(0); }
         26%, 94% { transform: translateX(-6px); }
         100% { transform: translateX(0); }
+    }
+    [dir="rtl"] .qa-row-hit {
+        animation-name: qaHitSlideRtl;
     }
     @keyframes qaStage2 {
         0%, 28% { transform: translateY(6px); }
@@ -355,7 +373,7 @@
     window.__BERGAG_QA_SHOWCASE__ = {{ (initial_showcase or {}) | tojson }};
 </script>
 <div x-data="{
-        lang: localStorage.getItem('bergag_lang') === 'ar' ? 'ar' : 'fr',
+        lang: '{{ 'ar' if is_ar else 'fr' }}',
         hydrated: false,
         sectors: Array.isArray(window.__BERGAG_QA_SECTORS__) ? window.__BERGAG_QA_SECTORS__ : [],
         selectedSectorId: (window.__BERGAG_QA_SHOWCASE__?.sector?.id) || 'special_ai_hybrid',
@@ -507,25 +525,28 @@
     <!-- Top Header -->
     <header class="qa-header w-full">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
-            <a href="/" class="flex items-center gap-2.5 group">
+            <a href="{{ '/ar/' if is_ar else '/' }}" class="flex items-center gap-2.5 group">
                 <img src="/static/img/mascot/mascot-logo-80.webp?v=20261230a" decoding="async" alt="" width="36" height="36"
                      class="w-9 h-9 rounded-full object-cover shrink-0 shadow-sm ring-1 ring-emerald-500/35">
                 <strong class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">Mostachar</strong>
             </a>
 
             <nav class="flex flex-wrap items-center gap-3.5 sm:gap-5 text-xs sm:text-sm font-semibold">
-                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
-                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir'">Découvrir</a>
-                <a href="/secteurs" class="hidden sm:inline-block text-slate-700 hover:text-emerald-800 dark:text-slate-300 dark:hover:text-emerald-300 transition-colors">Secteurs</a>
-                <a href="/guides" class="hidden sm:inline-block text-slate-700 hover:text-emerald-800 dark:text-slate-300 dark:hover:text-emerald-300 transition-colors">Guides</a>
-                <a href="/contact" class="hidden md:inline-block text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
-                   x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact'">Contact</a>
+                <a href="{{ '/ar/decouvrir' if is_ar else '/decouvrir' }}" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir'">{{ 'اكتشف المنصة' if is_ar else 'Découvrir' }}</a>
+                <a href="/secteurs" class="hidden sm:inline-block text-slate-700 hover:text-emerald-800 dark:text-slate-300 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'القطاعات' : 'Secteurs'">{{ 'القطاعات' if is_ar else 'Secteurs' }}</a>
+                <a href="/guides" class="hidden sm:inline-block text-slate-700 hover:text-emerald-800 dark:text-slate-300 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'الأدلة' : 'Guides'">{{ 'الأدلة' if is_ar else 'Guides' }}</a>
+                <a href="{{ '/ar/contact' if is_ar else '/contact' }}" class="hidden md:inline-block text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact'">{{ 'تواصل تجاري' if is_ar else 'Contact' }}</a>
                 <div class="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#11141b] border border-slate-200 dark:border-white/10 p-0.5 text-[11px] font-bold">
-                    <button type="button" @click="setLang('fr')"
-                            :class="lang === 'fr' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'"
-                            class="px-2.5 py-1 rounded-lg transition-colors">FR</button>
+                    <a href="/" lang="fr"
+                       :class="lang === 'fr' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'"
+                       class="px-2.5 py-1 rounded-lg transition-colors {{ 'text-slate-600 dark:text-slate-400' if is_ar else 'bg-emerald-500 text-slate-950 shadow-sm' }}">FR</a>
                     <a href="/ar/" lang="ar"
-                       class="px-2.5 py-1 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors">AR</a>
+                       :class="lang === 'ar' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'"
+                       class="px-2.5 py-1 rounded-lg transition-colors {{ 'bg-emerald-500 text-slate-950 shadow-sm' if is_ar else 'text-slate-700 dark:text-slate-300' }}">AR</a>
                 </div>
             </nav>
         </div>
@@ -536,11 +557,11 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-center sm:text-start">
             <div class="space-y-1">
                 <h1 class="text-2xl sm:text-3xl lg:text-[36px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
-                    x-text="lang === 'ar' ? 'الصفقات العمومية بالمغرب. باستهداف أدق.' : 'Les marchés publics au Maroc. Mieux ciblés.'">Les marchés publics au Maroc. Mieux ciblés.</h1>
+                    x-text="lang === 'ar' ? 'الصفقات العمومية بالمغرب. باستهداف أدق.' : 'Les marchés publics au Maroc. Mieux ciblés.'">{{ 'الصفقات العمومية بالمغرب. باستهداف أدق.' if is_ar else 'Les marchés publics au Maroc. Mieux ciblés.' }}</h1>
                 <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300"
                    x-text="lang === 'ar'
                         ? 'تنبيهات طلبات العروض وسندات الطلب، الأسعار الممنوحة وتحليل المنافسين من marchespublics.gov.ma.'
-                        : 'Alertes appels d’offres & bons de commande, prix attribués et analyse des concurrents (marchespublics.gov.ma).'">Alertes appels d’offres &amp; bons de commande, prix attribués et analyse des concurrents (marchespublics.gov.ma).</p>
+                        : 'Alertes appels d’offres & bons de commande, prix attribués et analyse des concurrents (marchespublics.gov.ma).'">{{ 'تنبيهات طلبات العروض وسندات الطلب، الأسعار الممنوحة وتحليل المنافسين من marchespublics.gov.ma.' if is_ar else 'Alertes appels d’offres & bons de commande, prix attribués et analyse des concurrents (marchespublics.gov.ma).' }}</p>
             </div>
         </div>
     </div>
@@ -962,16 +983,16 @@
 
                     <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                         <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
-                            <span class="text-slate-500 dark:text-slate-400">Publié :</span>
-                            <strong x-text="currentOffer.published_display || 'Récent'"></strong>
+                            <span class="text-slate-500 dark:text-slate-400" x-text="lang === 'ar' ? 'نُشر:' : 'Publié :'">Publié :</span>
+                            <strong x-text="currentOffer.published_display || (lang === 'ar' ? 'حديث' : 'Récent')"></strong>
                         </span>
                         <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
-                            <span class="text-slate-500 dark:text-slate-400">Clôture :</span>
+                            <span class="text-slate-500 dark:text-slate-400" x-text="lang === 'ar' ? 'آخر أجل:' : 'Clôture :'">Clôture :</span>
                             <strong x-text="(currentOffer.deadline_display || '') + (currentOffer.deadline_hint ? ' · ' + currentOffer.deadline_hint : '')"></strong>
                         </span>
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 font-sans font-semibold">
                             <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
-                            <span>Référence &amp; lien officiel sur compte</span>
+                            <span x-text="lang === 'ar' ? 'المرجع والرابط الرسمي على الحساب' : 'Référence & lien officiel sur compte'">Référence &amp; lien officiel sur compte</span>
                         </span>
                     </div>
 
@@ -979,8 +1000,8 @@
                     <div class="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0a0c10] overflow-hidden">
                         <div class="px-3.5 py-2 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between text-[11px]">
                             <span class="font-bold text-slate-800 dark:text-slate-200"
-                                  x-text="'Articles demandés' + (currentOffer.line_item_count > 0 ? ' (' + currentOffer.line_item_count + ')' : '')"></span>
-                            <span class="text-slate-500 dark:text-slate-400 font-medium">Aperçu partiel</span>
+                                  x-text="(lang === 'ar' ? 'المواد المطلوبة' : 'Articles demandés') + (currentOffer.line_item_count > 0 ? ' (' + currentOffer.line_item_count + ')' : '')"></span>
+                            <span class="text-slate-500 dark:text-slate-400 font-medium" x-text="lang === 'ar' ? 'معاينة جزئية' : 'Aperçu partiel'">Aperçu partiel</span>
                         </div>
                         <div class="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
                             <template x-for="(li, lIdx) in (currentOffer.line_items_preview || [])" :key="'qa-li-' + lIdx">
@@ -1069,18 +1090,63 @@
         </div>
     </div>
 
+    {% if is_ar and ar_page %}
+    <!-- Compact Below-the-Fold Arabic Guides & FAQ (Preserves full Arabic SEO value alongside the live Showcase & Login) -->
+    <section class="w-full border-t border-[#dde4ee] dark:border-white/[0.07] bg-white/60 dark:bg-[#0e1117]/60">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-10 space-y-8">
+            {% if ar_guides %}
+            <div class="space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">أدلة عملية حول الصفقات العمومية بالمغرب</h2>
+                    <a href="/ar/inscription" class="text-xs font-bold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 hover:underline">
+                        تجربة مجانية 30 يوماً ←
+                    </a>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {% for g in ar_guides %}
+                    <a href="/ar/guides/{{ g.slug }}" class="qa-panel hover:border-emerald-500 transition-colors space-y-2 block">
+                        <span class="inline-block px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold">{{ g.kicker }}</span>
+                        <h3 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-snug">{{ g.h1 }}</h3>
+                        <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{{ g.description }}</p>
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% if ar_page.faqs %}
+            <div class="space-y-3">
+                <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">أسئلة شائعة</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {% for f in ar_page.faqs %}
+                    <div class="qa-panel space-y-1.5">
+                        <h3 class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">{{ f.q }}</h3>
+                        <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{{ f.a }}</p>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Minimal Utility Footer -->
     <footer class="w-full border-t border-[#dde4ee] dark:border-white/[0.07]">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            <span>Mostachar, une solution NexenFlow</span>
+            <span>{{ 'Mostachar — مستشار الصفقات العمومية (NexenFlow)' if is_ar else 'Mostachar, une solution NexenFlow' }}</span>
             <nav class="flex flex-wrap items-center gap-4 sm:gap-5 font-medium">
-                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Mostachar' : 'Découvrir Mostachar'">Découvrir Mostachar</a>
-                <a href="/secteurs" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">Secteurs</a>
-                <a href="/guides" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">Guides</a>
+                <a href="{{ '/ar/decouvrir' if is_ar else '/decouvrir' }}" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Mostachar' : 'Découvrir Mostachar'">{{ 'اكتشف Mostachar' if is_ar else 'Découvrir Mostachar' }}</a>
+                <a href="/secteurs" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'القطاعات' : 'Secteurs'">{{ 'القطاعات' if is_ar else 'Secteurs' }}</a>
+                <a href="/guides" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الأدلة' : 'Guides'">{{ 'الأدلة' if is_ar else 'Guides' }}</a>
+                {% if is_ar %}
+                <a href="/" lang="fr" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">Français</a>
+                {% else %}
                 <a href="/ar/" lang="ar" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">العربية</a>
-                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'">Contact commercial</a>
-                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'">Conditions d’utilisation</a>
-                <a href="/confidentialite" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'">Confidentialité</a>
+                {% endif %}
+                <a href="{{ '/ar/contact' if is_ar else '/contact' }}" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'">{{ 'تواصل تجاري' if is_ar else 'Contact commercial' }}</a>
+                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'">{{ 'الشروط' if is_ar else 'Conditions d’utilisation' }}</a>
+                <a href="/confidentialite" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'">{{ 'الخصوصية' if is_ar else 'Confidentialité' }}</a>
             </nav>
         </div>
     </footer>

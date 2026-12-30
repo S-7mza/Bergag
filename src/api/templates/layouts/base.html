@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" class="light min-h-full bg-slate-100 text-slate-900">
+<html lang="{{ html_lang | default('fr') }}"{% if html_dir %} dir="{{ html_dir }}"{% endif %} class="light min-h-full bg-slate-100 text-slate-900">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">

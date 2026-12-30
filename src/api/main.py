@@ -700,14 +700,17 @@ async def sitemap_xml(request: Request) -> Response:
     )
 
 
-@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
-async def serve_quick_access_home(
+async def render_quick_access_home(
     request: Request,
-    tender: Optional[int] = Query(default=None, description="Optional portal_id deep-link"),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession,
+    *,
+    tender: Optional[int] = None,
+    initial_lang: str = "fr",
+    ar_page: Optional[Dict[str, Any]] = None,
+    ar_guides: Optional[list] = None,
 ):
     """
-    Interface 1 — Minimal Quick Access homepage.
+    Interface 1 — Quick Access homepage (FR on `/`, AR RTL on `/ar/`).
     Redirects authenticated users straight to /app; otherwise serves animated sector showcase + login/signup access.
     """
     from src.api.auth import get_optional_current_user
@@ -732,7 +735,19 @@ async def serve_quick_access_home(
         return RedirectResponse(url="/app", status_code=302)
 
     public_sectors = _list_public_signup_sectors()
-    default_sector = next((s for s in public_sectors if s["id"] == "special_ai_hybrid"), public_sectors[0] if public_sectors else {"id": "special_ai_hybrid", "name": "Solutions Numériques & IA", "icon": "⚡", "icon_key": "sparkles", "tone": "emerald", "description": "Digital, logiciels, matériel IT & services"})
+    default_sector = next(
+        (s for s in public_sectors if s["id"] == "special_ai_hybrid"),
+        public_sectors[0]
+        if public_sectors
+        else {
+            "id": "special_ai_hybrid",
+            "name": "Solutions Numériques & IA",
+            "icon": "⚡",
+            "icon_key": "sparkles",
+            "tone": "emerald",
+            "description": "Digital, logiciels, matériel IT & services",
+        },
+    )
     if os.environ.get("PYTEST_CURRENT_TEST") and get_db_session not in app.dependency_overrides:
         initial_showcase = {
             "sector": default_sector,
@@ -747,17 +762,32 @@ async def serve_quick_access_home(
                 "offer": _fallback_showcase_offer(default_sector),
             }
 
+    is_ar = initial_lang == "ar"
     return page_templates.TemplateResponse(
         request,
         "pages/quick_access.html",
         {
             "ssr_user": None,
             "active_nav": "home",
+            "initial_lang": "ar" if is_ar else "fr",
+            "html_lang": "ar" if is_ar else "fr",
+            "html_dir": "rtl" if is_ar else None,
+            "ar_page": ar_page,
+            "ar_guides": ar_guides or [],
             "public_sectors": public_sectors,
             "initial_showcase": initial_showcase,
             "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
         },
     )
+
+
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def serve_quick_access_home(
+    request: Request,
+    tender: Optional[int] = Query(default=None, description="Optional portal_id deep-link"),
+    session: AsyncSession = Depends(get_db_session),
+):
+    return await render_quick_access_home(request, session, tender=tender, initial_lang="fr")
 
 
 @app.get("/app", response_class=HTMLResponse)

@@ -1064,9 +1064,20 @@ async def seo_guide_detail(request: Request, slug: str):
     return templates.TemplateResponse(request, "pages/seo/guide_detail.html", ctx)
 
 
-@router.get("/ar/", response_class=HTMLResponse)
-async def seo_ar_home(request: Request):
-    return _render_ar_page(request, "")
+@router.api_route("/ar/", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def seo_ar_home(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+):
+    from src.api.main import render_quick_access_home
+
+    return await render_quick_access_home(
+        request,
+        session,
+        initial_lang="ar",
+        ar_page=AR_PAGES[""],
+        ar_guides=AR_GUIDES,
+    )
 
 
 @router.get("/ar/guides/{slug}", response_class=HTMLResponse)

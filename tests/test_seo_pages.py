@@ -83,7 +83,11 @@ def test_arabic_ssr_pages_render_rtl_with_hreflang(client):
         assert f'hreflang="fr-MA" href="{fr_path}"' in html
         assert f'hreflang="ar-MA" href="https://mostachar.ma{path}"' in html
         assert "/static/js/core/pwa.js" not in html
-        assert "alpine-3.17.6" not in html
+        if path == "/ar/":
+            assert "submitLogin()" in html
+            assert "qa-sec-badge" in html
+        else:
+            assert "alpine-3.17.6" not in html
 
     assert client.get("/ar/inexistant").status_code == 404
 
