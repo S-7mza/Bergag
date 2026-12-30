@@ -243,6 +243,12 @@ class User(BaseModel):
     onboarding_dismissed: bool = False
     notification_email: Optional[str] = None
     needs_notification_email: bool = False
+    email_verified: bool = True
+    verification_deadline_at: Optional[str] = None
+    verification_locked: bool = False
+    verification_seconds_remaining: Optional[int] = None
+    auth_provider: str = "password"
+    google_linked: bool = False
 
 
 class UserCreate(BaseModel):
@@ -342,6 +348,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     Supports modern bcrypt hashes and provides backward compatibility for legacy hashes.
     """
     if not hashed_password or not plain_password:
+        return False
+    if hashed_password.startswith("!oauth-"):
         return False
 
     # Check for bcrypt hash ($2a$, $2b$, $2y$)
@@ -591,6 +599,62 @@ def authenticate_user(email_or_username: str, password: str) -> Optional[User]:
         **notif_fields,
     )
 
+def build_user_verification_fields(db_user: Any) -> Dict[str, Any]:
+    """Computes live 12h email verification status, countdown, and lock flag from a DB User."""
+    from datetime import datetime, timezone
+
+    raw_verified = getattr(db_user, "email_verified", True)
+    email_verified = True if raw_verified is None else bool(raw_verified)
+    deadline = getattr(db_user, "verification_deadline_at", None)
+    auth_provider = str(getattr(db_user, "auth_provider", None) or "password")
+    google_linked = bool(getattr(db_user, "google_sub", None))
+
+    if email_verified:
+        return {
+            "email_verified": True,
+            "verification_deadline_at": None,
+            "verification_locked": False,
+            "verification_seconds_remaining": None,
+            "auth_provider": auth_provider,
+            "google_linked": google_linked,
+        }
+
+    deadline_iso: Optional[str] = None
+    seconds_remaining: Optional[int] = None
+    locked = False
+    if deadline is not None:
+        if deadline.tzinfo is None:
+            deadline_utc = deadline.replace(tzinfo=timezone.utc)
+        else:
+            deadline_utc = deadline.astimezone(timezone.utc)
+        deadline_iso = deadline_utc.isoformat()
+        delta = int((deadline_utc - datetime.now(timezone.utc)).total_seconds())
+        if delta <= 0:
+            seconds_remaining = 0
+            locked = True
+        else:
+            seconds_remaining = delta
+            locked = False
+    return {
+        "email_verified": False,
+        "verification_deadline_at": deadline_iso,
+        "verification_locked": locked,
+        "verification_seconds_remaining": seconds_remaining,
+        "auth_provider": auth_provider,
+        "google_linked": google_linked,
+    }
+
+
+_VERIFICATION_LOCK_ALLOWLIST_PATHS = {
+    "/api/auth/me",
+    "/api/auth/logout",
+    "/api/auth/providers",
+    "/api/auth/otp/verify-email",
+    "/api/auth/otp/resend-verification",
+    "/api/auth/me/change-unverified-email",
+}
+
+
 async def authenticate_user_async(
     email_or_username: str, 
     password: str, 
@@ -648,6 +712,7 @@ async def authenticate_user_async(
                     custom_permissions=getattr(db_user, "custom_permissions", None),
                     onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
                     **notif_fields,
+                    **build_user_verification_fields(db_user),
                 )
         except Exception as e:
             logger.warning(f"Error querying DB for authentication: {e}")
@@ -730,6 +795,7 @@ async def _resolve_user_by_email(
         cached_entry
         and (now_mono - cached_entry[0]) < _AUTH_USER_CACHE_TTL
         and not getattr(cached_entry[1], "needs_notification_email", False)
+        and getattr(cached_entry[1], "email_verified", True)
     ):
         cached_user = cached_entry[1]
         if not cached_user.is_active:
@@ -777,8 +843,10 @@ async def _resolve_user_by_email(
                 custom_permissions=getattr(db_user, "custom_permissions", None),
                 onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
                 **notif_fields,
+                **build_user_verification_fields(db_user),
             )
-            _AUTH_USER_CACHE[user_email] = (now_mono, resolved)
+            if resolved.email_verified:
+                _AUTH_USER_CACHE[user_email] = (now_mono, resolved)
             return _bind_tenant_context_from_user(resolved)
     except HTTPException:
         raise
@@ -846,6 +914,7 @@ def _dev_admin_user() -> User:
 
 
 async def get_current_user(
+    request: Request,
     authorization: Optional[str] = Header(None),
     bergag_session: Optional[str] = Cookie(default=None),
     session: AsyncSession = Depends(get_db_session),
@@ -853,6 +922,7 @@ async def get_current_user(
     """
     Dependency for authenticated endpoints.
     Verifies Bearer header OR HttpOnly session cookie against PostgreSQL DB and seed memory store.
+    Enforces post-12h email verification soft-lock on non-allowlisted /api/* endpoints.
     """
     raw_token = authorization.replace("Bearer ", "").strip() if authorization else (bergag_session or "").strip()
     if not raw_token:
@@ -871,7 +941,21 @@ async def get_current_user(
         )
 
     user_email = (payload.get("email") or "").strip().lower()
-    return await _resolve_user_by_email(user_email, session, token_payload=payload)
+    user = await _resolve_user_by_email(user_email, session, token_payload=payload)
+    req_path = request.url.path if request is not None else ""
+    if (
+        user.verification_locked
+        and req_path.startswith("/api/")
+        and req_path not in _VERIFICATION_LOCK_ALLOWLIST_PATHS
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "EMAIL_VERIFICATION_REQUIRED",
+                "message": "Votre délai de vérification de 12h est expiré. Saisissez le code à 6 chiffres reçu par e-mail pour débloquer votre compte.",
+            },
+        )
+    return user
 
 
 async def get_file_download_user(
@@ -912,6 +996,7 @@ async def get_file_download_user(
 
 
 async def get_optional_current_user(
+    request: Request,
     authorization: Optional[str] = Header(None),
     bergag_session: Optional[str] = Cookie(default=None),
     session: AsyncSession = Depends(get_db_session),
@@ -921,6 +1006,7 @@ async def get_optional_current_user(
         return None
     try:
         return await get_current_user(
+            request=request,
             authorization=authorization,
             bergag_session=bergag_session,
             session=session,

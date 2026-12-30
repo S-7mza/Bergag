@@ -101,7 +101,7 @@ def test_landing_pages_render_3step_subscription_without_breaking_dashboard():
     signup_page = client.get("/inscription")
     assert signup_page.status_code == 200
     assert "landingSignupWidget" in signup_page.text
-    assert "Lancer mon espace Bergag" in signup_page.text
+    assert "Lancer mon espace Mostachar" in signup_page.text
 
     welcome_page = client.get("/bienvenue")
     assert welcome_page.status_code == 200

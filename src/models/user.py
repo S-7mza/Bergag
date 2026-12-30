@@ -106,6 +106,11 @@ class User(Base, TimestampMixin):
     custom_permissions: Mapped[Optional[List[str]]] = mapped_column(JSONType, nullable=True)
     onboarding_dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     onboarding_completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_sub: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    auth_provider: Mapped[str] = mapped_column(String(32), default="password", nullable=False)
 
     @property
     def permissions(self) -> List[str]:

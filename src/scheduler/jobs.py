@@ -923,7 +923,10 @@ async def _run_daily_digest_for_tenant(
                         )
                     ).scalars().all()
                     if isinstance(u_rows, list):
-                        tenant_users = [u for u in u_rows if isinstance(u, DBUser)]
+                        tenant_users = [
+                            u for u in u_rows
+                            if isinstance(u, DBUser) and getattr(u, "email_verified", True) is not False
+                        ]
                     p_rows = (
                         await session.execute(
                             select(NotificationPreference).where(NotificationPreference.tenant_id == tid)

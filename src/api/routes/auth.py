@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 import math
@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Header, HTTPException, Query, Request, Response, status
 from src.config.settings import settings
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select, update
@@ -26,6 +26,7 @@ from src.api.auth import (
     UserCreate,
     authenticate_user_async,
     build_user_notification_fields,
+    build_user_verification_fields,
     create_password_reset_token,
     create_session_token,
     find_user_in_db,
@@ -918,7 +919,7 @@ async def _provision_self_serve_workspace(
     session: AsyncSession,
     *,
     clean_email: str,
-    password: str,
+    password: Optional[str],
     company_name: str,
     display_name: str,
     sector_slug: str,
@@ -926,6 +927,9 @@ async def _provision_self_serve_workspace(
     sector_yaml: str,
     clean_region: str,
     alerts_enabled: bool,
+    email_verified: bool = False,
+    google_sub: Optional[str] = None,
+    auth_provider: str = "password",
 ) -> tuple[Tenant, DBUser]:
     existing_email = (
         await session.execute(select(DBUser).where(DBUser.email.ilike(clean_email)))
@@ -985,12 +989,16 @@ async def _provision_self_serve_workspace(
     session.add(tenant)
     await session.flush()
 
+    now_utc = datetime.now(timezone.utc)
+    grace_hours = max(1, int(getattr(settings, "email_verification_grace_hours", 12) or 12))
+    stored_password_hash = hash_password(password) if password else f"!oauth-{auth_provider}!:{uuid.uuid4().hex}"
+
     db_user = DBUser(
         id=user_id,
         tenant_id=tenant_id,
         email=clean_email,
         username=candidate_username,
-        password_hash=hash_password(password),
+        password_hash=stored_password_hash,
         full_name=display_name,
         role="admin",
         title="Fondateur / Administrateur",
@@ -999,6 +1007,11 @@ async def _provision_self_serve_workspace(
         is_platform_admin=False,
         default_profile=sector_slug,
         allowed_profiles=["*"],
+        email_verified=email_verified,
+        email_verified_at=now_utc if email_verified else None,
+        verification_deadline_at=None if email_verified else (now_utc + timedelta(hours=grace_hours)),
+        google_sub=google_sub,
+        auth_provider=auth_provider,
     )
     session.add(db_user)
 
@@ -1052,6 +1065,7 @@ async def self_serve_register(
     req: SelfServeRegisterRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db_session),
 ):
     """
@@ -1149,6 +1163,7 @@ async def self_serve_register(
         token_version=int(getattr(db_user, "token_version", 1) or 1),
         default_profile=sector_slug,
         allowed_profiles=["*"],
+        **build_user_verification_fields(db_user),
     )
     token = create_session_token(
         api_user.email,
@@ -1162,6 +1177,31 @@ async def self_serve_register(
 
     entitlements = resolve_tenant_entitlements(tenant, active_users_count=1)
     _set_session_cookie(response, request, token)
+
+    # Dispatch initial 6-digit verification code asynchronously (zero signup latency)
+    async def _send_initial_otp() -> None:
+        try:
+            from src.services.email_otp_service import email_otp_service
+            from src.alerts.email_dispatcher import EmailDispatcher
+
+            issued = await email_otp_service.issue_code(
+                clean_email,
+                purpose="verify_email",
+                client_ip=client_ip,
+                bypass_cooldown=True,
+            )
+            if issued.ok and issued.code:
+                await EmailDispatcher().send_otp_code_email(
+                    to_email=clean_email,
+                    full_name=display_name,
+                    code=issued.code,
+                    purpose="verify_email",
+                    expires_minutes=max(1, issued.expires_in // 60),
+                )
+        except Exception as otp_exc:
+            logger.warning(f"Initial verification OTP dispatch failed for {clean_email}: {otp_exc}")
+
+    background_tasks.add_task(_send_initial_otp)
     logger.info(f"Self-serve signup completed: tenant={tenant.slug} ({tenant.id}) user={clean_email} sector={sector_slug}")
 
     return SelfServeRegisterResponse(
@@ -1184,6 +1224,578 @@ async def self_serve_register(
             "alerts_enabled": req.alerts_enabled,
             "next_profile_completion": "/admin/profil-entreprise",
         },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 Auth: Public Providers + 6-Digit Email OTP + Google 1-Click Sign-In
+# ---------------------------------------------------------------------------
+
+class OtpVerifyCodeRequest(BaseModel):
+    code: str = Field(..., min_length=4, max_length=12)
+
+
+class ChangeUnverifiedEmailRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+
+class OtpLoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+
+class OtpLoginVerifyRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    code: str = Field(..., min_length=4, max_length=12)
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(..., min_length=20, max_length=4096)
+    sector_slug: Optional[str] = None
+    company_name: Optional[str] = None
+    region: Optional[str] = None
+    alerts_enabled: bool = True
+
+
+class GoogleCompleteOnboardingRequest(BaseModel):
+    onboarding_token: str = Field(..., min_length=20, max_length=2048)
+    company_name: str = Field(..., min_length=2, max_length=120)
+    sector_slug: str = Field(..., min_length=2, max_length=80)
+    region: Optional[str] = None
+    alerts_enabled: bool = True
+
+
+def _build_api_user_from_db(db_user: DBUser, *, explicit_notif: Optional[str] = None) -> User:
+    scope = get_user_profile_scope(db_user.email, db_user.role)
+    notif_fields = build_user_notification_fields(db_user.email, explicit_notif)
+    return User(
+        id=str(db_user.id),
+        email=db_user.email,
+        username=db_user.username,
+        full_name=db_user.full_name,
+        role=db_user.role,
+        title=db_user.title,
+        avatar_color=db_user.avatar_color,
+        permissions=db_user.permissions,
+        is_active=db_user.is_active,
+        tenant_id=str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID)),
+        is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
+        token_version=int(getattr(db_user, "token_version", 1) or 1),
+        default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
+        allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
+        functional_role=getattr(db_user, "functional_role", None),
+        custom_permissions=getattr(db_user, "custom_permissions", None),
+        onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
+        **notif_fields,
+        **build_user_verification_fields(db_user),
+    )
+
+
+@router.get("/providers")
+async def get_auth_providers() -> Dict[str, Any]:
+    """Returns public authentication capabilities (Google GIS Client ID + Email OTP)."""
+    from src.services.google_auth_service import is_google_auth_configured
+
+    client_id = (getattr(settings, "google_oauth_client_id", None) or "").strip() or None
+    return {
+        "google_enabled": is_google_auth_configured(),
+        "google_client_id": client_id,
+        "otp_enabled": True,
+        "verification_grace_hours": max(1, int(getattr(settings, "email_verification_grace_hours", 12) or 12)),
+    }
+
+
+@router.post("/otp/verify-email")
+async def verify_my_email_otp(
+    req: OtpVerifyCodeRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Verifies the 6-digit OTP for the signed-in user and lifts the 12h verification deadline."""
+    from src.services.email_otp_service import email_otp_service
+
+    if user.email_verified:
+        return {"status": "ok", "message": "Votre adresse e-mail est déjà vérifiée.", "user": user.model_dump()}
+
+    clean_email = (user.email or "").strip().lower()
+    res = await email_otp_service.verify_code(clean_email, req.code, purpose="verify_email")
+    if not res.ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=res.message)
+
+    now_utc = datetime.now(timezone.utc)
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+
+    async def _mark_verified(db: AsyncSession) -> Optional[DBUser]:
+        stmt = select(DBUser).where(DBUser.email == clean_email)
+        row = (await db.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        row.email_verified = True
+        row.email_verified_at = now_utc
+        row.verification_deadline_at = None
+        await db.commit()
+        await db.refresh(row)
+        return row
+
+    if dialect == "postgresql":
+        async with system_db_session() as sys_db:
+            db_user = await _mark_verified(sys_db)
+    else:
+        db_user = await _mark_verified(session)
+
+    invalidate_auth_user_cache(clean_email)
+    updated_user = _build_api_user_from_db(db_user) if db_user is not None else user.model_copy(
+        update={
+            "email_verified": True,
+            "verification_deadline_at": None,
+            "verification_locked": False,
+            "verification_seconds_remaining": None,
+        }
+    )
+    return {
+        "status": "ok",
+        "message": "Adresse e-mail vérifiée ! Votre compte est désormais pleinement activé.",
+        "user": updated_user.model_dump(),
+    }
+
+
+@router.post("/otp/resend-verification")
+async def resend_verification_otp(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Re-sends a fresh 6-digit verification code (60s cooldown) to the authenticated unverified user."""
+    from src.services.email_otp_service import email_otp_service
+    from src.alerts.email_dispatcher import EmailDispatcher
+
+    if user.email_verified:
+        return {"status": "ok", "message": "Votre adresse e-mail est déjà vérifiée.", "retry_after": 0}
+
+    clean_email = (user.email or "").strip().lower()
+    if not is_valid_email_address(clean_email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Adresse e-mail invalide. Cliquez sur « Corriger l'e-mail » pour la mettre à jour.",
+        )
+
+    client_ip = _client_ip_from_request(request)
+    issued = await email_otp_service.issue_code(clean_email, purpose="verify_email", client_ip=client_ip)
+    if not issued.ok:
+        code_status = status.HTTP_429_TOO_MANY_REQUESTS if issued.error_code in ("COOLDOWN", "RATE_LIMITED") else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code_status, detail=issued.message)
+
+    sent_ok = await EmailDispatcher().send_otp_code_email(
+        to_email=clean_email,
+        full_name=user.full_name or clean_email,
+        code=issued.code or "",
+        purpose="verify_email",
+        expires_minutes=max(1, issued.expires_in // 60),
+    )
+    if not sent_ok:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Impossible d'envoyer le code pour le moment. Réessayez dans quelques instants.",
+        )
+    return {
+        "status": "ok",
+        "message": f"Un nouveau code à 6 chiffres a été envoyé à {clean_email}.",
+        "retry_after": 60,
+    }
+
+
+@router.patch("/me/change-unverified-email")
+async def change_unverified_email(
+    req: ChangeUnverifiedEmailRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Allows an unverified user to fix a signup email typo and immediately receives a fresh OTP."""
+    from src.services.email_otp_service import email_otp_service
+    from src.alerts.email_dispatcher import EmailDispatcher
+
+    if user.email_verified:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Votre adresse e-mail est déjà vérifiée.")
+
+    new_email = (req.email or "").strip().lower()
+    old_email = (user.email or "").strip().lower()
+    if not is_valid_email_address(new_email):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Adresse e-mail invalide.")
+    if new_email in SYSTEM_USERS:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cette adresse e-mail est déjà utilisée.")
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+
+    async def _update_email(db: AsyncSession) -> DBUser:
+        if new_email != old_email:
+            clash = (await db.execute(select(DBUser).where(DBUser.email == new_email))).scalar_one_or_none()
+            if clash is not None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Un compte existe déjà avec cette adresse e-mail.")
+        row = (await db.execute(select(DBUser).where(DBUser.email == old_email))).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compte introuvable.")
+        row.email = new_email
+        await db.execute(
+            update(NotificationPreference)
+            .where(NotificationPreference.tenant_id == row.tenant_id, NotificationPreference.user_email == old_email)
+            .values(user_email=new_email)
+        )
+        await db.execute(
+            update(ProfileAlertSubscription)
+            .where(ProfileAlertSubscription.tenant_id == row.tenant_id, ProfileAlertSubscription.user_email == old_email)
+            .values(user_email=new_email)
+        )
+        await db.commit()
+        await db.refresh(row)
+        return row
+
+    if dialect == "postgresql":
+        async with system_db_session() as sys_db:
+            db_user = await _update_email(sys_db)
+    else:
+        db_user = await _update_email(session)
+
+    invalidate_auth_user_cache(old_email)
+    invalidate_auth_user_cache(new_email)
+    set_user_profile_scope(new_email, db_user.default_profile, db_user.allowed_profiles)
+    await email_otp_service.clear_for_email(old_email, purpose="verify_email")
+
+    updated_user = _build_api_user_from_db(db_user)
+    new_token = create_session_token(
+        updated_user.email,
+        updated_user.role,
+        tenant_id=updated_user.tenant_id,
+        user_id=updated_user.id,
+        is_platform_admin=updated_user.is_platform_admin,
+        token_version=updated_user.token_version,
+    )
+    _set_session_cookie(response, request, new_token)
+
+    client_ip = _client_ip_from_request(request)
+    issued = await email_otp_service.issue_code(new_email, purpose="verify_email", client_ip=client_ip, bypass_cooldown=True)
+    if issued.ok and issued.code:
+        try:
+            await EmailDispatcher().send_otp_code_email(
+                to_email=new_email,
+                full_name=updated_user.full_name or new_email,
+                code=issued.code,
+                purpose="verify_email",
+                expires_minutes=max(1, issued.expires_in // 60),
+            )
+        except Exception as exc:
+            logger.warning(f"Failed to dispatch OTP after email correction for {new_email}: {exc}")
+
+    return {
+        "status": "ok",
+        "message": f"E-mail mis à jour vers {new_email}. Un nouveau code à 6 chiffres vient d'être envoyé.",
+        "token": new_token,
+        "user": updated_user.model_dump(),
+    }
+
+
+@router.post("/otp/login-request")
+async def request_login_otp(
+    req: OtpLoginRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Requests a 6-digit passwordless login code without disclosing whether the account exists."""
+    from src.services.email_otp_service import email_otp_service
+    from src.alerts.email_dispatcher import EmailDispatcher
+
+    clean_email = (req.email or "").strip().lower()
+    generic_msg = "Si un compte actif existe pour cette adresse, un code de connexion à 6 chiffres vient d'être envoyé."
+    if not is_valid_email_address(clean_email):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Veuillez saisir une adresse e-mail valide.")
+
+    client_ip = _client_ip_from_request(request)
+    db_user = await find_user_in_db(clean_email, session)
+    if db_user is not None and db_user.is_active:
+        issued = await email_otp_service.issue_code(clean_email, purpose="login_otp", client_ip=client_ip)
+        if not issued.ok:
+            if issued.error_code in ("COOLDOWN", "RATE_LIMITED"):
+                raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=issued.message)
+        elif issued.code:
+            try:
+                await EmailDispatcher().send_otp_code_email(
+                    to_email=clean_email,
+                    full_name=getattr(db_user, "full_name", "") or clean_email,
+                    code=issued.code,
+                    purpose="login_otp",
+                    expires_minutes=max(1, issued.expires_in // 60),
+                )
+            except Exception as exc:
+                logger.warning(f"Login OTP email dispatch failed for {clean_email}: {exc}")
+
+    return {"status": "ok", "message": generic_msg, "retry_after": 60}
+
+
+@router.post("/otp/login-verify", response_model=LoginResponse)
+async def verify_login_otp(
+    req: OtpLoginVerifyRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Authenticates a user via a 6-digit email OTP and automatically marks the email as verified."""
+    from src.services.email_otp_service import email_otp_service
+
+    clean_email = (req.email or "").strip().lower()
+    if not is_valid_email_address(clean_email):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Adresse e-mail invalide.")
+
+    res = await email_otp_service.verify_code(clean_email, req.code, purpose="login_otp")
+    if not res.ok:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=res.message)
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    now_utc = datetime.now(timezone.utc)
+
+    async def _load_and_verify(db: AsyncSession) -> Optional[DBUser]:
+        row = (await db.execute(select(DBUser).where(DBUser.email == clean_email))).scalar_one_or_none()
+        if row is None:
+            return None
+        if not row.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ce compte utilisateur est désactivé.")
+        if not getattr(row, "email_verified", True):
+            row.email_verified = True
+            row.email_verified_at = now_utc
+            row.verification_deadline_at = None
+            await db.commit()
+            await db.refresh(row)
+        return row
+
+    if dialect == "postgresql":
+        async with system_db_session() as sys_db:
+            db_user = await _load_and_verify(sys_db)
+    else:
+        db_user = await _load_and_verify(session)
+
+    if db_user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Compte introuvable ou code invalide.")
+
+    invalidate_auth_user_cache(clean_email)
+    api_user = _build_api_user_from_db(db_user)
+    token = create_session_token(
+        api_user.email,
+        api_user.role,
+        tenant_id=api_user.tenant_id,
+        user_id=api_user.id,
+        is_platform_admin=api_user.is_platform_admin,
+        token_version=api_user.token_version,
+    )
+    _set_session_cookie(response, request, token)
+    return LoginResponse(token=token, user=api_user)
+
+
+@router.post("/google")
+async def authenticate_with_google(
+    req: GoogleAuthRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Google Identity Services 1-Click Sign-In & Sign-Up endpoint."""
+    from src.services.google_auth_service import (
+        create_google_onboarding_token,
+        verify_google_id_token,
+    )
+
+    try:
+        identity = await verify_google_id_token(req.credential)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    now_utc = datetime.now(timezone.utc)
+
+    async def _find_and_link(db: AsyncSession) -> Optional[DBUser]:
+        stmt = select(DBUser).where(or_(DBUser.google_sub == identity.sub, DBUser.email == identity.email))
+        row = (await db.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        if not row.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ce compte utilisateur est désactivé.")
+        changed = False
+        if not row.google_sub:
+            row.google_sub = identity.sub
+            changed = True
+        if not getattr(row, "email_verified", True):
+            row.email_verified = True
+            row.email_verified_at = now_utc
+            row.verification_deadline_at = None
+            changed = True
+        if changed:
+            await db.commit()
+            await db.refresh(row)
+        return row
+
+    if dialect == "postgresql":
+        async with system_db_session() as sys_db:
+            existing_user = await _find_and_link(sys_db)
+    else:
+        existing_user = await _find_and_link(session)
+
+    if existing_user is not None:
+        invalidate_auth_user_cache(existing_user.email)
+        api_user = _build_api_user_from_db(existing_user)
+        token = create_session_token(
+            api_user.email,
+            api_user.role,
+            tenant_id=api_user.tenant_id,
+            user_id=api_user.id,
+            is_platform_admin=api_user.is_platform_admin,
+            token_version=api_user.token_version,
+        )
+        _set_session_cookie(response, request, token)
+        return {"status": "authenticated", "token": token, "user": api_user.model_dump()}
+
+    # New user: if sector_slug was already chosen (e.g. on /inscription), provision immediately in 1 click!
+    if (req.sector_slug or "").strip():
+        return await _complete_google_signup_internal(
+            identity=identity,
+            company_name=(req.company_name or "").strip() or identity.full_name or identity.email.split("@", 1)[0],
+            sector_slug=req.sector_slug.strip(),
+            region=(req.region or "Tout le Maroc").strip() or "Tout le Maroc",
+            alerts_enabled=req.alerts_enabled,
+            request=request,
+            response=response,
+            session=session,
+        )
+
+    onboarding_token = create_google_onboarding_token(identity)
+    return {
+        "status": "needs_onboarding",
+        "onboarding_token": onboarding_token,
+        "email": identity.email,
+        "full_name": identity.full_name,
+    }
+
+
+async def _complete_google_signup_internal(
+    *,
+    identity: Any,
+    company_name: str,
+    sector_slug: str,
+    region: str,
+    alerts_enabled: bool,
+    request: Request,
+    response: Response,
+    session: AsyncSession,
+) -> Dict[str, Any]:
+    from src.profiles.loader import load_profile, resolve_profile_slug
+    from src.core.entitlements import resolve_tenant_entitlements
+    import yaml as _yaml
+
+    resolved_slug = resolve_profile_slug(sector_slug) or sector_slug.strip().lower()
+    if resolved_slug in _PRIVATE_SIGNUP_SLUGS:
+        resolved_slug = "special_ai_hybrid"
+    try:
+        loaded_prof = load_profile(resolved_slug)
+        final_slug = loaded_prof.profile_id or resolved_slug
+        sector_name = loaded_prof.profile_name
+        sector_yaml = _yaml.safe_dump(
+            loaded_prof.model_dump(exclude={"profile_id"}, exclude_none=True),
+            allow_unicode=True,
+            sort_keys=False,
+        )
+    except FileNotFoundError:
+        raise HTTPException(status_code=422, detail=f"Secteur '{sector_slug}' introuvable.")
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    if dialect == "postgresql":
+        async with system_db_session() as sys_session:
+            tenant, db_user = await _provision_self_serve_workspace(
+                sys_session,
+                clean_email=identity.email,
+                password=None,
+                company_name=company_name,
+                display_name=identity.full_name,
+                sector_slug=final_slug,
+                sector_name=sector_name,
+                sector_yaml=sector_yaml,
+                clean_region=region,
+                alerts_enabled=alerts_enabled,
+                email_verified=True,
+                google_sub=identity.sub,
+                auth_provider="google",
+            )
+    else:
+        tenant, db_user = await _provision_self_serve_workspace(
+            session,
+            clean_email=identity.email,
+            password=None,
+            company_name=company_name,
+            display_name=identity.full_name,
+            sector_slug=final_slug,
+            sector_name=sector_name,
+            sector_yaml=sector_yaml,
+            clean_region=region,
+            alerts_enabled=alerts_enabled,
+            email_verified=True,
+            google_sub=identity.sub,
+            auth_provider="google",
+        )
+
+    set_user_profile_scope(identity.email, final_slug, ["*"])
+    invalidate_auth_user_cache(identity.email)
+    api_user = _build_api_user_from_db(db_user)
+    token = create_session_token(
+        api_user.email,
+        api_user.role,
+        tenant_id=api_user.tenant_id,
+        user_id=api_user.id,
+        is_platform_admin=False,
+        token_version=api_user.token_version,
+    )
+    entitlements = resolve_tenant_entitlements(tenant, active_users_count=1)
+    _set_session_cookie(response, request, token)
+    return {
+        "status": "authenticated",
+        "token": token,
+        "user": api_user.model_dump(),
+        "tenant": {
+            "id": str(tenant.id),
+            "slug": tenant.slug,
+            "company_name": tenant.company_name,
+            "plan": tenant.plan,
+            "entitlements": entitlements.model_dump(),
+        },
+        "onboarding": {
+            "sector_slug": final_slug,
+            "sector_name": sector_name,
+            "region": region,
+            "alerts_enabled": alerts_enabled,
+        },
+    }
+
+
+@router.post("/google/complete", status_code=status.HTTP_201_CREATED)
+async def complete_google_onboarding(
+    req: GoogleCompleteOnboardingRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Completes 1-step workspace creation (Company + Sector) for a new Google Sign-In user."""
+    from src.services.google_auth_service import verify_google_onboarding_token
+
+    identity = verify_google_onboarding_token(req.onboarding_token)
+    if identity is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session d'inscription Google expirée. Cliquez à nouveau sur « Continuer avec Google ».",
+        )
+
+    return await _complete_google_signup_internal(
+        identity=identity,
+        company_name=req.company_name.strip(),
+        sector_slug=req.sector_slug.strip(),
+        region=(req.region or "Tout le Maroc").strip() or "Tout le Maroc",
+        alerts_enabled=req.alerts_enabled,
+        request=request,
+        response=response,
+        session=session,
     )
 
 

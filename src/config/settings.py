@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     )
     token_validity_seconds: int = Field(default=86400 * 7, alias="TOKEN_VALIDITY_SECONDS")
     allow_anonymous_dev_admin: bool = Field(default=False, alias="ALLOW_ANONYMOUS_DEV_ADMIN")
+    google_oauth_client_id: str | None = Field(default=None, alias="GOOGLE_OAUTH_CLIENT_ID")
+    email_verification_grace_hours: int = Field(default=12, alias="EMAIL_VERIFICATION_GRACE_HOURS")
 
     # B2B SaaS Launch Period & Entitlements
     launch_free_until: str | None = Field(default=None, alias="LAUNCH_FREE_UNTIL")

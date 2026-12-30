@@ -617,6 +617,107 @@ class EmailDispatcher:
         )
         return ok
 
+    async def send_otp_code_email(
+        self,
+        to_email: str,
+        full_name: str,
+        code: str,
+        *,
+        purpose: str = "verify_email",
+        expires_minutes: int = 30,
+    ) -> bool:
+        """Sends a 6-digit verification or passwordless login OTP via configured SMTP and logs redacted history."""
+        from html import escape as _html_escape
+
+        target = (to_email or "").strip()
+        if not target:
+            return False
+        display_name = (full_name or target).strip()
+        safe_name = _html_escape(display_name)
+        clean_code = str(code or "").strip()
+        safe_code = _html_escape(clean_code)
+        spaced_code = " ".join(clean_code) if len(clean_code) == 6 else clean_code
+
+        if purpose == "login_otp":
+            subject = f"Mostachar — Votre code de connexion : {clean_code}"
+            headline = "Code de connexion à usage unique"
+            intro = (
+                f"Utilisez le code ci-dessous pour vous connecter à votre espace <strong>Mostachar</strong>. "
+                f"Ce code expire dans <strong>{expires_minutes} minutes</strong>."
+            )
+            text_intro = (
+                f"Utilisez ce code pour vous connecter à Mostachar (valable {expires_minutes} minutes) :"
+            )
+            email_type = "otp_login"
+        else:
+            subject = f"Mostachar — Code de vérification : {clean_code}"
+            headline = "Vérifiez votre adresse e-mail"
+            intro = (
+                f"Bienvenue sur <strong>Mostachar</strong> ! Saisissez ce code à 6 chiffres dans la barre de vérification "
+                f"de votre espace pour activer durablement votre compte et recevoir vos alertes marchés publics. "
+                f"Ce code est valable <strong>{expires_minutes} minutes</strong>."
+            )
+            text_intro = (
+                f"Bienvenue sur Mostachar ! Saisissez ce code à 6 chiffres dans votre espace pour vérifier votre e-mail "
+                f"(valable {expires_minutes} minutes) :"
+            )
+            email_type = "otp_verify_email"
+
+        text_body = (
+            f"Bonjour {display_name},\n\n"
+            f"{text_intro}\n\n"
+            f"    {clean_code}\n\n"
+            f"Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.\n\n"
+            f"— L'équipe Mostachar\n"
+        )
+        html_body = f"""<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background-color: #F3F4F6; margin: 0; padding: 24px;">
+  <div style="max-width: 540px; margin: 0 auto; background: #FFFFFF; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 16px rgba(15,23,42,0.08); border: 1px solid #E5E7EB;">
+    <div style="background: #0F172A; color: #FFFFFF; padding: 20px 24px;">
+      <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #34D399; font-weight: 700;">Mostachar · Sécurité</div>
+      <h1 style="margin: 6px 0 0 0; font-size: 19px; font-weight: 700;">{headline}</h1>
+    </div>
+    <div style="padding: 24px; color: #1F2937; font-size: 14px; line-height: 1.6;">
+      <p style="margin-top: 0;">Bonjour <strong>{safe_name}</strong>,</p>
+      <p>{intro}</p>
+      <div style="text-align: center; margin: 24px 0; padding: 18px 16px; background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 12px;">
+        <div style="font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 800; letter-spacing: 0.22em; color: #065F46;">
+          {_html_escape(spaced_code)}
+        </div>
+      </div>
+      <p style="font-size: 12px; color: #6B7280; margin-bottom: 0;">
+        Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet e-mail en toute sécurité.
+      </p>
+    </div>
+  </div>
+</body>
+</html>"""
+
+        ok, status_str, err = await asyncio.to_thread(
+            self._send_sync_with_status,
+            subject,
+            text_body,
+            html_body,
+            target,
+            "Mostachar Sécurité",
+        )
+        redacted_subject = subject.replace(clean_code, "******")
+        redacted_text = text_body.replace(clean_code, "******")
+        redacted_html = html_body.replace(safe_code, "******").replace(_html_escape(spaced_code), "* * * * * *")
+        await email_history_manager.record(
+            email_type=email_type,
+            recipient=target,
+            subject=redacted_subject,
+            status=status_str,
+            html_content=redacted_html,
+            text_content=redacted_text,
+            portal_ids=[],
+            error_message=err,
+        )
+        return ok
+
     async def send_decision_card(
         self, 
         tender_data: Dict[str, Any], 
