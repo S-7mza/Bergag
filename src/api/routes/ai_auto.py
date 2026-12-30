@@ -2170,6 +2170,7 @@ async def get_ai_v3_report(
         "publication_status": getattr(run_row, "publication_status", "DRAFT"),
         "verification_status": getattr(run_row, "verification_status", "CURRENT"),
         "gate_results": getattr(run_row, "gate_results_json", None),
+        "request_spans": ((getattr(run_row, "stage_metrics", None) or {}).get("request_spans") if isinstance(getattr(run_row, "stage_metrics", None), dict) else None),
         "snapshot_sha256": getattr(run_row, "snapshot_sha256", None),
         "analysis_mode": (run_row.result_json or {}).get("analysis_mode") or "pre_bid",
         "requested_mode": req_mode or None,

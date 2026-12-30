@@ -35,8 +35,8 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "temperature": 0.2,
     "thinking_budget": 0,
     "max_output_tokens": 2500,
-    "bdc_input_chars": 12000,
-    "ao_input_chars": 24000,
+    "bdc_input_chars": 16000,
+    "ao_input_chars": 64000,
     "daily_limit_default": 2,
     "timeout_s": 45,
     "max_concurrency": 3,
@@ -48,13 +48,13 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "risk_weight": 0.5,
     "tjm_mad": 1500.0,
     "default_prep_days": 0.25,
-    # Mostachar Analysis Engine v3.0 feature flags & routing (default stays v2 for safe rollout)
-    "engine_version": "v2",
+    # Mostachar Analysis Engine v3.0 feature flags & routing
+    "engine_version": "v3",
     "v3_enabled_tenants": [],
     "v3_stage1_model": "gemini-3.5-flash-lite",
     "v3_stage2_model": "gemini-3.5-flash-lite",
-    "v3_max_output_tokens_stage1": 3500,
-    "v3_max_output_tokens_stage2": 2200,
+    "v3_max_output_tokens_stage1": 6000,
+    "v3_max_output_tokens_stage2": 4000,
     "legal_verification_date": "2026-12-20",
     "ev_multiple": 1.0,
     # Mostachar AO/BDC Expert Agent feature flags (Slice 1A — default OFF until evals pass)
@@ -75,7 +75,7 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "price_research_model": "gemini-3.6-flash",
     # Unified Grounded Costing & WBS Engine (v3.2) — Moroccan PME internal cost grid (HT/day)
     "cost_grounding_enabled": True,
-    "cost_grounding_max_web_queries": 6,
+    "cost_grounding_max_web_queries": 8,
     "bpde_pdf_max_lines": 20,
     "apply_wholesale_channel_bridge": True,
     "fx_to_mad": {"MAD": 1.0, "USD": 10.0, "EUR": 10.8},

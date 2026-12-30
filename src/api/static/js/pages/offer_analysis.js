@@ -263,6 +263,7 @@ function offerAnalysisPage(portalId) {
                             model: data.model,
                             schema_version: data.schema_version,
                             created_at: data.created_at,
+                            request_spans: data.request_spans || null,
                         };
                         const m = Number(data.report?.commercial_analysis?.target_margin_pct);
                         if (Number.isFinite(m) && m >= 5 && m <= 60) {
@@ -887,6 +888,7 @@ function offerAnalysisPage(portalId) {
                             model: data.model,
                             schema_version: data.schema_version,
                             created_at: data.created_at,
+                            request_spans: data.request_spans || null,
                         };
                         this.initSimulatorFromReport();
                     }
@@ -1119,6 +1121,34 @@ function offerAnalysisPage(portalId) {
             if (k === 'on_order') return 'Sur commande';
             if (k === 'out_of_stock') return 'Rupture';
             return 'Non précisé';
+        },
+
+        get coverageDocs() {
+            const docs = this.runMeta?.request_spans?.documents;
+            return Array.isArray(docs) ? docs : [];
+        },
+
+        get coverageSkippedFiles() {
+            const sk = this.runMeta?.request_spans?.skipped_files;
+            return Array.isArray(sk) ? sk : [];
+        },
+
+        get hasTruncatedCoverage() {
+            return this.coverageDocs.some((d) => d && (d.truncated || (d.coverage_pct != null && Number(d.coverage_pct) < 95)))
+                || this.coverageSkippedFiles.length > 0;
+        },
+
+        askMostacharToVerify(claim) {
+            const txt = String(claim || '').trim().slice(0, 320);
+            if (!txt) return;
+            const prompt = `Approfondis et vérifie directement dans TOUS les PDF/OCR originaux du dossier #${this.portalId} (CPS, RC, Avis, AE) le point suivant : "${txt}". Cite le nom exact du fichier et le numéro de page, et indique clairement si l'information est présente ou réellement absente.`;
+            if (window.BergagAgent && typeof window.BergagAgent.ask === 'function') {
+                window.BergagAgent.ask(prompt, true);
+            } else if (window.BergagAgent && typeof window.BergagAgent.open === 'function') {
+                window.BergagAgent.open();
+            } else {
+                Alpine.store('app')?.showToast?.('Ouvrez le chat Mostachar pour vérifier ce point.', 'info');
+            }
         },
 
         puSourceLabel(src) {

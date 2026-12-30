@@ -289,13 +289,20 @@ async def run_v3_analysis_pipeline(
     _doc_spans = []
     for _f in _files_inc:
         _ftxt = str(_f.get("text") or "")
+        _tot_ch = int(_f.get("total_chars") or len(_ftxt) or 0)
+        _sent_ch = len(_ftxt)
+        _cov_pct = min(100, int(round((_sent_ch / max(1, _tot_ch)) * 100))) if _tot_ch > 0 else 0
         _doc_spans.append({
             "filename": str(_f.get("filename") or "unknown"),
             "role": str(_f.get("role") or "piece"),
-            "chars_available": len(_ftxt),
+            "chars_available": _sent_ch,
+            "chars_total": _tot_ch,
+            "coverage_pct": _cov_pct,
+            "truncated": bool(_f.get("truncated")) or (_tot_ch > _sent_ch + 200),
             "sha256": hashlib.sha256(_ftxt.encode("utf-8", errors="replace")).hexdigest() if _ftxt else None,
             "included_in_payload": bool(_ftxt) and (str(_f.get("filename") or "") in facts_payload or _ftxt[:80] in facts_payload),
         })
+    _skipped_spans = [str(s) for s in ((dce_bundle or {}).get("files_skipped") or [])][:20]
     _payload_sha = hashlib.sha256(facts_payload.encode("utf-8", errors="replace")).hexdigest()
     wrapped_facts_payload = wrap_untrusted_dce(
         facts_payload,
@@ -310,6 +317,7 @@ async def run_v3_analysis_pipeline(
         "payload_chars": len(wrapped_facts_payload),
         "input_budget_chars": input_budget,
         "documents": _doc_spans,
+        "skipped_files": _skipped_spans,
     }
     m1 = str(config.get("v3_stage1_model") or config.get("default_model") or "gemini-3.5-flash-lite")
     m2 = str(config.get("v3_stage2_model") or config.get("default_model") or "gemini-3.5-flash-lite")

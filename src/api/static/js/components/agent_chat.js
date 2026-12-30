@@ -4488,6 +4488,17 @@
     setMobileState: (s) => setMobileSheetState(s),
     getState: () => ({ mobileSheetState, minimizedCall: isMinimizedCall }),
     appendActionProposalCard: (prop) => appendActionProposalCard(prop),
+    ask: (prompt, autoSend = false) => {
+      openPanel();
+      if (input && prompt) {
+        input.value = String(prompt).slice(0, 1800);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+        if (autoSend && form) {
+          setTimeout(() => form.requestSubmit?.(), 80);
+        }
+      }
+    },
   };
   backdrop?.addEventListener("click", closePanel);
   sourcesToggle?.addEventListener("click", () => sourcesPanel?.classList.toggle("hidden"));
