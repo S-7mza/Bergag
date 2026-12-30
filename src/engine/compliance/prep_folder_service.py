@@ -164,6 +164,38 @@ async def _ensure_link(
     return True
 
 
+async def _load_envelopes_summary_for_portal(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+) -> Optional[str]:
+    """Read `envelopes_summary` from the latest v3 AI analysis run for an AO (safe fallback: None)."""
+    try:
+        from src.models.ai_auto import AiAnalysisRun
+
+        res = (
+            await session.execute(
+                select(AiAnalysisRun.result_json)
+                .where(
+                    AiAnalysisRun.tenant_id == tenant_id,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.schema_version == "3.0",
+                )
+                .order_by(AiAnalysisRun.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if isinstance(res, dict):
+            dr = res.get("documentation_requirements") or res.get("documentation") or {}
+            if isinstance(dr, dict):
+                return dr.get("envelopes_summary")
+    except Exception:
+        return None
+    return None
+
+
 async def ensure_tender_prep_folder(
     session: AsyncSession,
     *,
@@ -173,8 +205,9 @@ async def ensure_tender_prep_folder(
     reference: Optional[str] = None,
     title: Optional[str] = None,
     auto_link_existing: bool = True,
+    envelopes_summary: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Idempotently create/return the dedicated preparation folder (+ 3 envelope subfolders for AOs)."""
+    """Idempotently create/return the dedicated preparation folder (+ 2 or 3 envelope subfolders matching the AO)."""
     pid = int(portal_id)
     is_ao = str(source_type or "ao").lower() == "ao"
     parent_tax = f"tender_prep:{pid}"
@@ -189,18 +222,71 @@ async def ensure_tender_prep_folder(
         sort_order=900,
     )
 
+    if is_ao:
+        eff_summary = envelopes_summary
+        if eff_summary is None:
+            eff_summary = await _load_envelopes_summary_for_portal(
+                session, tenant_id=tenant_id, portal_id=pid
+            )
+        env_mode = detect_envelope_mode(eff_summary)
+    else:
+        env_mode = "flat"
+
     envelopes: Dict[str, DocFolder] = {}
     if is_ao:
-        for order_i, env_key in enumerate(("env1", "env2", "env3"), start=1):
-            envelopes[env_key] = await _get_or_create_folder(
+        env_specs = (
+            (("env1", _ENV_LABELS_2ENV["env1"]), ("env2", _ENV_LABELS_2ENV["env2"]))
+            if env_mode == "2_env"
+            else (("env1", _ENV_LABELS["env1"]), ("env2", _ENV_LABELS["env2"]), ("env3", _ENV_LABELS["env3"]))
+        )
+        for order_i, (env_key, env_label) in enumerate(env_specs, start=901):
+            fld = await _get_or_create_folder(
                 session,
                 tenant_id=tenant_id,
                 taxonomy_code=f"{parent_tax}:{env_key}",
-                display_name=_ENV_LABELS[env_key],
-                description=f"{_ENV_LABELS[env_key]} — {display}",
+                display_name=env_label,
+                description=f"{env_label} — {display}",
                 parent_id=parent.id,
                 sort_order=order_i,
             )
+            # If upgrading an existing 3-env AO folder to 2-env, preserve old tech links in env1 before renaming env2
+            if env_mode == "2_env" and env_key == "env2" and fld.display_name == _ENV_LABELS["env2"]:
+                env1_fld = envelopes.get("env1")
+                if env1_fld is not None:
+                    old_links = (
+                        await session.execute(select(DocFolderLink).where(DocFolderLink.folder_id == fld.id))
+                    ).scalars().all()
+                    for olk in old_links:
+                        await _ensure_link(session, tenant_id=tenant_id, folder_id=env1_fld.id, document_id=olk.document_id)
+                        await session.delete(olk)
+            if fld.display_name != env_label:
+                fld.display_name = env_label[:180]
+                fld.description = f"{env_label} — {display}"[:400]
+            fld.sort_order = order_i
+            fld.archived_at = None
+            envelopes[env_key] = fld
+
+        # Soft-archive unused `:env3` folder when AO only requires 2 electronic envelopes (and move any links to env2)
+        if env_mode == "2_env":
+            old_env3 = (
+                await session.execute(
+                    select(DocFolder).where(
+                        DocFolder.tenant_id == tenant_id,
+                        DocFolder.taxonomy_code == f"{parent_tax}:env3",
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if old_env3 is not None:
+                env2_target = envelopes.get("env2")
+                if env2_target is not None:
+                    e3_links = (
+                        await session.execute(select(DocFolderLink).where(DocFolderLink.folder_id == old_env3.id))
+                    ).scalars().all()
+                    for lk in e3_links:
+                        await _ensure_link(session, tenant_id=tenant_id, folder_id=env2_target.id, document_id=lk.document_id)
+                        await session.delete(lk)
+                if old_env3.archived_at is None:
+                    old_env3.archived_at = datetime.now(timezone.utc)
 
     if auto_link_existing:
         # 1. Symlink tender-specific documents belonging to this exact portal_id
@@ -213,7 +299,7 @@ async def ensure_tender_prep_folder(
             )
         ).scalars().all()
         for td in t_docs:
-            env_k = resolve_envelope_key(td.document_type_code)
+            env_k = resolve_envelope_key(td.document_type_code, envelope_mode=env_mode)
             target = envelopes.get(env_k) if is_ao else parent
             if target is not None:
                 await _ensure_link(session, tenant_id=tenant_id, folder_id=target.id, document_id=td.id)
@@ -243,6 +329,7 @@ async def ensure_tender_prep_folder(
         "parent": parent,
         "envelopes": envelopes,
         "is_ao": is_ao,
+        "envelope_mode": env_mode,
     }
 
 
@@ -269,7 +356,7 @@ async def link_document_to_tender_folder(
     )
     parent: DocFolder = bundle["parent"]
     envelopes: Dict[str, DocFolder] = bundle["envelopes"]
-    env_k = resolve_envelope_key(document_type_code)
+    env_k = resolve_envelope_key(document_type_code, envelope_mode=bundle.get("envelope_mode", "3_env"))
     target = envelopes.get(env_k) if bundle["is_ao"] else parent
     await _ensure_link(session, tenant_id=tenant_id, folder_id=target.id, document_id=document_id)
     await session.flush()
@@ -401,7 +488,6 @@ async def get_tender_prep_folder_summary(
     envelopes_summary: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return full dedicated folder summary including envelope subfolders & latest files."""
-    env_mode = detect_envelope_mode(envelopes_summary) if str(source_type or "ao").lower() == "ao" else "flat"
     bundle = await ensure_tender_prep_folder(
         session,
         tenant_id=tenant_id,
@@ -410,7 +496,9 @@ async def get_tender_prep_folder_summary(
         reference=reference,
         title=title,
         auto_link_existing=True,
+        envelopes_summary=envelopes_summary,
     )
+    env_mode = bundle.get("envelope_mode", "3_env")
     parent: DocFolder = bundle["parent"]
     envelopes: Dict[str, DocFolder] = bundle["envelopes"]
     folder_ids = [parent.id] + [f.id for f in envelopes.values()]
@@ -467,18 +555,10 @@ async def get_tender_prep_folder_summary(
 
     tender_files = [d for d in docs_out if d["is_tender_specific"]]
     vault_files = [d for d in docs_out if not d["is_tender_specific"]]
-    if bundle["is_ao"] and env_mode == "2_env":
-        for d_item in docs_out:
-            d_item["envelope_key"] = resolve_envelope_key(d_item.get("document_type_code"), envelope_mode="2_env")
-        env_list = [
-            {"key": "env1", "id": str(envelopes["env1"].id) if "env1" in envelopes else str(parent.id), "label": _ENV_LABELS_2ENV["env1"]},
-            {"key": "env2", "id": str(envelopes["env3"].id) if "env3" in envelopes else str(parent.id), "label": _ENV_LABELS_2ENV["env2"]},
-        ]
-    else:
-        env_list = [
-            {"key": ek, "id": str(ef.id), "label": _ENV_LABELS[ek]}
-            for ek, ef in envelopes.items()
-        ]
+    env_list = [
+        {"key": ek, "id": str(ef.id), "label": ef.display_name}
+        for ek, ef in envelopes.items()
+    ]
     return {
         "folder_id": str(parent.id),
         "taxonomy_code": parent.taxonomy_code,
