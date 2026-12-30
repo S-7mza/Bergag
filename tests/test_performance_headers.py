@@ -42,6 +42,9 @@ def test_navbar_and_landing_use_80px_webp_logo():
     assert "/static/icons/icon-192.png" not in navbar
     assert "/static/img/mascot/mascot-logo-80.webp" in navbar
 
+    for tpl in Path("src/api/templates").rglob("*.html"):
+        assert 'src="/static/icons/icon-192.png"' not in tpl.read_text(encoding="utf-8"), str(tpl)
+
 
 def test_static_cache_control_headers():
     client = TestClient(app)
