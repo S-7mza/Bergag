@@ -70,11 +70,14 @@
 
 {% block icon_sprite %}{% endblock %}
 {% block app_overlays %}{% endblock %}
+{% block app_css %}{% endblock %}
 
 {% block head_extra %}
-<link rel="preload" as="image" href="/static/img/mascot/mascot-med-384.webp?v=20261230e" fetchpriority="high">
-<script src="/static/js/components/mostachar_mascot.js?v=20261230f" defer></script>
+<link rel="preload" as="image" href="/static/img/mascot/mascot-hero-240.webp?v=20261230a" fetchpriority="high">
 <style>
+    [x-cloak] { display: none !important; }
+    html.light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
+    html.light header { background-color: #ffffff; }
     /* Scoped Executive Daylight Surface & Synchronized Pipeline Animations */
     .qa-shell {
         min-height: 100vh;
@@ -458,8 +461,8 @@
                          class="w-[104px] sm:w-[120px] shrink-0 aspect-square"
                          style="aspect-ratio: 1 / 1;"
                          data-aria-label="Mostachar — Conseiller marchés publics">
-                        <img src="/static/img/mascot/mascot-med-384.webp?v=20261230e"
-                             alt="" width="384" height="384" fetchpriority="high" decoding="sync"
+                        <img src="/static/img/mascot/mascot-hero-240.webp?v=20261230a"
+                             alt="" width="240" height="240" fetchpriority="high" decoding="sync"
                              class="w-full h-full object-contain">
                     </div>
                     <div class="space-y-1.5 min-w-0">
@@ -532,25 +535,29 @@
                                class="qa-input w-full px-3 py-1.5 rounded-xl text-xs" />
                     </div>
                     <div class="max-h-64 overflow-y-auto p-1.5 space-y-1">
-                        <template x-for="sec in filteredSectors" :key="'qa-sec-' + sec.id">
-                            <button type="button"
-                                    role="option"
-                                    :aria-selected="sec.id === selectedSectorId"
-                                    @click="selectSector(sec.id)"
-                                    class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors"
-                                    :class="sec.id === selectedSectorId
-                                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-400/70 text-slate-900 dark:text-white'
-                                        : 'hover:bg-slate-50 dark:hover:bg-white/[0.04] border border-transparent text-slate-700 dark:text-slate-200'">
-                                <div class="flex items-center gap-2.5 min-w-0">
-                                    <span class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-base shrink-0"
-                                          x-text="sec.icon || '🏷️'"></span>
-                                    <div class="min-w-0">
-                                        <div class="text-xs font-bold truncate" x-text="sec.name"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate" x-text="sec.description"></div>
-                                    </div>
-                                </div>
-                                <span x-show="sec.id === selectedSectorId" class="text-emerald-600 dark:text-emerald-400 font-extrabold text-xs shrink-0">✓</span>
-                            </button>
+                        <template x-if="sectorDropdownOpen">
+                            <div class="space-y-1">
+                                <template x-for="sec in filteredSectors" :key="'qa-sec-' + sec.id">
+                                    <button type="button"
+                                            role="option"
+                                            :aria-selected="sec.id === selectedSectorId"
+                                            @click="selectSector(sec.id)"
+                                            class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors"
+                                            :class="sec.id === selectedSectorId
+                                                ? 'bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-400/70 text-slate-900 dark:text-white'
+                                                : 'hover:bg-slate-50 dark:hover:bg-white/[0.04] border border-transparent text-slate-700 dark:text-slate-200'">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <span class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-base shrink-0"
+                                                  x-text="sec.icon || '🏷️'"></span>
+                                            <div class="min-w-0">
+                                                <div class="text-xs font-bold truncate" x-text="sec.name"></div>
+                                                <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate" x-text="sec.description"></div>
+                                            </div>
+                                        </div>
+                                        <span x-show="sec.id === selectedSectorId" class="text-emerald-600 dark:text-emerald-400 font-extrabold text-xs shrink-0">✓</span>
+                                    </button>
+                                </template>
+                            </div>
                         </template>
                         <div x-show="filteredSectors.length === 0" class="py-4 text-center text-xs text-slate-500">
                             Aucun secteur trouvé
@@ -954,4 +961,29 @@
         </div>
     </footer>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    function loadMascot() {
+        var s = document.createElement('script');
+        s.src = '/static/js/components/mostachar_mascot.js?v=20261230f';
+        s.async = true;
+        document.body.appendChild(s);
+    }
+    function schedule() {
+        if ('requestIdleCallback' in window) {
+            window.requestIdleCallback(loadMascot, { timeout: 2500 });
+        } else {
+            setTimeout(loadMascot, 800);
+        }
+    }
+    if (document.readyState === 'complete') {
+        schedule();
+    } else {
+        window.addEventListener('load', schedule, { once: true });
+    }
+})();
+</script>
 {% endblock %}

@@ -72,10 +72,31 @@ def test_mascot_containers_reserve_space_and_preload_lcp():
     assert "min-height: 204px;" in dec
 
     qa = Path("src/api/templates/pages/quick_access.html").read_text(encoding="utf-8")
-    assert 'rel="preload" as="image" href="/static/img/mascot/mascot-med-384.webp?v=20261230e" fetchpriority="high"' in qa
+    assert 'rel="preload" as="image" href="/static/img/mascot/mascot-hero-240.webp?v=20261230a" fetchpriority="high"' in qa
     assert 'href="/static/img/mascot/hero/base.webp' not in qa
     assert 'data-defer-mount="idle"' in qa
+    assert 'x-if="sectorDropdownOpen"' in qa
     assert "aspect-ratio: 1 / 1;" in qa
+    assert Path("src/api/static/img/mascot/mascot-hero-240.webp").stat().st_size <= 20000
+
+
+def test_self_hosted_alpine_and_landing_skips_app_css():
+    alpine = Path("src/api/static/js/vendor/alpine-3.17.6.min.js")
+    assert alpine.exists() and alpine.stat().st_size > 30000
+
+    base = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert "/static/js/vendor/alpine-3.17.6.min.js?v=3.17.6" in base
+    assert "cdn.jsdelivr.net/npm/alpinejs" not in base
+
+    client = TestClient(app)
+    r_alp = client.get("/static/js/vendor/alpine-3.17.6.min.js?v=3.17.6")
+    assert r_alp.status_code == 200
+    assert r_alp.headers.get("cache-control") == "public, max-age=31536000, immutable"
+
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert "/static/css/app.css" not in r_home.text
+    assert "cdn.jsdelivr.net" not in r_home.text
 
 
 def test_public_landing_pages_skip_authenticated_app_js():
