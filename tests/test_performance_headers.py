@@ -64,3 +64,13 @@ def test_static_cache_control_headers():
     r_man = client.get("/static/manifest.json")
     assert r_man.status_code == 200
     assert r_man.headers.get("cache-control") == "public, max-age=3600"
+
+
+def test_mascot_containers_reserve_space_and_preload_lcp():
+    dec = Path("src/api/templates/pages/decouvrir.html").read_text(encoding="utf-8")
+    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp" fetchpriority="high"' in dec
+    assert "min-height: 204px;" in dec
+
+    qa = Path("src/api/templates/pages/quick_access.html").read_text(encoding="utf-8")
+    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp" fetchpriority="high"' in qa
+    assert "aspect-ratio: 1 / 1;" in qa

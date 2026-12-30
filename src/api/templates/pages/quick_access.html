@@ -4,6 +4,7 @@
 
 {% block head_extra %}
 <meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
+<link rel="preload" as="image" href="/static/img/mascot/hero/base.webp" fetchpriority="high">
 <script src="/static/js/components/mostachar_mascot.js?v=20261230a" defer></script>
 <style>
     /* Scoped Executive Daylight Surface & Synchronized Pipeline Animations */
@@ -378,7 +379,8 @@
             <div class="text-center lg:text-start space-y-2">
                 <div class="flex flex-col sm:flex-row items-center lg:items-center gap-3 sm:gap-4 justify-center lg:justify-start">
                     <div data-mostachar-mascot data-state="idle"
-                         class="w-[104px] sm:w-[120px] shrink-0"
+                         class="w-[104px] sm:w-[120px] shrink-0 aspect-square"
+                         style="aspect-ratio: 1 / 1;"
                          data-aria-label="Mostachar — Conseiller marchés publics"></div>
                     <div class="space-y-1.5 min-w-0">
                         <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
