@@ -62,10 +62,25 @@
             const p = window.location.pathname || '/';
             if (LIST_PATHS.includes(p)) {
                 sessionStorage.setItem('bergag_last_list_url', p + (window.location.search || ''));
+                sessionStorage.setItem('bergag_last_list_scroll_' + p, String(Math.round(window.scrollY || 0)));
             }
         } catch (e) {}
     }
     rememberListUrlIfApplicable();
+
+    // Restore scroll position gently when returning via "← Liste"
+    (function restoreListScrollIfReturning() {
+        try {
+            if (sessionStorage.getItem('bergag_restore_list_scroll') !== '1') return;
+            const p = window.location.pathname || '/';
+            if (!LIST_PATHS.includes(p)) return;
+            sessionStorage.removeItem('bergag_restore_list_scroll');
+            const y = parseInt(sessionStorage.getItem('bergag_last_list_scroll_' + p) || '0', 10);
+            if (y > 80) {
+                setTimeout(() => { try { window.scrollTo({ top: y, behavior: 'instant' }); } catch (_) { window.scrollTo(0, y); } }, 450);
+            }
+        } catch (e) {}
+    })();
 
     window.bergagGetLastListUrl = function (fallback) {
         try {
@@ -132,6 +147,7 @@
 
         if (anchor.hasAttribute('data-return-list')) {
             e.preventDefault();
+            try { sessionStorage.setItem('bergag_restore_list_scroll', '1'); } catch (err) {}
             const listTarget = window.bergagGetLastListUrl(href || '/');
             anchor.classList.add('is-navigating');
             startNavBar();

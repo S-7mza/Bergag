@@ -41,6 +41,7 @@ from src.models.agent import (
     LegalChunk,
 )
 from src.models.price_evidence import SupplierPriceEvidence
+from src.models.workspace import WorkspaceTenderEvent
 from src.models.documents_hub import (
     CompanyEntity,
     CompanySite,
@@ -74,6 +75,7 @@ __all__ = [
     "CompanyProfile",
     "ProfileMatch",
     "UserTenderAction",
+    "WorkspaceTenderEvent",
     "IngestionBatch",
     "TenderPreparation",
     "TenderShareLink",

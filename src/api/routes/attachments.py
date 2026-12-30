@@ -400,6 +400,10 @@ def _ensure_background_tgr_download(
     portal_id: int,
     attachment_url: Optional[str],
     cache_file: Path,
+    *,
+    tenant_id: Any = None,
+    user_id: Any = None,
+    user_email: Optional[str] = None,
 ) -> asyncio.Task:
     """Start or reuse a deduplicated background TGR attachment stream so slow portal throttles never hit proxy timeouts."""
     existing = _TGR_DOWNLOAD_TASKS.get(portal_id)
@@ -472,6 +476,20 @@ def _ensure_background_tgr_download(
                 pass
             _TGR_DOWNLOAD_PROGRESS.pop(portal_id, None)
             schedule_background_attachment_extraction(portal_id, cache_file)
+            if tenant_id:
+                try:
+                    from src.services.workspace_activity import record_workspace_event_bg
+                    asyncio.create_task(record_workspace_event_bg(
+                        tenant_id=tenant_id,
+                        portal_id=portal_id,
+                        event_type="dce_downloaded",
+                        label="DCE téléchargé depuis TGR",
+                        user_id=user_id,
+                        user_email=user_email,
+                        meta={"size_bytes": len(zip_bytes)},
+                    ))
+                except Exception:
+                    pass
         except Exception as exc:
             logger.warning("Background TGR download failed for #%s: %s", portal_id, exc)
             _TGR_DOWNLOAD_PROGRESS[portal_id] = {
@@ -631,7 +649,26 @@ async def upload_tender_attachment_archive(
     # Background task extracts + caches text, reclassifies AO contract type, and indexes dce_chunks.
     schedule_background_attachment_extraction(portal_id, cache_file, is_ao=(t_source == "ao"))
     ft = create_file_access_token(user.email, user.role, portal_id)
-    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url, file_token=ft)
+    payload = _build_attachment_files_payload(cache_file, portal_id, portal_direct_url, file_token=ft)
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        n_files = len(payload.get("files") or [])
+        fname = (file.filename or "archive.zip")[:80]
+        await record_workspace_event(
+            session,
+            tenant_id=user.tenant_id,
+            portal_id=portal_id,
+            event_type="zip_uploaded",
+            label=f"Archive ZIP importée ({n_files} fichier{'s' if n_files > 1 else ''})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/ao/{portal_id}" if t_source == "ao" else f"/avis/{portal_id}",
+            meta={"filename": fname, "file_count": n_files, "size_bytes": int(total_written)},
+            commit=True,
+        )
+    except Exception:
+        pass
+    return payload
 
 
 @router.get("/tenders/{portal_id}/attachment/download-status")
@@ -688,6 +725,24 @@ async def auto_download_ao_dce(
         payload["download_status"] = result.status
         payload["sha256"] = result.sha256
         payload["size_bytes"] = result.size_bytes
+        try:
+            from src.services.workspace_activity import record_workspace_event
+            n_files = len(payload.get("files") or [])
+            await record_workspace_event(
+                session,
+                tenant_id=user.tenant_id,
+                portal_id=portal_id,
+                event_type="dce_downloaded",
+                label=f"DCE téléchargé automatiquement ({n_files} fichier{'s' if n_files > 1 else ''})",
+                user_id=getattr(user, "id", None),
+                user_email=getattr(user, "email", None),
+                step_url=f"/ao/{portal_id}",
+                meta={"file_count": n_files, "size_bytes": result.size_bytes},
+                dedupe_seconds=120,
+                commit=True,
+            )
+        except Exception:
+            pass
         return payload
 
     return {
@@ -748,7 +803,30 @@ async def fetch_single_tender_attachment_on_server(
         await session.commit()
     else:
         if not cache_file.exists() or cache_file.stat().st_size == 0:
-            task = _ensure_background_tgr_download(portal_id, t.attachment_url, cache_file)
+            try:
+                from src.services.workspace_activity import record_workspace_event
+                await record_workspace_event(
+                    session,
+                    tenant_id=user.tenant_id,
+                    portal_id=portal_id,
+                    event_type="dce_download_started",
+                    label="Téléchargement DCE lancé (TGR)",
+                    user_id=getattr(user, "id", None),
+                    user_email=getattr(user, "email", None),
+                    step_url=f"/ao/{portal_id}" if (getattr(t, "source_type", "bdc") or "bdc").lower() == "ao" else f"/avis/{portal_id}",
+                    dedupe_seconds=120,
+                    commit=True,
+                )
+            except Exception:
+                pass
+            task = _ensure_background_tgr_download(
+                portal_id,
+                t.attachment_url,
+                cache_file,
+                tenant_id=user.tenant_id,
+                user_id=getattr(user, "id", None),
+                user_email=getattr(user, "email", None),
+            )
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=8.0)
             except asyncio.TimeoutError:

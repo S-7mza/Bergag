@@ -3,20 +3,36 @@
 {% block title %}Mes Dossiers &amp; Suivi &bull; Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/pipeline.js?v=20261225a"></script>
+<script src="/static/js/pages/pipeline.js?v=20261230a"></script>
 {% endblock %}
 
 {% block content %}
 <div x-data="pipelinePage()" class="space-y-4">
     <!-- Situation Hub Header (replaces tall double-stacked filter box) -->
     <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-5 shadow-xl space-y-3.5">
-        <!-- Row 1: Title + Primary Actions -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <svg class="w-5 h-5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>
-                <h1 class="text-base font-bold text-white truncate">Mes Dossiers</h1>
-                <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold tabular-nums shrink-0 hub-badge hub-badge--ok"
-                      x-text="pipelineItems.length + (pipelineItems.length > 1 ? ' suivis' : ' suivi')"></span>
+        <!-- Row 1: Title + Main Mode Switcher (Mes Dossiers vs Historique & En cours) + Primary Actions -->
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <svg class="w-5 h-5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+                    <h1 class="text-base font-bold text-white truncate">Mes Dossiers</h1>
+                </div>
+                <div class="inline-flex items-center p-0.5 rounded-xl bg-slate-950 border border-slate-800 text-xs" role="tablist" aria-label="Vue Dossiers">
+                    <button type="button" role="tab" :aria-selected="mainTab === 'dossiers' ? 'true' : 'false'"
+                            @click="switchMainTab('dossiers')"
+                            class="px-2.5 py-1 rounded-lg font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                            :class="mainTab === 'dossiers' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-slate-400 hover:text-slate-200 border border-transparent'">
+                        <span>Suivis</span>
+                        <span class="font-mono text-[10px] tabular-nums opacity-80" x-text="pipelineItems.length"></span>
+                    </button>
+                    <button type="button" role="tab" :aria-selected="mainTab === 'history' ? 'true' : 'false'"
+                            @click="switchMainTab('history')"
+                            class="px-2.5 py-1 rounded-lg font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                            :class="mainTab === 'history' ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40' : 'text-slate-400 hover:text-slate-200 border border-transparent'">
+                        <span>↺ Historique &amp; En cours</span>
+                        <span class="font-mono text-[10px] tabular-nums opacity-80" x-text="historyCounts.with_actions || historyItems.length"></span>
+                    </button>
+                </div>
             </div>
 
             <div class="grid grid-cols-2 sm:flex gap-2 shrink-0">
@@ -27,9 +43,9 @@
                     </svg>
                     <span x-text="checkingAllFollowup ? 'Vérification...' : 'Vérifier TGR'"></span>
                 </button>
-                <button type="button" @click="fetchPipeline(); fetchDocsReadiness()" :disabled="loadingPipeline"
+                <button type="button" @click="fetchPipeline(); fetchDocsReadiness(); fetchHistory()" :disabled="loadingPipeline || loadingHistory"
                         class="min-h-[38px] px-3 py-1.5 bergag-btn-secondary text-xs font-semibold rounded-xl transition-all inline-flex items-center justify-center gap-1.5 tap-scale">
-                    <svg class="w-3.5 h-3.5 shrink-0" :class="loadingPipeline ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <svg class="w-3.5 h-3.5 shrink-0" :class="(loadingPipeline || loadingHistory) ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <use href="#i-refresh"></use>
                     </svg>
                     <span>Actualiser</span>
@@ -39,7 +55,7 @@
 
         <!-- Row 2: 4 Clickable Situation KPI Cards (incl. Live Documents Hub) -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <button type="button" @click="pipelineFilter = 'active_prep'; outcomeFilter = 'all'"
+            <button type="button" @click="mainTab = 'dossiers'; pipelineFilter = 'active_prep'; outcomeFilter = 'all'"
                     class="text-left rounded-xl p-3 transition-all hub-kpi-card"
                     :class="pipelineFilter === 'active_prep' ? 'hub-kpi-card--emerald' : ''">
                 <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">À préparer</div>
@@ -48,7 +64,7 @@
                      x-text="countPipelineByStage('shortlisted') + ' retenus · ' + countPipelineByStage('in_preparation') + ' chiffrage'"></div>
             </button>
 
-            <button type="button" @click="pipelineFilter = 'all'; outcomeFilter = 'awaiting_result'"
+            <button type="button" @click="mainTab = 'dossiers'; pipelineFilter = 'all'; outcomeFilter = 'awaiting_result'"
                     class="text-left rounded-xl p-3 transition-all hub-kpi-card"
                     :class="outcomeFilter === 'awaiting_result' ? 'hub-kpi-card--amber' : ''">
                 <div class="text-[10px] font-mono uppercase tracking-wider text-amber-400">En attente TGR</div>
@@ -56,7 +72,7 @@
                 <div class="text-[11px] text-slate-400 truncate mt-0.5">Clôturés sans résultat publié</div>
             </button>
 
-            <button type="button" @click="pipelineFilter = 'all'; outcomeFilter = 'attribue'"
+            <button type="button" @click="mainTab = 'dossiers'; pipelineFilter = 'all'; outcomeFilter = 'attribue'"
                     class="text-left rounded-xl p-3 transition-all hub-kpi-card"
                     :class="outcomeFilter === 'attribue' ? 'hub-kpi-card--cyan' : ''">
                 <div class="text-[10px] font-mono uppercase tracking-wider text-cyan-400">Résultats TGR</div>
@@ -81,6 +97,10 @@
         </div>
     </div>
 
+    <!-- ================================================================ -->
+    <!-- TAB 1: MES DOSSIERS (FORMAL PIPELINE)                            -->
+    <!-- ================================================================ -->
+    <div x-show="mainTab === 'dossiers'" class="space-y-4">
     <!-- Single Compact Filter Bar -->
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-xs">
@@ -304,5 +324,130 @@
             </div>
         </template>
     </div>
+    </div><!-- /TAB 1: MES DOSSIERS -->
+
+    <!-- ================================================================ -->
+    <!-- TAB 2: HISTORIQUE & EN COURS (CROSS-DEVICE RESUME TIMELINE)      -->
+    <!-- ================================================================ -->
+    <div x-show="mainTab === 'history'" x-cloak class="space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-xs">
+                <template x-for="ht in [
+                    { id: 'all', label: 'Tous', count: historyCounts.total || historyItems.length },
+                    { id: 'with_actions', label: 'Avec actions', count: historyCounts.with_actions || 0 },
+                    { id: 'ao', label: 'AO', count: historyCounts.ao || 0 },
+                    { id: 'bdc', label: 'BDC', count: historyCounts.bdc || 0 },
+                    { id: 'active_ai', label: 'IA en cours', count: historyCounts.active_ai || 0 }
+                ]" :key="ht.id">
+                    <button type="button" @click="historyFilter = ht.id"
+                            class="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hub-pill"
+                            :class="historyFilter === ht.id ? 'hub-pill--active' : ''">
+                        <span x-text="ht.label"></span>
+                        <span class="font-mono text-[10px] tabular-nums opacity-80" x-text="ht.count"></span>
+                    </button>
+                </template>
+            </div>
+            <input type="text" x-model="historyQuery" placeholder="Ref, acheteur, action (ZIP, DCE, prix...)"
+                   class="w-full lg:w-72 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500/50">
+        </div>
+
+        <div x-show="loadingHistory && historyItems.length === 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 h-44 animate-pulse"></div>
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 h-44 animate-pulse"></div>
+        </div>
+
+        <div x-show="!loadingHistory && visibleHistoryItems.length === 0" x-cloak
+             class="bg-slate-900 rounded-2xl border border-slate-800 p-10 text-center space-y-3">
+            <h2 class="text-sm font-bold text-white">Aucune activité récente correspondante</h2>
+            <p class="text-xs text-slate-400 max-w-md mx-auto">Dès que vous ouvrez un BDC/AO, téléchargez un DCE, importez un ZIP ou ajustez un prix, il apparaît automatiquement ici — synchronisé sur Desktop, Mobile et PWA.</p>
+            <a href="/" class="inline-block px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold rounded-xl">Explorer les offres &rarr;</a>
+        </div>
+
+        <div x-show="visibleHistoryItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <template x-for="item in visibleHistoryItems" :key="'hist-' + item.portal_id">
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 hover:border-slate-700 p-4 flex flex-col justify-between gap-3 transition-colors min-w-0">
+                    <div class="space-y-2.5 min-w-0">
+                        <!-- Card Meta Header -->
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] uppercase shrink-0"
+                                      :class="item.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'"
+                                      x-text="item.source_type === 'ao' ? 'AO' : 'BDC'"></span>
+                                <span class="font-mono text-slate-400 truncate" x-text="'#' + item.portal_id + (item.reference ? ' · ' + item.reference : '')"></span>
+                                <span x-show="item.active_run_status" class="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+                                    <span>IA</span>
+                                </span>
+                                <span x-show="item.in_pipeline" class="px-1.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-semibold shrink-0">
+                                    ★ Suivi
+                                </span>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <span class="text-[10.5px] text-slate-400 tabular-nums"
+                                      x-text="window.BergagWorkspace ? BergagWorkspace.relativeTime(item.last_action_at) : ''"></span>
+                                <button type="button" @click="dismissHistoryItem(item.portal_id)"
+                                        class="text-slate-500 hover:text-rose-400 px-1 text-sm leading-none"
+                                        title="Retirer de l'historique (conserve DCE et analyses)">&times;</button>
+                            </div>
+                        </div>
+
+                        <!-- Title & Buyer -->
+                        <div>
+                            <a :href="item.resume_url || ((item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id)"
+                               class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2 leading-snug"
+                               x-text="item.title"></a>
+                            <div class="text-xs text-slate-400 truncate mt-0.5" x-text="item.buyer_name"></div>
+                        </div>
+
+                        <!-- Numbered Chronological Action Trail -->
+                        <div class="rounded-xl bg-slate-950/75 border border-slate-800/80 p-2.5 space-y-1.5">
+                            <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                                <span x-text="item.action_count + ' action' + (item.action_count > 1 ? 's' : '') + ' enregistrée' + (item.action_count > 1 ? 's' : '')"></span>
+                                <button type="button" x-show="(item.events || []).length > 4"
+                                        @click="toggleHistoryExpand(item.portal_id)"
+                                        class="text-emerald-400 hover:text-emerald-300 font-semibold normal-case font-sans"
+                                        x-text="historyExpandedIds[item.portal_id] ? 'Réduire ▴' : 'Voir les ' + item.events.length + ' étapes ▾'"></button>
+                            </div>
+                            <ol class="space-y-1">
+                                <template x-for="ev in visibleEventsFor(item)" :key="item.portal_id + '-ev-' + ev.step_num">
+                                    <li class="flex items-center justify-between gap-2 text-[11px]">
+                                        <a :href="ev.step_url" class="flex items-center gap-1.5 min-w-0 hover:text-emerald-300 transition-colors">
+                                            <span class="w-4 h-4 rounded-full border text-[9.5px] font-mono font-bold inline-flex items-center justify-center shrink-0"
+                                                  :class="window.BergagWorkspace ? BergagWorkspace.eventBadgeClass(ev.event_type) : 'bg-slate-800 text-slate-400 border-slate-700'"
+                                                  x-text="ev.step_num"></span>
+                                            <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(ev.event_type) : '•'"></span>
+                                            <span class="truncate text-slate-200" x-text="ev.label"></span>
+                                        </a>
+                                        <span class="text-[10px] font-mono text-slate-500 shrink-0 tabular-nums"
+                                              x-text="window.BergagWorkspace ? BergagWorkspace.formatClock(ev.created_at) : ''"></span>
+                                    </li>
+                                </template>
+                            </ol>
+                        </div>
+                    </div>
+
+                    <!-- Card Actions Footer -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/80">
+                        <div class="flex items-center gap-1.5 text-[11px]">
+                            <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id"
+                               class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium">Fiche</a>
+                            <a :href="'/dossier/' + item.portal_id + '/analyse'"
+                               class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium">Analyse</a>
+                            <a :href="'/dossier/' + item.portal_id + '/preparer'"
+                               class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium">Prépa</a>
+                            <button type="button" x-show="!item.in_pipeline"
+                                    @click="followFromHistory(item)"
+                                    class="px-2 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/35 text-emerald-300 font-semibold whitespace-nowrap">+ Suivre</button>
+                        </div>
+                        <a :href="item.resume_url || ((item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id)"
+                           class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
+                            <span>Reprendre</span>
+                            <span aria-hidden="true">&rarr;</span>
+                        </a>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div><!-- /TAB 2: HISTORIQUE -->
 </div>
 {% endblock %}

@@ -684,6 +684,23 @@ async def run_ai_auto_analysis(
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
 
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=_resolve_tenant_uuid(user),
+            portal_id=int(portal_id),
+            event_type="ai_analysis_started",
+            label="Analyse IA lancée",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            dedupe_seconds=60,
+            commit=True,
+        )
+    except Exception:
+        pass
+
     source_type = (getattr(t, "source_type", None) or "bdc").lower()
     ao_detail = None
     if source_type == "ao":
@@ -2679,6 +2696,23 @@ async def save_cost_scenarios(
         prep.analysis_meta = meta
         flag_modified(prep, "analysis_meta")
     await session.commit()
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            event_type="price_simulated",
+            label=f"Scénario(s) prix mis à jour ({len(clean)} enregistré{'s' if len(clean) > 1 else ''})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            meta={"scenarios_count": len(clean)},
+            dedupe_seconds=60,
+            commit=True,
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "portal_id": int(portal_id),
@@ -3024,6 +3058,23 @@ async def restore_initial_bpde(
 
     await session.commit()
     try:
+        from src.services.workspace_activity import record_workspace_event
+        restored_n = len(new_pl.get("bpde_lines") or [])
+        await record_workspace_event(
+            session,
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            event_type="bpde_restored",
+            label=f"BPDE initial restauré ({restored_n} ligne{'s' if restored_n > 1 else ''})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            meta={"restored_count": restored_n},
+            commit=True,
+        )
+    except Exception:
+        pass
+    try:
         from src.api.routes.feed import _bump_pricing_epoch
         await _bump_pricing_epoch(int(portal_id))
     except Exception:
@@ -3254,6 +3305,24 @@ async def save_bpde_overrides(
     except Exception as rag_exc:
         logger.warning("BPDE RAG sync skipped for #%s: %s", portal_id, rag_exc)
 
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            event_type="bpde_edited",
+            label=f"Prix / BPDE modifié ({len(merged)} ligne{'s' if len(merged) > 1 else ''})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            meta={"overrides_count": len(merged)},
+            dedupe_seconds=45,
+            commit=True,
+        )
+    except Exception:
+        pass
+
     return {
         "success": True,
         "portal_id": int(portal_id),
@@ -3438,6 +3507,23 @@ async def reprice_bpde_lines(
         flag_modified(latest_run, "result_json")
 
     await session.commit()
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        n_priced = len(reprice_res.get("line_estimates") or [])
+        await record_workspace_event(
+            session,
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            event_type="bpde_repriced",
+            label=f"Re-chiffrage BPDE ({n_priced} ligne{'s' if n_priced > 1 else ''})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            meta={"lines_priced": n_priced},
+            commit=True,
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "portal_id": int(portal_id),

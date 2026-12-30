@@ -663,6 +663,23 @@ async def save_tender_preparation(
     )
     company = load_company_profile(tenant_id=current_user.tenant_id)
     readiness = compute_readiness(saved, company)
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=current_user.tenant_id,
+            portal_id=portal_id,
+            event_type="prep_updated",
+            label=f"Préparation sauvegardée ({readiness['confidence_pct']}% prête)",
+            user_id=getattr(current_user, "id", None),
+            user_email=current_user.email,
+            step_url=f"/dossier/{portal_id}/preparer",
+            meta={"readiness_pct": readiness["confidence_pct"]},
+            dedupe_seconds=60,
+            commit=True,
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "preparation": saved,
@@ -1255,6 +1272,23 @@ async def download_preparation_document(
         lot_num=lot_num,
     )
     await _persist_preparation(portal_id, state, session, updated_by=current_user.email, tenant_id=current_user.tenant_id)
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=current_user.tenant_id,
+            portal_id=portal_id,
+            event_type="doc_downloaded",
+            label=f"Document généré ({fname[:60]})",
+            user_id=getattr(current_user, "id", None),
+            user_email=current_user.email,
+            step_url=f"/dossier/{portal_id}/preparer",
+            meta={"doc_type": doc_type, "filename": fname},
+            dedupe_seconds=30,
+            commit=True,
+        )
+    except Exception:
+        pass
     return Response(
         content=content,
         media_type=media_type,

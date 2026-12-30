@@ -46,6 +46,29 @@ async def record_user_action(
             tender_metadata=req.tender_metadata,
             user_email=user.email,
         )
+        try:
+            from src.services.workspace_activity import record_workspace_event
+            stage_labels = {
+                "shortlisted": "Retenu dans Mes Dossiers",
+                "in_preparation": "Passé en préparation / chiffrage",
+                "bidded": "Offre marquée soumise",
+                "won": "Marché marqué gagné",
+                "lost": "Marché marqué perdu",
+                "rejected": "Marché écarté",
+            }
+            await record_workspace_event(
+                session,
+                tenant_id=user.tenant_id,
+                portal_id=req.tender_id,
+                event_type="pipeline_stage",
+                label=stage_labels.get(req.action, f"Statut pipeline : {req.action}"),
+                user_id=getattr(user, "id", None),
+                user_email=user.email,
+                meta={"stage": req.action},
+                commit=True,
+            )
+        except Exception:
+            pass
     return UserActionResponse(
         success=True,
         action_id=entry["action_id"],

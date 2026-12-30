@@ -56,6 +56,7 @@ from src.api.routes.radar_opportunities import router as radar_opportunities_rou
 from src.api.routes.subscriptions import router as subscriptions_router
 from src.api.routes.notifications import router as notifications_router
 from src.api.routes.tenants import router as tenants_router
+from src.api.routes.workspace_activity import router as workspace_activity_router
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +239,7 @@ app.include_router(radar_opportunities_router)
 app.include_router(subscriptions_router)
 app.include_router(notifications_router)
 app.include_router(tenants_router)
+app.include_router(workspace_activity_router)
 
 # Mount static files directory if present
 if STATIC_DIR.exists():

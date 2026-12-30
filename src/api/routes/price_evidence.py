@@ -151,6 +151,21 @@ async def add_manual_price_evidence(
     )
     session.add(row)
     await session.flush()
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=tenant_id,
+            portal_id=portal_id,
+            event_type="quote_added",
+            label=f"Devis ajouté ({payload.supplier_name or 'fournisseur'})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            meta={"supplier": payload.supplier_name, "price_ht": float(norm_ht or 0)},
+        )
+    except Exception:
+        pass
     return {"saved": True, "item": serialize_evidence(row)}
 
 
@@ -187,6 +202,22 @@ async def select_price_evidence(
     for sib in siblings:
         sib.is_selected = sib.id == row.id
     await session.flush()
+    try:
+        from src.services.workspace_activity import record_workspace_event
+        await record_workspace_event(
+            session,
+            tenant_id=tenant_id,
+            portal_id=portal_id,
+            event_type="quote_selected",
+            label=f"Devis retenu ({row.supplier_name or 'fournisseur'})",
+            user_id=getattr(user, "id", None),
+            user_email=getattr(user, "email", None),
+            step_url=f"/dossier/{portal_id}/analyse",
+            meta={"supplier": row.supplier_name, "price_ht": float(row.price_ht_normalized or 0)},
+            dedupe_seconds=30,
+        )
+    except Exception:
+        pass
     return {"selected": True, "item": serialize_evidence(row)}
 
 

@@ -6,6 +6,7 @@
 function pipelinePage() {
     return {
         pipelineItems: [],
+        mainTab: 'dossiers', // 'dossiers' | 'history'
         pipelineFilter: 'all',
         outcomeFilter: 'all',
         searchQuery: '',
@@ -14,6 +15,13 @@ function pipelinePage() {
         pipelineError: '',
         checkingAllFollowup: false,
         checkingFollowupId: null,
+        // Workspace Activity & Resume Trail state
+        historyItems: [],
+        historyCounts: { total: 0, with_actions: 0, ao: 0, bdc: 0, active_ai: 0 },
+        historyFilter: 'all', // 'all' | 'with_actions' | 'ao' | 'bdc' | 'active_ai'
+        historyQuery: '',
+        loadingHistory: false,
+        historyExpandedIds: {},
         docsReadiness: {
             loaded: false,
             score: 0,
@@ -28,13 +36,110 @@ function pipelinePage() {
             window.__bergagPullRefreshHandler = () => {
                 this.fetchPipeline();
                 this.fetchDocsReadiness();
+                this.fetchHistory();
             };
             const ok = await Alpine.store('app').initAuth({ requireAuth: true, allowedRoles: ['admin', 'analyst'] });
             if (ok) {
                 const params = new URLSearchParams(window.location.search);
                 const stage = params.get('stage');
+                const tab = params.get('tab');
                 if (stage) this.pipelineFilter = stage;
-                await Promise.all([this.fetchPipeline(), this.fetchDocsReadiness()]);
+                if (tab === 'history') this.mainTab = 'history';
+                await Promise.all([this.fetchPipeline(), this.fetchDocsReadiness(), this.fetchHistory()]);
+            }
+        },
+
+        switchMainTab(tab) {
+            this.mainTab = tab === 'history' ? 'history' : 'dossiers';
+            try {
+                const url = new URL(window.location.href);
+                if (this.mainTab === 'history') url.searchParams.set('tab', 'history');
+                else url.searchParams.delete('tab');
+                window.history.replaceState({}, '', url.pathname + url.search);
+            } catch (e) {}
+            if (this.mainTab === 'history' && !this.historyItems.length) {
+                this.fetchHistory();
+            }
+        },
+
+        async fetchHistory() {
+            if (!window.BergagWorkspace) return;
+            this.loadingHistory = true;
+            try {
+                const cached = window.BergagWorkspace.cachedItems();
+                if (cached.length && !this.historyItems.length) {
+                    this.historyItems = cached;
+                }
+                const data = await window.BergagWorkspace.fetchRecent({ limit: 60 });
+                if (data && Array.isArray(data.items)) {
+                    this.historyItems = data.items;
+                    this.historyCounts = data.counts || this.historyCounts;
+                }
+            } finally {
+                this.loadingHistory = false;
+            }
+        },
+
+        get visibleHistoryItems() {
+            let list = [...(this.historyItems || [])];
+            if (this.historyFilter === 'with_actions') list = list.filter((i) => i.has_work_in_progress);
+            else if (this.historyFilter === 'ao') list = list.filter((i) => i.source_type === 'ao');
+            else if (this.historyFilter === 'bdc') list = list.filter((i) => i.source_type !== 'ao');
+            else if (this.historyFilter === 'active_ai') list = list.filter((i) => Boolean(i.active_run_status));
+            const q = (this.historyQuery || '').trim().toLowerCase();
+            if (q) {
+                list = list.filter((i) => {
+                    const hay = [
+                        String(i.portal_id || ''),
+                        i.reference || '',
+                        i.title || '',
+                        i.buyer_name || '',
+                        i.last_event_label || '',
+                        ...(i.events || []).map((e) => e.label || ''),
+                    ].join(' ').toLowerCase();
+                    return hay.includes(q);
+                });
+            }
+            return list;
+        },
+
+        visibleEventsFor(item) {
+            const evs = Array.isArray(item?.events) ? item.events : [];
+            if (this.historyExpandedIds[item.portal_id] || evs.length <= 4) return evs;
+            return evs.slice(-4);
+        },
+
+        toggleHistoryExpand(pid) {
+            this.historyExpandedIds = {
+                ...this.historyExpandedIds,
+                [pid]: !this.historyExpandedIds[pid],
+            };
+        },
+
+        async dismissHistoryItem(pid) {
+            if (!window.BergagWorkspace) return;
+            this.historyItems = this.historyItems.filter((i) => i.portal_id !== pid);
+            await window.BergagWorkspace.dismiss(pid);
+        },
+
+        async followFromHistory(item) {
+            if (!item || !item.portal_id) return;
+            try {
+                const res = await window.BergagAPI.post('/api/actions', {
+                    profile_id: window.BergagAPI?.getActiveProfile ? (window.BergagAPI.getActiveProfile('') || null) : null,
+                    tender_id: item.portal_id,
+                    action: 'in_preparation',
+                });
+                if (res.ok) {
+                    item.in_pipeline = true;
+                    item.pipeline_stage = 'in_preparation';
+                    Alpine.store('app').showToast(`Dossier #${item.portal_id} ajouté à Mes Dossiers.`, 'success');
+                    await this.fetchPipeline();
+                } else {
+                    Alpine.store('app').showToast(`Impossible de suivre #${item.portal_id}.`, 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
             }
         },
 
