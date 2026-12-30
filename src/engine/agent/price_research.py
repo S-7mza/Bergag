@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import ipaddress
 import json
 import logging
 import re
 import statistics
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
+
+import httpx
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -204,6 +207,150 @@ def _extract_grounding_urls(response: Any) -> Set[str]:
     return urls
 
 
+def _is_deep_product_url(url: Optional[str]) -> bool:
+    """Return True if URL is a direct non-root page (not a bare homepage and not a Google redirect wrapper)."""
+    if not url:
+        return False
+    u = str(url).strip()
+    if not u.startswith(("http://", "https://")) or "vertexaisearch.cloud.google.com" in u:
+        return False
+    try:
+        parsed = urlparse(u)
+        path = (parsed.path or "").strip("/")
+        return bool(parsed.hostname and (path or parsed.query))
+    except Exception:
+        return False
+
+
+def _is_safe_public_redirect_target(url: str) -> bool:
+    """Allow only public http(s) targets (blocks private/loopback IPs and nested vertex redirects)."""
+    u = str(url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return False
+    try:
+        parsed = urlparse(u)
+        host = (parsed.hostname or "").lower().strip()
+        if not host or host in ("localhost", "vertexaisearch.cloud.google.com") or host.endswith(".local"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+async def _resolve_vertex_redirect(
+    client: httpx.AsyncClient,
+    redirect_url: str,
+    timeout_s: float = 2.5,
+) -> Optional[str]:
+    """Resolve one Google `grounding-api-redirect` Location header without fetching the merchant page."""
+    try:
+        resp = await client.head(redirect_url, follow_redirects=False, timeout=timeout_s)
+        if resp.status_code in (403, 405, 501):
+            async with client.stream("GET", redirect_url, follow_redirects=False, timeout=timeout_s) as gresp:
+                loc = gresp.headers.get("location")
+        else:
+            loc = resp.headers.get("location")
+        if loc and _is_safe_public_redirect_target(loc):
+            return loc.strip()[:1024]
+    except Exception:
+        return None
+    return None
+
+
+async def resolve_grounding_redirect_urls(
+    urls: Set[str],
+    *,
+    max_urls: int = 16,
+    timeout_s: float = 2.5,
+) -> Tuple[Set[str], List[str], List[str]]:
+    """Resolve `vertexaisearch.cloud.google.com/grounding-api-redirect/` URLs into real direct product URLs.
+
+    Returns `(all_urls_including_resolved, verified_domains, verified_deep_product_urls)`.
+    Safe fallback: any URL that fails to resolve keeps the existing domain fallback.
+    """
+    out_urls: Set[str] = set(urls or set())
+    vertex_urls = [
+        u for u in sorted(out_urls)
+        if "vertexaisearch.cloud.google.com/grounding-api-redirect/" in u
+    ][:max_urls]
+
+    if vertex_urls:
+        sem = asyncio.Semaphore(6)
+        async with httpx.AsyncClient(headers={"User-Agent": "Mozilla/5.0 (compatible; BergagPriceBot/1.0)"}) as hclient:
+            async def _one(vu: str) -> Optional[str]:
+                async with sem:
+                    return await _resolve_vertex_redirect(hclient, vu, timeout_s=timeout_s)
+
+            results = await asyncio.gather(*(_one(vu) for vu in vertex_urls), return_exceptions=True)
+            for res in results:
+                if isinstance(res, str) and res:
+                    out_urls.add(res)
+
+    domains = sorted({
+        (_extract_domain(u) or "").removeprefix("www.")
+        for u in out_urls
+        if (_extract_domain(u) or "") and "vertexaisearch.cloud.google.com" not in u
+    })
+    deep_urls = sorted({u for u in out_urls if _is_deep_product_url(u)})
+    return out_urls, domains, deep_urls
+
+
+def _pick_best_product_url_for_offer(
+    *,
+    current_url: Optional[str],
+    model_ref: Optional[str],
+    product_title: Optional[str],
+    grounding_urls: Set[str],
+) -> Optional[str]:
+    """Upgrade a bare homepage URL (or vertex wrapper) to the best matching deep product URL for the same domain."""
+    if _is_deep_product_url(current_url):
+        return current_url
+    cand_host = (_extract_domain(current_url) or "").removeprefix("www.")
+    if not cand_host:
+        return current_url
+
+    same_host_deep: List[str] = []
+    for gu in grounding_urls:
+        if not _is_deep_product_url(gu):
+            continue
+        gh = (_extract_domain(gu) or "").removeprefix("www.")
+        if gh and (gh == cand_host or gh.endswith("." + cand_host) or cand_host.endswith("." + gh)):
+            same_host_deep.append(gu)
+    if not same_host_deep:
+        return current_url
+
+    ref_clean = re.sub(r"[^a-z0-9]+", "", str(model_ref or "").lower())
+    tok_src = f"{model_ref or ''} {product_title or ''}".lower()
+    tokens = {t for t in re.findall(r"[a-z0-9]{3,}", tok_src) if t not in ("prix", "maroc", "mad", "avec", "pour", "dans", "sans", "climatiseur", "split", "inverter", "btu")}
+
+    best_url: Optional[str] = None
+    best_score = 0
+    for u in same_host_deep:
+        u_low = u.lower()
+        u_compact = re.sub(r"[^a-z0-9]+", "", u_low)
+        score = 0
+        if len(ref_clean) >= 5 and ref_clean in u_compact:
+            score += 10
+        for tok in tokens:
+            if tok in u_low:
+                score += 2
+        if score > best_score:
+            best_score = score
+            best_url = u
+
+    if best_url and best_score >= 2:
+        return best_url[:1024]
+    if len(same_host_deep) == 1:
+        return same_host_deep[0][:1024]
+    return current_url
+
+
 def _url_matches_grounding(candidate_url: Optional[str], grounding_urls: Set[str]) -> bool:
     if not candidate_url or not grounding_urls:
         return False
@@ -262,7 +409,13 @@ def sanitize_grounded_offers(
         raw_url = str(item.get("source_url") or "").strip() or None
         is_grounded = _url_matches_grounding(raw_url, grounding_urls)
         if is_grounded and raw_url:
-            eff_url: Optional[str] = raw_url[:1024]
+            upgraded_url = _pick_best_product_url_for_offer(
+                current_url=raw_url,
+                model_ref=item.get("model_ref"),
+                product_title=item.get("product_title"),
+                grounding_urls=grounding_urls,
+            )
+            eff_url: Optional[str] = (upgraded_url or raw_url)[:1024]
             eff_domain = _extract_domain(eff_url)
             verification = "GROUNDED_WEB"
         else:
@@ -463,7 +616,7 @@ STRUCTURED_EXTRACT_SYSTEM_PROMPT = """Tu es un extracteur JSON strict.
 À partir UNIQUEMENT du texte de recherche fourni et de la liste de domaines vérifiés, extrais toutes les offres de prix chiffrées en JSON valide.
 Règles strictes :
 - Ne fabrique JAMAIS un prix, fournisseur, devise ou URL absent du texte.
-- Pour `source_url`, utilise l'URL présente dans le texte ou `https://<domaine_verifie>/` si le domaine vérifié correspond au fournisseur. Sinon `null`.
+- Pour `source_url`, utilise EN PRIORITÉ l'URL directe exacte de la page produit présente dans le texte ou dans `URLs produits vérifiées`. Si aucune URL produit exacte ne correspond au fournisseur, utilise `https://<domaine_verifie>/`. Sinon `null`.
 - Indique `currency` (`MAD|EUR|USD`) et `tax_basis` (`HT|TTC|UNKNOWN`) exactement tel que mentionné (`UNKNOWN` si non précisé).
 - Renseigne `price_tier` (`b2c_retail|local_wholesale|tier1_distributor|oem_msrp|import_exworks`) selon le canal commercial du fournisseur, et `moq` (entier >= 1 ou `null`) si un minimum de commande est indiqué.
 - Renseigne `pack_qty` et `pack_unit` si le prix correspond à un lot/conditionnement (ex: carton de 5 ramettes -> `pack_qty: 5, pack_unit: "ramette"`, boîte de 150 films -> `pack_qty: 150, pack_unit: "film"`). Sinon `null`.
@@ -502,7 +655,7 @@ async def _run_grounded_text_search(
     prompt: str,
     sys_prompt: str,
     timeout_s: int,
-) -> tuple[str, Set[str], List[str]]:
+) -> tuple[str, Set[str], List[str], List[str]]:
     """Pass A: Natural-language Google Search call (no JSON forcing so Gemini always fires real grounding_chunks)."""
     from google.genai import types
 
@@ -543,13 +696,9 @@ async def _run_grounded_text_search(
             raise
 
     text = _extract_response_text(resp)
-    urls = _extract_grounding_urls(resp)
-    domains = sorted({
-        (_extract_domain(u) or "").removeprefix("www.")
-        for u in urls
-        if (_extract_domain(u) or "") and "vertexaisearch.cloud.google.com" not in u
-    })
-    return text, urls, domains
+    raw_urls = _extract_grounding_urls(resp)
+    urls, domains, deep_urls = await resolve_grounding_redirect_urls(raw_urls, max_urls=16, timeout_s=2.5)
+    return text, urls, domains, deep_urls
 
 
 async def _extract_offers_json(
@@ -557,6 +706,7 @@ async def _extract_offers_json(
     client: Any,
     text: str,
     verified_domains: List[str],
+    verified_urls: Optional[List[str]] = None,
     query_ref: str,
     market_hint: str,
     extract_model: str = "gemini-3.5-flash-lite",
@@ -568,10 +718,12 @@ async def _extract_offers_json(
     if not (text or "").strip():
         return []
     dom_list = ", ".join(verified_domains[:20]) if verified_domains else "(aucun domaine vérifié)"
+    urls_block = "\n".join(f"- {u}" for u in (verified_urls or [])[:25]) if verified_urls else "(aucune URL directe)"
     user_msg = (
         f"Produit recherché : {query_ref}\n"
         f"Marché ciblé : {market_hint}\n"
-        f"Domaines vérifiés (grounding Google Search) : {dom_list}\n\n"
+        f"Domaines vérifiés (grounding Google Search) : {dom_list}\n"
+        f"URLs produits vérifiées (grounding Google Search) :\n{urls_block}\n\n"
         f"Texte de recherche :\n{text[:7000]}"
     )
     cfg_kwargs: Dict[str, Any] = {
@@ -628,7 +780,7 @@ async def _default_gemini_google_search_caller(
                         f"pour la licence ou l'abonnement : {query_ref}. "
                         "Précise impérativement l'unité de facturation (par utilisateur/mois ou /an), HT ou TTC, et l'URL officielle."
                     )
-                    txt, g_urls, g_domains = await _run_grounded_text_search(
+                    txt, g_urls, g_domains, g_deep_urls = await _run_grounded_text_search(
                         client=client,
                         model=attempt_model,
                         prompt=search_prompt,
@@ -639,6 +791,7 @@ async def _default_gemini_google_search_caller(
                         client=client,
                         text=txt,
                         verified_domains=g_domains,
+                        verified_urls=g_deep_urls,
                         query_ref=query_ref,
                         market_hint="saas_global_or_morocco",
                     )
@@ -650,7 +803,7 @@ async def _default_gemini_google_search_caller(
                     "Cite tous les distributeurs et sites marocains trouvés (ex: .ma, revendeurs médicaux/IT au Maroc), "
                     "avec leurs prix, HT/TTC si affiché, stock, équivalences éventuelles cm/inch et URLs."
                 )
-                ma_txt, ma_urls, ma_domains = await _run_grounded_text_search(
+                ma_txt, ma_urls, ma_domains, ma_deep_urls = await _run_grounded_text_search(
                     client=client,
                     model=attempt_model,
                     prompt=ma_prompt,
@@ -661,6 +814,7 @@ async def _default_gemini_google_search_caller(
                     client=client,
                     text=ma_txt,
                     verified_domains=ma_domains,
+                    verified_urls=ma_deep_urls,
                     query_ref=query_ref,
                     market_hint="morocco",
                 )
@@ -684,7 +838,7 @@ async def _default_gemini_google_search_caller(
                     "Recherche sur le web les prix publics chez des distributeurs ou fabricants internationaux (USD ou EUR), "
                     "avec le pays exact du fournisseur, le conditionnement, HT/TTC, stock et URL."
                 )
-                intl_txt, intl_urls, intl_domains = await _run_grounded_text_search(
+                intl_txt, intl_urls, intl_domains, intl_deep_urls = await _run_grounded_text_search(
                     client=client,
                     model=attempt_model,
                     prompt=intl_prompt,
@@ -695,6 +849,7 @@ async def _default_gemini_google_search_caller(
                     client=client,
                     text=intl_txt,
                     verified_domains=intl_domains,
+                    verified_urls=intl_deep_urls,
                     query_ref=query_ref,
                     market_hint="international_fallback",
                 )

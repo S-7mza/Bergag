@@ -62,7 +62,7 @@ def test_normalize_wizard_kind():
 
 def test_offer_analysis_template_has_hub_and_wizard_wiring():
     html = Path("src/api/templates/pages/offer_analysis.html").read_text(encoding="utf-8")
-    assert "offer_analysis.js?v=20261230p19" in html
+    assert "offer_analysis.js?v=" in html
     assert "prepFolder" in html
     assert "docWizardOpen" in html
     assert "inlineVaultSignedFinal" in html

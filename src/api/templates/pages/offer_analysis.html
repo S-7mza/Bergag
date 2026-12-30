@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261230a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261230p20"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261230p21"></script>
 {% endblock %}
 
 {% block content %}
@@ -2240,13 +2240,16 @@
                                                     <span x-text="ev.supplier_name"></span>
                                                     <template x-if="ev.source_url">
                                                         <a :href="ev.source_url" target="_blank" rel="noopener noreferrer"
-                                                           class="ml-1.5 text-[10px] text-emerald-400 hover:underline">source ↗</a>
+                                                           :title="ev.source_url"
+                                                           class="ml-1.5 text-[10px] hover:underline"
+                                                           :class="isDirectProductUrl(ev.source_url) ? 'text-emerald-400 font-semibold' : 'text-sky-400'"
+                                                           x-text="isDirectProductUrl(ev.source_url) ? 'produit ↗' : 'source ↗'"></a>
                                                     </template>
                                                 </td>
                                                 <td class="px-3 py-2 text-slate-300" x-text="ev.model_ref || ev.query_ref"></td>
                                                 <td class="px-3 py-2 text-slate-400" x-text="matchTypeLabel(ev.match_type)"></td>
                                                 <td class="px-3 py-2 text-right tabular-nums text-slate-300"
-                                                    x-text="ev.price_raw != null ? (formatMad(ev.price_raw) + ' ' + ev.tax_basis) : '—'"></td>
+                                                    x-text="ev.price_raw != null ? (formatPriceWithCurrency(ev.price_raw, ev.currency) + ' ' + ev.tax_basis) : '—'"></td>
                                                 <td class="px-3 py-2 text-right tabular-nums font-bold text-white"
                                                     x-text="ev.price_ht_normalized != null ? formatMad(ev.price_ht_normalized) : '—'"></td>
                                                 <td class="px-3 py-2">

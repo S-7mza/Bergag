@@ -2867,6 +2867,29 @@ function offerAnalysisPage(portalId) {
             }) + ' DH';
         },
 
+        formatPriceWithCurrency(val, currency = 'MAD', decimals = 0) {
+            const n = Number(val);
+            if (!Number.isFinite(n)) return '—';
+            const cur = String(currency || 'MAD').toUpperCase();
+            const sym = cur === 'MAD' ? 'DH' : (cur === 'EUR' ? '€' : (cur === 'GBP' ? '£' : (cur === 'USD' ? '$' : cur)));
+            return n.toLocaleString('fr-FR', {
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: decimals,
+            }) + ' ' + sym;
+        },
+
+        isDirectProductUrl(url) {
+            if (!url) return false;
+            try {
+                const u = new URL(String(url));
+                if (u.hostname.includes('vertexaisearch.cloud.google.com')) return false;
+                const p = (u.pathname || '').replace(/^\/+|\/+$/g, '');
+                return Boolean(p.length > 0 || (u.search || '').length > 0);
+            } catch (_) {
+                return false;
+            }
+        },
+
         formatPct(val, decimals = 1) {
             const n = Number(val);
             if (!Number.isFinite(n)) return '—';
