@@ -6,20 +6,28 @@
 
     <!-- Header & Readiness Hero -->
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-            <div class="flex items-center gap-2 text-xs text-emerald-400 font-semibold uppercase tracking-wider">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/></svg>
-                <span>Coffre Documentaire &amp; Conformité</span>
+        <div class="space-y-1.5 min-w-0">
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <a :href="returnToUrl || '/'"
+                   data-smart-back
+                   @click="goBack($event)"
+                   class="min-h-[38px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                   :aria-label="returnToLabel || 'Retour'"
+                   :title="returnToLabel || 'Retour'">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>
+                    </svg>
+                    <span x-text="returnToLabel || 'Retour'"></span>
+                </a>
+                <div class="flex items-center gap-1.5 text-xs text-emerald-400 font-semibold uppercase tracking-wider min-w-0">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/></svg>
+                    <span class="truncate">Coffre Documentaire &amp; Conformité</span>
+                </div>
             </div>
             <h1 class="text-2xl font-bold text-white mt-1">Préparation Administrative &amp; Validité</h1>
             <p class="text-sm text-slate-400 mt-0.5">Centralisez vos pièces, suivez les échéances légales (Décret 2-22-431) et anticipez chaque AO / BDC.</p>
         </div>
         <div class="flex items-center gap-2.5 flex-wrap">
-            <a x-show="returnToUrl" x-cloak :href="returnToUrl"
-               class="px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors">
-                <span>&larr;</span>
-                <span x-text="returnToLabel || 'Retour au dossier'"></span>
-            </a>
             <button type="button" data-agent-target="upload-btn" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openUploadModal()"
                     class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm flex items-center gap-2 transition-colors">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
@@ -871,5 +879,5 @@
         </div>
     </template>
 </div>
-<script src="/static/js/documents_hub.js?v=20261230b"></script>
+<script src="/static/js/documents_hub.js?v=20261230c"></script>
 {% endblock %}

@@ -41,4 +41,24 @@ def test_templates_wire_data_tender_step_link_and_cache_bust():
     assert prep.count("data-tender-step-link") >= 2
 
     base = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
-    assert "ux_feedback.js?v=20261230b" in base
+    assert "ux_feedback.js?v=20261230c" in base
+
+
+def test_documents_hub_always_has_loop_free_back_button():
+    ux_js = Path("src/api/static/js/core/ux_feedback.js").read_text(encoding="utf-8")
+    assert "bergag_documents_origin_url" in ux_js
+    assert "window.bergagGetDocumentsOriginUrl" in ux_js
+    assert "window.bergagDocumentsBackLabel" in ux_js
+    assert "isDocumentsPath(curPath)" in ux_js
+
+    hub_js = Path("src/api/static/js/documents_hub.js").read_text(encoding="utf-8")
+    assert "_explicitReturnTo" in hub_js
+    assert "this.navigateTab(tab, { replace: true });" in hub_js
+    assert "bergagGetDocumentsOriginUrl" in hub_js
+    assert "goBack(event)" in hub_js
+
+    hub_html = Path("src/api/templates/pages/documents_hub.html").read_text(encoding="utf-8")
+    assert 'data-smart-back' in hub_html
+    assert '@click="goBack($event)"' in hub_html
+    assert 'x-show="returnToUrl"' not in hub_html
+    assert "documents_hub.js?v=20261230c" in hub_html

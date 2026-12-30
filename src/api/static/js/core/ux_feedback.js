@@ -65,6 +65,11 @@
         return FEED_PATHS.includes(p) || p.startsWith('/offres');
     }
 
+    function isDocumentsPath(pathname) {
+        const p = String(pathname || '/');
+        return p === '/documents' || p.startsWith('/documents/');
+    }
+
     function extractTenderId(pathname) {
         const m = String(pathname || '').match(TENDER_STEP_RE);
         return m ? m[2] : null;
@@ -75,6 +80,60 @@
         if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
         return null;
     }
+
+    function writeDocumentsOrigin(originUrl) {
+        const safe = safeRelativeUrl(originUrl);
+        if (!safe) return;
+        try {
+            const originPath = new URL(safe, window.location.origin).pathname;
+            // Never record another /documents sub-page as the return origin
+            if (isDocumentsPath(originPath)) return;
+            sessionStorage.setItem('bergag_documents_origin_url', safe);
+        } catch (e) {}
+    }
+
+    window.bergagGetDocumentsOriginUrl = function (fallback) {
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const rawRet = safeRelativeUrl((params.get('return_to') || '').trim());
+            if (rawRet) {
+                const rp = new URL(rawRet, window.location.origin).pathname;
+                if (!isDocumentsPath(rp)) return rawRet;
+            }
+            const saved = safeRelativeUrl(sessionStorage.getItem('bergag_documents_origin_url'));
+            if (saved) {
+                const sp = new URL(saved, window.location.origin).pathname;
+                if (!isDocumentsPath(sp)) return saved;
+            }
+        } catch (e) {}
+        return window.bergagGetLastFeedUrl(fallback || '/');
+    };
+
+    window.bergagDocumentsBackLabel = function (url) {
+        const safe = safeRelativeUrl(url);
+        if (!safe) return 'Retour';
+        try {
+            const p = new URL(safe, window.location.origin).pathname || '/';
+            const mDoss = p.match(/^\/(dossier|ao|avis)\/(\d+)(\/([a-z-]+))?/i);
+            if (mDoss) {
+                const pid = mDoss[2];
+                const step = (mDoss[4] || '').toLowerCase();
+                if (step === 'analyse') return `Retour à l'analyse #${pid}`;
+                if (step === 'preparer') return `Retour à la préparation #${pid}`;
+                return `Retour au dossier #${pid}`;
+            }
+            if (p.startsWith('/pipeline')) return 'Retour à Mes Dossiers';
+            if (p.startsWith('/radar/acheteur/')) return 'Retour au Radar Acheteur';
+            if (p.startsWith('/radar/concurrent/')) return 'Retour au Radar Concurrent';
+            if (p.startsWith('/radar')) return 'Retour au Radar';
+            if (p.startsWith('/tuner')) return 'Retour aux Paramètres';
+            if (p.startsWith('/notifications')) return 'Retour aux Notifications';
+            if (p.startsWith('/profile')) return 'Retour au profil';
+            if (p.startsWith('/admin/')) return 'Retour à l\'administration';
+            if (isFeedPath(p)) return 'Retour aux Offres';
+        } catch (e) {}
+        return 'Retour';
+    };
 
     function readOriginMap() {
         try {
@@ -127,10 +186,26 @@
     }
     rememberListUrlIfApplicable();
 
-    // Record true non-tender origin on first load of a tender page (handles redirects & direct links)
+    // Record true non-tender / non-documents origin on first load (handles redirects & direct links)
     (function recordOriginFromReferrerIfNeeded() {
         try {
-            const curTid = extractTenderId(window.location.pathname);
+            const curPath = window.location.pathname || '/';
+            const curTid = extractTenderId(curPath);
+            if (isDocumentsPath(curPath)) {
+                const params = new URLSearchParams(window.location.search || '');
+                const rawRet = safeRelativeUrl((params.get('return_to') || '').trim());
+                if (rawRet) {
+                    writeDocumentsOrigin(rawRet);
+                    return;
+                }
+                if (document.referrer) {
+                    const refUrl = new URL(document.referrer);
+                    if (refUrl.origin === window.location.origin && !isDocumentsPath(refUrl.pathname)) {
+                        writeDocumentsOrigin(refUrl.pathname + (refUrl.search || ''));
+                    }
+                }
+                return;
+            }
             if (!curTid || !document.referrer) return;
             const refUrl = new URL(document.referrer);
             if (refUrl.origin !== window.location.origin) return;
@@ -174,7 +249,15 @@
     };
 
     window.bergagGoBack = function (fallbackUrl, triggerEl) {
-        const curTid = extractTenderId(window.location.pathname);
+        const curPath = window.location.pathname || '/';
+        if (isDocumentsPath(curPath)) {
+            const docTarget = window.bergagGetDocumentsOriginUrl(fallbackUrl || '/');
+            if (triggerEl) triggerEl.classList.add('is-navigating');
+            startNavBar();
+            window.location.assign(docTarget);
+            return;
+        }
+        const curTid = extractTenderId(curPath);
         const savedOrigin = readOriginForTender(curTid);
         const fallbackSafe = safeRelativeUrl(fallbackUrl);
         const target = savedOrigin || window.bergagGetLastFeedUrl(fallbackSafe || '/');
@@ -287,6 +370,10 @@
 
             const curTid = extractTenderId(window.location.pathname);
             const destTid = extractTenderId(url.pathname);
+            // Leaving a non-documents page into /documents: save exact origin URL
+            if (!isDocumentsPath(window.location.pathname) && isDocumentsPath(url.pathname)) {
+                writeDocumentsOrigin(window.location.pathname + (window.location.search || ''));
+            }
             // Leaving a non-tender page into a tender page: save exact origin URL
             if (!curTid && destTid) {
                 writeOriginForTender(destTid, window.location.pathname + (window.location.search || ''));

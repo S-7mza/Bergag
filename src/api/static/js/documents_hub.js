@@ -90,6 +90,9 @@ window.documentsHubApp = function (initialTab = "readiness") {
         if (this.filterSector) params.set("sector", this.filterSector);
         if ((this.searchQuery || "").trim()) params.set("q", this.searchQuery.trim());
       }
+      if (this._explicitReturnTo) {
+        params.set("return_to", this._explicitReturnTo);
+      }
       const qs = params.toString();
       return qs ? `${base}?${qs}` : base;
     },
@@ -167,13 +170,40 @@ window.documentsHubApp = function (initialTab = "readiness") {
       }
     },
 
+    _explicitReturnTo: "",
+
+    _resolveBackLabel(url) {
+      if (typeof window !== "undefined" && typeof window.bergagDocumentsBackLabel === "function") {
+        return window.bergagDocumentsBackLabel(url);
+      }
+      const raw = String(url || "");
+      const mPid = raw.match(/\/(dossier|ao|avis)\/([0-9]+)/);
+      if (mPid) return `Retour au dossier #${mPid[2]}`;
+      if (raw.startsWith("/pipeline")) return "Retour à Mes Dossiers";
+      if (raw.startsWith("/radar")) return "Retour au Radar";
+      if (raw.startsWith("/tuner")) return "Retour aux Paramètres";
+      if (raw === "/" || raw.startsWith("/app") || raw.startsWith("/offres")) return "Retour aux Offres";
+      return "Retour";
+    },
+
+    goBack(event) {
+      if (event) event.preventDefault();
+      const target = this.returnToUrl || "/";
+      if (typeof window !== "undefined" && typeof window.bergagGoBack === "function") {
+        window.bergagGoBack(target, event?.currentTarget || null);
+        return;
+      }
+      window.location.assign(target);
+    },
+
     onTabLinkClick(event, tab) {
       // Allow browser-native open-in-new-tab / modified clicks on <a href>
       if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) {
         return;
       }
       if (event) event.preventDefault();
-      this.navigateTab(tab);
+      // Replace history entry so PWA/mobile/desktop Back exits /documents cleanly instead of looping across tabs
+      this.navigateTab(tab, { replace: true });
     },
 
     async selectFolder(folderId) {
@@ -220,11 +250,18 @@ window.documentsHubApp = function (initialTab = "readiness") {
       if (!ok) return;
       const params = new URLSearchParams(window.location.search || "");
       const rawRet = (params.get("return_to") || "").trim();
-      if (rawRet && /^\/(dossier|ao|avis)\/[0-9]+(\/[a-z-]+)?$/.test(rawRet)) {
+      const isSafeRet = Boolean(
+        rawRet && rawRet.startsWith("/") && !rawRet.startsWith("//") && !/^\/documents(\/|$|\?)/.test(rawRet)
+      );
+      if (isSafeRet) {
+        this._explicitReturnTo = rawRet;
         this.returnToUrl = rawRet;
-        const mPid = rawRet.match(/\/(dossier|ao|avis)\/([0-9]+)/);
-        this.returnToLabel = mPid ? `Retour au dossier #${mPid[2]}` : "Retour au dossier";
+      } else if (typeof window !== "undefined" && typeof window.bergagGetDocumentsOriginUrl === "function") {
+        this.returnToUrl = window.bergagGetDocumentsOriginUrl("/");
+      } else {
+        this.returnToUrl = "/";
       }
+      this.returnToLabel = this._resolveBackLabel(this.returnToUrl);
       this.activeTab = this._parseTabFromLocation();
       if (this.activeTab === "audit" && Alpine.store("app").currentUser?.role !== "admin") {
         this.activeTab = "readiness";
