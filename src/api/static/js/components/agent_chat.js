@@ -60,8 +60,10 @@
   const minimizeBtn = document.getElementById("bergag-agent-minimize-btn");
   const headerBar = document.getElementById("bergag-agent-header");
   const voiceExpandBtn = document.getElementById("bergag-agent-voice-expand");
-  let mobileSheetState = "closed"; // "closed" | "split" | "expanded" | "minimized"
+  let mobileSheetState = "closed"; // "closed" | "peek" | "split" | "expanded" | "minimized"
   let isMinimizedCall = false;
+  let peekSummaryLabel = "";
+  let peekUndoFn = null;
   let sheetHistoryPushed = false;
   let lastCitedTargetId = null;
   let savedScrollYBeforeAgent = null;
@@ -403,8 +405,28 @@
     desktopUnread?.classList.toggle("hidden", !hasUnreadAnswer);
   }
 
+  function getSheetCollapseLabel() {
+    const p = String(location.pathname || "/");
+    if (p === "/" || p === "/app" || p.startsWith("/offres")) return "Réduire vers les offres";
+    if (p.startsWith("/radar")) return "Réduire vers le Radar";
+    if (p.startsWith("/documents")) return "Réduire vers le Coffre";
+    return "Réduire vers l'avis";
+  }
+
   function refreshSheetContextBtn() {
     if (!sheetCtxBtn) return;
+    if (mobileSheetState === "peek") {
+      if (typeof peekUndoFn === "function") {
+        sheetCtxBtn.textContent = "Annuler";
+        sheetCtxBtn.dataset.ctxAction = "undo_filter";
+        sheetCtxBtn.classList.remove("hidden");
+      } else {
+        sheetCtxBtn.textContent = "▲ Chat";
+        sheetCtxBtn.dataset.ctxAction = "expand";
+        sheetCtxBtn.classList.remove("hidden");
+      }
+      return;
+    }
     const vm = getOfferPageVm();
     if (hasUnreadAnswer && mobileSheetState === "split") {
       sheetCtxBtn.textContent = "Réponse prête";
@@ -501,7 +523,7 @@
 
   function applyMobileSheetGeometry(opts = {}) {
     if (window.innerWidth >= 768) {
-      panel.classList.remove("ms-sheet-closed", "is-kb-open");
+      panel.classList.remove("ms-sheet-closed", "is-kb-open", "is-peek");
       panel.style.bottom = "";
       return;
     }
@@ -519,7 +541,7 @@
     const inputFocused = document.activeElement === input;
     const kbHeightDiff = vv ? (window.innerHeight - vh) : 0;
     const baselineDrop = Math.max(0, maxMobileViewportH - vh);
-    const kbOpen = Boolean(kbHeightDiff > 120 || (inputFocused && baselineDrop > 130));
+    const kbOpen = Boolean(mobileSheetState !== "peek" && (kbHeightDiff > 120 || (inputFocused && baselineDrop > 130)));
     // Anchor sheet flush above the keyboard on iOS Safari & Android Chrome (0px when resizes-content shrinks innerHeight)
     const kbInset = vv ? Math.max(0, Math.round(window.innerHeight - vh - vvOffsetTop)) : 0;
     const prevKbOpen = wasKbOpen;
@@ -527,10 +549,23 @@
     wasKbOpen = kbOpen;
 
     if (mobileSheetState === "closed" || panel.classList.contains("ms-sheet-closed")) {
-      panel.classList.remove("is-kb-open");
+      panel.classList.remove("is-kb-open", "is-peek");
       panel.style.bottom = "0px";
       return;
     }
+    if (mobileSheetState === "peek") {
+      panel.classList.remove("is-kb-open");
+      panel.classList.add("is-peek");
+      panel.style.bottom = "";
+      panel.style.height = "64px";
+      backdrop?.classList.add("hidden");
+      if (sheetArrow) sheetArrow.textContent = "▲";
+      if (sheetLabel) sheetLabel.textContent = peekSummaryLabel || "Résultats affichés · Toucher pour le chat";
+      sheetToggleBtn?.setAttribute("aria-label", "Réouvrir Mostachar");
+      refreshSheetContextBtn();
+      return;
+    }
+    panel.classList.remove("is-peek");
     panel.classList.toggle("is-kb-open", kbOpen);
     panel.style.bottom = `${kbOpen ? kbInset : 0}px`;
     backdrop?.classList.add("hidden"); // Non-modal on mobile so the real Avis/AO page stays visible & scrollable!
@@ -553,8 +588,8 @@
       }
       panel.style.height = `${Math.max(200, vh - topLeave)}px`;
       if (sheetArrow) sheetArrow.textContent = "▼";
-      if (sheetLabel) sheetLabel.textContent = "Réduire vers l'avis";
-      sheetToggleBtn?.setAttribute("aria-label", "Fermer vers l'avis complet");
+      if (sheetLabel) sheetLabel.textContent = getSheetCollapseLabel();
+      sheetToggleBtn?.setAttribute("aria-label", getSheetCollapseLabel());
     } else {
       // "split" (~50%, expands when keyboard opens so chat stays usable)
       const targetH = kbOpen ? Math.max(220, Math.round(vh * 0.8)) : Math.round(vh * 0.5);
@@ -570,6 +605,16 @@
       followMessagesOnKeyboard(justFocusedInput || wasNearBottom || Boolean(opts.forceScrollMessages));
       justFocusedInput = false;
     }
+  }
+
+  function enterMobilePeek(summaryText, undoFn = null) {
+    if (window.innerWidth >= 768) return;
+    peekSummaryLabel = String(summaryText || "Filtres appliqués");
+    peekUndoFn = typeof undoFn === "function" ? undoFn : null;
+    try { input?.blur(); } catch (_) {}
+    requestAnimationFrame(() => {
+      setMobileSheetState("peek", { scrollPage: false });
+    });
   }
 
   const PENDING_GUIDE_KEY = "bergag_pending_ui_guide";
@@ -3298,12 +3343,15 @@
             const btn = ev.currentTarget;
             btn.disabled = true;
             btn.textContent = "Application…";
-            const snap = await vm.applyAgentFilters({ mode: "replace", filters: action.filters || {}, url: navUrl });
+            const snap = await vm.applyAgentFilters({ mode: "replace", filters: action.filters || {}, url: navUrl, scrollToResults: true });
+            const undoAction = (snap && snap.previous)
+              ? async () => { await vm.applyAgentFilters({ mode: "replace", filters: snap.previous, scrollToResults: false }); }
+              : null;
             if (window.innerWidth < 768) {
-              try { setMobileSheetState("split"); } catch (_) {}
+              enterMobilePeek(`✓ ${labelTxt}`, undoAction);
             }
             btn.textContent = "✓ Appliqué";
-            if (snap && snap.previous) {
+            if (undoAction) {
               const undoBtn = document.createElement("button");
               undoBtn.type = "button";
               undoBtn.className = "px-2 py-0.5 rounded border text-[10px] shrink-0";
@@ -3311,22 +3359,32 @@
               undoBtn.style.color = "var(--chat-muted)";
               undoBtn.textContent = "Annuler";
               undoBtn.addEventListener("click", async () => {
-                await vm.applyAgentFilters({ mode: "replace", filters: snap.previous });
+                await undoAction();
                 undoBtn.remove();
               });
               card.appendChild(undoBtn);
             }
           });
         } else {
-          const snap = await vm.applyAgentFilters({ mode: action.mode || "replace", filters: action.filters || {}, url: navUrl });
+          const snap = await vm.applyAgentFilters({ mode: action.mode || "replace", filters: action.filters || {}, url: navUrl, scrollToResults: true });
+          const undoAction = (snap && snap.previous)
+            ? async () => { await vm.applyAgentFilters({ mode: "replace", filters: snap.previous, scrollToResults: false }); }
+            : null;
           if (window.innerWidth < 768) {
-            try { setMobileSheetState("split"); } catch (_) {}
+            enterMobilePeek(`✓ ${labelTxt}`, undoAction);
           }
           card.innerHTML = `<span class="min-w-0 truncate font-medium">✓ Filtres appliqués : ${escapeHtml(labelTxt)}</span>
-            <button type="button" data-undo-filters class="px-2 py-0.5 rounded border text-[10.5px] shrink-0" style="border-color: var(--chat-border); color: var(--chat-muted);">Annuler</button>`;
+            <span class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-peek-results class="md:hidden px-2 py-0.5 rounded text-[10px] font-semibold" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Voir</button>
+              <button type="button" data-undo-filters class="px-2 py-0.5 rounded border text-[10.5px]" style="border-color: var(--chat-border); color: var(--chat-muted);">Annuler</button>
+            </span>`;
+          card.querySelector("[data-peek-results]")?.addEventListener("click", () => {
+            enterMobilePeek(`✓ ${labelTxt}`, undoAction);
+          });
           card.querySelector("[data-undo-filters]")?.addEventListener("click", async (ev) => {
-            if (!snap || !snap.previous) return;
-            await vm.applyAgentFilters({ mode: "replace", filters: snap.previous });
+            if (!undoAction) return;
+            await undoAction();
+            peekUndoFn = null;
             ev.currentTarget.textContent = "Annulé";
             ev.currentTarget.disabled = true;
           });
@@ -4161,14 +4219,23 @@
     }
     if (mobileSheetState === "expanded") {
       closePanel();
+    } else if (mobileSheetState === "peek") {
+      setMobileSheetState("split", { scrollPage: false });
     } else {
       setMobileSheetState("expanded");
     }
   });
 
-  sheetCtxBtn?.addEventListener("click", () => {
+  sheetCtxBtn?.addEventListener("click", async () => {
     const act = sheetCtxBtn.dataset.ctxAction;
-    if (act === "expand") {
+    if (act === "undo_filter" && typeof peekUndoFn === "function") {
+      const fn = peekUndoFn;
+      peekUndoFn = null;
+      await fn();
+      peekSummaryLabel = "Filtres précédents restaurés";
+      if (sheetLabel) sheetLabel.textContent = peekSummaryLabel;
+      refreshSheetContextBtn();
+    } else if (act === "expand") {
       setUnreadState(false);
       setMobileSheetState("expanded");
     } else if (act === "autorun" && currentAnalysisCta) {

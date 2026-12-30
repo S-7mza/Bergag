@@ -2032,7 +2032,7 @@
                     </div>
 
                     <!-- Mobile Active Filter Chips (visible on deep-link / active filters) -->
-                    <div x-show="activeFilterChips.length > 0" x-cloak class="flex flex-wrap items-center gap-1.5 pt-1">
+                    <div id="feed-mobile-results-anchor" x-show="activeFilterChips.length > 0" x-cloak class="flex flex-wrap items-center gap-1.5 pt-1 rounded-xl transition-shadow duration-300">
                         <template x-for="chip in activeFilterChips" :key="'m-' + chip.key">
                             <span class="px-2.5 py-1 rounded-full bg-slate-800/90 text-emerald-300 border border-slate-700 text-[11px] inline-flex items-center gap-1.5 font-medium">
                                 <span x-text="chip.label"></span>
@@ -5822,7 +5822,7 @@
     </div>
 
     <!-- AGENT_DRAWER_PLACEHOLDER -->
-    <script src="/static/js/pages/feed.js?v=20261230a"></script>
+    <script src="/static/js/pages/feed.js?v=20261230b"></script>
 
 </body>
 

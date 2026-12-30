@@ -273,3 +273,25 @@ def test_frontend_live_filter_contracts():
 
     voice_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
     assert "window.BergagGetLivePageCtx" in voice_js
+
+
+def test_mobile_peek_contracts():
+    css = Path("src/api/static/css/agent_chat.css").read_text(encoding="utf-8")
+    assert "#bergag-agent-panel.is-peek" in css
+    assert "height: 64px !important;" in css
+    assert "68px + max(0.5rem, env(safe-area-inset-bottom, 0px))" in css
+    assert "82px + max(0.5rem, env(safe-area-inset-bottom, 0px))" in css
+    assert "prefers-reduced-motion: reduce" in css
+
+    chat_js = Path("src/api/static/js/components/agent_chat.js").read_text(encoding="utf-8")
+    assert "function enterMobilePeek(" in chat_js
+    assert "input?.blur()" in chat_js
+    assert "getSheetCollapseLabel()" in chat_js
+    assert "Réduire vers les offres" in chat_js
+    assert "undo_filter" in chat_js
+    assert "data-peek-results" in chat_js
+
+    feed_js = Path("src/api/static/js/pages/feed.js").read_text(encoding="utf-8")
+    assert "feed-mobile-results-anchor" in feed_js
+    index_html = Path("src/api/templates/index.html").read_text(encoding="utf-8")
+    assert 'id="feed-mobile-results-anchor"' in index_html

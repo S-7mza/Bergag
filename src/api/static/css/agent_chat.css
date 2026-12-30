@@ -103,7 +103,14 @@ html.light {
     padding-top: 0 !important;
     overflow: hidden;
     transform: translateY(0);
-    transition: height 300ms cubic-bezier(0.32, 0.72, 0, 1), bottom 220ms cubic-bezier(0.32, 0.72, 0, 1), transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease;
+    transition:
+      height 300ms cubic-bezier(0.32, 0.72, 0, 1),
+      bottom 240ms cubic-bezier(0.32, 0.72, 0, 1),
+      left 240ms cubic-bezier(0.32, 0.72, 0, 1),
+      right 240ms cubic-bezier(0.32, 0.72, 0, 1),
+      border-radius 240ms ease,
+      transform 300ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 220ms ease;
   }
   #bergag-agent-panel.ms-sheet-closed {
     display: flex !important;
@@ -113,6 +120,48 @@ html.light {
   }
   #bergag-agent-panel.ms-sheet-closed.hidden {
     display: flex !important;
+  }
+
+  /* Compact floating peek bar above mobile bottom nav (~87% viewport free for filtered offers) */
+  #bergag-agent-panel.is-peek {
+    height: 64px !important;
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    bottom: max(0.5rem, env(safe-area-inset-bottom, 0px)) !important;
+    border-radius: 14px !important;
+    border: 1px solid var(--ms-bar-border) !important;
+    background: var(--ms-bar-bg) !important;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18) !important;
+    padding-bottom: 0 !important;
+  }
+  html:not(.light) #bergag-agent-panel.is-peek {
+    box-shadow: 0 12px 32px rgba(2, 6, 23, 0.62) !important;
+  }
+  body:has(nav.mobile-bottom-nav:not(.mobile-bottom-nav--sm):not(.translate-y-full)) #bergag-agent-panel.is-peek {
+    bottom: calc(68px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
+  }
+  #bergag-agent-panel.is-peek #bergag-agent-header,
+  #bergag-agent-panel.is-peek #bergag-agent-context-bar,
+  #bergag-agent-panel.is-peek #bergag-agent-analysis-bar,
+  #bergag-agent-panel.is-peek #bergag-agent-insights-wrap,
+  #bergag-agent-panel.is-peek #bergag-agent-messages,
+  #bergag-agent-panel.is-peek #bergag-agent-composer-wrap,
+  #bergag-agent-panel.is-peek #bergag-agent-sources-sheet {
+    display: none !important;
+  }
+  #bergag-agent-panel.is-peek #bergag-agent-sheet-handle {
+    height: 64px !important;
+    min-height: 64px !important;
+    border-bottom: none !important;
+    padding: 0 10px 0 12px !important;
+  }
+  #bergag-agent-panel.is-peek #bergag-agent-sheet-label {
+    color: var(--ms-bar-ink) !important;
+    font-weight: 600 !important;
+  }
+  #bergag-agent-panel.is-peek #bergag-agent-sheet-arrow {
+    color: var(--ms-bar-accent) !important;
   }
 
   /* Tighter stacked chrome so chat gets max breathing room */
@@ -246,6 +295,9 @@ html.light {
   }
   body:has(nav.mobile-bottom-nav--sm) #bergag-agent-minimized-dock {
     bottom: calc(env(safe-area-inset-bottom, 0px) + 138px);
+  }
+  body:has(nav.mobile-bottom-nav--sm) #bergag-agent-panel.is-peek {
+    bottom: calc(82px + max(0.5rem, env(safe-area-inset-bottom, 0px))) !important;
   }
 }
 

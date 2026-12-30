@@ -1145,6 +1145,29 @@
                         window.dispatchEvent(new CustomEvent('bergag:radar-context', { detail: { page_ctx: `/${this.getAgentFilterSnapshot() ? '?' + this.getAgentFilterSnapshot() : ''}` } }));
                     } catch (_) {}
                     await this.fetchFeed({ forceRefresh: true });
+                    if (payload.scrollToResults !== false) {
+                        const totalVis = Number(this.feedStats?.total ?? (Array.isArray(this.items) ? this.items.length : 0));
+                        try {
+                            this.showToast?.(
+                                mode === 'reset'
+                                    ? 'Filtres réinitialisés par Mostachar'
+                                    : `${totalVis} offre(s) filtrée(s) par Mostachar`,
+                                'success',
+                                2600
+                            );
+                        } catch (_) {}
+                        setTimeout(() => {
+                            try {
+                                const anchor = document.getElementById('feed-mobile-results-anchor');
+                                if (anchor && anchor.offsetParent !== null) {
+                                    const top = Math.max(0, anchor.getBoundingClientRect().top + window.scrollY - 68);
+                                    window.scrollTo({ top, behavior: 'smooth' });
+                                    anchor.classList.add('ring-2', 'ring-emerald-400/75');
+                                    setTimeout(() => anchor.classList.remove('ring-2', 'ring-emerald-400/75'), 1600);
+                                }
+                            } catch (_) {}
+                        }, 120);
+                    }
                     return { previous: prev, current: this._snapshotFilterState() };
                 },
 
