@@ -494,7 +494,7 @@ async def download_tender_deadline_ics(
         deadline_at=t.deadline_at,
         buyer_name=buyer_name,
         source_type=str(getattr(t, "source_type", "ao") or "ao"),
-        detail_url=f"https://bergag.nexenflow.com/dossier/{portal_id}/analyse",
+        detail_url=f"{(settings.app_url or 'https://mostachar.ma').rstrip('/')}/dossier/{portal_id}/analyse",
     )
     return Response(
         content=ics.encode("utf-8"),

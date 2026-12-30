@@ -1156,7 +1156,7 @@ def render_daily_digest_html(
         dl0 = _format_casablanca_deadline(items[0].get("deadline_dt") or items[0].get("deadline_at"))
         preheader = f"{items[0].get('reference', '')} — {str(items[0].get('title', ''))[:90]}. Clôture {dl0['short']} (heure Maroc)."
     else:
-        preheader = f"{count} nouvelles opportunités marchés publics >= {min_score:.0f} % détectées par Bergag."
+        preheader = f"{count} nouvelles opportunités marchés publics >= {min_score:.0f} % détectées par Mostachar."
 
     # Top summary table when sending multiple offers (avoids scroll fatigue & Gmail clip)
     summary_table = ""

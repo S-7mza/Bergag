@@ -980,12 +980,14 @@ async def _notify_run_finished(
     if user_email and "@" in user_email:
         try:
             from src.alerts.email_dispatcher import send_plain_email
+            from src.config.settings import settings
 
+            base_url = (settings.app_url or "https://mostachar.ma").rstrip("/")
             await asyncio.to_thread(
                 send_plain_email,
                 user_email,
                 n_title,
-                f"{n_body}\n\nOuvrir : https://bergag.nexenflow.com{action_url}",
+                f"{n_body}\n\nOuvrir : {base_url}{action_url}",
             )
         except Exception as exc:
             logger.debug("Email fallback skipped for %s: %s", run_id, exc)
