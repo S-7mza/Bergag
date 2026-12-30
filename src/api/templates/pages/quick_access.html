@@ -4,8 +4,9 @@
 
 {% block head_extra %}
 <meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
-<link rel="preload" as="image" href="/static/img/mascot/hero/base.webp" fetchpriority="high">
-<script src="/static/js/components/mostachar_mascot.js?v=20261230d" defer></script>
+<link rel="preload" as="image" href="/static/img/mascot/mascot-med-384.webp?v=20261230e" fetchpriority="high">
+<link rel="preload" as="image" href="/static/img/mascot/hero/base.webp?v=20261230e" fetchpriority="high">
+<script src="/static/js/components/mostachar_mascot.js?v=20261230e" defer></script>
 <style>
     /* Scoped Executive Daylight Surface & Synchronized Pipeline Animations */
     .qa-shell {
@@ -161,24 +162,24 @@
         30%, 100% { opacity: 0; transform: translateY(150px); }
     }
     @keyframes qaHitSlide {
-        0%, 18% { opacity: 0.72; transform: translateX(0); }
-        26%, 94% { opacity: 1; transform: translateX(6px); }
-        100% { opacity: 0.72; transform: translateX(0); }
+        0%, 18% { transform: translateX(0); }
+        26%, 94% { transform: translateX(6px); }
+        100% { transform: translateX(0); }
     }
     [dir="rtl"] @keyframes qaHitSlide {
-        0%, 18% { opacity: 0.72; transform: translateX(0); }
-        26%, 94% { opacity: 1; transform: translateX(-6px); }
-        100% { opacity: 0.72; transform: translateX(0); }
+        0%, 18% { transform: translateX(0); }
+        26%, 94% { transform: translateX(-6px); }
+        100% { transform: translateX(0); }
     }
     @keyframes qaStage2 {
-        0%, 28% { opacity: 0.35; transform: translateY(8px); }
-        38%, 94% { opacity: 1; transform: translateY(0); }
-        100% { opacity: 0.35; transform: translateY(8px); }
+        0%, 28% { transform: translateY(6px); }
+        38%, 94% { transform: translateY(0); }
+        100% { transform: translateY(6px); }
     }
     @keyframes qaStage3 {
-        0%, 56% { opacity: 0.35; transform: translateY(8px); }
-        66%, 94% { opacity: 1; transform: translateY(0); }
-        100% { opacity: 0.35; transform: translateY(8px); }
+        0%, 56% { transform: translateY(6px); }
+        66%, 94% { transform: translateY(0); }
+        100% { transform: translateY(6px); }
     }
     @keyframes qaFill1 {
         0% { transform: scaleX(0); }
@@ -389,7 +390,11 @@
                     <div data-mostachar-mascot data-state="idle"
                          class="w-[104px] sm:w-[120px] shrink-0 aspect-square"
                          style="aspect-ratio: 1 / 1;"
-                         data-aria-label="Mostachar — Conseiller marchés publics"></div>
+                         data-aria-label="Mostachar — Conseiller marchés publics">
+                        <img src="/static/img/mascot/mascot-med-384.webp?v=20261230e"
+                             alt="" width="384" height="384" fetchpriority="high" decoding="sync"
+                             class="w-full h-full object-contain">
+                    </div>
                     <div class="space-y-1.5 min-w-0">
                         <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
                              x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Mostachar'">Découvrir comment fonctionne Mostachar</div>

@@ -68,9 +68,9 @@ def test_static_cache_control_headers():
 
 def test_mascot_containers_reserve_space_and_preload_lcp():
     dec = Path("src/api/templates/pages/decouvrir.html").read_text(encoding="utf-8")
-    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp" fetchpriority="high"' in dec
+    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp?v=20261230e" fetchpriority="high"' in dec
     assert "min-height: 204px;" in dec
 
     qa = Path("src/api/templates/pages/quick_access.html").read_text(encoding="utf-8")
-    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp" fetchpriority="high"' in qa
+    assert 'rel="preload" as="image" href="/static/img/mascot/hero/base.webp?v=20261230e" fetchpriority="high"' in qa
     assert "aspect-ratio: 1 / 1;" in qa
