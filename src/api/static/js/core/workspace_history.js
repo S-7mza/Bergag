@@ -164,38 +164,47 @@
             dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     }
 
-    function eventIcon(evType) {
+    function eventIconKey(evType) {
         switch (evType) {
             case 'dce_download_started':
             case 'dce_downloaded':
-                return '📥';
+                return 'download';
             case 'zip_uploaded':
-                return '📦';
+                return 'package';
             case 'ocr_completed':
-                return '🔎';
+                return 'search';
             case 'ai_analysis_started':
             case 'ai_analysis_completed':
-                return '✨';
+                return 'sparkles';
             case 'bpde_edited':
             case 'bpde_restored':
             case 'bpde_repriced':
-                return '📋';
+                return 'clipboard';
             case 'price_simulated':
-                return '🧮';
+                return 'bar-chart';
             case 'quote_added':
             case 'quote_selected':
-                return '🏷️';
+                return 'tag';
             case 'doc_uploaded':
             case 'doc_downloaded':
             case 'prep_updated':
-                return '📄';
+                return 'file-text';
             case 'agent_chat':
-                return '💬';
+                return 'send';
             case 'pipeline_stage':
-                return '⭐';
+                return 'star';
             default:
-                return '👁️';
+                return 'eye';
         }
+    }
+
+    function eventIconHref(evType) {
+        return `#i-${eventIconKey(evType)}`;
+    }
+
+    function eventIcon(evType) {
+        // Backwards-compatible alias returning the semantic SVG key (no OS emoji)
+        return eventIconKey(evType);
     }
 
     function eventBadgeClass(evType) {
@@ -221,6 +230,8 @@
         relativeTime,
         formatClock,
         eventIcon,
+        eventIconKey,
+        eventIconHref,
         eventBadgeClass,
         recordCurrentVisitIfTenderPage,
     };

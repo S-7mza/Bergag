@@ -415,7 +415,7 @@
                                             <span class="w-4 h-4 rounded-full border text-[9.5px] font-mono font-bold inline-flex items-center justify-center shrink-0"
                                                   :class="window.BergagWorkspace ? BergagWorkspace.eventBadgeClass(ev.event_type) : 'bg-slate-800 text-slate-400 border-slate-700'"
                                                   x-text="ev.step_num"></span>
-                                            <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(ev.event_type) : '•'"></span>
+                                            <svg class="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagWorkspace ? BergagWorkspace.eventIconHref(ev.event_type) : '#i-eye'"></use></svg>
                                             <span class="truncate text-slate-200" x-text="ev.label"></span>
                                         </a>
                                         <span class="text-[10px] font-mono text-slate-500 shrink-0 tabular-nums"

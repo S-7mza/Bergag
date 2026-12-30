@@ -38,7 +38,7 @@
 
     <!-- Core API, Labels, Icons, AO Types, PWA, Notifications Center, Jobs Center & Title Preview -->
     <script src="/static/js/core/api.js?v=20261230c"></script>
-    <script src="/static/js/core/workspace_history.js?v=20261230a" defer></script>
+    <script src="/static/js/core/workspace_history.js?v=20261230b" defer></script>
     <script src="/static/js/core/labels.js?v=20261225a"></script>
     <script src="/static/js/core/icons.js?v=20261214a"></script>
     <script src="/static/js/core/ao_types.js?v=20261225a"></script>
@@ -2144,7 +2144,7 @@
                                                class="block min-w-0 space-y-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
                                                 <div class="text-xs font-semibold text-white group-hover:text-emerald-300 truncate leading-tight" x-text="r.title"></div>
                                                 <div class="flex items-center gap-1.5 text-[10.5px] text-slate-400 min-w-0">
-                                                    <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(r.last_event_type) : '•'"></span>
+                                                    <svg class="w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagWorkspace ? BergagWorkspace.eventIconHref(r.last_event_type) : '#i-eye'"></use></svg>
                                                     <span class="truncate" x-text="(r.action_count > 1 ? r.action_count + ' · ' : '') + (r.last_event_label || 'Consulté')"></span>
                                                 </div>
                                             </a>
@@ -3752,7 +3752,7 @@
                        class="block min-w-0 space-y-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
                         <div class="text-xs font-semibold text-white group-hover:text-emerald-300 truncate leading-tight" x-text="r.title"></div>
                         <div class="flex items-center gap-1.5 text-[11px] text-slate-400 min-w-0">
-                            <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(r.last_event_type) : '•'"></span>
+                            <svg class="w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagWorkspace ? BergagWorkspace.eventIconHref(r.last_event_type) : '#i-eye'"></use></svg>
                             <span class="truncate" x-text="(r.action_count > 1 ? r.action_count + ' · ' : '') + (r.last_event_label || 'Consulté')"></span>
                         </div>
                     </a>
