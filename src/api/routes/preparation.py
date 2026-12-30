@@ -1,6 +1,7 @@
 """API endpoints for Tender Preparation Studio (/dossier/{portal_id}/preparer)."""
 
 import logging
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
@@ -1294,3 +1295,294 @@ async def download_preparation_document(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+_WIZARD_DOC_LABELS: Dict[str, str] = {
+    "devis": "Devis / Bordereau des Prix (BPDE)",
+    "bpde": "Devis / Bordereau des Prix (BPDE)",
+    "devis_bdc": "Devis BDC",
+    "acte_engagement": "Acte d'engagement",
+    "acte": "Acte d'engagement",
+    "declaration_honneur": "Déclaration sur l'honneur",
+    "declaration": "Déclaration sur l'honneur",
+    "cautionnement_provisoire": "Demande de cautionnement provisoire (banque)",
+    "caution_banque": "Demande de cautionnement provisoire (banque)",
+    "technical_offer": "Mémoire technique (Pièce 1)",
+    "technique": "Mémoire technique (Pièce 1)",
+}
+
+
+def _normalize_wizard_kind(doc_type: str) -> str:
+    d = str(doc_type or "").strip().lower()
+    if d in ("bpde", "devis_bdc", "devis", "devis_pdf", "devis_xlsx", "devis_docx"):
+        return "devis"
+    if d in ("acte_engagement", "acte", "acte_pdf", "acte_docx"):
+        return "acte"
+    if d in ("declaration_honneur", "declaration", "declaration_pdf", "declaration_docx"):
+        return "declaration"
+    if d in ("cautionnement_provisoire", "caution_banque", "caution_banque_docx"):
+        return "caution_banque"
+    if d in ("technical_offer", "technique", "tech_methodologie_docx", "technique_docx", "technique_pdf"):
+        return "technique"
+    return "devis"
+
+
+@router.get("/{portal_id}/preparer/wizard/{doc_type}")
+async def get_document_wizard_context(
+    portal_id: int,
+    doc_type: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Return pre-filled fields, missing required info, and (for Devis/Acte) live 3 pricing scenarios."""
+    from src.api.routes.feed import _load_latest_v3_pricing_bridge
+    from src.models.ai_auto import AiAnalysisRun
+
+    kind = _normalize_wizard_kind(doc_type)
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    company = load_company_profile(tenant_id=current_user.tenant_id)
+    comp_d = company.model_dump() if hasattr(company, "model_dump") else dict(company or {})
+
+    # Check common company fields needed for Moroccan submission forms
+    field_defs = [
+        {"key": "legal_name", "label": "Raison sociale", "value": comp_d.get("legal_name") or comp_d.get("company_name") or "", "required": True},
+        {"key": "ice", "label": "ICE", "value": comp_d.get("ice") or "", "required": True},
+        {"key": "rc", "label": "N° Registre de Commerce (RC)", "value": comp_d.get("rc") or "", "required": kind in ("declaration", "acte", "caution_banque")},
+        {"key": "signatory_name", "label": "Signataire (nom & prénom)", "value": comp_d.get("signatory_name") or comp_d.get("representant_name") or "", "required": True},
+        {"key": "signatory_role", "label": "Qualité du signataire", "value": comp_d.get("signatory_role") or comp_d.get("representant_qualite") or "Gérant", "required": True},
+        {"key": "delivery_delay", "label": "Délai d'exécution / livraison", "value": "", "required": kind in ("devis", "acte")},
+        {"key": "offer_validity_days", "label": "Validité de l'offre (jours)", "value": "60" if (tender.source_type or "bdc").lower() == "ao" else "30", "required": kind in ("devis", "acte")},
+    ]
+    if kind == "caution_banque":
+        field_defs.append({
+            "key": "caution_amount_mad",
+            "label": "Montant du cautionnement (DH)",
+            "value": str(int(round(float(ao.caution_provisoire_mad)))) if (ao and getattr(ao, "caution_provisoire_mad", None)) else "",
+            "required": True,
+        })
+        field_defs.append({"key": "bank_name", "label": "Banque destinataire", "value": comp_d.get("banque_nom") or "", "required": True})
+
+    missing_fields = [f["label"] for f in field_defs if f["required"] and not str(f["value"] or "").strip()]
+
+    scenarios: List[Dict[str, Any]] = []
+    unquoted_lines_count = 0
+    grounded_spend_pct: Optional[float] = None
+    default_margin = 25.0
+    if kind in ("devis", "acte"):
+        v3_b = await _load_latest_v3_pricing_bridge(
+            portal_id,
+            session,
+            tenant_id=current_user.tenant_id,
+            line_items=list(getattr(tender, "line_items", None) or []),
+            source_type=str(getattr(tender, "source_type", "bdc") or "bdc"),
+        )
+        if v3_b:
+            scenarios = list(v3_b.get("pricing_scenarios") or [])
+            if v3_b.get("target_margin_pct") is not None:
+                default_margin = float(v3_b["target_margin_pct"])
+        run_row = (
+            await session.execute(
+                select(AiAnalysisRun)
+                .where(
+                    AiAnalysisRun.tenant_id == current_user.tenant_id,
+                    AiAnalysisRun.portal_id == int(portal_id),
+                    AiAnalysisRun.status == "ok",
+                    AiAnalysisRun.schema_version == "3.0",
+                )
+                .order_by(AiAnalysisRun.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if run_row and isinstance(run_row.result_json, dict):
+            pl = run_row.result_json.get("pricing_limits") or {}
+            rollup = pl.get("bpde_cost_rollup") or {}
+            grounded_spend_pct = rollup.get("grounded_spend_pct")
+            for bl in (pl.get("bpde_lines") or []):
+                if isinstance(bl, dict) and str(bl.get("pu_source") or "ai_estimate") == "ai_estimate":
+                    unquoted_lines_count += 1
+            if not scenarios:
+                ca_sc = ((run_row.result_json.get("commercial_analysis") or {}).get("pricing_scenarios")) or []
+                for idx_s, sc in enumerate(ca_sc):
+                    if isinstance(sc, dict):
+                        scenarios.append({
+                            "key": ["aggressive", "balanced", "comfort"][idx_s] if idx_s < 3 else f"s{idx_s}",
+                            "name": sc.get("name") or f"Scénario {idx_s + 1}",
+                            "margin_pct": float(sc.get("margin_pct") or 25.0),
+                            "margin_basis": str(sc.get("margin_basis") or "selling_price"),
+                            "selling_price_ht": sc.get("selling_price_ht"),
+                            "selling_price_ttc": sc.get("selling_price_ttc"),
+                            "recommended": idx_s == 1,
+                        })
+
+    format_options = (
+        [{"id": "pdf", "label": "PDF (soumission)"}, {"id": "xlsx", "label": "Excel (.xlsx formules)"}, {"id": "docx", "label": "Word (.docx)"}]
+        if kind == "devis"
+        else (
+            [{"id": "docx", "label": "Word (.docx)"}]
+            if kind == "caution_banque"
+            else [{"id": "pdf", "label": "PDF (soumission)"}, {"id": "docx", "label": "Word (.docx)"}]
+        )
+    )
+    return {
+        "portal_id": int(portal_id),
+        "kind": kind,
+        "label": _WIZARD_DOC_LABELS.get(kind, doc_type),
+        "source_type": str(getattr(tender, "source_type", "ao") or "ao"),
+        "fields": field_defs,
+        "missing_fields": missing_fields,
+        "scenarios": scenarios,
+        "default_margin_pct": default_margin,
+        "unquoted_lines_count": unquoted_lines_count,
+        "grounded_spend_pct": grounded_spend_pct,
+        "formats": format_options,
+        "supports_scenario": kind in ("devis", "acte"),
+        "supports_sync_acte": kind == "devis" and str(getattr(tender, "source_type", "ao") or "ao").lower() == "ao",
+    }
+
+
+class WizardGenerateToHubPayload(BaseModel):
+    doc_type: str
+    format: str = "pdf"
+    margin_pct: Optional[float] = Field(default=None, ge=-50.0, le=150.0)
+    margin_basis: str = "selling_price"
+    scenario_name: Optional[str] = None
+    total_ttc_ref: Optional[float] = None
+    fields: Dict[str, Any] = Field(default_factory=dict)
+    sync_acte: bool = True
+
+
+@router.post("/{portal_id}/preparer/generate-to-hub")
+async def generate_document_to_prep_folder(
+    portal_id: int,
+    payload: WizardGenerateToHubPayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Generate a draft from the Wizard, save it into the AO/BDC dedicated Hub folder, and optionally sync Acte."""
+    from src.engine.compliance.prep_folder_service import (
+        get_tender_prep_folder_summary,
+        save_generated_bytes_to_prep_folder,
+    )
+
+    kind = _normalize_wizard_kind(payload.doc_type)
+    fmt = str(payload.format or "pdf").strip().lower()
+    if fmt not in ("pdf", "xlsx", "docx"):
+        fmt = "pdf"
+    if kind == "caution_banque":
+        fmt = "docx"
+    elif kind != "devis" and fmt == "xlsx":
+        fmt = "pdf"
+
+    target_download_type = f"{kind}_{fmt}"
+    if kind == "technique" and fmt == "docx":
+        target_download_type = "tech_methodologie_docx"
+
+    canonical_code_map = {
+        "devis": "bpde",
+        "acte": "acte_engagement",
+        "declaration": "declaration_honneur",
+        "caution_banque": "cautionnement_provisoire",
+        "technique": "technical_offer",
+    }
+    canon_code = canonical_code_map.get(kind, "tender_doc")
+
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    resp = await download_preparation_document(
+        portal_id=portal_id,
+        doc_type=target_download_type,
+        item_id=None,
+        lot_num=None,
+        final=False,
+        format=None,
+        margin_pct=payload.margin_pct,
+        margin_basis=payload.margin_basis,
+        sync_v3=True,
+        session=session,
+        current_user=current_user,
+    )
+    body_bytes = bytes(resp.body)
+    disp = resp.headers.get("Content-Disposition") or ""
+    m_fn = re.search(r'filename="([^"]+)"', disp)
+    fname = m_fn.group(1) if m_fn else f"{canon_code}_{portal_id}.{fmt}"
+    media = resp.media_type or "application/octet-stream"
+
+    saved_main = await save_generated_bytes_to_prep_folder(
+        session,
+        tenant_id=current_user.tenant_id,
+        portal_id=int(portal_id),
+        actor_email=current_user.email,
+        doc_type_code=canon_code,
+        title=_WIZARD_DOC_LABELS.get(kind, canon_code),
+        file_name=fname,
+        content_bytes=body_bytes,
+        mime_type=media,
+        source_type=str(getattr(tender, "source_type", "ao") or "ao"),
+        tender_reference=getattr(tender, "reference", None),
+        tender_title=getattr(tender, "title", None),
+        metadata_extra={
+            "scenario_name": payload.scenario_name,
+            "margin_pct": payload.margin_pct,
+            "margin_basis": payload.margin_basis,
+            "total_ttc": payload.total_ttc_ref,
+            "wizard_fields": {k: str(v)[:200] for k, v in (payload.fields or {}).items() if v},
+        },
+    )
+
+    synced_acte = None
+    if payload.sync_acte and kind == "devis" and str(getattr(tender, "source_type", "ao") or "ao").lower() == "ao":
+        try:
+            acte_resp = await download_preparation_document(
+                portal_id=portal_id,
+                doc_type="acte_pdf",
+                item_id=None,
+                lot_num=None,
+                final=False,
+                format=None,
+                margin_pct=payload.margin_pct,
+                margin_basis=payload.margin_basis,
+                sync_v3=True,
+                session=session,
+                current_user=current_user,
+            )
+            a_disp = acte_resp.headers.get("Content-Disposition") or ""
+            ma_fn = re.search(r'filename="([^"]+)"', a_disp)
+            a_fname = ma_fn.group(1) if ma_fn else f"acte_engagement_{portal_id}.pdf"
+            synced_acte = await save_generated_bytes_to_prep_folder(
+                session,
+                tenant_id=current_user.tenant_id,
+                portal_id=int(portal_id),
+                actor_email=current_user.email,
+                doc_type_code="acte_engagement",
+                title="Acte d'engagement (synchronisé avec Devis)",
+                file_name=a_fname,
+                content_bytes=bytes(acte_resp.body),
+                mime_type=acte_resp.media_type or "application/pdf",
+                source_type="ao",
+                tender_reference=getattr(tender, "reference", None),
+                tender_title=getattr(tender, "title", None),
+                metadata_extra={
+                    "scenario_name": payload.scenario_name,
+                    "margin_pct": payload.margin_pct,
+                    "margin_basis": payload.margin_basis,
+                    "total_ttc": payload.total_ttc_ref,
+                    "synced_from_devis": True,
+                },
+            )
+        except Exception as _act_exc:
+            logger.debug("Acte sync skipped for #%s: %s", portal_id, _act_exc)
+
+    folder_summary = await get_tender_prep_folder_summary(
+        session,
+        tenant_id=current_user.tenant_id,
+        portal_id=int(portal_id),
+        source_type=str(getattr(tender, "source_type", "ao") or "ao"),
+        reference=getattr(tender, "reference", None),
+        title=getattr(tender, "title", None),
+    )
+    await session.commit()
+    return {
+        "success": True,
+        "document": saved_main,
+        "synced_acte": synced_acte,
+        "folder": folder_summary,
+    }

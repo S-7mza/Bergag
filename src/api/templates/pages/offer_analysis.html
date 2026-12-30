@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261230a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
 <script src="/static/js/components/cost_simulator.js?v=20261227d"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261230p17"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261230p18"></script>
 {% endblock %}
 
 {% block content %}
@@ -1364,6 +1364,29 @@
                                 </div>
                             </div>
 
+                            <!-- Dedicated Per-AO/BDC Preparation Hub Folder Bar -->
+                            <div x-show="prepFolder" x-cloak
+                                 class="rounded-xl border border-emerald-500/35 bg-emerald-950/25 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <div class="min-w-0 space-y-0.5">
+                                    <div class="font-bold text-emerald-200 flex items-center gap-1.5 flex-wrap">
+                                        <span>📂 Dossier dédié :</span>
+                                        <span class="truncate max-w-[260px] sm:max-w-md text-white" x-text="prepFolder?.display_name"></span>
+                                    </div>
+                                    <div class="text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                                        <span x-text="(prepFolder?.counts?.tender_specific || 0) + ' pièce(s) marché'"></span>
+                                        <span x-text="(prepFolder?.counts?.linked_vault || 0) + ' pièce(s) coffre liées'"></span>
+                                        <span class="text-emerald-300 font-semibold" x-text="(prepFolder?.counts?.signed_finals || 0) + ' signée(s) / confirmée(s)'"></span>
+                                        <span x-show="(prepFolder?.counts?.generated_drafts || 0) > 0" class="text-amber-300" x-text="(prepFolder?.counts?.generated_drafts || 0) + ' brouillon(s)'"></span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <a :href="prepFolder?.hub_url || '/documents'"
+                                       class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold whitespace-nowrap transition-colors">
+                                        Ouvrir le dossier →
+                                    </a>
+                                </div>
+                            </div>
+
                             <!-- 3-Tier Filter Bar (Permanent Vault / Active Tender / External) -->
                             <div x-show="documentation?.tier_summary" x-cloak class="flex flex-wrap items-center gap-1.5 text-[11px]">
                                 <button type="button" @click="docTierFilter = 'all'"
@@ -1418,135 +1441,137 @@
                             </div>
 
                             <template x-for="grp in docGroups" :key="grp.key">
-                                <div class="space-y-2">
+                                <div class="space-y-2 pb-2">
                                     <h3 class="text-xs font-bold text-slate-200 uppercase tracking-wider" x-text="grp.title + ' (' + grp.items.length + ')'"></h3>
-                                    <div class="overflow-x-auto rounded-xl border border-slate-800">
-                                        <table class="w-full text-left text-xs">
-                                            <thead class="bg-slate-950 text-[10px] uppercase text-slate-400">
-                                                <tr>
-                                                    <th class="px-3 py-2">Document</th>
-                                                    <th class="px-3 py-2">Responsable</th>
-                                                    <th class="px-3 py-2">Exigence</th>
-                                                    <th class="px-3 py-2 text-right">Statut Preuve</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody class="divide-y divide-slate-800/70">
-                                                <template x-for="(doc, dIdx) in grp.items" :key="grp.key + '-' + dIdx">
-                                                    <tr class="hover:bg-slate-800/30 align-top">
-                                                        <td class="px-3 py-2.5 space-y-1.5">
-                                                            <div class="flex flex-wrap items-center gap-2">
-                                                                <span class="font-semibold text-slate-100" x-text="doc.document_name"></span>
-                                                                <span x-show="doc.tier_label" class="px-1.5 py-0.5 rounded border text-[9px] font-bold"
-                                                                      :class="tierBadgeClass(doc.tier)"
-                                                                      x-text="doc.tier_label"></span>
-                                                                <span x-show="doc.envelope_label" class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-slate-300 text-[9px] font-semibold"
-                                                                      x-text="doc.envelope_label"></span>
-                                                                <span x-show="doc.vault_status && doc.vault_status !== 'NOT_APPLICABLE'"
-                                                                      class="px-1.5 py-0.5 rounded border text-[9px] font-semibold"
-                                                                      :class="vaultBadgeClass(doc.vault_status)"
-                                                                      x-text="vaultBadgeLabel(doc.vault_status)"></span>
-                                                                <span x-show="doc.access_restricted"
-                                                                      class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[9px] font-semibold">
-                                                                    🔒 Accès restreint
-                                                                </span>
-                                                                <a x-show="doc.matched_vault_doc_id && !doc.access_restricted"
-                                                                   :href="'/api/documents/items/' + doc.matched_vault_doc_id + '/download'"
-                                                                   target="_blank" rel="noopener"
-                                                                   class="px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[10px] font-semibold whitespace-nowrap">
-                                                                    👁️ Voir PDF
-                                                                </a>
-                                                                <button type="button"
-                                                                        x-show="canEditEvidence && doc.matched_vault_doc_id && !doc.access_restricted"
-                                                                        @click="openInlineVaultUpload(doc, doc.matched_vault_doc_id)"
-                                                                        title="Remplacer par une nouvelle version (v+1) en conservant l'historique"
-                                                                        class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold whitespace-nowrap">
-                                                                    ↻ Remplacer (v+1)
-                                                                </button>
-                                                                <button type="button"
-                                                                        x-show="doc.vault_status === 'AWAITING_VERIFICATION' && canVerifyVaultDocs && doc.matched_vault_doc_id && !doc.access_restricted"
-                                                                        :disabled="confirmingVaultDocId === doc.matched_vault_doc_id"
-                                                                        @click="confirmVaultDoc(doc)"
-                                                                        class="px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold whitespace-nowrap disabled:opacity-50">
-                                                                    ✓ Confirmer
-                                                                </button>
-                                                                <button type="button"
-                                                                        x-show="canEditEvidence && !doc.access_restricted && ['MISSING_IN_VAULT', 'EXPIRED', 'EXPIRING_SOON'].includes(doc.vault_status)"
-                                                                        @click="openInlineVaultUpload(doc)"
-                                                                        class="px-1.5 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[10px] font-semibold whitespace-nowrap">
-                                                                    ⬆ Déposer
-                                                                </button>
-                                                                <button type="button"
-                                                                        x-show="canEditEvidence && (doc.access_restricted || ['MISSING_IN_VAULT', 'EXPIRED'].includes(doc.vault_status))"
-                                                                        @click="requestVaultDoc(doc)"
-                                                                        class="px-1.5 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[10px] font-semibold whitespace-nowrap"
-                                                                        x-text="doc.access_restricted ? '📩 Demander accès' : '📝 Demander'">
-                                                                </button>
-                                                                <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[9px] font-bold">PDF</span>
-                                                                <button type="button"
-                                                                        @click="toggleDocGuide(grp.key + '-' + dIdx)"
-                                                                        class="px-1.5 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-[10px] font-semibold whitespace-nowrap">
-                                                                    <span x-text="expandedDocGuide[grp.key + '-' + dIdx] ? '▾ Masquer guide' : 'ℹ️ Guide &amp; modèle'"></span>
-                                                                </button>
-                                                            </div>
-                                                            <div x-show="doc.legal_article || doc.source_document || doc.evidence_quote"
-                                                                 class="text-[10px] text-slate-400 space-y-0.5">
-                                                                <div class="flex flex-wrap items-center gap-x-2">
-                                                                    <span x-show="doc.legal_article" class="text-cyan-300/90 font-medium" x-text="doc.legal_article"></span>
-                                                                    <span x-show="doc.source_document" x-text="'· ' + doc.source_document"></span>
-                                                                </div>
-                                                                <p x-show="doc.evidence_quote" class="italic text-slate-500" x-text="'« ' + doc.evidence_quote + ' »'"></p>
-                                                            </div>
-                                                            <div x-show="expandedDocGuide[grp.key + '-' + dIdx]" x-cloak
-                                                                 class="mt-1.5 p-2.5 rounded-xl bg-slate-950 border border-indigo-500/30 text-[11px] space-y-1.5">
-                                                                <p class="text-slate-200"><strong class="text-indigo-300">Rôle :</strong> <span x-text="getDocGuide(doc).what"></span></p>
-                                                                <p class="text-slate-300"><strong class="text-cyan-300">Contenu requis :</strong> <span x-text="getDocGuide(doc).contents"></span></p>
-                                                                <p class="text-slate-300"><strong class="text-emerald-300">Comment préparer :</strong> <span x-text="getDocGuide(doc).how"></span></p>
-                                                                <p class="text-rose-200"><strong class="text-rose-300">Piège éliminatoire :</strong> <span x-text="getDocGuide(doc).trap"></span></p>
-                                                                <p x-show="getDocGuide(doc).validity" class="text-amber-200"><strong class="text-amber-300">Validité :</strong> <span x-text="getDocGuide(doc).validity"></span></p>
-                                                                <div x-show="getDocGuide(doc).portal_url || getDocGuide(doc).templates.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
-                                                                    <span x-show="getDocGuide(doc).templates.length > 0" class="text-[10px] font-semibold text-slate-400">Modèles pré-remplis :</span>
-                                                                    <template x-for="tpl in getDocGuide(doc).templates" :key="tpl.url">
-                                                                        <a :href="tpl.url" target="_blank" rel="noopener"
-                                                                           class="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1"
-                                                                           x-text="'⬇ ' + tpl.label"></a>
-                                                                    </template>
-                                                                    <a x-show="getDocGuide(doc).portal_url"
-                                                                       :href="getDocGuide(doc).portal_url" target="_blank" rel="noopener"
-                                                                       class="px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 text-[10px] font-bold inline-flex items-center gap-1"
-                                                                       x-text="'↗ ' + (getDocGuide(doc).portal_label || 'Portail officiel')"></a>
-                                                                </div>
-                                                            </div>
-                                                        </td>
-                                                        <td class="px-3 py-2.5 text-slate-400" x-text="partyLabel(doc.responsible_party)"></td>
-                                                        <td class="px-3 py-2.5 text-slate-300" x-text="reqStatusLabel(doc.requirement_status)"></td>
-                                                        <td class="px-3 py-2.5 text-right">
-                                                            <template x-if="canEditEvidence">
-                                                                <select :value="doc.evidence_status"
-                                                                        :disabled="updatingDocId === (doc.document_id || doc.document_name)"
-                                                                        @change="updateDocumentStatus(doc, $event.target.value, grp.key)"
-                                                                        class="px-2 py-1 rounded-lg bg-slate-950 border text-[11px] font-semibold outline-none"
-                                                                        :class="evidenceClass(doc.evidence_status)">
-                                                                    <option value="PROVIDED_AND_VALID">Fournie &amp; valide</option>
-                                                                    <option value="NOT_PROVIDED">Non fournie</option>
-                                                                    <option value="PROVIDED_BUT_INCOMPLETE">Incomplète</option>
-                                                                    <option value="PROVIDED_BUT_EXPIRED">Expirée</option>
-                                                                    <option value="PROVIDED_BUT_SCOPE_MISMATCH">Hors périmètre</option>
-                                                                    <option value="NOT_APPLICABLE">Non applicable</option>
-                                                                </select>
-                                                            </template>
-                                                            <template x-if="!canEditEvidence">
-                                                                <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold"
-                                                                      :class="evidenceClass(doc.evidence_status)"
-                                                                      x-text="evidenceLabel(doc.evidence_status)"></span>
-                                                            </template>
-                                                        </td>
-                                                    </tr>
-                                                </template>
-                                            </tbody>
-                                        </table>
+                                    <!-- Responsive Document Action Cards (clean on mobile, spacious on desktop — zero table squeezing!) -->
+                                    <div class="space-y-2">
+                                        <template x-for="(doc, dIdx) in grp.items" :key="grp.key + '-' + dIdx">
+                                            <div class="rounded-xl border border-slate-800 bg-slate-950/70 hover:border-slate-700 p-3 space-y-2 transition-colors">
+                                                <!-- Row 1: Title + Single Non-Wrapping Status Pill / Selector -->
+                                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                                    <div class="min-w-0 flex-1 space-y-1">
+                                                        <div class="font-semibold text-[13px] text-slate-100 leading-snug" x-text="doc.document_name"></div>
+                                                        <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                                            <span x-show="doc.tier_label" class="px-1.5 py-0.5 rounded border font-bold whitespace-nowrap"
+                                                                  :class="tierBadgeClass(doc.tier)"
+                                                                  x-text="doc.tier_label"></span>
+                                                            <span x-show="doc.envelope_label" class="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-semibold whitespace-nowrap"
+                                                                  x-text="doc.envelope_label"></span>
+                                                            <span x-show="doc.pdf_verified" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold">PDF</span>
+                                                            <span x-show="getFolderFileForDoc(doc)" x-cloak
+                                                                  class="px-1.5 py-0.5 rounded border font-bold whitespace-nowrap"
+                                                                  :class="getFolderFileForDoc(doc)?.is_signed_final ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200' : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'"
+                                                                  x-text="(getFolderFileForDoc(doc)?.is_signed_final ? '✓ Signé v' : '📄 Brouillon v') + (getFolderFileForDoc(doc)?.version_number || 1) + (getFolderFileForDoc(doc)?.scenario_name ? ' · ' + getFolderFileForDoc(doc).scenario_name : '')"></span>
+                                                            <span x-show="doc.vault_status && doc.vault_status !== 'NOT_APPLICABLE'"
+                                                                  class="px-1.5 py-0.5 rounded border font-semibold whitespace-nowrap"
+                                                                  :class="vaultBadgeClass(doc.vault_status)"
+                                                                  x-text="vaultBadgeLabel(doc.vault_status)"></span>
+                                                            <span x-show="doc.access_restricted"
+                                                                  class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold">
+                                                                🔒 Accès restreint
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <div class="shrink-0">
+                                                        <template x-if="canEditEvidence">
+                                                            <select :value="doc.evidence_status"
+                                                                    :disabled="updatingDocId === (doc.document_id || doc.document_name)"
+                                                                    @change="updateDocumentStatus(doc, $event.target.value, grp.key)"
+                                                                    class="px-2 py-1 rounded-lg bg-slate-900 border text-[11px] font-semibold whitespace-nowrap outline-none"
+                                                                    :class="evidenceClass(doc.evidence_status)">
+                                                                <option value="PROVIDED_AND_VALID">Fournie &amp; valide</option>
+                                                                <option value="NOT_PROVIDED">Non fournie</option>
+                                                                <option value="PROVIDED_BUT_INCOMPLETE">Incomplète</option>
+                                                                <option value="PROVIDED_BUT_EXPIRED">Expirée</option>
+                                                                <option value="PROVIDED_BUT_SCOPE_MISMATCH">Hors périmètre</option>
+                                                                <option value="NOT_APPLICABLE">Non applicable</option>
+                                                            </select>
+                                                        </template>
+                                                        <template x-if="!canEditEvidence">
+                                                            <span class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap"
+                                                                  :class="evidenceClass(doc.evidence_status)"
+                                                                  x-text="evidenceLabel(doc.evidence_status)"></span>
+                                                        </template>
+                                                    </div>
+                                                </div>
+
+                                                <!-- Row 2: Always-Visible Tactile Action Bar (Prepare Wizard / Upload / View / Guide) -->
+                                                <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                                    <button type="button"
+                                                            x-show="canEditEvidence && getWizardKindForDoc(doc)"
+                                                            @click="openDocWizard(doc)"
+                                                            class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors">
+                                                        <span x-text="getWizardKindForDoc(doc) === 'devis' ? '✨ Préparer Devis (3 scénarios)' : (getFolderFileForDoc(doc) ? '✨ Regénérer' : '✨ Préparer / Créer')"></span>
+                                                    </button>
+                                                    <button type="button"
+                                                            x-show="canEditEvidence && !doc.access_restricted"
+                                                            @click="openInlineVaultUpload(doc, (getFolderFileForDoc(doc)?.id || doc.matched_vault_doc_id || null))"
+                                                            class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/45 text-cyan-100 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors">
+                                                        <span x-text="(getFolderFileForDoc(doc) || doc.matched_vault_doc_id) ? '⬆ Déposer v+1 (signé)' : '⬆ Déposer fichier'"></span>
+                                                    </button>
+                                                    <a x-show="(getFolderFileForDoc(doc)?.download_url) || (doc.matched_vault_doc_id && !doc.access_restricted)"
+                                                       :href="getFolderFileForDoc(doc)?.download_url || ('/api/documents/items/' + doc.matched_vault_doc_id + '/download')"
+                                                       target="_blank" rel="noopener"
+                                                       class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold whitespace-nowrap">
+                                                        👁 Voir
+                                                    </a>
+                                                    <button type="button"
+                                                            x-show="doc.vault_status === 'AWAITING_VERIFICATION' && canVerifyVaultDocs && doc.matched_vault_doc_id && !doc.access_restricted"
+                                                            :disabled="confirmingVaultDocId === doc.matched_vault_doc_id"
+                                                            @click="confirmVaultDoc(doc)"
+                                                            class="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold whitespace-nowrap disabled:opacity-50">
+                                                        ✓ Confirmer
+                                                    </button>
+                                                    <button type="button"
+                                                            x-show="canEditEvidence && (doc.access_restricted || ['MISSING_IN_VAULT', 'EXPIRED'].includes(doc.vault_status))"
+                                                            @click="requestVaultDoc(doc)"
+                                                            class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[11px] font-semibold whitespace-nowrap"
+                                                            x-text="doc.access_restricted ? '📩 Demander accès' : '📝 Demander'">
+                                                    </button>
+                                                    <button type="button"
+                                                            @click="toggleDocGuide(grp.key + '-' + dIdx)"
+                                                            class="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-[11px] font-semibold whitespace-nowrap cursor-pointer">
+                                                        <span x-text="expandedDocGuide[grp.key + '-' + dIdx] ? '▾ Masquer guide' : 'ℹ Guide &amp; modèles'"></span>
+                                                    </button>
+                                                </div>
+
+                                                <!-- Row 3: Legal Source Citation & Expandable Guide -->
+                                                <div x-show="doc.legal_article || doc.source_document || doc.evidence_quote"
+                                                     class="text-[10px] text-slate-400 space-y-0.5">
+                                                    <div class="flex flex-wrap items-center gap-x-2">
+                                                        <span class="text-slate-500" x-text="partyLabel(doc.responsible_party) + ' · ' + reqStatusLabel(doc.requirement_status)"></span>
+                                                        <span x-show="doc.legal_article" class="text-cyan-300/90 font-medium" x-text="doc.legal_article"></span>
+                                                        <span x-show="doc.source_document" x-text="'· ' + doc.source_document"></span>
+                                                    </div>
+                                                    <p x-show="doc.evidence_quote" class="italic text-slate-500" x-text="'« ' + doc.evidence_quote + ' »'"></p>
+                                                </div>
+
+                                                <div x-show="expandedDocGuide[grp.key + '-' + dIdx]" x-cloak
+                                                     class="mt-1 p-2.5 rounded-xl bg-slate-900 border border-indigo-500/30 text-[11px] space-y-1.5">
+                                                    <p class="text-slate-200"><strong class="text-indigo-300">Rôle :</strong> <span x-text="getDocGuide(doc).what"></span></p>
+                                                    <p class="text-slate-300"><strong class="text-cyan-300">Contenu requis :</strong> <span x-text="getDocGuide(doc).contents"></span></p>
+                                                    <p class="text-slate-300"><strong class="text-emerald-300">Comment préparer :</strong> <span x-text="getDocGuide(doc).how"></span></p>
+                                                    <p class="text-rose-200"><strong class="text-rose-300">Piège éliminatoire :</strong> <span x-text="getDocGuide(doc).trap"></span></p>
+                                                    <p x-show="getDocGuide(doc).validity" class="text-amber-200"><strong class="text-amber-300">Validité :</strong> <span x-text="getDocGuide(doc).validity"></span></p>
+                                                    <div x-show="getDocGuide(doc).portal_url || getDocGuide(doc).templates.length > 0" class="flex flex-wrap items-center gap-1.5 pt-1">
+                                                        <span x-show="getDocGuide(doc).templates.length > 0" class="text-[10px] font-semibold text-slate-400">Téléchargement direct :</span>
+                                                        <template x-for="tpl in getDocGuide(doc).templates" :key="tpl.url">
+                                                            <a :href="tpl.url" target="_blank" rel="noopener"
+                                                               class="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1"
+                                                               x-text="'⬇ ' + tpl.label"></a>
+                                                        </template>
+                                                        <a x-show="getDocGuide(doc).portal_url"
+                                                           :href="getDocGuide(doc).portal_url" target="_blank" rel="noopener"
+                                                           class="px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 text-[10px] font-bold inline-flex items-center gap-1"
+                                                           x-text="'↗ ' + (getDocGuide(doc).portal_label || 'Portail officiel')"></a>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </template>
                                     </div>
                                 </div>
                             </template>
+                            <div class="h-16 sm:hidden" aria-hidden="true"></div>
                         </div>
                     </section>
 
@@ -2821,12 +2846,132 @@
                     </label>
                 </div>
                 <input type="file" @change="inlineVaultFile = $event.target.files[0]" class="w-full text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-2">
+                <label class="flex items-center gap-2 text-[11px] text-emerald-200 cursor-pointer">
+                    <input type="checkbox" x-model="inlineVaultSignedFinal" class="rounded border-slate-600 bg-slate-950">
+                    <span>Marquer comme <strong>version finale signée</strong> (met à jour le statut « Fournie &amp; valide » et lie au dossier du marché)</span>
+                </label>
                 <div class="flex justify-end gap-2 pt-1">
                     <button type="button" @click="inlineVaultDoc = null" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold">Annuler</button>
                     <button type="button" @click="submitInlineVaultUpload()" :disabled="!inlineVaultFile || inlineVaultUploading"
                             class="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold disabled:opacity-50"
                             x-text="inlineVaultUploading ? 'Envoi…' : 'Téléverser &amp; lier'"></button>
                 </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- Interactive Document & Devis 3-Scenario Wizard Modal -->
+    <template x-if="docWizardOpen">
+        <div class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4" @click.self="docWizardOpen = false">
+            <div class="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 p-4 sm:p-5 space-y-4 text-xs shadow-2xl">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <h3 class="text-sm font-bold text-white" x-text="'✨ ' + (docWizardCtx?.label || docWizardDoc?.document_name || 'Préparer le document')"></h3>
+                        <p class="text-[11px] text-slate-400 mt-0.5">Enregistré automatiquement dans le dossier dédié du marché #<span x-text="portalId"></span> (historique v1, v2…)</p>
+                    </div>
+                    <button type="button" @click="docWizardOpen = false" class="text-slate-400 hover:text-white text-base leading-none">✕</button>
+                </div>
+
+                <div x-show="docWizardLoading" class="py-6 text-center text-slate-400">Chargement des informations et scénarios de prix…</div>
+                <p x-show="docWizardError" x-cloak class="p-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 font-semibold" x-text="docWizardError"></p>
+
+                <template x-if="docWizardCtx && !docWizardLoading">
+                    <div class="space-y-4">
+                        <!-- Step 1: 3-Scenario Selector for Devis / Acte -->
+                        <div x-show="docWizardCtx.supports_scenario" class="space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-slate-100 uppercase tracking-wider text-[10px]">1. Quel scénario de prix appliquer ?</span>
+                                <span x-show="docWizardCtx.unquoted_lines_count > 0" class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-semibold"
+                                      x-text="'⚠ ' + docWizardCtx.unquoted_lines_count + ' ligne(s) sans devis'"></span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" x-show="(docWizardCtx.scenarios || []).length > 0">
+                                <template x-for="sc in (docWizardCtx.scenarios || [])" :key="sc.key">
+                                    <button type="button" @click="selectWizardScenario(sc)"
+                                            :class="docWizardSelectedScenarioKey === sc.key ? 'border-emerald-400 bg-emerald-500/15 text-white ring-1 ring-emerald-400/40' : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'"
+                                            class="p-2.5 rounded-xl border text-left space-y-1 cursor-pointer transition-all">
+                                        <div class="flex items-center justify-between gap-1">
+                                            <span class="font-bold text-[11px]" x-text="sc.name"></span>
+                                            <span x-show="sc.recommended" class="px-1 py-0.5 rounded bg-emerald-600 text-white text-[8px] font-bold">RECO</span>
+                                        </div>
+                                        <div class="font-mono font-bold text-emerald-300 text-xs" x-text="sc.selling_price_ttc ? (Math.round(sc.selling_price_ttc).toLocaleString('fr-FR') + ' DH TTC') : '—'"></div>
+                                        <div class="text-[10px] text-slate-400 font-mono" x-text="'Marge : ' + sc.margin_pct + '%'"></div>
+                                    </button>
+                                </template>
+                            </div>
+                            <div class="flex items-center gap-2 pt-1">
+                                <label class="text-[11px] text-slate-300 shrink-0">Marge cible (%) :</label>
+                                <input type="number" step="0.5" min="-50" max="150" x-model="docWizardCustomMargin" @input="docWizardSelectedScenarioKey = 'custom'"
+                                       class="w-24 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono">
+                                <label x-show="docWizardCtx.supports_sync_acte" class="ml-auto inline-flex items-center gap-1.5 text-[11px] text-emerald-200 cursor-pointer">
+                                    <input type="checkbox" x-model="docWizardSyncActe" class="rounded border-slate-600 bg-slate-950">
+                                    <span>Synchroniser l'Acte d'engagement</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Step 2: Required Fields (Highlights missing ones) -->
+                        <div class="space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-slate-100 uppercase tracking-wider text-[10px]" x-text="docWizardCtx.supports_scenario ? '2. Informations requises' : '1. Informations requises'"></span>
+                                <span x-show="(docWizardCtx.missing_fields || []).length > 0" class="text-[10px] text-amber-300 font-semibold"
+                                      x-text="docWizardCtx.missing_fields.length + ' champ(s) à compléter'"></span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <template x-for="f in (docWizardCtx.fields || [])" :key="f.key">
+                                    <label class="space-y-1">
+                                        <span class="text-[10px] text-slate-400 flex items-center gap-1">
+                                            <span x-text="f.label"></span>
+                                            <span x-show="f.required && !docWizardFields[f.key]" class="text-amber-400 font-bold">* requis</span>
+                                        </span>
+                                        <input type="text" x-model="docWizardFields[f.key]"
+                                               :class="f.required && !docWizardFields[f.key] ? 'border-amber-500/60' : 'border-slate-700'"
+                                               class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border text-white text-[11px] outline-none focus:border-emerald-400">
+                                    </label>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- Step 3: Output Format -->
+                        <div class="space-y-1.5">
+                            <span class="font-bold text-slate-100 uppercase tracking-wider text-[10px]" x-text="docWizardCtx.supports_scenario ? '3. Format du brouillon' : '2. Format du brouillon'"></span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <template x-for="fmt in (docWizardCtx.formats || [])" :key="fmt.id">
+                                    <button type="button" @click="docWizardFormat = fmt.id"
+                                            :class="docWizardFormat === fmt.id ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'"
+                                            class="px-3 py-1.5 rounded-lg border font-semibold text-[11px] cursor-pointer"
+                                            x-text="fmt.label"></button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- Result Success Panel -->
+                        <div x-show="docWizardResult" x-cloak class="p-3 rounded-xl border border-emerald-500/45 bg-emerald-500/10 space-y-2">
+                            <p class="font-bold text-emerald-200">✓ Brouillon enregistré dans votre dossier de préparation !</p>
+                            <div class="flex flex-wrap gap-2">
+                                <a :href="docWizardResult?.document?.download_url" target="_blank" rel="noopener"
+                                   class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
+                                    ⬇ Télécharger le brouillon (v<span x-text="docWizardResult?.document?.version_number || 1"></span>)
+                                </a>
+                                <a x-show="docWizardResult?.synced_acte" :href="docWizardResult?.synced_acte?.download_url" target="_blank" rel="noopener"
+                                   class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold">
+                                    ⬇ Acte d'engagement sync.
+                                </a>
+                                <a :href="docWizardResult?.folder?.hub_url || '/documents'"
+                                   class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold">
+                                    📂 Ouvrir le dossier
+                                </a>
+                            </div>
+                            <p class="text-[10px] text-slate-300">Une fois signé et cacheté, utilisez <strong>« ⬆ Déposer v+1 (signé) »</strong> sur la ligne du document.</p>
+                        </div>
+
+                        <div class="flex justify-end gap-2 pt-1">
+                            <button type="button" @click="docWizardOpen = false" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold">Fermer</button>
+                            <button type="button" @click="submitDocWizard()" :disabled="docWizardSubmitting"
+                                    class="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold disabled:opacity-50 cursor-pointer"
+                                    x-text="docWizardSubmitting ? 'Génération…' : '✨ Générer &amp; enregistrer dans le dossier'"></button>
+                        </div>
+                    </div>
+                </template>
             </div>
         </div>
     </template>

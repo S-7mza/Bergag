@@ -688,6 +688,7 @@ async def upload_document(
     certificate_number: Optional[str] = Form(default=None),
     is_tender_specific: bool = Form(default=False),
     source_portal_id: Optional[int] = Form(default=None),
+    is_signed_final: bool = Form(default=False),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
@@ -771,6 +772,30 @@ async def upload_document(
             target_id=str(doc.id),
             after_json={"version_number": next_num, "sha256": stored["sha256"]},
         )
+        if is_signed_final:
+            _m = dict(doc.metadata_json or {})
+            _m["is_signed_final"] = True
+            _m["signed_uploaded_at"] = datetime.now(timezone.utc).isoformat()
+            _m["signed_uploaded_by"] = current_user.email
+            doc.metadata_json = _m
+            doc.verification_status = "confirmed"
+        eff_pid = source_portal_id or doc.source_portal_id
+        if eff_pid:
+            try:
+                from src.engine.compliance.prep_folder_service import link_document_to_tender_folder
+                t_row_link = (await session.execute(select(Tender).where(Tender.portal_id == int(eff_pid)).limit(1))).scalar_one_or_none()
+                await link_document_to_tender_folder(
+                    session,
+                    tenant_id=current_user.tenant_id,
+                    portal_id=int(eff_pid),
+                    document_id=doc.id,
+                    document_type_code=doc.document_type_code,
+                    source_type=(getattr(t_row_link, "source_type", "ao") if t_row_link else "ao"),
+                    reference=(getattr(t_row_link, "reference", None) if t_row_link else None),
+                    title=(getattr(t_row_link, "title", None) if t_row_link else None),
+                )
+            except Exception:
+                pass
         links = (
             await session.execute(select(DocFolderLink).where(DocFolderLink.document_id == doc.id))
         ).scalars().all()
@@ -898,6 +923,32 @@ async def upload_document(
     if target_folder_id:
         session.add(DocFolderLink(tenant_id=current_user.tenant_id, folder_id=target_folder_id, document_id=doc.id))
         linked_ids.append(str(target_folder_id))
+    # Auto-link every tender-scoped upload into the AO/BDC's dedicated preparation folder (+ envelope subfolder)
+    if source_portal_id:
+        try:
+            from src.engine.compliance.prep_folder_service import link_document_to_tender_folder
+            t_row_new = (await session.execute(select(Tender).where(Tender.portal_id == int(source_portal_id)).limit(1))).scalar_one_or_none()
+            _, env_fld = await link_document_to_tender_folder(
+                session,
+                tenant_id=current_user.tenant_id,
+                portal_id=int(source_portal_id),
+                document_id=doc.id,
+                document_type_code=resolved_type,
+                source_type=(getattr(t_row_new, "source_type", "ao") if t_row_new else "ao"),
+                reference=(getattr(t_row_new, "reference", None) if t_row_new else None),
+                title=(getattr(t_row_new, "title", None) if t_row_new else None),
+            )
+            if str(env_fld.id) not in linked_ids:
+                linked_ids.append(str(env_fld.id))
+        except Exception:
+            pass
+    if is_signed_final:
+        _nm = dict(doc.metadata_json or {})
+        _nm["is_signed_final"] = True
+        _nm["signed_uploaded_at"] = datetime.now(timezone.utc).isoformat()
+        _nm["signed_uploaded_by"] = current_user.email
+        doc.metadata_json = _nm
+        doc.verification_status = "confirmed"
 
     await record_doc_audit(
         session,
@@ -1305,6 +1356,30 @@ async def create_scoped_object(
 
 
 # ==================== Tender Compliance Matrix (AO & BDC) ====================
+
+@router.get("/tender/{portal_id}/folder")
+async def get_or_create_tender_folder(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return (and idempotently create) the dedicated preparation folder for an AO/BDC."""
+    from src.engine.compliance.prep_folder_service import get_tender_prep_folder_summary
+
+    tender = (await session.execute(select(Tender).where(Tender.portal_id == int(portal_id)).limit(1))).scalar_one_or_none()
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+    summary = await get_tender_prep_folder_summary(
+        session,
+        tenant_id=current_user.tenant_id,
+        portal_id=int(portal_id),
+        source_type=str(getattr(tender, "source_type", "ao") or "ao"),
+        reference=getattr(tender, "reference", None),
+        title=getattr(tender, "title", None),
+    )
+    await session.commit()
+    return {"success": True, **summary}
+
 
 @router.get("/tender/{portal_id}/matrix")
 async def get_tender_compliance_matrix(

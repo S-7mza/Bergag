@@ -1,0 +1,466 @@
+"""Dedicated Per-AO / Per-BDC Preparation Folder Service.
+
+Reuses existing `DocFolder`, `DocFolderLink`, `CompanyDocument`, `CompanyDocumentVersion`,
+and `VaultStorageService` (zero duplicate tables, zero DB migration needed).
+
+Structure:
+- AO: 1 parent folder (`taxonomy_code = "tender_prep:{portal_id}"`) + 3 envelope subfolders:
+    - `tender_prep:{portal_id}:env1` -> Env. 1 · Administratif
+    - `tender_prep:{portal_id}:env2` -> Env. 2 · Technique
+    - `tender_prep:{portal_id}:env3` -> Env. 3 · Financier (Devis / BPDE)
+- BDC: 1 flat folder (`taxonomy_code = "tender_prep:{portal_id}"`).
+
+Permanent company Vault documents (CNSS, DGI, RC/Modèle 9, RIB, etc.) are symlinked via
+`DocFolderLink` so renewing a certificate once refreshes every active AO/BDC automatically.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+import uuid
+
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.engine.compliance.bootstrap import ensure_primary_company_entity
+from src.engine.compliance.taxonomy import get_sensitivity_for_doc_type
+from src.models.documents_hub import (
+    CompanyDocument,
+    CompanyDocumentVersion,
+    DocFolder,
+    DocFolderLink,
+)
+from src.services.vault_storage import VaultStorageService
+
+logger = logging.getLogger(__name__)
+
+_ENV_LABELS: Dict[str, str] = {
+    "env1": "Env. 1 · Administratif",
+    "env2": "Env. 2 · Technique",
+    "env3": "Env. 3 · Financier (Devis / BPDE)",
+}
+
+_ENV3_CODES = frozenset({"bpde", "devis_bdc", "devis", "acte_engagement", "financial_offer", "bordereau_prix"})
+_ENV2_CODES = frozenset({"technical_offer", "memoire_technique", "tech_methodologie", "tech_planning", "tech_cvs", "tech_references", "tech_certifs", "cps_specs"})
+
+# Permanent reusable company docs auto-linked into every AO/BDC folder when present
+_AUTO_LINK_VAULT_CODES = frozenset({
+    "cnss_attestation",
+    "cnss",
+    "tax_clearance",
+    "dgi",
+    "fiscal_attestation",
+    "rc_model9",
+    "modele_9",
+    "rc",
+    "statuts",
+    "rib",
+    "electronic_signature",
+    "barid_esign",
+    "assurance_rc",
+    "patente",
+})
+
+
+def resolve_envelope_key(doc_type_code: Optional[str]) -> str:
+    """Map a canonical `document_type_code` to `env1`, `env2`, or `env3`."""
+    c = str(doc_type_code or "").strip().lower()
+    if c in _ENV3_CODES or any(tok in c for tok in ("devis", "bpde", "acte_engagement", "financ")):
+        return "env3"
+    if c in _ENV2_CODES or any(tok in c for tok in ("tech_", "methodolog", "memoire", "planning", "cv", "certif")):
+        return "env2"
+    return "env1"
+
+
+def _build_folder_display_name(source_type: str, portal_id: int, reference: Optional[str], title: Optional[str]) -> str:
+    prefix = "AO" if str(source_type or "ao").lower() == "ao" else "BDC"
+    ref_clean = " ".join(str(reference or "").split())[:36]
+    title_clean = " ".join(str(title or "").split())[:80]
+    if ref_clean and title_clean:
+        return f"{prefix} {ref_clean} — {title_clean}"[:175]
+    if title_clean:
+        return f"{prefix} #{portal_id} — {title_clean}"[:175]
+    return f"{prefix} #{portal_id}"
+
+
+async def _get_or_create_folder(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    taxonomy_code: str,
+    display_name: str,
+    description: str = "",
+    parent_id: Optional[uuid.UUID] = None,
+    sort_order: int = 0,
+) -> DocFolder:
+    existing = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.tenant_id == tenant_id,
+                DocFolder.taxonomy_code == taxonomy_code,
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        if existing.archived_at is not None:
+            existing.archived_at = None
+        return existing
+    fld = DocFolder(
+        tenant_id=tenant_id,
+        parent_id=parent_id,
+        taxonomy_code=taxonomy_code,
+        display_name=display_name[:180],
+        description=description[:400],
+        sort_order=sort_order,
+        is_system=True,
+    )
+    session.add(fld)
+    await session.flush()
+    return fld
+
+
+async def _ensure_link(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    document_id: uuid.UUID,
+) -> bool:
+    exists = (
+        await session.execute(
+            select(DocFolderLink.id).where(
+                DocFolderLink.folder_id == folder_id,
+                DocFolderLink.document_id == document_id,
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if exists is not None:
+        return False
+    session.add(DocFolderLink(tenant_id=tenant_id, folder_id=folder_id, document_id=document_id))
+    return True
+
+
+async def ensure_tender_prep_folder(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+    source_type: str = "ao",
+    reference: Optional[str] = None,
+    title: Optional[str] = None,
+    auto_link_existing: bool = True,
+) -> Dict[str, Any]:
+    """Idempotently create/return the dedicated preparation folder (+ 3 envelope subfolders for AOs)."""
+    pid = int(portal_id)
+    is_ao = str(source_type or "ao").lower() == "ao"
+    parent_tax = f"tender_prep:{pid}"
+    display = _build_folder_display_name(source_type, pid, reference, title)
+    parent = await _get_or_create_folder(
+        session,
+        tenant_id=tenant_id,
+        taxonomy_code=parent_tax,
+        display_name=display,
+        description=f"Dossier de préparation dédié — {source_type.upper()} #{pid}",
+        parent_id=None,
+        sort_order=900,
+    )
+
+    envelopes: Dict[str, DocFolder] = {}
+    if is_ao:
+        for order_i, env_key in enumerate(("env1", "env2", "env3"), start=1):
+            envelopes[env_key] = await _get_or_create_folder(
+                session,
+                tenant_id=tenant_id,
+                taxonomy_code=f"{parent_tax}:{env_key}",
+                display_name=_ENV_LABELS[env_key],
+                description=f"{_ENV_LABELS[env_key]} — {display}",
+                parent_id=parent.id,
+                sort_order=order_i,
+            )
+
+    if auto_link_existing:
+        # 1. Symlink tender-specific documents belonging to this exact portal_id
+        t_docs = (
+            await session.execute(
+                select(CompanyDocument).where(
+                    CompanyDocument.tenant_id == tenant_id,
+                    CompanyDocument.source_portal_id == pid,
+                )
+            )
+        ).scalars().all()
+        for td in t_docs:
+            env_k = resolve_envelope_key(td.document_type_code)
+            target = envelopes.get(env_k) if is_ao else parent
+            if target is not None:
+                await _ensure_link(session, tenant_id=tenant_id, folder_id=target.id, document_id=td.id)
+
+        # 2. Symlink reusable permanent Vault documents into Env. 1 (or flat BDC folder)
+        v_target = envelopes.get("env1") if is_ao else parent
+        if v_target is not None:
+            v_docs = (
+                await session.execute(
+                    select(CompanyDocument).where(
+                        CompanyDocument.tenant_id == tenant_id,
+                        CompanyDocument.is_tender_specific == False,  # noqa: E712
+                    ).order_by(desc(CompanyDocument.updated_at)).limit(80)
+                )
+            ).scalars().all()
+            seen_codes = set()
+            for vd in v_docs:
+                code_low = str(vd.document_type_code or "").lower()
+                if code_low in seen_codes:
+                    continue
+                if code_low in _AUTO_LINK_VAULT_CODES or any(tok in code_low for tok in ("cnss", "dgi", "fiscal", "modele", "rc", "rib", "statut", "esign", "signature")):
+                    await _ensure_link(session, tenant_id=tenant_id, folder_id=v_target.id, document_id=vd.id)
+                    seen_codes.add(code_low)
+
+    await session.flush()
+    return {
+        "parent": parent,
+        "envelopes": envelopes,
+        "is_ao": is_ao,
+    }
+
+
+async def link_document_to_tender_folder(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+    document_id: uuid.UUID,
+    document_type_code: Optional[str] = None,
+    source_type: str = "ao",
+    reference: Optional[str] = None,
+    title: Optional[str] = None,
+) -> Tuple[DocFolder, DocFolder]:
+    """Ensure the tender's dedicated folder exists and link `document_id` into the right envelope."""
+    bundle = await ensure_tender_prep_folder(
+        session,
+        tenant_id=tenant_id,
+        portal_id=portal_id,
+        source_type=source_type,
+        reference=reference,
+        title=title,
+        auto_link_existing=False,
+    )
+    parent: DocFolder = bundle["parent"]
+    envelopes: Dict[str, DocFolder] = bundle["envelopes"]
+    env_k = resolve_envelope_key(document_type_code)
+    target = envelopes.get(env_k) if bundle["is_ao"] else parent
+    await _ensure_link(session, tenant_id=tenant_id, folder_id=target.id, document_id=document_id)
+    await session.flush()
+    return parent, target
+
+
+async def save_generated_bytes_to_prep_folder(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+    actor_email: str,
+    doc_type_code: str,
+    title: str,
+    file_name: str,
+    content_bytes: bytes,
+    mime_type: str,
+    source_type: str = "ao",
+    tender_reference: Optional[str] = None,
+    tender_title: Optional[str] = None,
+    metadata_extra: Optional[Dict[str, Any]] = None,
+    storage: Optional[VaultStorageService] = None,
+) -> Dict[str, Any]:
+    """Persist a generated template draft (`v1` or `v+1`) into the AO/BDC's dedicated Hub folder."""
+    vault = storage or VaultStorageService()
+    pid = int(portal_id)
+    safe_code = re.sub(r"[^a-z0-9_]+", "_", (doc_type_code or "tender_doc").lower()).strip("_")[:64] or "tender_doc"
+    entity = await ensure_primary_company_entity(session, tenant_id)
+
+    stored = vault.store(tenant_id, file_name, content_bytes, mime_type)
+    sha256_hex = stored.get("sha256") or hashlib.sha256(content_bytes).hexdigest()
+
+    # Reuse existing tender-specific draft document of same type unless it is already locked as signed_final
+    existing_doc = (
+        await session.execute(
+            select(CompanyDocument).where(
+                CompanyDocument.tenant_id == tenant_id,
+                CompanyDocument.source_portal_id == pid,
+                CompanyDocument.document_type_code == safe_code,
+            ).order_by(desc(CompanyDocument.updated_at)).limit(1)
+        )
+    ).scalar_one_or_none()
+
+    meta_in = dict(metadata_extra or {})
+    meta_in["generated_draft"] = True
+    meta_in["generated_at"] = datetime.now(timezone.utc).isoformat()
+    meta_in["generated_by"] = actor_email
+
+    if existing_doc is not None and not (existing_doc.metadata_json or {}).get("is_signed_final"):
+        doc = existing_doc
+        prev_vers = (
+            await session.execute(
+                select(CompanyDocumentVersion).where(CompanyDocumentVersion.document_id == doc.id)
+            )
+        ).scalars().all()
+        for pv in prev_vers:
+            pv.is_current = False
+        next_num = max((pv.version_number for pv in prev_vers), default=0) + 1
+        doc.title = title[:255]
+        merged_meta = dict(doc.metadata_json or {})
+        merged_meta.update(meta_in)
+        doc.metadata_json = merged_meta
+    else:
+        next_num = 1
+        doc = CompanyDocument(
+            tenant_id=tenant_id,
+            entity_id=entity.id,
+            document_type_code=safe_code,
+            title=title[:255],
+            sensitivity_level=get_sensitivity_for_doc_type(safe_code),
+            scope_type="company",
+            sector_code="general",
+            verification_status="pending_review",
+            verification_method="generated_template",
+            metadata_json=meta_in,
+            is_tender_specific=True,
+            source_portal_id=pid,
+        )
+        session.add(doc)
+        await session.flush()
+
+    ver = CompanyDocumentVersion(
+        tenant_id=tenant_id,
+        document_id=doc.id,
+        version_number=next_num,
+        supersedes_version_id=doc.current_version_id if next_num > 1 else None,
+        file_name=stored["file_name"],
+        mime_type=stored["mime_type"],
+        byte_size=stored["byte_size"],
+        sha256=sha256_hex,
+        storage_rel_path=stored["storage_rel_path"],
+        uploaded_by=actor_email,
+        is_current=True,
+    )
+    session.add(ver)
+    await session.flush()
+    doc.current_version_id = ver.id
+
+    parent_fld, target_fld = await link_document_to_tender_folder(
+        session,
+        tenant_id=tenant_id,
+        portal_id=pid,
+        document_id=doc.id,
+        document_type_code=safe_code,
+        source_type=source_type,
+        reference=tender_reference,
+        title=tender_title,
+    )
+    return {
+        "document_id": str(doc.id),
+        "version_id": str(ver.id),
+        "version_number": next_num,
+        "file_name": ver.file_name,
+        "download_url": f"/api/documents/items/{doc.id}/download",
+        "folder_id": str(parent_fld.id),
+        "envelope_folder_id": str(target_fld.id),
+        "envelope_key": resolve_envelope_key(safe_code),
+    }
+
+
+async def get_tender_prep_folder_summary(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+    source_type: str = "ao",
+    reference: Optional[str] = None,
+    title: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return full dedicated folder summary including envelope subfolders & latest files."""
+    bundle = await ensure_tender_prep_folder(
+        session,
+        tenant_id=tenant_id,
+        portal_id=portal_id,
+        source_type=source_type,
+        reference=reference,
+        title=title,
+        auto_link_existing=True,
+    )
+    parent: DocFolder = bundle["parent"]
+    envelopes: Dict[str, DocFolder] = bundle["envelopes"]
+    folder_ids = [parent.id] + [f.id for f in envelopes.values()]
+    folder_key_by_id = {parent.id: "root"}
+    for ek, ef in envelopes.items():
+        folder_key_by_id[ef.id] = ek
+
+    links = (
+        await session.execute(select(DocFolderLink).where(DocFolderLink.folder_id.in_(folder_ids)))
+    ).scalars().all()
+    doc_ids = list({lk.document_id for lk in links})
+    doc_env_map: Dict[uuid.UUID, str] = {}
+    for lk in links:
+        doc_env_map[lk.document_id] = folder_key_by_id.get(lk.folder_id, "root")
+
+    docs_out: List[Dict[str, Any]] = []
+    if doc_ids:
+        docs = (
+            await session.execute(
+                select(CompanyDocument)
+                .where(CompanyDocument.tenant_id == tenant_id, CompanyDocument.id.in_(doc_ids))
+                .order_by(desc(CompanyDocument.updated_at))
+            )
+        ).scalars().all()
+        ver_ids = [d.current_version_id for d in docs if d.current_version_id]
+        vers_by_id: Dict[uuid.UUID, CompanyDocumentVersion] = {}
+        if ver_ids:
+            for v in (
+                await session.execute(
+                    select(CompanyDocumentVersion).where(CompanyDocumentVersion.id.in_(ver_ids))
+                )
+            ).scalars().all():
+                vers_by_id[v.id] = v
+
+        for d in docs:
+            v = vers_by_id.get(d.current_version_id) if d.current_version_id else None
+            meta = d.metadata_json if isinstance(d.metadata_json, dict) else {}
+            docs_out.append({
+                "id": str(d.id),
+                "document_type_code": d.document_type_code,
+                "title": d.title,
+                "envelope_key": doc_env_map.get(d.id, "root"),
+                "is_tender_specific": bool(d.is_tender_specific),
+                "is_signed_final": bool(meta.get("is_signed_final")),
+                "generated_draft": bool(meta.get("generated_draft")),
+                "scenario_name": meta.get("scenario_name"),
+                "margin_pct": meta.get("margin_pct"),
+                "total_ttc": meta.get("total_ttc"),
+                "verification_status": d.verification_status,
+                "version_number": v.version_number if v else 1,
+                "file_name": v.file_name if v else None,
+                "download_url": f"/api/documents/items/{d.id}/download",
+            })
+
+    tender_files = [d for d in docs_out if d["is_tender_specific"]]
+    vault_files = [d for d in docs_out if not d["is_tender_specific"]]
+    return {
+        "folder_id": str(parent.id),
+        "taxonomy_code": parent.taxonomy_code,
+        "display_name": parent.display_name,
+        "hub_url": f"/documents?folder={parent.id}",
+        "source_type": "ao" if bundle["is_ao"] else "bdc",
+        "envelopes": [
+            {"key": ek, "id": str(ef.id), "label": _ENV_LABELS[ek]}
+            for ek, ef in envelopes.items()
+        ],
+        "files": docs_out,
+        "counts": {
+            "total": len(docs_out),
+            "tender_specific": len(tender_files),
+            "linked_vault": len(vault_files),
+            "generated_drafts": sum(1 for d in tender_files if d["generated_draft"] and not d["is_signed_final"]),
+            "signed_finals": sum(1 for d in tender_files if d["is_signed_final"] or d["verification_status"] == "confirmed"),
+        },
+    }

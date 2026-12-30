@@ -154,8 +154,25 @@ function offerAnalysisPage(portalId) {
         inlineVaultReplaceId: null,
         inlineVaultFile: null,
         inlineVaultScope: 'vault',
+        inlineVaultSignedFinal: false,
         inlineVaultUploading: false,
         confirmingVaultDocId: null,
+        // Dedicated per-AO/BDC Preparation Folder & Interactive Document/Devis Wizard
+        prepFolder: null,
+        prepFolderLoading: false,
+        docWizardOpen: false,
+        docWizardLoading: false,
+        docWizardSubmitting: false,
+        docWizardDoc: null,
+        docWizardCtx: null,
+        docWizardFormat: 'pdf',
+        docWizardSelectedScenarioKey: null,
+        docWizardCustomMargin: 25,
+        docWizardMarginBasis: 'selling_price',
+        docWizardFields: {},
+        docWizardSyncActe: true,
+        docWizardResult: null,
+        docWizardError: '',
         // Progressive disclosure toggles (simple view first!)
         pmDetailsOpen: false,
         simAdvancedOpen: false,
@@ -227,6 +244,7 @@ function offerAnalysisPage(portalId) {
                     }
                 }).catch(() => {});
                 this.loadPriceEvidence();
+                this.loadPrepFolder();
 
                 if (tenderRes && tenderRes.ok) {
                     this.tender = await tenderRes.json();
@@ -2002,7 +2020,126 @@ function offerAnalysisPage(portalId) {
             this.inlineVaultReplaceId = replaceDocId || null;
             this.inlineVaultFile = null;
             const tenderOnlyCodes = ['cautionnement_provisoire', 'declaration_honneur', 'acte_engagement', 'bpde', 'cps_rc_signed', 'devis_bdc', 'technical_offer', 'assurance_trc'];
-            this.inlineVaultScope = tenderOnlyCodes.includes(doc?.canonical_code) ? 'tender' : 'vault';
+            const isTenderDoc = tenderOnlyCodes.includes(doc?.canonical_code) || doc?.tier === 'TENDER_GEN' || doc?.tier === 'EXTERNAL';
+            this.inlineVaultScope = isTenderDoc ? 'tender' : 'vault';
+            this.inlineVaultSignedFinal = Boolean(isTenderDoc);
+        },
+
+        async loadPrepFolder() {
+            if (!this.portalId) return;
+            this.prepFolderLoading = true;
+            try {
+                const r = await window.BergagAPI.get(`/api/documents/tender/${this.portalId}/folder`).catch(() => null);
+                if (r && r.ok) {
+                    const data = await r.json();
+                    if (data && data.folder_id) this.prepFolder = data;
+                }
+            } catch (_) {} finally {
+                this.prepFolderLoading = false;
+            }
+        },
+
+        getFolderFileForDoc(doc) {
+            const files = this.prepFolder?.files;
+            if (!Array.isArray(files) || !doc) return null;
+            const code = String(doc.canonical_code || '').toLowerCase();
+            if (!code) return null;
+            const match = files.find((f) => String(f.document_type_code || '').toLowerCase() === code && f.is_tender_specific);
+            return match || files.find((f) => String(f.document_type_code || '').toLowerCase() === code) || null;
+        },
+
+        getWizardKindForDoc(doc) {
+            const code = String(doc?.canonical_code || '').toLowerCase();
+            const name = String(doc?.document_name || '').toLowerCase();
+            if (code === 'bpde' || code === 'devis_bdc' || /bordereau|devis|b\.?p\.?d\.?e/.test(name)) return 'devis';
+            if (code === 'acte_engagement' || /acte\s+d['’]engagement/.test(name)) return 'acte';
+            if (code === 'declaration_honneur' || /d[ée]claration\s+sur\s+l['’]honneur/.test(name)) return 'declaration';
+            if (code === 'cautionnement_provisoire' || /cautionnement\s+provisoire/.test(name)) return 'caution_banque';
+            if (code === 'technical_offer' || /m[ée]moire\s+technique|m[ée]thodologie/.test(name)) return 'technique';
+            return null;
+        },
+
+        async openDocWizard(doc) {
+            const kind = this.getWizardKindForDoc(doc);
+            if (!kind) return;
+            this.docWizardDoc = doc;
+            this.docWizardOpen = true;
+            this.docWizardLoading = true;
+            this.docWizardResult = null;
+            this.docWizardError = '';
+            this.docWizardCtx = null;
+            this.docWizardFields = {};
+            this.docWizardFormat = kind === 'caution_banque' ? 'docx' : 'pdf';
+            try {
+                const r = await window.BergagAPI.get(`/api/dossier/${this.portalId}/preparer/wizard/${encodeURIComponent(kind)}`);
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) {
+                    this.docWizardError = data.detail || 'Impossible de charger l’assistant documentaire.';
+                    return;
+                }
+                this.docWizardCtx = data;
+                const fMap = {};
+                for (const f of (data.fields || [])) fMap[f.key] = f.value || '';
+                this.docWizardFields = fMap;
+                this.docWizardCustomMargin = Number(data.default_margin_pct || this.targetMarginPct || 25);
+                const rec = (data.scenarios || []).find((s) => s.recommended) || (data.scenarios || [])[0] || null;
+                this.docWizardSelectedScenarioKey = rec ? rec.key : 'custom';
+                if (rec) {
+                    this.docWizardCustomMargin = Number(rec.margin_pct || 25);
+                    this.docWizardMarginBasis = rec.margin_basis || 'selling_price';
+                }
+                this.docWizardSyncActe = Boolean(data.supports_sync_acte);
+            } catch (_) {
+                this.docWizardError = 'Erreur réseau lors du chargement.';
+            } finally {
+                this.docWizardLoading = false;
+            }
+        },
+
+        selectWizardScenario(sc) {
+            if (!sc) {
+                this.docWizardSelectedScenarioKey = 'custom';
+                return;
+            }
+            this.docWizardSelectedScenarioKey = sc.key;
+            this.docWizardCustomMargin = Number(sc.margin_pct || 25);
+            this.docWizardMarginBasis = sc.margin_basis || 'selling_price';
+        },
+
+        async submitDocWizard() {
+            if (!this.docWizardCtx || this.docWizardSubmitting) return;
+            this.docWizardSubmitting = true;
+            this.docWizardError = '';
+            const scObj = (this.docWizardCtx.scenarios || []).find((s) => s.key === this.docWizardSelectedScenarioKey) || null;
+            try {
+                const r = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/generate-to-hub`, {
+                    doc_type: this.docWizardCtx.kind,
+                    format: this.docWizardFormat,
+                    margin_pct: this.docWizardCtx.supports_scenario ? Number(this.docWizardCustomMargin || 25) : null,
+                    margin_basis: this.docWizardMarginBasis || 'selling_price',
+                    scenario_name: scObj ? scObj.name : (this.docWizardCtx.supports_scenario ? `Personnalisé (${this.docWizardCustomMargin}%)` : null),
+                    total_ttc_ref: scObj ? scObj.selling_price_ttc : null,
+                    fields: this.docWizardFields,
+                    sync_acte: Boolean(this.docWizardSyncActe),
+                });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok || !data.success) {
+                    this.docWizardError = data.detail || 'Erreur lors de la génération.';
+                    return;
+                }
+                this.docWizardResult = data;
+                if (data.folder) this.prepFolder = data.folder;
+                Alpine.store('app')?.showToast?.(
+                    data.synced_acte
+                        ? 'Devis & Acte d’engagement enregistrés dans le dossier de préparation !'
+                        : 'Document généré et enregistré dans le dossier de préparation !',
+                    'success'
+                );
+            } catch (_) {
+                this.docWizardError = 'Erreur réseau pendant la génération.';
+            } finally {
+                this.docWizardSubmitting = false;
+            }
         },
 
         async submitInlineVaultUpload() {
@@ -2020,6 +2157,12 @@ function offerAnalysisPage(portalId) {
                     fd.append('is_tender_specific', isTender ? 'true' : 'false');
                     if (isTender) fd.append('source_portal_id', String(this.portalId));
                 }
+                if (this.inlineVaultScope === 'tender') {
+                    fd.append('source_portal_id', String(this.portalId));
+                }
+                if (this.inlineVaultSignedFinal) {
+                    fd.append('is_signed_final', 'true');
+                }
                 const r = await fetch('/api/documents/upload', { method: 'POST', credentials: 'same-origin', body: fd });
                 if (!r.ok) {
                     const err = await r.json().catch(() => ({}));
@@ -2027,11 +2170,18 @@ function offerAnalysisPage(portalId) {
                     return;
                 }
                 const wasReplace = Boolean(this.inlineVaultReplaceId);
+                const docToMark = this.inlineVaultDoc;
+                const markValid = Boolean(this.inlineVaultSignedFinal);
                 this.inlineVaultDoc = null;
                 this.inlineVaultReplaceId = null;
                 this.inlineVaultFile = null;
-                Alpine.store('app')?.showToast?.(wasReplace ? 'Nouvelle version (v+1) enregistrée dans le Coffre.' : 'Pièce déposée dans le Coffre. Statut mis à jour.', 'success');
+                this.inlineVaultSignedFinal = false;
+                Alpine.store('app')?.showToast?.(wasReplace ? 'Nouvelle version (v+1) enregistrée dans le dossier.' : 'Pièce déposée et liée au dossier de préparation.', 'success');
                 window.dispatchEvent(new CustomEvent('hub-vault-updated', { detail: { portalId: this.portalId } }));
+                await this.loadPrepFolder();
+                if (markValid && docToMark && this.canEditEvidence) {
+                    await this.updateDocumentStatus(docToMark, 'PROVIDED_AND_VALID');
+                }
                 await this.refreshReportOnly();
             } catch {
                 Alpine.store('app')?.showToast?.('Erreur réseau pendant le dépôt.', 'error');
