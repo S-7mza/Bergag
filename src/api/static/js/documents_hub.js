@@ -64,7 +64,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
 
     _validTabs: ["readiness", "vault", "requests", "entities", "audit"],
     _popstateBound: false,
-    _baseTitle: "Coffre Documentaire & Conformité — Bergag",
+    _baseTitle: "Coffre Documentaire & Conformité — Mostachar",
 
     tabHref(tab) {
       const t = this._validTabs.includes(tab) ? tab : "readiness";

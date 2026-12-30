@@ -3,7 +3,7 @@
 {% block title %}Profil Entreprise &amp; DCE &bull; Administration Mostachar{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_company_profile.js"></script>
+<script src="/static/js/pages/admin_company_profile.js?v=20261230a"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -175,7 +175,7 @@
                     <span>🧭</span> Guide Visuel : Configurer le Téléchargement DCE en 1 Clic
                 </h2>
                 <p class="text-xs text-slate-400 mt-1">
-                    Suivez ces 4 étapes une seule fois sur votre navigateur pour contourner le blocage Atexo et débloquer automatiquement vos DCE dans Bergag.
+                    Suivez ces 4 étapes une seule fois sur votre navigateur pour contourner le blocage Atexo et débloquer automatiquement vos DCE dans Mostachar.
                 </p>
             </div>
             <span class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0"
@@ -257,11 +257,11 @@
                 </div>
                 <div class="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-1">
                     <div class="font-bold text-indigo-300">③ Envoi automatique</div>
-                    <div class="text-slate-400">Le <code>.zip</code> est capturé et envoyé directement à votre serveur Bergag.</div>
+                    <div class="text-slate-400">Le <code>.zip</code> est capturé et envoyé directement à votre serveur Mostachar.</div>
                 </div>
                 <div class="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-1">
                     <div class="font-bold text-amber-300">④ Pièces débloquées</div>
-                    <div class="text-slate-400">La popup se ferme seule et le dossier DCE s'affiche dans Bergag.</div>
+                    <div class="text-slate-400">La popup se ferme seule et le dossier DCE s'affiche dans Mostachar.</div>
                 </div>
             </div>
             <p class="text-[11px] text-slate-400">
@@ -272,7 +272,7 @@
         <!-- Live Userscript JS Preview -->
         <div x-show="showScriptCode" x-cloak class="space-y-2">
             <div class="flex items-center justify-between text-xs">
-                <span class="font-bold text-cyan-300">Aperçu complet du Script JS généré avec votre profil (<code>bergag_atexo_dce.user.js</code>)</span>
+                <span class="font-bold text-cyan-300">Aperçu complet du Script JS généré avec votre profil (<code>mostachar_atexo_dce.user.js</code>)</span>
                 <button type="button" @click="copyUserscript()"
                         class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold">
                     <span x-text="copiedScript ? '✅ Copié' : '📋 Copier tout'"></span>

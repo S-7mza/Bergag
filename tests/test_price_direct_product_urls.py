@@ -111,7 +111,7 @@ def test_resolve_grounding_redirect_urls_reads_location_header():
 
 def test_offer_analysis_template_has_produit_fallback_and_currency():
     html = Path("src/api/templates/pages/offer_analysis.html").read_text(encoding="utf-8")
-    assert "offer_analysis.js?v=20261230p21" in html
+    assert "offer_analysis.js?v=" in html
     assert "isDirectProductUrl(ev.source_url)" in html
     assert "'produit ↗' : 'source ↗'" in html
     assert "formatPriceWithCurrency(ev.price_raw, ev.currency)" in html

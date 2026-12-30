@@ -466,5 +466,5 @@ async def download_company_userscript(
     return Response(
         content=script,
         media_type="application/javascript; charset=utf-8",
-        headers={"Content-Disposition": 'inline; filename="bergag_atexo_dce.user.js"'},
+        headers={"Content-Disposition": 'inline; filename="mostachar_atexo_dce.user.js"'},
     )

@@ -2668,7 +2668,7 @@ function offerAnalysisPage(portalId) {
                 P3: 'Priorité P3 : complexité ou risque modéré — à instruire prudemment.',
                 P4: 'Priorité P4 : forte friction, faible espérance ou blocage d’éligibilité.',
             };
-            return map[String(this.decision.priority_tier || '').toUpperCase()] || 'Niveau de priorité calculé par Bergag.';
+            return map[String(this.decision.priority_tier || '').toUpperCase()] || 'Niveau de priorité calculé par Mostachar.';
         },
 
         get hardBlockersList() {
@@ -3183,7 +3183,7 @@ function offerAnalysisPage(portalId) {
             const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `bergag_analyse_v3_${this.portalId}.json`;
+            a.download = `mostachar_analyse_v3_${this.portalId}.json`;
             a.click();
             URL.revokeObjectURL(a.href);
         },
@@ -3194,7 +3194,7 @@ function offerAnalysisPage(portalId) {
             const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `bergag_analyse_${this.portalId}.md`;
+            a.download = `mostachar_analyse_${this.portalId}.md`;
             a.click();
             URL.revokeObjectURL(a.href);
         },

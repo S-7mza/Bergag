@@ -192,7 +192,7 @@
                     <span x-text="data?.meta?.confidence?.note"></span>
                 </div>
                 <span class="font-mono text-[11px] whitespace-nowrap"
-                      x-text="'n=' + (data?.meta?.n_records || 0).toLocaleString('fr-FR') + (data?.meta?.ingestion_lag_p50_min != null ? ' · latence portail→Bergag ' + data.meta.ingestion_lag_p50_min + ' min' : '')"></span>
+                      x-text="'n=' + (data?.meta?.n_records || 0).toLocaleString('fr-FR') + (data?.meta?.ingestion_lag_p50_min != null ? ' · latence portail→Mostachar ' + data.meta.ingestion_lag_p50_min + ' min' : '')"></span>
             </div>
 
             <!-- 1. Hero Action Strip (4 KPI Cards — Payment/Urgency Oriented) -->
@@ -533,7 +533,7 @@
                         <div class="font-bold text-rose-700 dark:text-rose-300 font-mono"
                              x-text="(data?.friday_trap_audit?.fri_pm_trap_rate_among_cautions_pct ?? 0) + '% des cautions du ven. soir ≤ 4 h'"></div>
                         <div class="text-[10px] text-slate-600 dark:text-slate-300 leading-snug"
-                             x-text="'Critique 0h: ' + (data?.friday_trap_audit?.risk_counts?.CRITICAL || 0) + ' · Élevé ≤4h: ' + (data?.friday_trap_audit?.risk_counts?.HIGH || 0) + ' · Vigilance ≤8h: ' + (data?.friday_trap_audit?.risk_counts?.ELEVATED || 0) + ' (règle opér. Bergag).'"></div>
+                             x-text="'Critique 0h: ' + (data?.friday_trap_audit?.risk_counts?.CRITICAL || 0) + ' · Élevé ≤4h: ' + (data?.friday_trap_audit?.risk_counts?.HIGH || 0) + ' · Vigilance ≤8h: ' + (data?.friday_trap_audit?.risk_counts?.ELEVATED || 0) + ' (règle opér. Mostachar).'"></div>
                     </div>
                     <div class="rounded-xl border border-amber-300/70 dark:border-amber-700/50 bg-amber-50/60 dark:bg-amber-950/20 p-2.5 space-y-0.5">
                         <div class="font-mono text-[9.5px] font-extrabold uppercase text-amber-800 dark:text-amber-300">3 · GUARANTEE_FINANCIAL_BURDEN</div>

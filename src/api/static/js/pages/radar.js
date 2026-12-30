@@ -4449,7 +4449,7 @@ function radarPage() {
                 const blob = await res.blob();
                 const cd = res.headers.get('Content-Disposition') || '';
                 const mFn = cd.match(/filename="?([^";]+)"?/i);
-                const filename = mFn ? mFn[1] : `Bergag_${entityType}.pdf`;
+                const filename = mFn ? mFn[1] : `Mostachar_${entityType}.pdf`;
                 const objUrl = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = objUrl;

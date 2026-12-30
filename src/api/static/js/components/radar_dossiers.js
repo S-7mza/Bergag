@@ -259,7 +259,7 @@ window.BergagDossierMixin = function () {
                 const blob = await res.blob();
                 const cd = res.headers.get('Content-Disposition') || '';
                 const mFn = cd.match(/filename\*=UTF-8''([^;\s]+)|filename="?([^";]+)"?/i);
-                const filename = mFn ? decodeURIComponent(mFn[1] || mFn[2]) : `Bergag_${portalId}_${effMode}.pdf`;
+                const filename = mFn ? decodeURIComponent(mFn[1] || mFn[2]) : `Mostachar_${portalId}_${effMode}.pdf`;
 
                 const objUrl = URL.createObjectURL(blob);
                 const a = document.createElement('a');

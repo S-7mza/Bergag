@@ -97,7 +97,7 @@ function adminCompanyProfilePage() {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = 'bergag_atexo_dce.user.js';
+                a.download = 'mostachar_atexo_dce.user.js';
                 document.body.appendChild(a);
                 a.click();
                 a.remove();
