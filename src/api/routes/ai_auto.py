@@ -1976,15 +1976,22 @@ async def get_ai_v3_report(
             post_mortem_eligible = is_post_mortem_eligible(
                 t_ep, out_row, explicit_mode=(req_mode or None), awards_count=awards_cnt
             )
+            _dce_txt_cached: Optional[str] = None
+
+            def _read_extracted_dce_once() -> str:
+                nonlocal _dce_txt_cached
+                if _dce_txt_cached is None:
+                    _txt_p_once = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
+                    _dce_txt_cached = _txt_p_once.read_text(encoding="utf-8", errors="ignore") if _txt_p_once.exists() else ""
+                return _dce_txt_cached
+
             ao_det = None
             if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao":
                 ao_det = (
                     await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
                 ).scalar_one_or_none()
-                _txt_path = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
-                _dce_txt = _txt_path.read_text(encoding="utf-8", errors="ignore") if _txt_path.exists() else ""
                 prebid_corridor = compute_ao_prebid_corridor(
-                    t_ep, ao_det, outcome=out_row, awards_count=awards_cnt, dce_text=_dce_txt
+                    t_ep, ao_det, outcome=out_row, awards_count=awards_cnt, dce_text=_read_extracted_dce_once()
                 )
             _bpde_overrides_get: List[Dict[str, Any]] = []
             try:
@@ -2006,15 +2013,29 @@ async def get_ai_v3_report(
             elif isinstance(_existing_pl, dict) and _bpde_overrides_get and int(_existing_pl.get("bpde_overrides_count") or 0) == len(_bpde_overrides_get):
                 pricing_limits = _existing_pl
             else:
-                _txt_p = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
-                _dce_t = _txt_p.read_text(encoding="utf-8", errors="ignore") if _txt_p.exists() else ""
+                _dce_t = _read_extracted_dce_once()
                 _sim_pl: Dict[str, Any] = {}
-                try:
-                    _sim_pl = await AwardSimilarityEngine.find_similar_awards(
-                        session=session, tender=t_ep, min_similarity=30.0, limit=8
-                    )
-                except Exception:
-                    _sim_pl = {}
+                # Reuse cached comparable stats from _existing_pl instead of blocking 3.4s on GET!
+                if isinstance(_existing_pl, dict) and (
+                    _existing_pl.get("comparable_p50_ttc") is not None
+                    or _existing_pl.get("comparable_p25_ttc") is not None
+                    or _existing_pl.get("comparable_count") is not None
+                ):
+                    _sim_pl = {
+                        "price_estimation": {
+                            "p25_mad": _existing_pl.get("comparable_p25_ttc"),
+                            "median_mad": _existing_pl.get("comparable_p50_ttc"),
+                            "p75_mad": _existing_pl.get("comparable_p75_ttc"),
+                            "sample_size": int(_existing_pl.get("comparable_count") or 0),
+                        }
+                    }
+                else:
+                    try:
+                        _sim_pl = await AwardSimilarityEngine.find_similar_awards(
+                            session=session, tender=t_ep, min_similarity=30.0, limit=8
+                        )
+                    except Exception:
+                        _sim_pl = {}
                 pricing_limits = compute_pricing_limits(
                     source_type=str(getattr(t_ep, "source_type", "ao") or "ao"),
                     title=str(getattr(t_ep, "title", None) or ""),
@@ -2031,10 +2052,11 @@ async def get_ai_v3_report(
             try:
                 from src.engine.v3.reconcile import compute_stale_sections, detect_db_sync_suggestions
 
-                _dce_txt_chk = ""
-                if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao":
-                    _tp_chk = Path("data/attachments/extracted") / f"{int(portal_id)}.txt"
-                    _dce_txt_chk = _tp_chk.read_text(encoding="utf-8", errors="ignore") if _tp_chk.exists() else ""
+                _dce_txt_chk = (
+                    _read_extracted_dce_once()
+                    if (getattr(t_ep, "source_type", "bdc") or "bdc").lower() == "ao"
+                    else ""
+                )
                 db_sync_suggestions = detect_db_sync_suggestions(
                     ao_det,
                     (run_row.result_json if run_row and isinstance(run_row.result_json, dict) else {"pricing_limits": pricing_limits}),

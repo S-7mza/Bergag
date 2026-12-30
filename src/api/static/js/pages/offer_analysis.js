@@ -212,18 +212,20 @@ function offerAnalysisPage(portalId) {
                 const reportUrl = this.selectedMode
                     ? `/api/tenders/${this.portalId}/ai-v3/report?mode=${encodeURIComponent(this.selectedMode)}`
                     : `/api/tenders/${this.portalId}/ai-v3/report`;
-                const [tenderRes, reportRes, statusRes, briefRes, histRes] = await Promise.all([
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}`).catch(() => null),
+                const histPromise = window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/history`).catch(() => null);
+                const [tenderRes, reportRes, statusRes, briefRes] = await Promise.all([
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}?fast=true`).catch(() => null),
                     window.BergagAPI.get(reportUrl).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-auto/status`).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-brief`).catch(() => null),
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/history`).catch(() => null),
                 ]);
 
-                if (histRes && histRes.ok) {
-                    const hd = await histRes.json();
-                    this.versionHistory = Array.isArray(hd?.versions) ? hd.versions : [];
-                }
+                histPromise.then(async (histRes) => {
+                    if (histRes && histRes.ok) {
+                        const hd = await histRes.json();
+                        this.versionHistory = Array.isArray(hd?.versions) ? hd.versions : [];
+                    }
+                }).catch(() => {});
                 this.loadPriceEvidence();
 
                 if (tenderRes && tenderRes.ok) {
