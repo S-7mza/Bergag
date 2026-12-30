@@ -282,6 +282,52 @@ SEO_SECTORS: List[Dict[str, Any]] = [
             {"q": "Comment suivre les renouvellements de flotte publique ?", "a": "Le Radar Acheteurs identifie les entités publiques ayant déjà attribué des marchés véhicules afin d'anticiper les prochains lancements."},
         ],
     },
+    {
+        "slug": "communication-event",
+        "signup_sector_id": "communication_event",
+        "icon": "🎬",
+        "name": "Communication, Impression & Événementiel",
+        "short_label": "Comm & Événementiel",
+        "h1": "Appels d'offres Communication, Impression & Événementiel",
+        "title": "Appels d'offres Impression & Événementiel | Mostachar",
+        "description": "Alertes appels d'offres et bons de commande impression, tirage, audiovisuel, sonorisation, stands et événementiel au Maroc.",
+        "intro": "Les ministères, universités, agences publiques et collectivités territoriales lancent continuellement des bons de commande et appels d'offres en impression, reprographie, production audiovisuelle, sonorisation, éclairage et organisation d'événements.",
+        "query_terms": ["impression", "imprimerie", "audiovisuel", "événement", "sonorisation", "photographie", "communication", "signalétique"],
+        "typical_types": [
+            "Prestations d'impression, tirage, reliure, affiches et supports institutionnels",
+            "Organisation de conférences, séminaires, salons, stands et forums",
+            "Production audiovisuelle, capsules vidéo, sonorisation, écrans LED et lumière",
+            "Signalétique, badges, drapeaux, kakémonos et goodies événementiels",
+        ],
+        "faqs": [
+            {"q": "Les marchés d'impression et d'événementiel passent-ils souvent en BDC ?", "a": "Oui, une grande partie des prestations d'impression, photographie, badges et petits événements sont lancées par bon de commande (Art. 91) avec des délais de réponse très courts."},
+            {"q": "Quels éléments techniques faut-il vérifier dans le CPS impression/événementiel ?", "a": "Grammage papier, finitions, quantités exactes, délais de livraison sur site, montage/démontage et présence d'un technicien son/lumière."},
+            {"q": "Comment estimer ses tarifs face aux agences concurrentes ?", "a": "Mostachar centralise les prix attribués historiques pour vous permettre de positionner vos prix unitaires avec précision."},
+        ],
+    },
+    {
+        "slug": "hotellerie-restauration",
+        "signup_sector_id": "communication_event",
+        "icon": "🍽️",
+        "name": "Hôtellerie, Restauration & Traiteur",
+        "short_label": "Hôtellerie & Traiteur",
+        "h1": "Bons de commande Hôtellerie, Restauration & Traiteur",
+        "title": "Bons de commande Restauration & Hôtellerie | Mostachar",
+        "description": "Suivez les bons de commande et appels d'offres restauration, traiteur, pauses-café, hébergement et réceptions publiques au Maroc.",
+        "intro": "Les prestations d'hôtellerie, d'hébergement, de réception, de pauses-café et de restauration collective ou événementielle représentent l'un des plus forts volumes de bons de commande (Annexe 4) sur marchespublics.gov.ma.",
+        "query_terms": ["restauration", "traiteur", "hôtellerie", "hébergement", "réception", "pause-café", "repas", "buffet"],
+        "typical_types": [
+            "Prestations de restauration, déjeuners, dîners et pauses-café pour séminaires",
+            "Hébergement hôtelier et location de salles de réunion et conférences",
+            "Services traiteur pour réceptions officielles et journées d'études",
+            "Restauration collective pour internats, campus, centres et établissements",
+        ],
+        "faqs": [
+            {"q": "Pourquoi les traiteurs et hôtels ont-ils intérêt à automatiser la veille BDC ?", "a": "Les avis d'achat en restauration et hébergement sont publiés tout au long de l'année avec des délais courts (souvent 48h). Une alerte ciblée par ville évite de manquer des prestations locales rentables."},
+            {"q": "Quelles exigences sanitaires ou administratives sont courantes ?", "a": "Autorisation/agrément ONSSA selon la prestation, attestation CNSS et régularité fiscale à jour, ainsi que la capacité d'accueil et la proximité géographique."},
+            {"q": "Puis-je filtrer uniquement ma ville (Rabat, Casablanca, Marrakech, Tanger) ?", "a": "Oui, Mostachar filtre les consultations par ville et région afin de ne recevoir que les réceptions et séminaires dans votre zone."},
+        ],
+    },
 ]
 
 _SECTOR_BY_SLUG = {s["slug"]: s for s in SEO_SECTORS}
@@ -697,6 +743,86 @@ AR_PAGES: Dict[str, Dict[str, Any]] = {
 # Helpers used by sitemap.xml, robots.txt & llms.txt in src/api/main.py
 # ---------------------------------------------------------------------------
 
+AR_GUIDES: List[Dict[str, Any]] = [
+    {
+        "slug": "bons-de-commande-article-91",
+        "fr_slug": "bons-de-commande-article-91",
+        "title": "سندات الطلب بالمغرب (المادة 91) : السقف والآجال | مستشار",
+        "description": "دليل عملي حول سندات الطلب في الصفقات العمومية بالمغرب حسب المادة 91 من المرسوم 2-22-431: سقف 500 ألف درهم وآجال 48 ساعة.",
+        "h1": "سندات الطلب بالمغرب (المادة 91): السقف القانوني وآجال 48 ساعة وكيفية الفوز بها",
+        "kicker": "سندات الطلب (BDC)",
+        "reading_time": "6 دقائق",
+        "updated_at": "2026-12-30",
+        "lead": "تُعد سندات الطلب من أهم فرص الشراء العمومي للمقاولات الصغرى والمتوسطة بالمغرب. رفع المرسوم رقم 2-22-431 سقفها السنوي وفرض نشر إعلانات الشراء إلكترونياً على بوابة marchespublics.gov.ma بآجال قصيرة تتطلب يقظة يومية.",
+        "sections": [
+            {
+                "heading": "1. سقف 500,000 درهم مع احتساب الرسوم (المادة 91)",
+                "paragraphs": [
+                    "ينظم المرسوم رقم 2-22-431 اللجوء إلى سندات الطلب في حدود سقف سنوي يصل إلى 500,000 درهم مع احتساب الرسوم (TTC) حسب طبيعة الأعمال المحددة في الملحق رقم 4 وحسب الآمر بالصرف والسنة المالية.",
+                    "يتيح تتبع تاريخ المشتري العمومي (رادار المشترين في Mostachar) معرفة الإدارات النشيطة والاحتياجات المتكررة دون إضاعة الوقت في البحث اليدوي.",
+                ],
+            },
+            {
+                "heading": "2. إشهار إلكتروني بآجال قصيرة (48 ساعة)",
+                "paragraphs": [
+                    "يتم نشر إعلان الشراء بسند الطلب على البوابة المغربية للصفقات العمومية لتلقي بيانات الأثمان المتنافسة إلكترونياً، وغالباً ما تكون المدة الزمنية قصيرة (قد تبدأ من 48 ساعة عمل)، ما يجعل التنبيه الفوري عاملاً حاسماً.",
+                ],
+            },
+            {
+                "heading": "3. كيف تجهز عرض ثمن تنافسي ومربح؟",
+                "paragraphs": [
+                    "تحقق بدقة من المواصفات التقنية، مكان وآجال التسليم، التكاليف الإضافية (النقل، التركيب، الضمان)، واحتساب الضريبة على القيمة المضافة، ثم قارن أثمانك مع الأسعار الممنوحة سابقاً في السوق المغربية.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "ما هو السقف السنوي لسندات الطلب في المغرب؟", "a": "حدد المرسوم رقم 2-22-431 سقف 500,000 درهم TTC سنوياً حسب الآمر بالصرف ونوع الأعمال المدرجة في الملحق 4 (معلومات استرشادية — لا تُعد استشارة قانونية)."},
+            {"q": "هل يتطلب سند الطلب ضماناً مؤقتاً؟", "a": "بصفة عامة، تخضع سندات الطلب لمسطرة مبسطة دون ضمان مؤقت، لكن يُنصح دائماً بمراجعة شروط كل إعلان شراء على حدة."},
+            {"q": "كيف أتجنب تفويت سندات الطلب ذات أجل 48 ساعة؟", "a": "عبر تفعيل التنبيهات اليومية الموجهة حسب القطاع والمدينة في Mostachar للتوصل بالفرص فور نشرها."},
+        ],
+    },
+    {
+        "slug": "resultats-marches-publics",
+        "fr_slug": "marchespublics-gov-ma-mode-emploi",
+        "title": "نتائج الصفقات العمومية ومحاضر فتح الأظرفة بالمغرب | مستشار",
+        "description": "كيفية تتبع نتائج الصفقات العمومية، محاضر فتح الأظرفة، إعلانات الإسناد والأسعار الممنوحة على marchespublics.gov.ma.",
+        "h1": "نتائج الصفقات العمومية بالمغرب: كيف تقرأ محاضر فتح الأظرفة والأسعار الممنوحة",
+        "kicker": "النتائج والمنافسة",
+        "reading_time": "5 دقائق",
+        "updated_at": "2026-12-30",
+        "lead": "نشر نتائج الصفقات العمومية ومستخرجات محاضر فتح الأظرفة على البوابة الرسمية (marchespublics.gov.ma) يمثل كنزاً من المعطيات التجارية لفهم أسعار المنافسين وبناء عروض أكثر دقة.",
+        "sections": [
+            {
+                "heading": "1. ماذا تتضمن محاضر فتح الأظرفة وإعلانات الإسناد؟",
+                "paragraphs": [
+                    "تُظهر مستخرجات المحاضر لائحة المتنافسين، العروض المقبولة أو المستبعدة، المبالغ المالية المقترحة، والشركة التي تم إسناد الصفقة إليها مع المبلغ النهائي الممنوح.",
+                ],
+            },
+            {
+                "heading": "2. كيف تستثمر تاريخ الأسعار الممنوحة في تسعيرك القادم؟",
+                "paragraphs": [
+                    "بدل التسعير العشوائي، تمنحك مقارنة أثمانك الوحدوية (BPDE) بالأسعار الممنوحة سابقاً في نفس القطاع والجهة صورة واقعية عن مستوى المنافسة، وتساعدك على تفادي خطر العرض المنخفض بصفة غير عادية.",
+                ],
+            },
+            {
+                "heading": "3. اختصار الوقت مع Mostachar",
+                "paragraphs": [
+                    "تجمع منصة Mostachar مئات الآلاف من نتائج الإسناد التاريخية وآلاف المشترين العموميين في لوحة تحليل واضحة تساعدك على اتخاذ قرار المشاركة والتسعير بسرعة.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "أين تُنشر نتائج الصفقات العمومية رسمياً في المغرب؟", "a": "تُنشر رسمياً على البوابة المغربية للصفقات العمومية (marchespublics.gov.ma) التي تديرها الخزينة العامة للمملكة (TGR)."},
+            {"q": "هل يمكنني معرفة المنافسين الذين يفوزون بصفقات قطاعي؟", "a": "نعم، تتيح بيانات الإسناد العمومية ورادار المنافسين في Mostachar رصد أبرز الفاعلين والأسعار المرجعية في قطاع نشاطك."},
+            {"q": "هل هذه المعلومات تُعد استشارة قانونية؟", "a": "لا، جميع المعطيات استرشادية ولا تُعد استشارة قانونية. يُرجى دائماً الرجوع إلى البوابة الرسمية والوثائق الأصلية."},
+        ],
+    },
+]
+
+_AR_GUIDE_BY_SLUG = {g["slug"]: g for g in AR_GUIDES}
+_FR_TO_AR_GUIDE = {g["fr_slug"]: g["slug"] for g in AR_GUIDES}
+
+
 def get_sitemap_entries() -> List[Dict[str, Any]]:
     """Return all canonical public URLs with optional hreflang alternates."""
     entries: List[Dict[str, Any]] = [
@@ -718,7 +844,23 @@ def get_sitemap_entries() -> List[Dict[str, Any]]:
         lm = cached[1].get("latest_date") if cached else SITEMAP_LASTMOD
         entries.append({"loc": f"{CANONICAL_BASE}/secteurs/{s['slug']}", "lastmod": lm})
     for g in SEO_GUIDES:
-        entries.append({"loc": f"{CANONICAL_BASE}/guides/{g['slug']}", "lastmod": g.get("updated_at") or SITEMAP_LASTMOD})
+        item: Dict[str, Any] = {"loc": f"{CANONICAL_BASE}/guides/{g['slug']}", "lastmod": g.get("updated_at") or SITEMAP_LASTMOD}
+        ar_slug = _FR_TO_AR_GUIDE.get(g["slug"])
+        if ar_slug:
+            item["alternates"] = [
+                ("fr-MA", f"{CANONICAL_BASE}/guides/{g['slug']}"),
+                ("ar-MA", f"{CANONICAL_BASE}/ar/guides/{ar_slug}"),
+                ("x-default", f"{CANONICAL_BASE}/guides/{g['slug']}"),
+            ]
+        entries.append(item)
+    for ag in AR_GUIDES:
+        fr_url = f"{CANONICAL_BASE}/guides/{ag['fr_slug']}"
+        ar_url = f"{CANONICAL_BASE}/ar/guides/{ag['slug']}"
+        entries.append({
+            "loc": ar_url,
+            "lastmod": ag.get("updated_at") or SITEMAP_LASTMOD,
+            "alternates": [("fr-MA", fr_url), ("ar-MA", ar_url), ("x-default", fr_url)],
+        })
     return entries
 
 
@@ -729,9 +871,10 @@ def get_llms_extra_lines() -> List[str]:
         "## Version Arabe (ar-MA)",
         "- [الصفحة الرئيسية](https://mostachar.ma/ar/): تتبع الصفقات العمومية وطلبات العروض وسندات الطلب بالمغرب.",
         "- [المميزات](https://mostachar.ma/ar/decouvrir): تنبيهات، أسعار ممنوحة ورادار المشترين.",
-        "",
-        "## Secteurs couverts",
     ]
+    for ag in AR_GUIDES:
+        lines.append(f"- [{ag['title']}]({CANONICAL_BASE}/ar/guides/{ag['slug']}): {ag['description']}")
+    lines.extend(["", "## Secteurs couverts"])
     for s in SEO_SECTORS:
         lines.append(f"- [{s['name']}]({CANONICAL_BASE}/secteurs/{s['slug']}): {s['description']}")
     lines.append("")
@@ -872,10 +1015,31 @@ async def seo_guide_detail(request: Request, slug: str):
     ]
     if guide.get("faqs"):
         schemas.append(_faq_schema(guide["faqs"]))
+    has_oab_calc = slug == "offre-anormalement-basse-article-44"
+    if has_oab_calc:
+        schemas.append({
+            "@context": "https://schema.org",
+            "@type": "WebApplication",
+            "name": "Calculateur Offre Anormalement Basse & Prix de Référence (Art. 44 Maroc)",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "url": canonical,
+            "inLanguage": "fr-MA",
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "MAD"},
+        })
+    hreflangs: List[Tuple[str, str]] = []
+    ar_slug = _FR_TO_AR_GUIDE.get(slug)
+    if ar_slug:
+        hreflangs = [
+            ("fr-MA", canonical),
+            ("ar-MA", f"{CANONICAL_BASE}/ar/guides/{ar_slug}"),
+            ("x-default", canonical),
+        ]
     ctx = _base_ctx(
         title=guide["title"],
         description=guide["description"],
         canonical_url=canonical,
+        hreflangs=hreflangs,
         schemas=schemas,
         active_section="guides",
     )
@@ -885,6 +1049,7 @@ async def seo_guide_detail(request: Request, slug: str):
     ctx.update({
         "guide": guide,
         "other_guides": other_guides,
+        "has_oab_calculator": has_oab_calc,
     })
     return templates.TemplateResponse(request, "pages/seo/guide_detail.html", ctx)
 
@@ -892,6 +1057,58 @@ async def seo_guide_detail(request: Request, slug: str):
 @router.get("/ar/", response_class=HTMLResponse)
 async def seo_ar_home(request: Request):
     return _render_ar_page(request, "")
+
+
+@router.get("/ar/guides/{slug}", response_class=HTMLResponse)
+async def seo_ar_guide_detail(request: Request, slug: str):
+    guide = _AR_GUIDE_BY_SLUG.get(slug)
+    if not guide:
+        raise HTTPException(status_code=404, detail="الدليل غير موجود")
+    canonical = f"{CANONICAL_BASE}/ar/guides/{slug}"
+    fr_url = f"{CANONICAL_BASE}/guides/{guide['fr_slug']}"
+    schemas = [
+        _breadcrumb_schema([
+            ("الرئيسية", f"{CANONICAL_BASE}/ar/"),
+            (guide["kicker"], canonical),
+        ]),
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": guide["h1"],
+            "description": guide["description"],
+            "image": [f"{CANONICAL_BASE}/og-image.png"],
+            "dateModified": guide["updated_at"],
+            "datePublished": guide["updated_at"],
+            "inLanguage": "ar-MA",
+            "mainEntityOfPage": canonical,
+            "author": {"@type": "Organization", "name": "Mostachar (NexenFlow)"},
+            "publisher": {
+                "@type": "Organization",
+                "name": "Mostachar",
+                "url": f"{CANONICAL_BASE}/",
+                "logo": {"@type": "ImageObject", "url": f"{CANONICAL_BASE}/static/icons/icon-512.png"},
+            },
+        },
+    ]
+    if guide.get("faqs"):
+        schemas.append(_faq_schema(guide["faqs"]))
+    ctx = _base_ctx(
+        title=guide["title"],
+        description=guide["description"],
+        canonical_url=canonical,
+        html_lang="ar",
+        html_dir="rtl",
+        og_locale="ar_MA",
+        hreflangs=[("fr-MA", fr_url), ("ar-MA", canonical), ("x-default", fr_url)],
+        schemas=schemas,
+        active_section="ar",
+    )
+    ctx.update({
+        "guide": guide,
+        "fr_url": fr_url,
+        "other_ar_guides": [g for g in AR_GUIDES if g["slug"] != slug],
+    })
+    return templates.TemplateResponse(request, "pages/seo/ar_guide_detail.html", ctx)
 
 
 @router.get("/ar/{subpath}", response_class=HTMLResponse)
@@ -941,5 +1158,5 @@ def _render_ar_page(request: Request, key: str) -> HTMLResponse:
         schemas=schemas,
         active_section="ar",
     )
-    ctx.update({"page": page, "fr_url": fr_url, "sectors": SEO_SECTORS[:6]})
+    ctx.update({"page": page, "fr_url": fr_url, "sectors": SEO_SECTORS[:6], "ar_guides": AR_GUIDES})
     return templates.TemplateResponse(request, "pages/seo/ar_page.html", ctx)

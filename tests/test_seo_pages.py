@@ -186,3 +186,44 @@ def test_phase_a_redirects_favicon_indexnow_and_rich_results_gates(client):
     assert '"ContactPoint"' in home_html
     assert 'href="/ar/"' in home_html
 
+
+def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
+    # 2 new high-volume DB sectors
+    for slug in ("communication-event", "hotellerie-restauration"):
+        r = client.get(f"/secteurs/{slug}")
+        assert r.status_code == 200
+        assert f"https://mostachar.ma/secteurs/{slug}" in r.text
+        assert LEGAL_NOTICE in r.text
+
+    # Art. 44 interactive OAB & Prix de Référence calculator + WebApplication schema
+    r_oab = client.get("/guides/offre-anormalement-basse-article-44")
+    assert r_oab.status_code == 200
+    assert 'id="calculateur-oab"' in r_oab.text
+    assert '"WebApplication"' in r_oab.text
+    assert LEGAL_NOTICE in r_oab.text
+
+    # 2 Arabic pillar guides with reciprocal hreflang & Article image
+    for ar_slug, fr_slug in (
+        ("bons-de-commande-article-91", "bons-de-commande-article-91"),
+        ("resultats-marches-publics", "marchespublics-gov-ma-mode-emploi"),
+    ):
+        r_ar = client.get(f"/ar/guides/{ar_slug}")
+        assert r_ar.status_code == 200
+        assert 'lang="ar" dir="rtl"' in r_ar.text
+        assert '"image": ["https://mostachar.ma/og-image.png"]' in r_ar.text
+        assert f'hreflang="fr-MA" href="https://mostachar.ma/guides/{fr_slug}"' in r_ar.text
+        assert LEGAL_NOTICE in r_ar.text
+
+        r_fr = client.get(f"/guides/{fr_slug}")
+        assert r_fr.status_code == 200
+        assert f'hreflang="ar-MA" href="https://mostachar.ma/ar/guides/{ar_slug}"' in r_fr.text
+
+    assert client.get("/ar/guides/inexistant").status_code == 404
+
+    sm = client.get("/sitemap.xml").text
+    assert "<loc>https://mostachar.ma/secteurs/communication-event</loc>" in sm
+    assert "<loc>https://mostachar.ma/secteurs/hotellerie-restauration</loc>" in sm
+    assert "<loc>https://mostachar.ma/ar/guides/bons-de-commande-article-91</loc>" in sm
+    assert "<loc>https://mostachar.ma/ar/guides/resultats-marches-publics</loc>" in sm
+
+

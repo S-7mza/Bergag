@@ -21,6 +21,98 @@
         </div>
     </header>
 
+    {% if has_oab_calculator %}
+    <section id="calculateur-oab" class="rounded-2xl bg-white border-2 border-emerald-500/40 p-6 space-y-5 shadow-sm">
+        <div class="space-y-1">
+            <div class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">Outil gratuit · Art. 44 Décret 2-22-431</div>
+            <h2 class="text-xl font-extrabold text-slate-900">Calculateur indicatif : Offre Anormalement Basse &amp; Prix de Référence</h2>
+            <p class="text-xs text-slate-600">Estimez instantanément les seuils indicatifs (-20 % travaux, -25 % fournitures/services, +20 % offre excessive) et le prix de référence moyen.</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="space-y-1">
+                <label for="oab-type" class="block text-xs font-bold text-slate-800">Nature du marché</label>
+                <select id="oab-type" class="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900">
+                    <option value="fournitures">Fournitures / Services (-25 %)</option>
+                    <option value="travaux">Travaux (-20 %)</option>
+                </select>
+            </div>
+            <div class="space-y-1">
+                <label for="oab-est" class="block text-xs font-bold text-slate-800">Estimation MO (DH TTC)</label>
+                <input id="oab-est" type="number" min="1" step="1000" value="500000" class="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 tabular-nums">
+            </div>
+            <div class="space-y-1">
+                <label for="oab-offer" class="block text-xs font-bold text-slate-800">Votre offre (DH TTC)</label>
+                <input id="oab-offer" type="number" min="1" step="1000" value="410000" class="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 tabular-nums">
+            </div>
+        </div>
+
+        <div class="space-y-1">
+            <label for="oab-peers" class="block text-xs font-bold text-slate-800">Offres concurrentes estimées (optionnel, séparées par virgule, DH TTC)</label>
+            <input id="oab-peers" type="text" placeholder="Ex: 430000, 455000, 480000" class="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 tabular-nums">
+        </div>
+
+        <div id="oab-result" class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span id="oab-badge" class="px-3 py-1 rounded-full bg-emerald-800 text-white text-xs font-extrabold">Offre dans la fourchette recevable</span>
+                <span id="oab-pct" class="font-bold text-slate-900 tabular-nums">Écart : -18,0 % vs estimation</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-700 pt-1">
+                <div>Seuil bas (OAB) : <strong id="oab-min" class="text-slate-900 tabular-nums">375 000 DH</strong></div>
+                <div>Seuil haut (+20 %) : <strong id="oab-max" class="text-slate-900 tabular-nums">600 000 DH</strong></div>
+                <div>Prix de référence : <strong id="oab-ref" class="text-slate-900 tabular-nums">455 000 DH</strong></div>
+            </div>
+            <p class="text-[11px] text-slate-500 pt-1">{{ legal_notice }}. Référez-vous toujours au RC du marché.</p>
+        </div>
+    </section>
+    <script>
+    (function () {
+        var elType = document.getElementById('oab-type');
+        var elEst = document.getElementById('oab-est');
+        var elOffer = document.getElementById('oab-offer');
+        var elPeers = document.getElementById('oab-peers');
+        var elBadge = document.getElementById('oab-badge');
+        var elPct = document.getElementById('oab-pct');
+        var elMin = document.getElementById('oab-min');
+        var elMax = document.getElementById('oab-max');
+        var elRef = document.getElementById('oab-ref');
+        function fmt(n) { return Math.round(n).toLocaleString('fr-MA') + ' DH'; }
+        function recalc() {
+            var est = parseFloat(elEst.value) || 0;
+            var offer = parseFloat(elOffer.value) || 0;
+            if (est <= 0 || offer <= 0) return;
+            var lowRatio = elType.value === 'travaux' ? 0.80 : 0.75;
+            var minVal = est * lowRatio;
+            var maxVal = est * 1.20;
+            var pct = ((offer - est) / est) * 100;
+            elMin.textContent = fmt(minVal);
+            elMax.textContent = fmt(maxVal);
+            elPct.textContent = 'Écart : ' + (pct >= 0 ? '+' : '') + pct.toFixed(1).replace('.', ',') + ' % vs estimation';
+            if (offer < minVal) {
+                elBadge.textContent = 'Risque d\u2019offre anormalement basse';
+                elBadge.className = 'px-3 py-1 rounded-full bg-rose-700 text-white text-xs font-extrabold';
+            } else if (offer > maxVal) {
+                elBadge.textContent = 'Risque d\u2019offre excessive (> +20 %)';
+                elBadge.className = 'px-3 py-1 rounded-full bg-amber-700 text-white text-xs font-extrabold';
+            } else {
+                elBadge.textContent = 'Offre dans la fourchette recevable';
+                elBadge.className = 'px-3 py-1 rounded-full bg-emerald-800 text-white text-xs font-extrabold';
+            }
+            var rawPeers = (elPeers.value || '').split(/[;,]/).map(function (s) { return parseFloat(s.trim()); }).filter(function (v) { return !isNaN(v) && v >= minVal && v <= maxVal; });
+            if (offer >= minVal && offer <= maxVal) rawPeers.push(offer);
+            if (rawPeers.length > 0) {
+                var avg = rawPeers.reduce(function (a, b) { return a + b; }, 0) / rawPeers.length;
+                elRef.textContent = fmt((est + avg) / 2);
+            } else {
+                elRef.textContent = '— (aucune offre recevable)';
+            }
+        }
+        [elType, elEst, elOffer, elPeers].forEach(function (el) { el.addEventListener('input', recalc); el.addEventListener('change', recalc); });
+        recalc();
+    })();
+    </script>
+    {% endif %}
+
     <div class="space-y-6">
         {% for sec in guide.sections %}
         <section class="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
