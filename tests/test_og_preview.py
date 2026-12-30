@@ -38,7 +38,7 @@ def test_default_dashboard_og_tags_and_image(client):
         )
         assert res.status_code == 200
         assert '<link rel="canonical" href="https://mostachar.ma/" />' in res.text
-        assert '<meta property="og:title" content="Mostachar — Veille Marchés Publics Maroc (BDC &amp; Appels d\'Offres)" />' in res.text
+        assert '<meta property="og:title" content="Mostachar — Appels d\'Offres &amp; Bons de Commande Maroc" />' in res.text
         assert '<meta property="og:image" content="https://mostachar.ma/og-image.png" />' in res.text
         assert '<meta property="og:url" content="https://mostachar.ma/" />' in res.text
         assert '<meta name="twitter:card" content="summary_large_image" />' in res.text

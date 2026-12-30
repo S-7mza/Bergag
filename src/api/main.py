@@ -590,24 +590,24 @@ async def robots_txt(request: Request) -> Response:
 async def llms_txt() -> Response:
     """Concise Markdown site summary for AI search engines and agentic browsers (llmstxt.org)."""
     body = "\n".join([
-        "# Mostachar — Veille Marchés Publics Maroc",
+        "# Mostachar — Appels d'Offres & Bons de Commande Maroc",
         "",
-        "> Plateforme intelligente éditée par NexenFlow pour identifier, analyser et préparer",
-        "> les réponses aux marchés publics au Maroc : Bons de commande (BDC, Décret 2-22-431 Art. 91)",
-        "> et Appels d'offres (AO) issus de marchespublics.gov.ma.",
+        "> Plateforme éditée par NexenFlow pour recevoir des alertes par secteur, consulter",
+        "> les résultats et prix attribués et préparer les dossiers de réponse aux marchés publics",
+        "> au Maroc (appels d'offres ouverts et bons de commande issus de marchespublics.gov.ma).",
         "",
         "## Pages principales",
-        "- [Accueil & Aperçu par secteur](https://mostachar.ma/): Connexion et démonstration interactive d'offres ciblées par secteur.",
-        "- [Découvrir Mostachar](https://mostachar.ma/decouvrir): Fonctionnalités, scoring multi-profils, Radar Acheteurs & Concurrents, préparation de dossier, tarifs et FAQ.",
-        "- [Contact commercial](https://mostachar.ma/contact): Démonstration B2B, devis entreprise et accompagnement au Maroc (contact@mostachar.ma).",
-        "- [Inscription gratuite](https://mostachar.ma/inscription): Création de compte et essai gratuit de 30 jours sans carte bancaire.",
+        "- [Accueil & Aperçu par secteur](https://mostachar.ma/): Connexion et démonstration interactive d'offres adaptées à votre secteur.",
+        "- [Alertes & Fonctionnalités](https://mostachar.ma/decouvrir): Alertes quotidiennes, historique des acheteurs, prix attribués, cahier des charges (CPS), préparation de dossier, tarifs et FAQ.",
+        "- [Contact & Démonstration](https://mostachar.ma/contact): Démonstration gratuite, devis entreprise et accompagnement au Maroc (contact@mostachar.ma).",
+        "- [Essai gratuit 30 jours](https://mostachar.ma/inscription): Création de compte sans carte bancaire.",
         "- [Conditions d'utilisation](https://mostachar.ma/conditions): Cadre légal et conditions du service.",
         "- [Confidentialité](https://mostachar.ma/confidentialite): Cloisonnement des données et protection des chiffrages clients.",
         "",
         "## Langues & Zone",
         "- Langues : Français (fr-MA), Arabe (ar-MA)",
         "- Zone couverte : Maroc (MA)",
-        "- Cadre réglementaire : Décret n° 2-22-431 relatif aux marchés publics",
+        "- Référence réglementaire : Décret n° 2-22-431 relatif aux marchés publics (Art. 91 pour les bons de commande)",
     ])
     return Response(
         content=body,
