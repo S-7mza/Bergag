@@ -2747,6 +2747,9 @@
     scrollToBottom(msg.role === "user");
   }
 
+  let agentDisabledReason = null;
+  let lastThreadErrorMessage = null;
+
   async function loadHealth() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6000);
@@ -2763,6 +2766,7 @@
       }
       const data = await res.json();
       const ok = data.status === "ready";
+      agentDisabledReason = data.reason === "AGENT_DISABLED" ? "AGENT_DISABLED" : null;
       setStatus(ok ? "ready" : "error", ok ? "Prêt" : "Indisponible");
       const voiceBtn = document.getElementById("bergag-agent-voice-btn");
       if (voiceBtn && data.live_voice_enabled === false) {
@@ -2893,6 +2897,11 @@
 
   async function ensureThread(forceNew = false) {
     if (threadId && !forceNew) return threadId;
+    lastThreadErrorMessage = null;
+    if (agentDisabledReason === "AGENT_DISABLED") {
+      lastThreadErrorMessage = "L'assistant Mostachar n'est pas encore activé pour cet espace.";
+      return null;
+    }
     let effPid = portalId;
     if (!effPid && isSupportingPage(location.pathname)) {
       try {
@@ -2910,7 +2919,16 @@
         active_profile_slug: activeProfileSlug || null,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 403) agentDisabledReason = "AGENT_DISABLED";
+      try {
+        const errBody = await res.json();
+        if (errBody && typeof errBody.detail === "string" && errBody.detail.trim()) {
+          lastThreadErrorMessage = errBody.detail.trim();
+        }
+      } catch {}
+      return null;
+    }
     const t = await res.json();
     threadId = t?.thread?.id || t?.id || null;
     if (threadId) {
@@ -3667,7 +3685,11 @@
 
     const tid = await ensureThread();
     if (!tid) {
-      appendErrorCard({ code: "INTERNAL", retryable: false, message: "Impossible d'ouvrir la conversation." });
+      appendErrorCard({
+        code: agentDisabledReason === "AGENT_DISABLED" ? "AGENT_DISABLED" : "INTERNAL",
+        retryable: false,
+        message: lastThreadErrorMessage || "Impossible d'ouvrir la conversation.",
+      });
       return;
     }
 

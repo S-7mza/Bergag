@@ -57,8 +57,8 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "v3_max_output_tokens_stage2": 4000,
     "legal_verification_date": "2026-12-20",
     "ev_multiple": 1.0,
-    # Mostachar AO/BDC Expert Agent feature flags (Slice 1A — default OFF until evals pass)
-    "agent_enabled": False,
+    # Mostachar AO/BDC Expert Agent feature flags
+    "agent_enabled": True,
     "agent_enabled_tenants": [],
     "agent_gate_model": "gemini-3.5-flash-lite",
     "agent_answer_model": "gemini-3.5-flash-lite",

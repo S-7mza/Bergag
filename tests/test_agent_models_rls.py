@@ -53,7 +53,7 @@ def _parse_migration_032_constants() -> dict:
 
 
 def test_agent_runtime_config_defaults():
-    assert DEFAULT_AI_RUNTIME_CONFIG["agent_enabled"] is False
+    assert DEFAULT_AI_RUNTIME_CONFIG["agent_enabled"] is True
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_enabled_tenants"] == []
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_gate_model"]
     assert DEFAULT_AI_RUNTIME_CONFIG["agent_answer_model"]
