@@ -49,6 +49,13 @@ catalog:
       - "table d'opération"
       - "autoclave"
       - "stérilisateur"
+      - "instrumentation médico-technique"
+      - "instrumentation medico-technique"
+      - "automate d'immunologie"
+      - "automate d'analyse"
+      - "automate d'hématologie"
+      - "automate de biochimie"
+      - "immunologie"
     synonyms_ar:
       - "تجهيزات طبية"
       - "تخطيط القلب"
@@ -100,6 +107,12 @@ catalog:
     weight: 2.5
     synonyms_fr:
       - "consommable médical"
+      - "fongible médical"
+      - "fongibles médicaux"
+      - "fongible de laboratoire"
+      - "fongibles de laboratoire"
+      - "consommable de laboratoire"
+      - "consommables de laboratoire"
       - "pansement"
       - "compresse"
       - "gants d'examen"
@@ -130,7 +143,7 @@ catalog:
     technical_keywords:
       - "stérile"
       - "latex"
-      - "sans poudre"
+      - "gants sans poudre"
       - "usage unique"
 
   - id: "medicaments-pharma"
@@ -197,7 +210,11 @@ negative_constraints:
     - "éclairage public"
     - "vidéosurveillance"
     - "caméra ip"
-    - "imprimante"
+    - "imprimante laser"
+    - "imprimante multifonction"
+    - "imprimante de bureau"
+    - "imprimantes laser"
+    - "imprimantes multifonctions"
     - "toner"
     - "photocopieur"
     - "serveur informatique"
@@ -233,6 +250,9 @@ negative_constraints:
     - "couture"
     - "filature"
     - "mercerie"
+    - "extincteur"
+    - "extincteurs"
+    - "extinction incendie"
   disallowed_buyer_types: []
 
 scoring_weights:

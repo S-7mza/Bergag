@@ -74,3 +74,74 @@ def test_real_medical_needle_tender_still_matches_medical_pharma():
     diag = AIAvisDiagnostician._diagnose_for_profile(tender, profile)
     assert diag.verdict in ("CONSIDER", "GO")
     assert diag.matching_rate >= 60.0
+
+
+def test_fire_extinguisher_437202_is_rejected():
+    profile = _load_medical()
+    tender = {
+        "title": "Recharge et Entretien des extincteurs installés dans les établissements de formation",
+        "buyer_name": "OFPPT",
+        "main_category": "Fournitures",
+        "line_items": [
+            {"designation": "Extincteur à poudre ABC 6kg sans poudre agglomérée", "technical_specs": ""},
+        ],
+    }
+    passed, veto_reason, _ = LexicalMatcher.evaluate(_blob(tender), profile)
+    assert passed is False
+    assert veto_reason
+    diag = AIAvisDiagnostician._diagnose_for_profile(tender, profile)
+    assert diag.verdict == "NO-GO"
+    assert diag.matching_rate <= 18.0
+
+
+def test_hospital_immunology_lab_and_medtech_tenders_are_kept():
+    profile = _load_medical()
+    for tender in (
+        {
+            "title": "Achat d'un automate d'immunologie multiparamétrique pour l'hôpital Mohamed VI",
+            "buyer_name": "CHU",
+            "main_category": "Fournitures",
+            "line_items": [
+                {"designation": "Automate d'immunologie avec imprimante intégrée", "technical_specs": ""},
+            ],
+        },
+        {
+            "title": "Achat des fongibles de laboratoire pour l'hôpital Moulay Abdellah de Salé",
+            "buyer_name": "Hôpital",
+            "main_category": "Fournitures",
+            "line_items": [
+                {"designation": "Fongibles de laboratoire divers", "technical_specs": ""},
+            ],
+        },
+        {
+            "title": "Achat d'instrumentation médico-technique",
+            "buyer_name": "Ministère de la Santé",
+            "main_category": "Fournitures",
+            "line_items": [
+                {"designation": "Lot d'instrumentation médico-technique", "technical_specs": ""},
+            ],
+        },
+    ):
+        passed, veto, _ = LexicalMatcher.evaluate(_blob(tender), profile)
+        assert passed is True, f"Unexpected veto on {tender['title']}: {veto}"
+        diag = AIAvisDiagnostician._diagnose_for_profile(tender, profile)
+        assert diag.verdict in ("CONSIDER", "GO"), f"Unexpected NO-GO on {tender['title']}: {diag.matching_rate}"
+
+
+def test_single_body_keyword_low_coverage_is_capped():
+    profile = _load_medical()
+    tender = {
+        "title": "Fourniture d'équipements d'atelier polyvalent",
+        "buyer_name": "Association",
+        "main_category": "Fournitures",
+        "line_items": [
+            {"designation": "Gants en latex bricolage", "technical_specs": ""},
+            {"designation": "Tournevis plat", "technical_specs": ""},
+            {"designation": "Marteau de menuisier", "technical_specs": ""},
+        ],
+    }
+    diag = AIAvisDiagnostician._diagnose_for_profile(tender, profile)
+    assert diag.verdict == "NO-GO"
+    assert diag.matching_rate <= 38.0
+    assert any("1 seul mot-clé hors titre" in rf for rf in diag.red_flags_and_gaps)
+

@@ -602,6 +602,7 @@ class AIAvisDiagnostician:
         total_weight = 0.0
         top_concept = None
         top_concept_score = 0.0
+        any_title_hit = False
 
         for cat_item in catalog:
             concept = getattr(cat_item, "label", None) or getattr(cat_item, "id", "") or ""
@@ -623,6 +624,8 @@ class AIAvisDiagnostician:
                     matches_normalized_term(strip_accents(t).strip(), title_norm, title_tokens)
                     for t in hits
                 )
+                if title_hit:
+                    any_title_hit = True
                 c_score = min(100.0, (75.0 if title_hit else 55.0) + min(25.0, (len(hits) - 1) * 10.0))
                 matched_weight += weight * (c_score / 100.0)
                 sub_scores[concept] = round(c_score, 1)
@@ -655,6 +658,22 @@ class AIAvisDiagnostician:
         catalog_score = (matched_weight / total_weight) * 100.0 if total_weight > 0 else 0.0
         # Combine peak concept match + breadth + line-item coverage
         raw_rate = min(100.0, (top_concept_score * 0.55) + (catalog_score * 0.25) + (coverage_ratio * 0.20))
+
+        # Structural false-positive guard: a single unique keyword appearing ONLY in body items
+        # (never in the title) and covering <50% of line items must not inflate to CONSIDER/GO.
+        unique_hits_norm = {strip_accents(t).strip() for t in detected_terms if t and t.strip()}
+        if (
+            not any_title_hit
+            and len(unique_hits_norm) == 1
+            and item_texts
+            and coverage_ratio < 50.0
+            and raw_rate > 38.0
+        ):
+            raw_rate = 38.0
+            red_flags.append(
+                f"Correspondance faible : 1 seul mot-clé hors titre ({next(iter(unique_hits_norm))}) "
+                f"sur {items_matched}/{len(item_texts)} article(s)."
+            )
 
         if allowed_cats and category.lower() not in allowed_cats:
             raw_rate = min(raw_rate, 25.0)
