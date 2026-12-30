@@ -158,16 +158,11 @@
       </select>
 
       <div class="relative min-w-0 flex-1 flex justify-end">
-        <select id="bergag-agent-profile-select" aria-label="Profil sectoriel actif" class="hidden"></select>
-        <button type="button" id="bergag-agent-profile-btn"
-                class="hidden max-w-full inline-flex items-center gap-1 text-[11.5px] px-2.5 py-0.5 rounded-full truncate"
-                style="background: var(--chat-elevated); color: var(--chat-text); border: 1px solid var(--chat-border);">
-          <span id="bergag-agent-profile-label" class="truncate">Profil</span>
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="shrink-0"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
-        <div id="bergag-agent-profile-popover"
-             class="hidden absolute right-0 top-full mt-1 w-64 max-h-56 overflow-y-auto rounded-xl p-1.5 shadow-2xl z-50"
-             style="background: var(--chat-surface); border: 1px solid var(--chat-border);"></div>
+        <span id="bergag-agent-profile-btn"
+              class="hidden max-w-full inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full truncate"
+              style="background: var(--chat-elevated); color: var(--chat-muted); border: 1px solid var(--chat-border);">
+          <span id="bergag-agent-profile-label" class="truncate">Secteur</span>
+        </span>
       </div>
     </div>
 
@@ -488,5 +483,5 @@
 </div>
 
 <script src="/static/js/components/agent_voice_readiness.js?v=20261226d" defer></script>
-<script src="/static/js/components/agent_chat.js?v=20261230b" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261230c" defer></script>
 <script src="/static/js/components/agent_live_voice.js?v=20261230b" defer></script>

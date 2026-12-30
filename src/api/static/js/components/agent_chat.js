@@ -39,7 +39,6 @@
   const lotSelect = document.getElementById("bergag-agent-lot-select");
   const profileBtn = document.getElementById("bergag-agent-profile-btn");
   const profileLabel = document.getElementById("bergag-agent-profile-label");
-  const profilePopover = document.getElementById("bergag-agent-profile-popover");
   const sourcesToggle = document.getElementById("bergag-agent-sources-toggle");
   const sourcesBadge = document.getElementById("bergag-agent-sources-badge");
   const sourcesPanel = document.getElementById("bergag-agent-sources-panel");
@@ -2268,6 +2267,41 @@
     }, 5000);
   }
 
+  let cachedAgentProfiles = [];
+
+  function syncProfileBadgeFromApp(overrideSlug = "") {
+    if (!profileBtn || !profileLabel) return;
+    const meta = getPageContextMeta();
+    if (meta.kind === "documents" || meta.kind === "settings") {
+      profileLabel.textContent = "Entreprise (multi-secteurs)";
+      profileBtn.title = "Le Coffre Documents couvre tous les secteurs de votre entité juridique.";
+      profileBtn.classList.remove("hidden");
+      return;
+    }
+    const appSlug = (
+      overrideSlug ||
+      (window.BergagAPI && typeof window.BergagAPI.getActiveProfile === "function" ? window.BergagAPI.getActiveProfile("") : "") ||
+      ""
+    ).trim();
+    if (appSlug && appSlug !== "all") {
+      activeProfileSlug = appSlug;
+    }
+    const cur = cachedAgentProfiles.find((p) => p.slug === activeProfileSlug) || cachedAgentProfiles[0] || null;
+    const display = cur ? (cur.name || cur.slug) : activeProfileSlug;
+    if (display) {
+      profileLabel.textContent = `Secteur : ${display}`;
+      profileBtn.title = `Synchronisé avec le secteur actif de l'application (${display}).`;
+      profileBtn.classList.remove("hidden");
+    }
+  }
+
+  window.addEventListener("bergag:profile-changed", (e) => {
+    const nextSlug = String((e && e.detail && e.detail.profile_slug) || "").trim();
+    if (!nextSlug || nextSlug === "all") return;
+    activeProfileSlug = nextSlug;
+    syncProfileBadgeFromApp(nextSlug);
+  });
+
   function applyContextUpdate(ctx) {
     if (!ctx || typeof ctx !== "object") return;
     if (ctx.active_profile_slug) activeProfileSlug = ctx.active_profile_slug;
@@ -2285,8 +2319,8 @@
       startOcrPendingPoll();
     }
     if (ctx.active_profile_name && profileLabel && profileBtn) {
-      profileLabel.textContent = ctx.active_profile_name;
-      profileBtn.title = ctx.active_profile_name;
+      profileLabel.textContent = `Secteur : ${ctx.active_profile_name}`;
+      profileBtn.title = `Synchronisé avec le secteur actif (${ctx.active_profile_name}).`;
     }
   }
 
@@ -2722,34 +2756,15 @@
       const data = await res.json();
       contextLoaded = true;
       const profiles = data.profiles || [];
-      if (profiles.length && profileBtn && profileLabel && profilePopover) {
-        const meta = getPageContextMeta();
-        const def = data.active_profile_slug || data.default_profile_slug || profiles[0].slug;
-        activeProfileSlug = def;
-        const cur = profiles.find((p) => p.slug === def) || profiles[0];
-        if (meta.kind === "documents" || meta.kind === "settings") {
-          // On multi-sector Vault/Company pages, don't display a single-sector profile label as if the vault were IT-only
-          profileLabel.textContent = "Entreprise (multi-secteurs)";
-          profileBtn.title = "Le Coffre Documents couvre tous les secteurs de votre entité juridique.";
-          profileBtn.classList.remove("hidden");
-        } else {
-          profileLabel.textContent = cur.name || cur.slug;
-          profileBtn.title = `Profil actif : ${cur.name || cur.slug} (cliquez pour changer)`;
-          profileBtn.classList.remove("hidden");
-        }
-        profilePopover.innerHTML = profiles.map((p) => `
-          <button type="button" data-slug="${escapeHtml(p.slug)}"
-                  class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:opacity-90 truncate"
-                  style="color: var(--chat-text);">${escapeHtml(p.name || p.slug)}</button>
-        `).join("");
-        profilePopover.querySelectorAll("[data-slug]").forEach((b) => {
-          b.addEventListener("click", () => {
-            activeProfileSlug = b.dataset.slug;
-            profileLabel.textContent = b.textContent;
-            profileBtn.title = b.textContent;
-            profilePopover.classList.add("hidden");
-          });
-        });
+      cachedAgentProfiles = profiles;
+      if (profiles.length && profileBtn && profileLabel) {
+        // Single Source of Truth: mirror the app's active sector (fallback to user's default_profile)
+        const appSlug = (window.BergagAPI && typeof window.BergagAPI.getActiveProfile === "function"
+          ? window.BergagAPI.getActiveProfile("")
+          : "").trim();
+        const validAppSlug = appSlug && appSlug !== "all" && profiles.some((p) => p.slug === appSlug) ? appSlug : "";
+        activeProfileSlug = validAppSlug || data.active_profile_slug || data.default_profile_slug || profiles[0].slug;
+        syncProfileBadgeFromApp(activeProfileSlug);
       }
       const lots = data.lots || [];
       if (lots.length > 1 && lotSelect) {
@@ -4307,21 +4322,6 @@
   sourcesToggle?.addEventListener("click", () => sourcesPanel?.classList.toggle("hidden"));
   sourcesClose?.addEventListener("click", () => sourcesPanel?.classList.add("hidden"));
   citClose?.addEventListener("click", () => citSheet?.classList.add("hidden"));
-  profileBtn?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    profilePopover?.classList.toggle("hidden");
-  });
-  document.addEventListener("click", (e) => {
-    if (!profilePopover || profilePopover.classList.contains("hidden")) return;
-    if (!profilePopover.contains(e.target) && !profileBtn?.contains(e.target)) {
-      profilePopover.classList.add("hidden");
-    }
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && profilePopover && !profilePopover.classList.contains("hidden")) {
-      profilePopover.classList.add("hidden");
-    }
-  });
   scrollBtn?.addEventListener("click", () => scrollToBottom(true));
   msgContainer?.addEventListener("touchstart", cancelMsgScrollAnimation, { passive: true });
   msgContainer?.addEventListener("wheel", cancelMsgScrollAnimation, { passive: true });

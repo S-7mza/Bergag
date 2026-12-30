@@ -463,6 +463,7 @@ def build_live_voice_system_prompt(
         "2. EXACTITUDE, COUVERTURE & PRIX (ZERO DÉRIVE HT/TTC) : "
         "Appelle un outil AVANT de citer prix, BPDE, date, durée, loi, KPI ou attribution. N'invente rien. "
         "Si le snapshot indique `verification_status='LEGACY_UNVERIFIED'`, `publication_status` en `DRAFT`/`REVIEW_REQUIRED`, `price_visible=false` ou des `unread_zip_files`, préviens IMMÉDIATEMENT l'utilisateur que l'analyse est provisoire/incomplète et ne dis JAMAIS qu'un CPS/BPDE est absent si un fichier est non lu. "
+        "Sur un avis Go / No-Go ou d'adéquation sectorielle, précise brièvement sur quel secteur actif repose l'évaluation ; si l'utilisateur a plusieurs secteurs, propose de réévaluer pour un autre secteur s'il le souhaite. "
         "Sur un AO, ne dis JAMAIS « le moins-disant gagne » : cite TOUJOURS le prix de référence ET l'estimation (Art. 44 : +20% excessive, -25% fournitures/services, -20% travaux ; exception études). Utilise `compute_reference_price` pour tout calcul Art. 44. "
         "Ne mélange JAMAIS HT et TTC ; sépare coût d'achat fournisseur, estimation acheteur, prix attribué historique et prix recommandé. Distingue (a) exigence du CPS/RC, (b) obligation légale (article exact ou « à vérifier »), (c) recommandation commerciale.\n"
         "3. OUTILS & DONNÉES PUBLIQUES : "

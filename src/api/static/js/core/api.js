@@ -95,6 +95,9 @@ window.BergagAPI = {
         const norm = String(profileId).trim();
         this.setTenantItem('bergag_active_profile', norm);
         this.setTenantItem('bergag_selected_profile', norm);
+        try {
+            window.dispatchEvent(new CustomEvent('bergag:profile-changed', { detail: { profile_slug: norm } }));
+        } catch (_) {}
     },
 
     clearClientCaches({ keepAuth = false } = {}) {
