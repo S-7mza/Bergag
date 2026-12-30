@@ -3,8 +3,11 @@
 {% block title %}Alertes Appels d'Offres &amp; Résultats Marchés Publics | Mostachar{% endblock %}
 
 {% block og_meta %}
-<meta name="description" content="Recevez des alertes par secteur sur les appels d'offres ouverts et bons de commande au Maroc. Consultez les prix attribués, les concurrents et préparez vos dossiers depuis marchespublics.gov.ma." />
+<meta name="description" content="Alertes par secteur sur les appels d'offres et bons de commande au Maroc, prix attribués, concurrents et préparation de dossier CPS." />
 <link rel="canonical" href="https://mostachar.ma/decouvrir" />
+<link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/decouvrir" />
+<link rel="alternate" hreflang="ar-MA" href="https://mostachar.ma/ar/decouvrir" />
+<link rel="alternate" hreflang="x-default" href="https://mostachar.ma/decouvrir" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Mostachar" />
 <meta property="og:locale" content="fr_MA" />
@@ -73,6 +76,16 @@
         "text": "Le dépôt réglementaire s’effectue toujours sur le Portail Marocain des Marchés Publics officiel. Mostachar prépare vos calculs, vérifications et pièces pour vous faire gagner du temps avant le dépôt."
       }
     }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Accueil", "item": "https://mostachar.ma/" },
+    { "@type": "ListItem", "position": 2, "name": "Alertes & Fonctionnalités", "item": "https://mostachar.ma/decouvrir" }
   ]
 }
 </script>
@@ -477,6 +490,15 @@
                 <div class="text-xs text-slate-400">Mostachar, une solution NexenFlow &bull; Décret n° 2-22-431</div>
             </div>
             <div class="flex flex-wrap items-center gap-3">
+                <a href="/secteurs" class="px-4 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.06] text-xs font-semibold text-white">
+                    Secteurs
+                </a>
+                <a href="/guides" class="px-4 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.06] text-xs font-semibold text-white">
+                    Guides
+                </a>
+                <a href="/ar/decouvrir" lang="ar" class="px-4 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.06] text-xs font-semibold text-white">
+                    العربية
+                </a>
                 <a href="/contact" class="px-4 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.06] text-xs font-semibold text-white">
                     Contact commercial
                 </a>

@@ -57,11 +57,6 @@ async def redirect_tarifs():
     return RedirectResponse(url="/decouvrir#offres", status_code=302)
 
 
-@router.get("/secteurs", include_in_schema=False)
-async def redirect_secteurs():
-    return RedirectResponse(url="/decouvrir#secteurs", status_code=302)
-
-
 @router.get("/contact", response_class=HTMLResponse)
 async def contact_demo_page(request: Request):
     """Dedicated B2B Commercial Contact & Demo Request page."""

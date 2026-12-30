@@ -1,0 +1,36 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<nav aria-label="Fil d'Ariane" class="text-xs text-slate-600 mb-6 flex items-center gap-2">
+    <a href="/" class="hover:underline">Accueil</a>
+    <span>/</span>
+    <span class="font-semibold text-slate-900">Guides</span>
+</nav>
+
+<div class="max-w-3xl space-y-4 mb-10">
+    <div class="inline-flex items-center px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
+        Décret n° 2-22-431 · Ressources pratiques
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">
+        Guides pratiques des marchés publics au Maroc
+    </h1>
+    <p class="text-base text-slate-600 leading-relaxed">
+        Des guides clairs et opérationnels pour maîtriser les bons de commande (Article 91), l'offre anormalement basse (Article 44), les pièces administratives et le portail officiel <strong>marchespublics.gov.ma</strong>.
+    </p>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-10">
+    {% for g in guides %}
+    <a href="/guides/{{ g.slug }}" class="group p-6 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 shadow-sm transition-all flex flex-col gap-3">
+        <div class="flex items-center justify-between text-[11px] font-bold">
+            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">{{ g.kicker }}</span>
+            <span class="text-slate-500">{{ g.reading_time }}</span>
+        </div>
+        <h2 class="text-base font-extrabold text-slate-900 group-hover:text-emerald-800 leading-snug transition-colors">{{ g.h1 }}</h2>
+        <p class="text-xs text-slate-600 leading-relaxed flex-1">{{ g.description }}</p>
+        <span class="text-xs font-bold text-emerald-800">Lire le guide →</span>
+    </a>
+    {% endfor %}
+</div>
+
+<p class="text-xs text-slate-500">{{ legal_notice }}. Référez-vous toujours au Bulletin Officiel et au règlement de consultation (RC) de chaque marché.</p>
+{% endblock %}

@@ -1,0 +1,57 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<section class="max-w-4xl space-y-6 mb-12">
+    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
+        <span>Mostachar · مستشار</span>
+        <span>·</span>
+        <span>المغرب</span>
+    </div>
+    <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 leading-tight">
+        {{ page.h1 }}
+    </h1>
+    <p class="text-base sm:text-lg text-slate-700 leading-relaxed">{{ page.lead }}</p>
+    <div class="flex flex-wrap items-center gap-3 pt-2">
+        <a href="{{ page.primary_href }}" class="px-6 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-sm transition-colors">
+            {{ page.primary_cta }}
+        </a>
+        <a href="{{ page.secondary_href }}" class="px-5 py-3.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-900 font-bold text-sm transition-colors">
+            {{ page.secondary_cta }}
+        </a>
+    </div>
+</section>
+
+<section class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-12">
+    {% for feat in page.features %}
+    <div class="rounded-2xl bg-white border border-slate-200 p-6 space-y-2 shadow-sm">
+        <h2 class="text-base font-extrabold text-slate-900">{{ feat.title }}</h2>
+        <p class="text-sm text-slate-600 leading-relaxed">{{ feat.body }}</p>
+    </div>
+    {% endfor %}
+</section>
+
+{% if sectors %}
+<section class="mb-12 space-y-4">
+    <h2 class="text-2xl font-extrabold text-slate-900">القطاعات المغطاة (بالفرنسية)</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {% for s in sectors %}
+        <a href="/secteurs/{{ s.slug }}" lang="fr" class="p-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 text-sm font-bold text-slate-900 flex items-center gap-2.5 transition-colors">
+            <span>{{ s.icon }}</span>
+            <span>{{ s.name }}</span>
+        </a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+{% if page.faqs %}
+<section class="max-w-3xl space-y-3 mb-8">
+    <h2 class="text-2xl font-extrabold text-slate-900">أسئلة شائعة</h2>
+    {% for f in page.faqs %}
+    <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1.5">
+        <h3 class="text-sm font-bold text-slate-900">{{ f.q }}</h3>
+        <p class="text-sm text-slate-600 leading-relaxed">{{ f.a }}</p>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

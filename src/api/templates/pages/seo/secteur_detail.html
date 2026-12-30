@@ -1,0 +1,106 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<nav aria-label="Fil d'Ariane" class="text-xs text-slate-600 mb-6 flex items-center gap-2">
+    <a href="/" class="hover:underline">Accueil</a>
+    <span>/</span>
+    <a href="/secteurs" class="hover:underline">Secteurs</a>
+    <span>/</span>
+    <span class="font-semibold text-slate-900">{{ sector.short_label }}</span>
+</nav>
+
+<section class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mb-12">
+    <div class="lg:col-span-2 space-y-5">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
+            <span>{{ sector.icon }}</span>
+            <span>{{ sector.name }}</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">
+            {{ sector.h1 }}
+        </h1>
+        <p class="text-base text-slate-600 leading-relaxed">{{ sector.intro }}</p>
+
+        <div class="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
+            <h2 class="text-lg font-extrabold text-slate-900">Types de consultations fréquentes</h2>
+            <ul class="space-y-2 text-sm text-slate-700 list-disc ps-5">
+                {% for item in sector.typical_types %}
+                <li>{{ item }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+
+    <aside class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4 shadow-sm">
+        <h2 class="text-lg font-extrabold text-slate-900">Suivre ce secteur en direct</h2>
+        {% if stats.open_count > 0 %}
+        <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
+                <div class="text-2xl font-extrabold text-emerald-800 tabular-nums">{{ stats.open_count }}</div>
+                <div class="text-[11px] font-semibold text-emerald-900">offres ouvertes</div>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div class="text-sm font-extrabold text-slate-900 tabular-nums">{{ stats.bdc_count }} BDC</div>
+                <div class="text-sm font-extrabold text-slate-900 tabular-nums">{{ stats.ao_count }} AO</div>
+            </div>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-600 leading-relaxed">
+            Recevez chaque matin les nouveaux appels d'offres et bons de commande publiés dans ce secteur sur <strong>marchespublics.gov.ma</strong>.
+        </p>
+        {% endif %}
+        <a href="/inscription?sector={{ sector.signup_sector_id }}" class="block text-center w-full px-4 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm transition-colors">
+            Activer les alertes (30j gratuits) →
+        </a>
+        <a href="/contact" class="block text-center w-full px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-xs transition-colors">
+            Demander une démonstration
+        </a>
+        <p class="text-[11px] text-slate-500">{{ legal_notice }}.</p>
+    </aside>
+</section>
+
+{% if stats.samples %}
+<section class="mb-12 space-y-4">
+    <h2 class="text-2xl font-extrabold text-slate-900">Exemples récents de consultations ouvertes (aperçu)</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for off in stats.samples %}
+        <article class="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span class="px-2.5 py-0.5 rounded-full {{ 'bg-cyan-100 text-cyan-800 border border-cyan-300' if off.source_type == 'ao' else 'bg-emerald-100 text-emerald-800 border border-emerald-300' }}">{{ off.source_label }}</span>
+                <span class="text-slate-600">Clôture : {{ off.deadline }}</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 leading-snug">{{ off.title }}</h3>
+            <div class="flex items-center justify-between text-xs text-slate-600 mt-auto">
+                <span>{{ off.location }}</span>
+                <a href="/inscription?sector={{ sector.signup_sector_id }}" class="font-bold text-emerald-800 hover:underline">Voir le détail →</a>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+{% if sector.faqs %}
+<section class="mb-12 space-y-4 max-w-3xl">
+    <h2 class="text-2xl font-extrabold text-slate-900">Questions fréquentes — {{ sector.short_label }}</h2>
+    <div class="space-y-3">
+        {% for f in sector.faqs %}
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1.5">
+            <h3 class="text-sm font-bold text-slate-900">{{ f.q }}</h3>
+            <p class="text-sm text-slate-600 leading-relaxed">{{ f.a }}</p>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+<section class="space-y-4">
+    <h2 class="text-xl font-extrabold text-slate-900">Autres secteurs couverts</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {% for o in other_sectors %}
+        <a href="/secteurs/{{ o.slug }}" class="p-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 text-sm font-bold text-slate-900 flex items-center gap-2.5 transition-colors">
+            <span>{{ o.icon }}</span>
+            <span>{{ o.short_label }}</span>
+        </a>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

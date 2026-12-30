@@ -57,6 +57,13 @@ from src.api.routes.subscriptions import router as subscriptions_router
 from src.api.routes.notifications import router as notifications_router
 from src.api.routes.tenants import router as tenants_router
 from src.api.routes.workspace_activity import router as workspace_activity_router
+from src.api.routes.seo_pages import (
+    CANONICAL_BASE,
+    SITEMAP_LASTMOD,
+    get_llms_extra_lines,
+    get_sitemap_entries,
+    router as seo_pages_router,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -174,8 +181,20 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-    # Long-lived immutable caching for versioned /static/ assets (fixes Lighthouse "Use efficient cache lifetimes")
+    # SEO crawl hygiene: keep legacy mirror host and authenticated/private routes out of Google's index
     path = request.url.path
+    eff_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].split(":")[0].strip().lower()
+    _noindex_prefixes = (
+        "/app", "/admin", "/pipeline", "/radar", "/chiffrage",
+        "/dossier", "/profil", "/abonnement", "/tuner",
+        "/documents", "/notifications", "/login", "/connexion",
+        "/mot-de-passe-oublie",
+    )
+    if eff_host == "bergag.nexenflow.com" and not path.startswith(("/static/", "/og-image/avis/")):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    elif path.startswith(_noindex_prefixes):
+        response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+    # Long-lived immutable caching for versioned /static/ assets (fixes Lighthouse "Use efficient cache lifetimes")
     if path.startswith("/static/") and "cache-control" not in {k.lower() for k in response.headers.keys()}:
         if path.endswith("/sw.js"):
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
@@ -245,6 +264,7 @@ app.include_router(awards_ingestion_router)
 app.include_router(offline_ingestion_router)
 app.include_router(agent_diagnostics_router)
 app.include_router(tuner_router)
+app.include_router(seo_pages_router)
 app.include_router(pages_router)
 app.include_router(company_profile_router)
 app.include_router(dce_ingest_router)
@@ -559,12 +579,21 @@ async def get_avis_og_image(portal_id: int, session: AsyncSession = Depends(get_
 
 @app.get("/robots.txt", include_in_schema=False)
 async def robots_txt(request: Request) -> Response:
-    """Allows indexing of public marketing/access pages while blocking application & admin routes."""
-    base_url = _get_public_base_url(request)
+    """Allows indexing of public marketing/SEO pages on mostachar.ma; blocks mirror & private app routes."""
+    eff_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].split(":")[0].strip().lower()
+    if eff_host == "bergag.nexenflow.com":
+        return Response(
+            content="User-agent: *\nDisallow: /\n",
+            media_type="text/plain; charset=utf-8",
+            headers={"X-Robots-Tag": "noindex, nofollow"},
+        )
     body = "\n".join([
         "User-agent: *",
         "Allow: /",
+        "Allow: /ar/",
         "Allow: /decouvrir",
+        "Allow: /secteurs",
+        "Allow: /guides",
         "Allow: /contact",
         "Allow: /inscription",
         "Allow: /conditions",
@@ -581,7 +610,7 @@ async def robots_txt(request: Request) -> Response:
         "Disallow: /tuner",
         "Disallow: /documents",
         "Disallow: /notifications",
-        f"Sitemap: {base_url}/sitemap.xml",
+        f"Sitemap: {CANONICAL_BASE}/sitemap.xml",
     ])
     return Response(content=body, media_type="text/plain; charset=utf-8")
 
@@ -589,7 +618,7 @@ async def robots_txt(request: Request) -> Response:
 @app.get("/llms.txt", include_in_schema=False)
 async def llms_txt() -> Response:
     """Concise Markdown site summary for AI search engines and agentic browsers (llmstxt.org)."""
-    body = "\n".join([
+    lines = [
         "# Mostachar — Appels d'Offres & Bons de Commande Maroc",
         "",
         "> Plateforme éditée par NexenFlow pour recevoir des alertes par secteur, consulter",
@@ -599,6 +628,8 @@ async def llms_txt() -> Response:
         "## Pages principales",
         "- [Accueil & Aperçu par secteur](https://mostachar.ma/): Connexion et démonstration interactive d'offres adaptées à votre secteur.",
         "- [Alertes & Fonctionnalités](https://mostachar.ma/decouvrir): Alertes quotidiennes, historique des acheteurs, prix attribués, cahier des charges (CPS), préparation de dossier, tarifs et FAQ.",
+        "- [Secteurs](https://mostachar.ma/secteurs): Pages dédiées aux appels d'offres et bons de commande par secteur d'activité au Maroc.",
+        "- [Guides Décret 2-22-431](https://mostachar.ma/guides): Guides pratiques (Art. 91 BDC, Art. 44 offre anormalement basse, pièces administratives, PMMP).",
         "- [Contact & Démonstration](https://mostachar.ma/contact): Démonstration gratuite, devis entreprise et accompagnement au Maroc (contact@mostachar.ma).",
         "- [Essai gratuit 30 jours](https://mostachar.ma/inscription): Création de compte sans carte bancaire.",
         "- [Conditions d'utilisation](https://mostachar.ma/conditions): Cadre légal et conditions du service.",
@@ -608,9 +639,10 @@ async def llms_txt() -> Response:
         "- Langues : Français (fr-MA), Arabe (ar-MA)",
         "- Zone couverte : Maroc (MA)",
         "- Référence réglementaire : Décret n° 2-22-431 relatif aux marchés publics (Art. 91 pour les bons de commande)",
-    ])
+    ]
+    lines.extend(get_llms_extra_lines())
     return Response(
-        content=body,
+        content="\n".join(lines),
         media_type="text/plain; charset=utf-8",
         headers={"Cache-Control": "public, max-age=3600"},
     )
@@ -618,13 +650,26 @@ async def llms_txt() -> Response:
 
 @app.get("/sitemap.xml", include_in_schema=False)
 async def sitemap_xml(request: Request) -> Response:
-    """Public sitemap covering only discovery, access, registration, and trust pages."""
-    base_url = _get_public_base_url(request)
-    lastmod = "2026-12-30"
-    urls = ["/", "/decouvrir", "/contact", "/inscription", "/conditions", "/confidentialite"]
-    items = "".join(f"<url><loc>{base_url}{u}</loc><lastmod>{lastmod}</lastmod></url>" for u in urls)
-    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
-    return Response(content=xml, media_type="application/xml; charset=utf-8")
+    """Canonical public sitemap covering FR, AR (with hreflang), sector hubs, guides, and trust pages."""
+    parts = []
+    for entry in get_sitemap_entries():
+        alts = "".join(
+            f'<xhtml:link rel="alternate" hreflang="{lang}" href="{href}"/>'
+            for lang, href in entry.get("alternates", [])
+        )
+        parts.append(f"<url><loc>{entry['loc']}</loc><lastmod>{SITEMAP_LASTMOD}</lastmod>{alts}</url>")
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        'xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+        + "".join(parts)
+        + "</urlset>"
+    )
+    return Response(
+        content=xml,
+        media_type="application/xml; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)

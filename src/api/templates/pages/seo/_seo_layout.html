@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="{{ html_lang }}" dir="{{ html_dir }}" class="light min-h-full bg-[#eef2f7] text-slate-900">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#eef2f7">
+    <title>{{ title }}</title>
+    <meta name="description" content="{{ description }}">
+    <link rel="canonical" href="{{ canonical_url }}">
+    {% for lang_code, alt_url in hreflangs %}
+    <link rel="alternate" hreflang="{{ lang_code }}" href="{{ alt_url }}">
+    {% endfor %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Mostachar">
+    <meta property="og:locale" content="{{ og_locale }}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    <meta property="og:title" content="{{ title }}">
+    <meta property="og:description" content="{{ description }}">
+    <meta property="og:image" content="https://mostachar.ma/og-image.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ title }}">
+    <meta name="twitter:description" content="{{ description }}">
+    <meta name="twitter:image" content="https://mostachar.ma/og-image.png">
+    <link rel="icon" type="image/png" sizes="64x64" href="/static/icons/favicon-64.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
+    {% if has_compiled_tailwind %}
+    <link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261230b">
+    {% else %}
+    <script src="https://cdn.tailwindcss.com"></script>
+    {% endif %}
+    {% for schema in schemas %}
+    <script type="application/ld+json">{{ schema | tojson }}</script>
+    {% endfor %}
+</head>
+<body class="min-h-screen font-sans antialiased bg-[#eef2f7] text-slate-900 flex flex-col">
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+            <a href="{{ '/ar/' if html_lang == 'ar' else '/' }}" class="flex items-center gap-2.5">
+                <img src="/static/img/mascot/mascot-logo-80.webp?v=20261230a" alt="Mostachar" width="36" height="36" decoding="async"
+                     class="w-9 h-9 rounded-full object-cover shrink-0 ring-1 ring-emerald-500/35">
+                <strong class="text-xl font-extrabold tracking-tight text-slate-900">Mostachar</strong>
+            </a>
+            <nav class="flex flex-wrap items-center gap-4 sm:gap-5 text-xs sm:text-sm font-semibold">
+                {% if html_lang == 'ar' %}
+                <a href="/ar/decouvrir" class="text-slate-700 hover:text-emerald-800 transition-colors">المميزات</a>
+                <a href="/secteurs" lang="fr" class="text-slate-700 hover:text-emerald-800 transition-colors">القطاعات</a>
+                <a href="/guides" lang="fr" class="text-slate-700 hover:text-emerald-800 transition-colors">أدلة</a>
+                <a href="{{ fr_url | default('/') }}" lang="fr" class="text-emerald-800 hover:underline">FR</a>
+                <a href="/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-colors">تجربة مجانية</a>
+                {% else %}
+                <a href="/decouvrir" class="{{ 'text-emerald-800' if active_section == 'discover' else 'text-slate-700 hover:text-emerald-800' }} transition-colors">Découvrir</a>
+                <a href="/secteurs" class="{{ 'text-emerald-800' if active_section == 'secteurs' else 'text-slate-700 hover:text-emerald-800' }} transition-colors">Secteurs</a>
+                <a href="/guides" class="{{ 'text-emerald-800' if active_section == 'guides' else 'text-slate-700 hover:text-emerald-800' }} transition-colors">Guides</a>
+                <a href="/ar/" lang="ar" class="text-slate-700 hover:text-emerald-800 transition-colors">العربية</a>
+                <a href="/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-colors">Essai gratuit 30j</a>
+                {% endif %}
+            </nav>
+        </div>
+    </header>
+
+    <main class="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 py-10 sm:py-14">
+        {% block body %}{% endblock %}
+    </main>
+
+    <footer class="w-full border-t border-slate-200 bg-white">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs sm:text-sm text-slate-600">
+            <div class="space-y-1">
+                <div class="font-bold text-slate-900">Mostachar — NexenFlow</div>
+                <div>{{ 'معلومات استرشادية — لا تُعد استشارة قانونية.' if html_lang == 'ar' else (legal_notice ~ ' · Données issues du portail officiel marchespublics.gov.ma.') }}</div>
+            </div>
+            <nav class="flex flex-wrap items-center gap-4 font-medium">
+                <a href="/" class="text-emerald-800 hover:underline">Accueil</a>
+                <a href="/decouvrir" class="text-emerald-800 hover:underline">Découvrir</a>
+                <a href="/secteurs" class="text-emerald-800 hover:underline">Secteurs</a>
+                <a href="/guides" class="text-emerald-800 hover:underline">Guides</a>
+                <a href="/ar/" lang="ar" class="text-emerald-800 hover:underline">العربية</a>
+                <a href="/contact" class="text-emerald-800 hover:underline">Contact</a>
+                <a href="/conditions" class="text-slate-600 hover:underline">Conditions</a>
+                <a href="/confidentialite" class="text-slate-600 hover:underline">Confidentialité</a>
+            </nav>
+        </div>
+    </footer>
+</body>
+</html>

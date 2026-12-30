@@ -1,0 +1,906 @@
+"""Public SEO routes for Arabic SSR landing pages (/ar/*), Sector hubs (/secteurs/*),
+and Décret 2-22-431 pillar guides (/guides/*).
+
+All pages render pure semantic HTML with zero client-side JS bloat, proper
+canonicals, hreflang pairs, BreadcrumbList / FAQPage / Article JSON-LD, and
+graceful DB fallback for offline tests.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.database.session import get_db_session
+
+logger = logging.getLogger(__name__)
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+CANONICAL_BASE = "https://mostachar.ma"
+SITEMAP_LASTMOD = "2026-12-30"
+LEGAL_NOTICE = "Indicatif — ne constitue pas un avis juridique"
+
+router = APIRouter(include_in_schema=False)
+
+# Simple in-memory TTL cache for live anonymized sector stats (1 hour)
+_SECTOR_STATS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_CACHE_TTL_SECONDS = 3600.0
+
+
+def _base_ctx(
+    *,
+    title: str,
+    description: str,
+    canonical_url: str,
+    html_lang: str = "fr",
+    html_dir: str = "ltr",
+    og_locale: str = "fr_MA",
+    hreflangs: Optional[List[Tuple[str, str]]] = None,
+    schemas: Optional[List[Dict[str, Any]]] = None,
+    active_section: str = "",
+) -> Dict[str, Any]:
+    return {
+        "title": title,
+        "description": description,
+        "canonical_url": canonical_url,
+        "html_lang": html_lang,
+        "html_dir": html_dir,
+        "og_locale": og_locale,
+        "hreflangs": hreflangs or [],
+        "schemas": schemas or [],
+        "active_section": active_section,
+        "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
+        "legal_notice": LEGAL_NOTICE,
+    }
+
+
+def _breadcrumb_schema(items: List[Tuple[str, str]]) -> Dict[str, Any]:
+    return {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            {"@type": "ListItem", "position": idx, "name": name, "item": url}
+            for idx, (name, url) in enumerate(items, start=1)
+        ],
+    }
+
+
+def _faq_schema(faqs: List[Dict[str, str]]) -> Dict[str, Any]:
+    return {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": f["q"],
+                "acceptedAnswer": {"@type": "Answer", "text": f["a"]},
+            }
+            for f in faqs
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Tier 2 — High-Intent Sector Pages (/secteurs & /secteurs/{slug})
+# ---------------------------------------------------------------------------
+
+SEO_SECTORS: List[Dict[str, Any]] = [
+    {
+        "slug": "informatique-digital",
+        "signup_sector_id": "special_ai_hybrid",
+        "icon": "💻",
+        "name": "Informatique, Digital & IA",
+        "short_label": "Informatique & IT",
+        "h1": "Appels d'offres Informatique, Digital & IA au Maroc",
+        "title": "Appels d'offres Informatique & Digital Maroc | Mostachar",
+        "description": "Suivez les appels d'offres IT, logiciels, cybersécurité, serveurs et bons de commande informatique publiés sur marchespublics.gov.ma.",
+        "intro": "Les administrations, ministères et établissements publics marocains publient chaque semaine des appels d'offres et bons de commande en matériel informatique, développement logiciel, cloud, réseaux, cybersécurité et maintenance IT.",
+        "query_terms": ["informatique", "logiciel", "serveur", "réseau", "numérique", "application", "cybersécurité", "imprimante"],
+        "typical_types": [
+            "Acquisition de serveurs, PC portables, imprimantes et licences logicielles",
+            "Développement et refonte de portails web, applications métiers et API",
+            "Maintenance préventive/corrective du parc informatique et infogérance",
+            "Prestations de cybersécurité, audit SI, sauvegarde et cloud souverain",
+        ],
+        "faqs": [
+            {"q": "Quels acheteurs publics publient le plus de marchés IT au Maroc ?", "a": "Les ministères, universités, CHU, agences publiques, banques/institutions para-publiques et collectivités territoriales publient régulièrement des AO ouverts et BDC informatiques sur marchespublics.gov.ma."},
+            {"q": "Les bons de commande informatiques sont-ils soumis à un plafond ?", "a": "Oui, dans le cadre de l'article 91 du Décret n° 2-22-431, les achats par bon de commande de fournitures et services courants suivent des plafonds annuels réglementaires par acheteur (indicatif — ne constitue pas un avis juridique)."},
+            {"q": "Comment estimer ses prix face aux concurrents sur un marché IT ?", "a": "Mostachar agrège l'historique des prix attribués et les PV d'attribution publiés afin de comparer vos coûts unitaires BPDE aux repères du marché marocain."},
+        ],
+    },
+    {
+        "slug": "btp-travaux",
+        "signup_sector_id": "btp_travaux",
+        "icon": "🏗️",
+        "name": "BTP, Travaux & Construction",
+        "short_label": "BTP & Travaux",
+        "h1": "Appels d'offres BTP, Travaux & Construction au Maroc",
+        "title": "Appels d'offres BTP & Travaux Maroc | Mostachar",
+        "description": "Alertes appels d'offres BTP, routes, gros œuvre, aménagement et bons de commande travaux publics au Maroc avec historique des prix attribués.",
+        "intro": "Le BTP représente le premier volume en valeur des marchés publics au Maroc : construction et réhabilitation de bâtiments, voirie, assainissement, aménagements extérieurs et entretien courant via appels d'offres ouverts et bons de commande.",
+        "query_terms": ["travaux", "construction", "aménagement", "réhabilitation", "bâtiment", "voirie", "peinture", "plomberie"],
+        "typical_types": [
+            "Construction, extension et réhabilitation d'établissements publics et écoles",
+            "Travaux de voirie, éclairage public, assainissement et réseaux divers (VRD)",
+            "Travaux de second œuvre : peinture, étanchéité, menuiserie et plomberie",
+            "Entretien courant et réparations urgentes par bon de commande",
+        ],
+        "faqs": [
+            {"q": "Comment suivre les appels d'offres BTP par région au Maroc ?", "a": "Configurez votre zone géographique (Casablanca-Settat, Rabat-Salé-Kénitra, Tanger, Marrakech, etc.) dans Mostachar pour ne recevoir que les chantiers pertinents."},
+            {"q": "Pourquoi surveiller le seuil d'offre anormalement basse (Article 44) ?", "a": "Dans les travaux, une offre trop basse par rapport à l'estimation peut être écartée ou nécessiter un sous-détail de prix justificatif. Vérifiez systématiquement vos marges et prix unitaires."},
+            {"q": "Les marchés travaux nécessitent-ils une qualification/classification ?", "a": "De nombreux AO travaux exigent un certificat de qualification et de classification (ou références similaires). Vérifiez toujours le règlement de consultation (RC) avant de soumissionner."},
+        ],
+    },
+    {
+        "slug": "fournitures-bureau",
+        "signup_sector_id": "fournitures",
+        "icon": "📦",
+        "name": "Fournitures & Mobilier de Bureau",
+        "short_label": "Fournitures & Mobilier",
+        "h1": "Bons de commande & Appels d'offres Fournitures de Bureau",
+        "title": "Bons de commande Fournitures de Bureau Maroc | Mostachar",
+        "description": "Repérez les bons de commande et appels d'offres de fournitures de bureau, consommables et mobilier publiés au Maroc.",
+        "intro": "Les fournitures de bureau, consommables d'impression, papeterie et mobilier font partie des consultations les plus fréquentes en bons de commande (BDC) sur marchespublics.gov.ma, avec des délais de réponse très courts.",
+        "query_terms": ["fourniture", "mobilier", "bureau", "papeterie", "consommable", "toner", "cartouche", "impression"],
+        "typical_types": [
+            "Fournitures de bureau, papeterie et consommables informatiques (toners, cartouches)",
+            "Acquisition et livraison de mobilier de bureau, rayonnages et fauteuils",
+            "Travaux d'impression, reprographie et édition de supports institutionnels",
+            "Marchés-cadres annuels de fournitures courantes multi-sites",
+        ],
+        "faqs": [
+            {"q": "Pourquoi les alertes rapides sont-elles critiques sur les BDC fournitures ?", "a": "Les délais de dépôt d'un bon de commande sont souvent courts (parfois 48h ouvrables). Être alerté dès la publication permet d'obtenir vos devis fournisseurs à temps."},
+            {"q": "Peut-on consulter les prix unitaires attribués pour le mobilier ?", "a": "Oui, Mostachar centralise les historiques d'attribution pour vous aider à calibrer vos prix sur les bordereaux de prix (BPDE)."},
+            {"q": "Les PME et coopératives peuvent-elles répondre facilement ?", "a": "Oui, les BDC et marchés allotis favorisent l'accès des TPME locales et jeunes entreprises innovantes au Maroc."},
+        ],
+    },
+    {
+        "slug": "climatisation-electrique",
+        "signup_sector_id": "hvac_elec",
+        "icon": "❄️",
+        "name": "Climatisation, Électricité & Maintenance",
+        "short_label": "HVAC & Électricité",
+        "h1": "Appels d'offres Climatisation, Électricité & Maintenance",
+        "title": "Appels d'offres Climatisation & Électricité Maroc | Mostachar",
+        "description": "Alertes appels d'offres et bons de commande climatisation split, HVAC, électricité, groupes électrogènes et maintenance technique au Maroc.",
+        "intro": "Acquisition et pose de climatiseurs split inverter, tableaux électriques, onduleurs, groupes électrogènes, éclairage LED et contrats de maintenance préventive/corrective constituent un gisement régulier de BDC et d'appels d'offres au Maroc.",
+        "query_terms": ["climatisation", "climatiseur", "électricité", "électrique", "groupe électrogène", "onduleur", "maintenance", "ascenseur"],
+        "typical_types": [
+            "Fourniture, installation et mise en service de climatiseurs split et VRV",
+            "Travaux d'installation électrique BT/MT, éclairage LED et mise à la terre",
+            "Acquisition et maintenance de groupes électrogènes et onduleurs UPS",
+            "Contrats annuels de maintenance multi-technique des bâtiments publics",
+        ],
+        "faqs": [
+            {"q": "Quels coûts annexes faut-il vérifier dans un CPS climatisation ?", "a": "Vérifiez les longueurs de liaisons frigorifiques, goulottes, câblage électrique, perçages, évacuation condensats, levage, garantie et SAV sur site avant de figer un forfait."},
+            {"q": "Quelle saisonnalité observe-t-on sur les marchés HVAC ?", "a": "Les consultations d'acquisition et d'entretien des systèmes de climatisation s'intensifient généralement avant et pendant la période estivale ainsi qu'en fin d'exercice budgétaire."},
+            {"q": "Comment suivre les marchés récurrents de maintenance ?", "a": "Grâce au Radar Acheteurs de Mostachar, vous identifiez les entités qui renouvellent leurs contrats d'entretien chaque année."},
+        ],
+    },
+    {
+        "slug": "nettoyage-gardiennage",
+        "signup_sector_id": "services_generaux",
+        "icon": "🛡️",
+        "name": "Nettoyage, Gardiennage & Sécurité",
+        "short_label": "Nettoyage & Gardiennage",
+        "h1": "Appels d'offres Nettoyage, Gardiennage & Sécurité au Maroc",
+        "title": "Appels d'offres Nettoyage & Gardiennage Maroc | Mostachar",
+        "description": "Consultez les appels d'offres et marchés-cadres de nettoyage, gardiennage, sécurité privée et jardinage des entités publiques au Maroc.",
+        "intro": "Le nettoyage, le gardiennage et l'entretien des espaces verts font l'objet de marchés publics annuels ou pluriannuels (marchés reconductibles) sur tout le Royaume, soumis à des exigences strictes en matière de conformité sociale et de prix.",
+        "query_terms": ["nettoyage", "gardiennage", "sécurité", "hygiène", "jardinage", "espaces verts", "désinsectisation"],
+        "typical_types": [
+            "Prestations de nettoyage courant et vitrerie des locaux administratifs",
+            "Gardiennage, surveillance humaine et sécurité incendie 24h/24",
+            "Entretien des espaces verts, arrosage et aménagement paysager",
+            "Travaux de désinsectisation, dératisation et désinfection (3D)",
+        ],
+        "faqs": [
+            {"q": "Quelles pièces administratives sont critiques dans ce secteur ?", "a": "L'attestation CNSS à jour, la régularité fiscale, le respect du SMIG et des charges sociales dans le sous-détail des prix sont systématiquement vérifiés."},
+            {"q": "Pourquoi l'analyse des prix attribués est-elle vitale en gardiennage ?", "a": "Les marges étant encadrées par les coûts salariaux et charges, connaître les offres historiques des concurrents évite à la fois de sur-tarifer et de tomber sous le seuil d'offre anormalement basse."},
+            {"q": "S'agit-il souvent de marchés reconductibles ?", "a": "Oui, beaucoup de marchés de nettoyage et gardiennage sont conclus pour 1 an reconductible 2 à 3 fois, ce qui rend leur suivi annuel très rentable."},
+        ],
+    },
+    {
+        "slug": "medical-sante",
+        "signup_sector_id": "sante_medical",
+        "icon": "🏥",
+        "name": "Médical, Santé & Laboratoire",
+        "short_label": "Médical & Santé",
+        "h1": "Appels d'offres Matériel Médical, Santé & Laboratoire au Maroc",
+        "title": "Appels d'offres Matériel Médical Maroc | Mostachar",
+        "description": "Alertes appels d'offres matériel médical, dispositifs, réactifs de laboratoire et équipements hospitaliers (CHU, Ministère de la Santé).",
+        "intro": "Les CHU, hôpitaux provinciaux, délégations de la Santé et laboratoires publics publient continuellement des appels d'offres et bons de commande pour les dispositifs médicaux, équipements biomédicaux, réactifs et consommables.",
+        "query_terms": ["médical", "santé", "hospitalier", "laboratoire", "réactif", "médicament", "biomédical", "chirurgical"],
+        "typical_types": [
+            "Acquisition d'équipements biomédicaux, imagerie et diagnostic",
+            "Fourniture de réactifs de laboratoire, kits d'analyse et consommables",
+            "Dispositifs médicaux stériles et équipements de protection",
+            "Maintenance des appareils biomédicaux et calibration",
+        ],
+        "faqs": [
+            {"q": "Quels documents techniques sont souvent demandés ?", "a": "Les catalogues originaux, certificats CE/ISO, autorisations sanitaires / enregistrements DMP selon la nature du produit, et parfois des échantillons physiques."},
+            {"q": "Les marchés hospitaliers sont-ils souvent allotis ?", "a": "Oui, l'allotissement est très courant dans la santé, permettant aux fournisseurs spécialisés de soumissionner sur des lots précis."},
+            {"q": "Comment anticiper les besoins récurrents des CHU ?", "a": "Suivez les programmes prévisionnels et l'historique des achats de chaque hôpital ou délégation dans le Radar Acheteurs."},
+        ],
+    },
+    {
+        "slug": "etudes-conseil",
+        "signup_sector_id": "etudes_conseil",
+        "icon": "📊",
+        "name": "Études, Conseil, Audit & Formation",
+        "short_label": "Études & Conseil",
+        "h1": "Appels d'offres Études, Conseil, Audit & Formation au Maroc",
+        "title": "Appels d'offres Études, Conseil & Formation Maroc | Mostachar",
+        "description": "Suivez les appels d'offres et bons de commande d'études techniques, conseil, audit, assistance à maîtrise d'ouvrage et formation au Maroc.",
+        "intro": "Cabinets de conseil, bureaux d'études, auditeurs et organismes de formation trouvent sur marchespublics.gov.ma un flux continu de prestations intellectuelles, d'AMO et de renforcement de capacités.",
+        "query_terms": ["étude", "conseil", "audit", "formation", "assistance", "ingénierie", "diagnostic", "stratégie"],
+        "typical_types": [
+            "Études stratégiques, organisationnelles, juridiques et financières",
+            "Audit comptable, financier, organisationnel et évaluation de projets",
+            "Assistance à maîtrise d'ouvrage (AMO) et maîtrise d'œuvre technique",
+            "Actions de formation continue, coaching et renforcement de capacités",
+        ],
+        "faqs": [
+            {"q": "Quel est le critère de sélection dominant sur les prestations d'études ?", "a": "L'évaluation combine souvent une note technique (méthodologie, références, CV de l'équipe clé) et une note financière selon la pondération fixée au règlement de consultation (RC)."},
+            {"q": "Les prestations intellectuelles utilisent-elles aussi les bons de commande ?", "a": "Oui, pour les missions ponctuelles respectant le plafond réglementaire applicable aux prestations intellectuelles et la mise en concurrence électronique."},
+            {"q": "Comment gagner du temps sur la lecture des termes de référence (TDR/CPS) ?", "a": "Mostachar extrait automatiquement les livrables clés, profils exigés, pénalités et pièces justificatives depuis les documents PDF du dossier."},
+        ],
+    },
+    {
+        "slug": "transport-logistique",
+        "signup_sector_id": "transport_logistique",
+        "icon": "🚚",
+        "name": "Transport, Véhicules & Logistique",
+        "short_label": "Transport & Logistique",
+        "h1": "Appels d'offres Transport, Location Véhicules & Logistique",
+        "title": "Appels d'offres Transport & Véhicules Maroc | Mostachar",
+        "description": "Alertes appels d'offres et bons de commande location de véhicules, transport de personnel, fret, carburant et entretien automobile au Maroc.",
+        "intro": "Acquisition et location longue durée (LLD) de véhicules, transport de personnel ou d'élèves, manutention, déménagement administratif et maintenance automobile sont des besoins récurrents des entités publiques marocaines.",
+        "query_terms": ["transport", "véhicule", "location", "voiture", "logistique", "carburant", "pneumatique", "ambulance"],
+        "typical_types": [
+            "Location longue durée (LLD) ou courte durée de véhicules avec ou sans chauffeur",
+            "Acquisition de véhicules utilitaires, ambulances et engins de service",
+            "Entretien, réparation, pièces de rechange et pneumatiques",
+            "Transport logistique, déménagement de bureaux et affrètement",
+        ],
+        "faqs": [
+            {"q": "Les contrats de location de véhicules sont-ils pluriannuels ?", "a": "Beaucoup de contrats LLD couvrent plusieurs années ou sont reconductibles, ce qui offre une bonne visibilité budgétaire."},
+            {"q": "Quelles exigences techniques vérifier dans le CPS transport ?", "a": "Âge maximum des véhicules, kilométrage annuel, assurance tous risques, véhicule de remplacement, délai d'intervention et entretien inclus."},
+            {"q": "Comment suivre les renouvellements de flotte publique ?", "a": "Le Radar Acheteurs identifie les entités publiques ayant déjà attribué des marchés véhicules afin d'anticiper les prochains lancements."},
+        ],
+    },
+]
+
+_SECTOR_BY_SLUG = {s["slug"]: s for s in SEO_SECTORS}
+
+
+async def _get_sector_live_stats(sector: Dict[str, Any], session: AsyncSession) -> Dict[str, Any]:
+    """Return cached anonymized count + up to 4 open sample tenders for a sector page."""
+    slug = sector["slug"]
+    now = time.monotonic()
+    cached = _SECTOR_STATS_CACHE.get(slug)
+    if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
+        return cached[1]
+
+    result: Dict[str, Any] = {"open_count": 0, "bdc_count": 0, "ao_count": 0, "samples": []}
+    try:
+        from src.models.tender import Tender
+
+        conds = [Tender.title.ilike(f"%{t}%") for t in sector["query_terms"]]
+        base_filter = (Tender.status == "active") & or_(*conds)
+
+        count_q = select(
+            Tender.source_type,
+            func.count(Tender.id),
+        ).where(base_filter).group_by(Tender.source_type)
+        rows = (await session.execute(count_q)).all()
+        for src_type, cnt in rows:
+            if src_type == "bdc":
+                result["bdc_count"] = int(cnt or 0)
+            elif src_type == "ao":
+                result["ao_count"] = int(cnt or 0)
+        result["open_count"] = result["bdc_count"] + result["ao_count"]
+
+        sample_q = (
+            select(
+                Tender.source_type,
+                Tender.title,
+                Tender.execution_location,
+                Tender.deadline_at,
+                Tender.estimated_cost,
+            )
+            .where(base_filter)
+            .order_by(Tender.published_at.desc().nullslast())
+            .limit(4)
+        )
+        for src_type, title, loc, deadline_at, est in (await session.execute(sample_q)).all():
+            clean_title = (title or "").strip()
+            if len(clean_title) > 130:
+                clean_title = clean_title[:127].rstrip() + "…"
+            result["samples"].append({
+                "source_label": "Appel d'offres" if src_type == "ao" else "Bon de commande",
+                "source_type": src_type or "bdc",
+                "title": clean_title,
+                "location": (loc or "Maroc").strip(),
+                "deadline": deadline_at.strftime("%d/%m/%Y") if deadline_at else "À vérifier",
+                "has_estimate": bool(est and est > 0),
+            })
+        _SECTOR_STATS_CACHE[slug] = (now, result)
+    except Exception as exc:
+        logger.debug("SEO sector stats unavailable for %s: %s", slug, exc)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Tier 4 — Décret 2-22-431 Pillar Guides (/guides & /guides/{slug})
+# ---------------------------------------------------------------------------
+
+SEO_GUIDES: List[Dict[str, Any]] = [
+    {
+        "slug": "decret-2-22-431-marches-publics",
+        "title": "Décret 2-22-431 Marchés Publics Maroc : Guide Pratique",
+        "description": "Résumé opérationnel du décret n° 2-22-431 relatif aux marchés publics au Maroc : seuils, bons de commande, TPME, dématérialisation et prix.",
+        "h1": "Décret n° 2-22-431 relatif aux marchés publics au Maroc : guide pratique",
+        "kicker": "Réglementation & Stratégie",
+        "reading_time": "7 min",
+        "updated_at": "2026-12-30",
+        "lead": "Le décret n° 2-22-431 constitue le cadre de référence des marchés publics au Maroc. Il modernise les procédures d'achat, renforce la dématérialisation sur marchespublics.gov.ma et introduit des leviers concrets en faveur des TPME et de la transparence des prix.",
+        "sections": [
+            {
+                "heading": "1. Généralisation de la dématérialisation sur le PMMP",
+                "paragraphs": [
+                    "Les consultations, le retrait des dossiers (DCE/CPS/RC), le dépôt électronique des plis ainsi que la publication des résultats passent par le Portail Marocain des Marchés Publics (marchespublics.gov.ma).",
+                    "Les entreprises soumissionnaires doivent disposer d'une inscription active, d'un certificat de signature électronique valide et d'une organisation interne permettant de respecter strictement les dates et heures limites de dépôt.",
+                ],
+            },
+            {
+                "heading": "2. Bons de commande (Article 91) et transparence accrue",
+                "paragraphs": [
+                    "Le recours aux bons de commande obéit à des règles de mise en concurrence électronique préalable et à des plafonds annuels réglementaires par acheteur public.",
+                    "Pour les PME, ces consultations représentent un volume quotidien élevé d'opportunités accessibles — à condition d'être alerté rapidement et d'envoyer un devis conforme avant la clôture.",
+                ],
+            },
+            {
+                "heading": "3. Soutien aux TPME, coopératives et préférence nationale",
+                "paragraphs": [
+                    "Le texte consacre des mesures incitatives pour les très petites, petites et moyennes entreprises (TPME), les coopératives, les auto-entrepreneurs et les entreprises nationales, notamment via l'allotissement et les parts réservées dans les programmes prévisionnels.",
+                ],
+            },
+            {
+                "heading": "4. Encadrement des prix et offre anormalement basse",
+                "paragraphs": [
+                    "Le mécanisme d'évaluation financière encadre à la fois les offres excessives et les offres anormalement basses afin de protéger la qualité d'exécution des marchés. Avant tout dépôt, il est recommandé de comparer votre chiffrage aux estimations et aux prix attribués précédents.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "Le guide remplace-t-il le texte officiel du décret n° 2-22-431 ?", "a": "Non. Ce contenu est indicatif et ne constitue pas un avis juridique. Référez-vous toujours au Bulletin Officiel et au règlement de consultation (RC) de chaque marché."},
+            {"q": "Où sont publiés officiellement les marchés soumis au décret ?", "a": "Sur le Portail Marocain des Marchés Publics officiel (marchespublics.gov.ma) géré par la Trésorerie Générale du Royaume (TGR)."},
+        ],
+        "cta_label": "Tester Mostachar gratuitement (30 jours)",
+        "cta_href": "/inscription",
+    },
+    {
+        "slug": "bons-de-commande-article-91",
+        "title": "Bons de Commande Article 91 Maroc : Plafond & Délais",
+        "description": "Comprendre les bons de commande (BDC) au Maroc selon l'article 91 du décret 2-22-431 : plafond 500 000 DH TTC, délai de réponse et devis.",
+        "h1": "Bons de commande publics (Article 91) : fonctionnement, plafond et bonnes pratiques",
+        "kicker": "Bons de Commande (BDC)",
+        "reading_time": "6 min",
+        "updated_at": "2026-12-30",
+        "lead": "Les bons de commande (BDC) constituent un levier majeur de commande publique pour les PME marocaines. Souvent publiés avec un délai de réponse court, ils exigent une veille quotidienne ciblée et un chiffrage rapide.",
+        "sections": [
+            {
+                "heading": "1. Principe de mise en concurrence électronique",
+                "paragraphs": [
+                    "Les avis d'achat par bon de commande sont publiés sur le portail officiel afin de recueillir des devis concurrents par voie électronique, dans des délais généralement plus courts que les appels d'offres ouverts.",
+                ],
+            },
+            {
+                "heading": "2. Plafond annuel par acheteur et nature de prestation",
+                "paragraphs": [
+                    "L'article 91 du décret n° 2-22-431 encadre le recours aux bons de commande à travers un plafond annuel (notamment la référence courante de 500 000 DH TTC par an et par type de prestation/acheteur selon les dispositions applicables).",
+                    "Suivre l'historique d'un acheteur public (Radar Acheteurs) aide à repérer les entités actives et les renouvellements récurrents sans perdre de temps sur des consultations peu pertinentes.",
+                ],
+            },
+            {
+                "heading": "3. Checklist avant d'envoyer un devis BDC",
+                "paragraphs": [
+                    "Vérifiez les spécifications techniques exactes, les délais et lieux de livraison, la validité de l'offre, les taxes (HT/TTC), les coûts annexes (transport, installation, garantie) et la conformité de vos pièces fiscales et sociales.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "Combien de temps ai-je pour répondre à un bon de commande ?", "a": "Les délais sont courts (souvent à partir de 48h selon la publication). Une alerte matinale automatisée évite de manquer la clôture."},
+            {"q": "Ces règles constituent-elles un conseil juridique ?", "a": "Non — ce guide est indicatif et ne constitue pas un avis juridique. Vérifiez systématiquement les conditions inscrites sur chaque avis."},
+        ],
+        "cta_label": "Recevoir les alertes BDC de mon secteur",
+        "cta_href": "/inscription",
+    },
+    {
+        "slug": "comment-repondre-appel-offres-maroc",
+        "title": "Comment Répondre à un Appel d'Offres au Maroc | Guide",
+        "description": "Étapes concrètes pour répondre à un appel d'offres public au Maroc : retrait du DCE, lecture du RC/CPS, chiffrage BPDE et dépôt électronique.",
+        "h1": "Comment répondre à un appel d'offres public au Maroc : étapes clés",
+        "kicker": "Méthode & Préparation",
+        "reading_time": "8 min",
+        "updated_at": "2026-12-30",
+        "lead": "Réussir un appel d'offres ouvert sur marchespublics.gov.ma ne dépend pas seulement du prix le plus bas : la rigueur administrative, la compréhension du CPS et la maîtrise du chiffrage font toute la différence.",
+        "sections": [
+            {
+                "heading": "1. Filtrer les opportunités à fort potentiel (Go / No-Go)",
+                "paragraphs": [
+                    "Avant d'investir du temps dans la lecture d'un dossier, qualifiez la consultation : adéquation métier, zone géographique, capacité financière, délai d'exécution, concurrence habituelle et références exigées.",
+                ],
+            },
+            {
+                "heading": "2. Lire le RC et le CPS sans manquer les clauses éliminatoires",
+                "paragraphs": [
+                    "Le Règlement de Consultation (RC) précise les pièces obligatoires, les critères d'évaluation et les causes d'élimination. Le CPS détaille les spécifications techniques, les livrables, les pénalités de retard et les modalités de paiement.",
+                ],
+            },
+            {
+                "heading": "3. Bâtir le chiffrage BPDE et anticiper les coûts cachés",
+                "paragraphs": [
+                    "Rassemblez vos devis fournisseurs, intégrez le transport, la pose, la garantie, les charges sociales et votre marge cible. Comparez chaque prix unitaire aux prix attribués du marché marocain.",
+                ],
+            },
+            {
+                "heading": "4. Contrôler, signer électroniquement et déposer avant la deadline",
+                "paragraphs": [
+                    "Préparez un dossier administratif réutilisable (attestations fiscale, CNSS, RC, modèle J, statuts) et anticipez le dépôt électronique au moins 24 heures avant la clôture pour éviter tout blocage technique.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "Mostachar dépose-t-il l'offre à ma place ?", "a": "Non, le dépôt réglementaire s'effectue toujours par votre entreprise sur le portail officiel marchespublics.gov.ma. Mostachar accélère le tri, la lecture CPS, le chiffrage et la vérification des pièces."},
+            {"q": "Ce guide est-il officiel ?", "a": "Indicatif — ne constitue pas un avis juridique. Fiez-vous toujours au RC et au CPS de chaque consultation."},
+        ],
+        "cta_label": "Préparer mon prochain dossier avec Mostachar",
+        "cta_href": "/inscription",
+    },
+    {
+        "slug": "offre-anormalement-basse-article-44",
+        "title": "Offre Anormalement Basse (Article 44) Maroc : Calcul",
+        "description": "Comprendre l'offre anormalement basse selon l'article 44 du décret 2-22-431 au Maroc : seuil indicatif, risques de rejet et sous-détail des prix.",
+        "h1": "Offre anormalement basse (Article 44) : comment sécuriser votre chiffrage",
+        "kicker": "Prix & Chiffrage BPDE",
+        "reading_time": "6 min",
+        "updated_at": "2026-12-30",
+        "lead": "Proposer un prix trop agressif peut conduire au rejet de votre offre ou à un marché déficitaire. Bien comprendre les repères d'offre anormalement basse protège à la fois votre recevabilité et votre rentabilité.",
+        "sections": [
+            {
+                "heading": "1. Pourquoi les commissions contrôlent les offres très basses",
+                "paragraphs": [
+                    "Une offre nettement inférieure à l'estimation de l'acheteur public fait peser un risque sur la qualité, les délais ou la conformité sociale d'exécution. La commission peut demander des justifications détaillées avant d'écarter ou d'admettre l'offre.",
+                ],
+            },
+            {
+                "heading": "2. Préparer un sous-détail de prix crédible",
+                "paragraphs": [
+                    "Lorsque votre offre bénéficie d'un avantage réel (stock, productivité, partenariat fabricant, proximité géographique), documentez chaque composante : achat matière/équipement, main-d'œuvre, logistique, frais généraux et marge.",
+                ],
+            },
+            {
+                "heading": "3. Ancrer vos prix unitaires sur les attributions réelles",
+                "paragraphs": [
+                    "Comparer chaque ligne de votre bordereau de prix (BPDE) aux médianes et fourchettes attribuées sur des consultations similaires au Maroc limite les erreurs de chiffrage à la hausse comme à la baisse.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "Le calcul affiché dans Mostachar garantit-il la validation par la commission ?", "a": "Non. Indicatif — ne constitue pas un avis juridique. La décision d'appréciation relève exclusivement de la commission d'appel d'offres conformément aux textes en vigueur."},
+        ],
+        "cta_label": "Simuler mes prix BPDE gratuitement",
+        "cta_href": "/inscription",
+    },
+    {
+        "slug": "dossier-administratif-technique-pieces",
+        "title": "Pièces Dossier Administratif Marché Public Maroc | Liste",
+        "description": "Liste indicative des pièces du dossier administratif et technique au Maroc : attestation fiscale, CNSS, RC, déclaration sur l'honneur et caution.",
+        "h1": "Dossier administratif et technique d'un marché public : les pièces essentielles",
+        "kicker": "Conformité & Coffre Documentaire",
+        "reading_time": "6 min",
+        "updated_at": "2026-12-30",
+        "lead": "De nombreuses offres techniquement solides sont écartées pour une pièce expirée ou un justificatif manquant. Centraliser les échéances de vos documents permanents sécurise chaque soumission.",
+        "sections": [
+            {
+                "heading": "1. Socle permanent (à garder toujours à jour)",
+                "paragraphs": [
+                    "Selon la procédure et le RC, les pièces récurrentes incluent notamment : déclaration sur l'honneur, attestation de régularité fiscale, attestation CNSS, extrait du registre de commerce (modèle J ou équivalent récent), statuts et pouvoirs des signataires.",
+                ],
+            },
+            {
+                "heading": "2. Pièces spécifiques au marché",
+                "paragraphs": [
+                    "Cautionnement provisoire (ou attestation de caution), CPS/RC paraphés et signés électroniquement, attestations de références similaires, certificats de qualification/classification, fiches techniques, catalogues et CV selon l'objet du marché.",
+                ],
+            },
+            {
+                "heading": "3. Éviter les oublis d'échéance",
+                "paragraphs": [
+                    "Suivre la date de validité de chaque attestation et préparer les renouvellements à l'avance évite les blocages de dernière minute lors d'une clôture urgente.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "Cette liste remplace-t-elle le règlement de consultation (RC) ?", "a": "Jamais. Indicatif — ne constitue pas un avis juridique. Seul le RC de la consultation définit les pièces exactes exigées à peine de rejet."},
+        ],
+        "cta_label": "Gérer mon coffre documentaire sur Mostachar",
+        "cta_href": "/inscription",
+    },
+    {
+        "slug": "marchespublics-gov-ma-mode-emploi",
+        "title": "marchespublics.gov.ma : Guide Entreprises & Alertes",
+        "description": "Bien utiliser le Portail Marocain des Marchés Publics (marchespublics.gov.ma) : recherche, retrait DCE, signature électronique et veille efficace.",
+        "h1": "Guide pratique de marchespublics.gov.ma pour les entreprises au Maroc",
+        "kicker": "Portail Officiel (PMMP)",
+        "reading_time": "5 min",
+        "updated_at": "2026-12-30",
+        "lead": "Le Portail Marocain des Marchés Publics (marchespublics.gov.ma) géré par la TGR est la source officielle obligatoire. Voici comment l'utiliser efficacement — et gagner des heures chaque semaine.",
+        "sections": [
+            {
+                "heading": "1. Préparer son accès fournisseur",
+                "paragraphs": [
+                    "Créez le compte de votre entreprise avec votre ICE, vérifiez le bon fonctionnement de votre certificat de signature électronique et testez votre poste avant toute échéance importante.",
+                ],
+            },
+            {
+                "heading": "2. Ce qui prend le plus de temps en veille manuelle",
+                "paragraphs": [
+                    "Parcourir manuellement des centaines d'avis quotidiens (AO et BDC), ouvrir chaque PDF de CPS/RC pour vérifier l'éligibilité, et compiler les PV d'attribution des concurrents consomme rapidement plusieurs heures par semaine.",
+                ],
+            },
+            {
+                "heading": "3. Compléter le portail officiel avec une veille intelligente",
+                "paragraphs": [
+                    "Mostachar ne remplace pas le dépôt officiel sur marchespublics.gov.ma : il trie les opportunités par secteur, synthétise les documents clés, met en perspective les prix attribués et prépare votre dossier avant le dépôt final.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "Mostachar est-il un site gouvernemental ?", "a": "Non. Mostachar est une plateforme SaaS privée éditée par NexenFlow qui exploite les données publiques du portail officiel pour faciliter la veille et la préparation des entreprises."},
+        ],
+        "cta_label": "Essayer la veille automatisée gratuitement",
+        "cta_href": "/inscription",
+    },
+]
+
+_GUIDE_BY_SLUG = {g["slug"]: g for g in SEO_GUIDES}
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — Real SSR Arabic SEO Pages (/ar/*)
+# ---------------------------------------------------------------------------
+
+AR_PAGES: Dict[str, Dict[str, Any]] = {
+    "": {
+        "fr_path": "/",
+        "ar_path": "/ar/",
+        "title": "مستشار — تتبع الصفقات العمومية وطلبات العروض بالمغرب",
+        "description": "تنبيهات يومية للصفقات العمومية وسندات الطلب بالمغرب مع نتائج الصفقات وتحليل الأسعار والمنافسين وإعداد الملفات.",
+        "h1": "الصفقات العمومية وطلبات العروض بالمغرب. باستهداف أدق.",
+        "lead": "تساعدك منصة Mostachar على تتبع طلبات العروض المفتوحة وسندات الطلب المنشورة على البوابة المغربية للصفقات العمومية (marchespublics.gov.ma)، ومقارنة الأسعار الممنوحة وتحضير ملفات المشاركة بسرعة.",
+        "primary_cta": "جرب المنصة مجاناً لمدة 30 يوماً",
+        "primary_href": "/inscription",
+        "secondary_cta": "اكتشف المميزات والباقات",
+        "secondary_href": "/ar/decouvrir",
+        "features": [
+            {"title": "تنبيهات موجهة حسب القطاع", "body": "استقبل يومياً طلبات العروض وسندات الطلب المناسبة لنشاط شركتك وجهتك دون إضاعة الوقت في البحث اليدوي."},
+            {"title": "الأسعار الممنوحة وتحليل المنافسين", "body": "اطلع على تاريخ الصفقات والمشترين العموميين وقارن تسعيرك مع المراجع الفعلية في السوق المغربية."},
+            {"title": "قراءة دفتر الشروط وإعداد الملف", "body": "استخرج المتطلبات الأساسية والوثائق المطلوبة بسرعة قبل إيداع العرض على البوابة الرسمية."},
+        ],
+        "faqs": [
+            {"q": "هل يمكنني تجربة Mostachar مجاناً؟", "a": "نعم، تتوفر فترة تجريبية مجانية لمدة 30 يوماً دون الحاجة إلى بطاقة بنكية."},
+            {"q": "هل يتم إيداع العرض مباشرة عبر Mostachar؟", "a": "الإيداع الرسمي يتم دائماً على البوابة المغربية للصفقات العمومية (marchespublics.gov.ma). Mostachar يختصر لك وقت البحث والتحليل وإعداد الملف."},
+            {"q": "هل تشمل المنصة سندات الطلب وطلبات العروض معاً؟", "a": "نعم، تغطي المنصة طلبات العروض المفتوحة وسندات الطلب (وفق إطار المرسوم 2-22-431 — معلومات استرشادية ولا تُعد استشارة قانونية)."},
+        ],
+    },
+    "decouvrir": {
+        "fr_path": "/decouvrir",
+        "ar_path": "/ar/decouvrir",
+        "title": "مميزات Mostachar | تنبيهات طلبات العروض ونتائج الصفقات بالمغرب",
+        "description": "اكتشف كيف تبسّط Mostachar تتبع الصفقات العمومية وسندات الطلب بالمغرب: تنبيهات، أسعار ممنوحة، رادار المشترين وتجهيز الملفات.",
+        "h1": "اعثر على الصفقات العمومية التي تناسب شركتك فعلاً",
+        "lead": "من رصد الفرصة إلى تحليل دفتر التحملات وتحضير التسعير والوثائق الإدارية — منصة واحدة مخصصة للمقاولات المغربية.",
+        "primary_cta": "ابدأ التجربة المجانية (30 يوماً)",
+        "primary_href": "/inscription",
+        "secondary_cta": "طلب عرض توضيحي",
+        "secondary_href": "/ar/contact",
+        "features": [
+            {"title": "رصد يومي ذكي", "body": "تصنيف وتقييم الفرص حسب كلماتك المفتاحية ومناطق عملك في مختلف جهات المغرب."},
+            {"title": "رادار المشترين والمنافسين", "body": "فهم وتيرة الشراء لدى الإدارات والمؤسسات العمومية وتتبع النتائج المعلنة."},
+            {"title": "حفظ الوثائق ومتابعة الصلاحية", "body": "نظم شواهد الضرائب والضمان الاجتماعي وملفك الإداري لتفادي أي إقصاء شكلي."},
+        ],
+        "faqs": [
+            {"q": "ماذا يحدث بعد انتهاء 30 يوماً؟", "a": "لا يوجد أي خصم تلقائي. يمكنك اختيار الخطة المناسبة أو البقاء على العرض الأساسي المجاني."},
+            {"q": "هل بيانات التسعير والهوامش خاصة بشركتي؟", "a": "نعم، لكل شركة مساحة معزولة بالكامل ولا تطلع أي شركة أخرى على تكاليفك أو عروضك."},
+        ],
+    },
+    "contact": {
+        "fr_path": "/contact",
+        "ar_path": "/ar/contact",
+        "title": "تواصل معنا وعرض توضيحي — Mostachar الصفقات العمومية",
+        "description": "اطلب عرضاً توضيحياً مجانياً أو عرض أسعار مخصصاً لشركتك لتتبع طلبات العروض وسندات الطلب بالمغرب.",
+        "h1": "لنتحدث عن احتياجات شركتك في الصفقات العمومية",
+        "lead": "فريق Mostachar (NexenFlow) متاح لتقديم عرض عملي ومواكبة شركتك في تفعيل التنبيهات ومراقبة المنافسين.",
+        "primary_cta": "الانتقال إلى استمارة التواصل",
+        "primary_href": "/contact",
+        "secondary_cta": "البريد الإلكتروني: contact@mostachar.ma",
+        "secondary_href": "mailto:contact@mostachar.ma",
+        "features": [
+            {"title": "عرض مباشر (Visio أو حضوري)", "body": "استعراض فرص حقيقية من قطاع نشاطك ونتائج الصفقات المماثلة."},
+            {"title": "تسعير مخصص للفرق", "body": "باقات مرنة تناسب المقاولات الصغرى والمتوسطة والفرق التجارية متعددة المستخدمين."},
+            {"title": "مواكبة محلية بالمغرب", "body": "دعم باللغتين العربية والفرنسية عبر contact@mostachar.ma."},
+        ],
+        "faqs": [],
+    },
+    "inscription": {
+        "fr_path": "/inscription",
+        "ar_path": "/ar/inscription",
+        "title": "تسجيل مجاني 30 يوماً — تنبيهات الصفقات العمومية | Mostachar",
+        "description": "أنشئ حسابك مجاناً في Mostachar لمدة 30 يوماً دون بطاقة بنكية واستقبل طلبات العروض وسندات الطلب الخاصة بقطاعك.",
+        "h1": "أنشئ مساحة عملك في Mostachar مجاناً",
+        "lead": "حدد قطاع نشاطك وجهتك في دقيقتين فقط وابدأ في تلقي فرص الصفقات العمومية المناسبة لشركتك.",
+        "primary_cta": "إتمام التسجيل المجاني الآن",
+        "primary_href": "/inscription",
+        "secondary_cta": "العودة إلى الرئيسية العربية",
+        "secondary_href": "/ar/",
+        "features": [
+            {"title": "بدون بطاقة بنكية", "body": "تجربة مجانية كاملة لمدة 30 يوماً لاكتشاف قيمة المنصة دون التزام."},
+            {"title": "إعداد سريع حسب القطاع", "body": "اختر قطاعك (تكنولوجيا، أشغال، تجهيزات، تكييف، نظافة، صحة...) وسيتم تفعيل الفلاتر مباشرة."},
+            {"title": "بيانات سرية ومعزولة", "body": "مساحة مستقلة خاصة بشركتك لحفظ الملفات والتسعيرات."},
+        ],
+        "faqs": [],
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Helpers used by sitemap.xml, robots.txt & llms.txt in src/api/main.py
+# ---------------------------------------------------------------------------
+
+def get_sitemap_entries() -> List[Dict[str, Any]]:
+    """Return all canonical public URLs with optional hreflang alternates."""
+    entries: List[Dict[str, Any]] = [
+        {"loc": f"{CANONICAL_BASE}/", "alternates": [("fr-MA", f"{CANONICAL_BASE}/"), ("ar-MA", f"{CANONICAL_BASE}/ar/"), ("x-default", f"{CANONICAL_BASE}/")]},
+        {"loc": f"{CANONICAL_BASE}/ar/", "alternates": [("fr-MA", f"{CANONICAL_BASE}/"), ("ar-MA", f"{CANONICAL_BASE}/ar/"), ("x-default", f"{CANONICAL_BASE}/")]},
+        {"loc": f"{CANONICAL_BASE}/decouvrir", "alternates": [("fr-MA", f"{CANONICAL_BASE}/decouvrir"), ("ar-MA", f"{CANONICAL_BASE}/ar/decouvrir"), ("x-default", f"{CANONICAL_BASE}/decouvrir")]},
+        {"loc": f"{CANONICAL_BASE}/ar/decouvrir", "alternates": [("fr-MA", f"{CANONICAL_BASE}/decouvrir"), ("ar-MA", f"{CANONICAL_BASE}/ar/decouvrir"), ("x-default", f"{CANONICAL_BASE}/decouvrir")]},
+        {"loc": f"{CANONICAL_BASE}/contact", "alternates": [("fr-MA", f"{CANONICAL_BASE}/contact"), ("ar-MA", f"{CANONICAL_BASE}/ar/contact"), ("x-default", f"{CANONICAL_BASE}/contact")]},
+        {"loc": f"{CANONICAL_BASE}/ar/contact", "alternates": [("fr-MA", f"{CANONICAL_BASE}/contact"), ("ar-MA", f"{CANONICAL_BASE}/ar/contact"), ("x-default", f"{CANONICAL_BASE}/contact")]},
+        {"loc": f"{CANONICAL_BASE}/inscription", "alternates": [("fr-MA", f"{CANONICAL_BASE}/inscription"), ("ar-MA", f"{CANONICAL_BASE}/ar/inscription"), ("x-default", f"{CANONICAL_BASE}/inscription")]},
+        {"loc": f"{CANONICAL_BASE}/ar/inscription", "alternates": [("fr-MA", f"{CANONICAL_BASE}/inscription"), ("ar-MA", f"{CANONICAL_BASE}/ar/inscription"), ("x-default", f"{CANONICAL_BASE}/inscription")]},
+        {"loc": f"{CANONICAL_BASE}/secteurs"},
+        {"loc": f"{CANONICAL_BASE}/guides"},
+        {"loc": f"{CANONICAL_BASE}/conditions"},
+        {"loc": f"{CANONICAL_BASE}/confidentialite"},
+    ]
+    for s in SEO_SECTORS:
+        entries.append({"loc": f"{CANONICAL_BASE}/secteurs/{s['slug']}"})
+    for g in SEO_GUIDES:
+        entries.append({"loc": f"{CANONICAL_BASE}/guides/{g['slug']}"})
+    return entries
+
+
+def get_llms_extra_lines() -> List[str]:
+    """Return Markdown lines describing Arabic pages, sectors, and guides for /llms.txt."""
+    lines = [
+        "",
+        "## Version Arabe (ar-MA)",
+        "- [الصفحة الرئيسية](https://mostachar.ma/ar/): تتبع الصفقات العمومية وطلبات العروض وسندات الطلب بالمغرب.",
+        "- [المميزات](https://mostachar.ma/ar/decouvrir): تنبيهات، أسعار ممنوحة ورادار المشترين.",
+        "",
+        "## Secteurs couverts",
+    ]
+    for s in SEO_SECTORS:
+        lines.append(f"- [{s['name']}]({CANONICAL_BASE}/secteurs/{s['slug']}): {s['description']}")
+    lines.append("")
+    lines.append("## Guides Décret n° 2-22-431 (indicatifs)")
+    for g in SEO_GUIDES:
+        lines.append(f"- [{g['title']}]({CANONICAL_BASE}/guides/{g['slug']}): {g['description']}")
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Route Handlers
+# ---------------------------------------------------------------------------
+
+@router.get("/secteurs", response_class=HTMLResponse)
+async def seo_secteurs_index(request: Request):
+    canonical = f"{CANONICAL_BASE}/secteurs"
+    schemas = [
+        _breadcrumb_schema([("Accueil", f"{CANONICAL_BASE}/"), ("Secteurs", canonical)]),
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Appels d'offres par secteur au Maroc",
+            "url": canonical,
+            "inLanguage": "fr-MA",
+        },
+    ]
+    ctx = _base_ctx(
+        title="Appels d'offres par Secteur au Maroc | Mostachar",
+        description="Explorez les appels d'offres et bons de commande publics au Maroc par secteur : IT, BTP, fournitures, climatisation, nettoyage, santé et conseil.",
+        canonical_url=canonical,
+        schemas=schemas,
+        active_section="secteurs",
+    )
+    ctx["sectors"] = SEO_SECTORS
+    return templates.TemplateResponse(request, "pages/seo/secteurs_index.html", ctx)
+
+
+@router.get("/secteurs/{slug}", response_class=HTMLResponse)
+async def seo_secteur_detail(
+    request: Request,
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+):
+    sector = _SECTOR_BY_SLUG.get(slug)
+    if not sector:
+        raise HTTPException(status_code=404, detail="Secteur introuvable")
+    stats = await _get_sector_live_stats(sector, session)
+    canonical = f"{CANONICAL_BASE}/secteurs/{slug}"
+    schemas = [
+        _breadcrumb_schema([
+            ("Accueil", f"{CANONICAL_BASE}/"),
+            ("Secteurs", f"{CANONICAL_BASE}/secteurs"),
+            (sector["short_label"], canonical),
+        ]),
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": sector["h1"],
+            "description": sector["description"],
+            "url": canonical,
+            "inLanguage": "fr-MA",
+        },
+    ]
+    if sector.get("faqs"):
+        schemas.append(_faq_schema(sector["faqs"]))
+    ctx = _base_ctx(
+        title=sector["title"],
+        description=sector["description"],
+        canonical_url=canonical,
+        schemas=schemas,
+        active_section="secteurs",
+    )
+    ctx.update({
+        "sector": sector,
+        "stats": stats,
+        "other_sectors": [s for s in SEO_SECTORS if s["slug"] != slug][:4],
+    })
+    return templates.TemplateResponse(request, "pages/seo/secteur_detail.html", ctx)
+
+
+@router.get("/guides", response_class=HTMLResponse)
+async def seo_guides_index(request: Request):
+    canonical = f"{CANONICAL_BASE}/guides"
+    schemas = [
+        _breadcrumb_schema([("Accueil", f"{CANONICAL_BASE}/"), ("Guides", canonical)]),
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": "Guides Marchés Publics Maroc — Décret n° 2-22-431",
+            "url": canonical,
+            "inLanguage": "fr-MA",
+        },
+    ]
+    ctx = _base_ctx(
+        title="Guides Marchés Publics Maroc (Décret 2-22-431) | Mostachar",
+        description="Guides pratiques sur les marchés publics au Maroc : décret 2-22-431, bons de commande (Art. 91), offre anormalement basse (Art. 44) et dossier.",
+        canonical_url=canonical,
+        schemas=schemas,
+        active_section="guides",
+    )
+    ctx["guides"] = SEO_GUIDES
+    return templates.TemplateResponse(request, "pages/seo/guides_index.html", ctx)
+
+
+@router.get("/guides/{slug}", response_class=HTMLResponse)
+async def seo_guide_detail(request: Request, slug: str):
+    guide = _GUIDE_BY_SLUG.get(slug)
+    if not guide:
+        raise HTTPException(status_code=404, detail="Guide introuvable")
+    canonical = f"{CANONICAL_BASE}/guides/{slug}"
+    schemas = [
+        _breadcrumb_schema([
+            ("Accueil", f"{CANONICAL_BASE}/"),
+            ("Guides", f"{CANONICAL_BASE}/guides"),
+            (guide["kicker"], canonical),
+        ]),
+        {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            "headline": guide["h1"],
+            "description": guide["description"],
+            "dateModified": guide["updated_at"],
+            "datePublished": guide["updated_at"],
+            "inLanguage": "fr-MA",
+            "mainEntityOfPage": canonical,
+            "author": {"@type": "Organization", "name": "Mostachar (NexenFlow)"},
+            "publisher": {"@type": "Organization", "name": "Mostachar", "url": f"{CANONICAL_BASE}/"},
+        },
+    ]
+    if guide.get("faqs"):
+        schemas.append(_faq_schema(guide["faqs"]))
+    ctx = _base_ctx(
+        title=guide["title"],
+        description=guide["description"],
+        canonical_url=canonical,
+        schemas=schemas,
+        active_section="guides",
+    )
+    ctx.update({
+        "guide": guide,
+        "other_guides": [g for g in SEO_GUIDES if g["slug"] != slug][:3],
+    })
+    return templates.TemplateResponse(request, "pages/seo/guide_detail.html", ctx)
+
+
+@router.get("/ar", response_class=HTMLResponse)
+@router.get("/ar/", response_class=HTMLResponse)
+async def seo_ar_home(request: Request):
+    return _render_ar_page(request, "")
+
+
+@router.get("/ar/{subpath}", response_class=HTMLResponse)
+async def seo_ar_subpage(request: Request, subpath: str):
+    if subpath not in AR_PAGES or subpath == "":
+        raise HTTPException(status_code=404, detail="الصفحة غير موجودة")
+    return _render_ar_page(request, subpath)
+
+
+def _render_ar_page(request: Request, key: str) -> HTMLResponse:
+    page = AR_PAGES[key]
+    canonical = f"{CANONICAL_BASE}{page['ar_path']}"
+    fr_url = f"{CANONICAL_BASE}{page['fr_path']}"
+    hreflangs = [
+        ("fr-MA", fr_url),
+        ("ar-MA", canonical),
+        ("x-default", fr_url),
+    ]
+    schemas: List[Dict[str, Any]] = []
+    if key == "":
+        schemas.append({
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            "name": "Mostachar — مستشار",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "url": canonical,
+            "inLanguage": "ar-MA",
+            "description": page["description"],
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "MAD"},
+        })
+    else:
+        schemas.append(_breadcrumb_schema([
+            ("الرئيسية", f"{CANONICAL_BASE}/ar/"),
+            (page["h1"][:48], canonical),
+        ]))
+    if page.get("faqs"):
+        schemas.append(_faq_schema(page["faqs"]))
+    ctx = _base_ctx(
+        title=page["title"],
+        description=page["description"],
+        canonical_url=canonical,
+        html_lang="ar",
+        html_dir="rtl",
+        og_locale="ar_MA",
+        hreflangs=hreflangs,
+        schemas=schemas,
+        active_section="ar",
+    )
+    ctx.update({"page": page, "fr_url": fr_url, "sectors": SEO_SECTORS[:6]})
+    return templates.TemplateResponse(request, "pages/seo/ar_page.html", ctx)

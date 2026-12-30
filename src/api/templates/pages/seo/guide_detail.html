@@ -1,0 +1,68 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<nav aria-label="Fil d'Ariane" class="text-xs text-slate-600 mb-6 flex items-center gap-2">
+    <a href="/" class="hover:underline">Accueil</a>
+    <span>/</span>
+    <a href="/guides" class="hover:underline">Guides</a>
+    <span>/</span>
+    <span class="font-semibold text-slate-900">{{ guide.kicker }}</span>
+</nav>
+
+<article class="max-w-3xl space-y-8">
+    <header class="space-y-4">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+            <span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">{{ guide.kicker }}</span>
+            <span class="text-slate-500">Lecture : {{ guide.reading_time }} · Mis à jour le {{ guide.updated_at }}</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">{{ guide.h1 }}</h1>
+        <p class="text-base sm:text-lg text-slate-700 leading-relaxed">{{ guide.lead }}</p>
+        <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 font-medium">
+            {{ legal_notice }}. Vérifiez systématiquement les dispositions officielles et le règlement de consultation (RC) de chaque marché.
+        </div>
+    </header>
+
+    <div class="space-y-6">
+        {% for sec in guide.sections %}
+        <section class="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
+            <h2 class="text-xl font-extrabold text-slate-900">{{ sec.heading }}</h2>
+            {% for p in sec.paragraphs %}
+            <p class="text-sm sm:text-[15px] text-slate-700 leading-relaxed">{{ p }}</p>
+            {% endfor %}
+        </section>
+        {% endfor %}
+    </div>
+
+    {% if guide.faqs %}
+    <section class="space-y-3">
+        <h2 class="text-2xl font-extrabold text-slate-900">Questions fréquentes</h2>
+        {% for f in guide.faqs %}
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1.5">
+            <h3 class="text-sm font-bold text-slate-900">{{ f.q }}</h3>
+            <p class="text-sm text-slate-600 leading-relaxed">{{ f.a }}</p>
+        </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    <section class="rounded-2xl bg-white border-2 border-emerald-500/40 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div class="space-y-1">
+            <h2 class="text-lg font-extrabold text-slate-900">Passez de la théorie à la veille quotidienne</h2>
+            <p class="text-sm text-slate-600">Recevez les AO et BDC de votre secteur, comparez les prix attribués et préparez vos dossiers.</p>
+        </div>
+        <a href="{{ guide.cta_href }}" class="shrink-0 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm transition-colors">
+            {{ guide.cta_label }} →
+        </a>
+    </section>
+
+    <section class="space-y-3 pt-4 border-t border-slate-200">
+        <h2 class="text-lg font-extrabold text-slate-900">Autres guides recommandés</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {% for og in other_guides %}
+            <a href="/guides/{{ og.slug }}" class="p-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 text-xs font-bold text-slate-900 leading-snug transition-colors">
+                {{ og.title }}
+            </a>
+            {% endfor %}
+        </div>
+    </section>
+</article>
+{% endblock %}

@@ -1,0 +1,41 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<nav aria-label="Fil d'Ariane" class="text-xs text-slate-600 mb-6 flex items-center gap-2">
+    <a href="/" class="hover:underline">Accueil</a>
+    <span>/</span>
+    <span class="font-semibold text-slate-900">Secteurs</span>
+</nav>
+
+<div class="max-w-3xl space-y-4 mb-10">
+    <div class="inline-flex items-center px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
+        Veille marchés publics par métier
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">
+        Appels d'offres &amp; Bons de commande par secteur au Maroc
+    </h1>
+    <p class="text-base text-slate-600 leading-relaxed">
+        Sélectionnez votre secteur d'activité pour consulter les types de marchés publiés sur <strong>marchespublics.gov.ma</strong>, les conseils de chiffrage BPDE et les alertes disponibles dans Mostachar.
+    </p>
+</div>
+
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-12">
+    {% for s in sectors %}
+    <a href="/secteurs/{{ s.slug }}" class="group p-5 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 shadow-sm transition-all flex flex-col gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-xl">{{ s.icon }}</div>
+        <h2 class="text-base font-extrabold text-slate-900 group-hover:text-emerald-800 transition-colors">{{ s.name }}</h2>
+        <p class="text-xs text-slate-600 leading-relaxed flex-1">{{ s.description }}</p>
+        <span class="text-xs font-bold text-emerald-800">Voir les marchés →</span>
+    </a>
+    {% endfor %}
+</div>
+
+<section class="rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
+    <div class="space-y-1 max-w-xl">
+        <h2 class="text-xl font-extrabold text-slate-900">Votre secteur n'est pas listé ?</h2>
+        <p class="text-sm text-slate-600">Mostachar permet de définir vos propres mots-clés métier et zones géographiques pour recevoir des alertes sur mesure.</p>
+    </div>
+    <a href="/inscription" class="shrink-0 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm transition-colors">
+        Essai gratuit 30 jours →
+    </a>
+</section>
+{% endblock %}
