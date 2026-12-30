@@ -3,8 +3,11 @@
 {% block title %}Mostachar — Appels d'Offres &amp; Bons de Commande Maroc{% endblock %}
 
 {% block og_meta %}
-<meta name="description" content="Suivez les appels d'offres et bons de commande publics au Maroc (marchespublics.gov.ma) : alertes par secteur, prix attribués, concurrents et préparation de dossier." />
+<meta name="description" content="Alertes appels d'offres et bons de commande au Maroc (marchespublics.gov.ma) : prix attribués, concurrents et préparation de vos dossiers." />
 <link rel="canonical" href="https://mostachar.ma/" />
+<link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/" />
+<link rel="alternate" hreflang="ar-MA" href="https://mostachar.ma/ar/" />
+<link rel="alternate" hreflang="x-default" href="https://mostachar.ma/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Mostachar" />
 <meta property="og:locale" content="fr_MA" />
@@ -714,7 +717,7 @@
                  :class="loginCardHighlight ? 'is-highlighted' : ''">
                 <div class="space-y-1">
                     <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white"
-                        x-text="lang === 'ar' ? 'مرحباً بك في Mostachar' : 'Bienvenue sur Mostachar'">Bienvenue sur Mostachar</h2>
+                        x-text="lang === 'ar' ? 'دخول منصة الصفقات العمومية' : 'Connexion — Veille Marchés Publics'">Connexion — Veille Marchés Publics</h2>
                     <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400"
                        x-text="lang === 'ar'
                             ? 'سجّل الدخول إلى فضاء مقاولتك للوصول إلى جميع الصفقات والتحليلات.'
@@ -768,7 +771,7 @@
                     </button>
                 </form>
 
-                <div class="flex items-center gap-3 text-[11px] text-slate-400">
+                <div class="flex items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                     <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
                     <span x-text="lang === 'ar' ? 'أو' : 'OU'">OU</span>
                     <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
@@ -779,7 +782,7 @@
                    class="w-full h-[46px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-white/[0.05] dark:hover:bg-white/[0.10] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white text-sm font-semibold transition-all flex items-center justify-center hover:-translate-y-0.5"
                    x-text="lang === 'ar' ? 'إنشاء حساب مجاني' : 'Créer un compte gratuitement'">Créer un compte gratuitement</a>
 
-                <p class="text-center text-[11px] text-slate-500 dark:text-slate-400"
+                <p class="text-center text-[11px] text-slate-600 dark:text-slate-400"
                    x-text="lang === 'ar'
                         ? 'تجربة مجانية كاملة بدون بطاقة بنكية — مخصصة لقطاعك.'
                         : 'Essai complet sans carte bancaire — adapté à votre secteur.'">Essai complet sans carte bancaire — adapté à votre secteur.</p>
@@ -953,10 +956,13 @@
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
             <span>Mostachar, une solution NexenFlow</span>
             <nav class="flex flex-wrap items-center gap-4 sm:gap-5 font-medium">
-                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Mostachar' : 'Découvrir Mostachar'"></a>
-                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
-                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'"></a>
-                <a href="/confidentialite" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'"></a>
+                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Mostachar' : 'Découvrir Mostachar'">Découvrir Mostachar</a>
+                <a href="/secteurs" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">Secteurs</a>
+                <a href="/guides" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">Guides</a>
+                <a href="/ar/" lang="ar" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors">العربية</a>
+                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'">Contact commercial</a>
+                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'">Conditions d’utilisation</a>
+                <a href="/confidentialite" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'">Confidentialité</a>
             </nav>
         </div>
     </footer>
