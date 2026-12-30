@@ -121,7 +121,8 @@ function offerAnalysisPage(portalId) {
         bpdeSimLoadingEvidence: false,
         bpdeSimAnalyzingRef: null,
         bpdeSimError: '',
-        bpdeSimExcerptsOpen: true,
+        bpdeSimExcerptsOpen: false,
+        bpdeSimRequirementsOpen: false,
         bpdeSimDraftPuHt: '',
         bpdeSimDraftNote: '',
         bpdeSimValidating: false,
@@ -1362,6 +1363,47 @@ function offerAnalysisPage(portalId) {
         get bpdeSimCurrentPlan() {
             const ref = this.bpdeSimCurrentRef;
             return ref ? (this.bpdeSimPlansByRef[ref] || null) : null;
+        },
+
+        bpdeSimStepLabel(ln, idx) {
+            const num = String(idx + 1);
+            const rawRef = String(ln?.ref || '').trim().replace(/^L(?=\d+$)/i, '');
+            if (!rawRef || rawRef === num || rawRef === `#${num}` || rawRef === `0${num}`) return num;
+            return rawRef;
+        },
+
+        bpdeSimShortSource(file, article) {
+            const f = String(file || '').trim();
+            const a = String(article || '').trim();
+            let docLbl = '';
+            const fl = f.toLowerCase();
+            if (fl.includes('cps')) docLbl = 'CPS';
+            else if (fl.includes('rc')) docLbl = 'RC';
+            else if (fl.includes('bpde') || fl.includes('bpu') || fl.includes('dqe')) docLbl = 'BPDE';
+            else if (fl.includes('avis')) docLbl = 'Avis';
+            else if (f) docLbl = f.split('/').pop().replace(/\.pdf$/i, '').slice(0, 18);
+            const artMatch = a.match(/(?:article|art\.?)\s*([0-9]+(?:[.\-][0-9]+)?)/i);
+            const artLbl = artMatch ? `Art. ${artMatch[1]}` : (a ? a.slice(0, 16) : '');
+            return [docLbl, artLbl].filter(Boolean).join(' · ') || 'PDF';
+        },
+
+        get bpdeSimMarketDeltaPct() {
+            const draft = Number(this.bpdeSimDraftPuHt || 0);
+            const base = Number(this.bpdeSimCurrentPlan?.unit_estimate_ht?.base || 0);
+            if (!Number.isFinite(draft) || draft <= 0 || !Number.isFinite(base) || base <= 0) return null;
+            return Math.round(((draft - base) / base) * 100);
+        },
+
+        get bpdeSimHasWbs() {
+            return Boolean(this.bpdeSimCurrentPlan?.wbs_tasks?.length);
+        },
+
+        get bpdeSimMissingItems() {
+            return Array.isArray(this.bpdeSimCurrentPlan?.missing_from_pdf) ? this.bpdeSimCurrentPlan.missing_from_pdf : [];
+        },
+
+        get bpdeSimHiddenFlags() {
+            return Array.isArray(this.bpdeSimCurrentPlan?.hidden_cost_flags) ? this.bpdeSimCurrentPlan.hidden_cost_flags : [];
         },
 
         get bpdeSimCurrentWbsTotal() {

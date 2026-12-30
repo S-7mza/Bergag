@@ -110,3 +110,30 @@ def test_offer_analysis_flat_underline_mobile_tabs():
     assert "selectTab(tabId" in js
     assert "get hasMissingDocsFlag()" in js
     assert "get hasHighRiskFlag()" in js
+
+
+def test_bpde_line_simulator_decision_first_hierarchy():
+    html = Path("src/api/templates/partials/cost_simulator_module.html").read_text(encoding="utf-8")
+    # Deduplicated stepper labels
+    assert "bpdeSimStepLabel(ln, idx)" in html
+    assert "ln.ref || ('L' + (idx + 1))" not in html
+    # Tier 1 price & validation core precedes blocking gaps, chips, and raw PDF excerpts
+    pu_idx = html.index("PU achat HT retenu (DH)")
+    val_idx = html.index("validateCurrentBpdeLineAndNext()")
+    gaps_idx = html.index("À confirmer avant offre")
+    wbs_idx = html.index("bpdeSimHasWbs && bpdeSimCurrentPlan?.previous_plan_summary")
+    excerpts_idx = html.index("Preuves PDF brutes")
+    assert pu_idx < val_idx < gaps_idx < excerpts_idx
+    assert "bpdeSimHasWbs" in html
+    assert wbs_idx > gaps_idx
+    # Compact source badge helper replaces giant raw inline filename
+    assert "bpdeSimShortSource(" in html
+    # Market delta badge beside median
+    assert "bpdeSimMarketDeltaPct" in html
+
+    js = Path("src/api/static/js/pages/offer_analysis.js").read_text(encoding="utf-8")
+    assert "bpdeSimExcerptsOpen: false" in js
+    assert "bpdeSimRequirementsOpen: false" in js
+    assert "bpdeSimStepLabel(ln, idx)" in js
+    assert "bpdeSimShortSource(file, article)" in js
+    assert "get bpdeSimMarketDeltaPct()" in js

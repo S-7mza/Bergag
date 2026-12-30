@@ -1,19 +1,19 @@
 <!-- Shared Interactive Zero-LLM Cost Simulator (Pre-Bid Guided BPDE & Post-Mortem) -->
-<section x-show="simGroundedCost?.lines?.length || bpdeSimMode" class="bg-analysis-card rounded-2xl border p-4 sm:p-6 space-y-4">
+<section x-show="simGroundedCost?.lines?.length || bpdeSimMode" class="bg-analysis-card rounded-2xl border p-4 sm:p-5 space-y-3.5">
     <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-            <h2 class="text-base font-bold text-slate-900 dark:text-white"
-                x-text="isPostMortemReport ? 'Et moi, puis-je gagner à ce prix ?' : (bpdeSimMode ? 'Simuler & valider chaque ligne du BPDE (sourcé PDF)' : 'Simuler mes propres coûts & marges')"></h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400"
+        <div class="min-w-0">
+            <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white"
+                x-text="isPostMortemReport ? 'Et moi, puis-je gagner à ce prix ?' : (bpdeSimMode ? 'Chiffrage BPDE (sourcé PDF)' : 'Simuler mes propres coûts & marges')"></h2>
+            <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400"
                x-text="isPostMortemReport
                    ? 'Choisissez votre façon de travailler pour voir immédiatement si le marché est rentable pour vous.'
                    : (bpdeSimMode
-                       ? 'Sélectionnez une ligne, vérifiez les preuves tirées des PDF (CPS / RC), ajustez vos coûts internes puis validez pour passer à la suivante.'
+                       ? 'Validez chaque prix unitaire en face du repère marché et des points à confirmer.'
                        : 'Testez vos tarifs internes, remises fournisseurs ou sous-traitance sans relancer l\'IA.')"></p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 shrink-0">
             <span x-show="bpdeSimMode" x-cloak
-                  class="px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                  class="px-2.5 py-1 rounded-full text-[11px] font-bold border tabular-nums"
                   :class="bpdeSimValidatedCount === bpdeSimLines.length ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200'"
                   x-text="bpdeSimValidatedCount + ' / ' + bpdeSimLines.length + ' validée(s)'"></span>
             <button type="button" @click="initSimulatorFromReport()"
@@ -23,132 +23,190 @@
         </div>
     </div>
 
-    <!-- GUIDED STEP-BY-STEP BPDE WIZARD (Pre-Bid when BPDE lines exist) -->
+    <!-- GUIDED STEP-BY-STEP BPDE WIZARD (Decision-First Hierarchy: Price -> Gaps -> Chips -> Collapsed Proofs) -->
     <template x-if="bpdeSimMode">
         <div x-init="$nextTick(() => { if (bpdeSimLines.length && !bpdeSimCurrentEvidence) selectBpdeSimLine(0, true); })" class="space-y-3">
-            <!-- Stepper pills -->
-            <div class="flex flex-wrap gap-1.5">
+            <!-- Deduplicated Stepper Pills (1, 2, 3, 4, 5 — never "1 1") -->
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <template x-for="(ln, idx) in bpdeSimLines" :key="'bstep-' + (ln.ref || idx)">
                     <button type="button" @click="selectBpdeSimLine(idx, true)"
-                            class="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all"
+                            class="min-w-[36px] min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold tabular-nums inline-flex items-center justify-center gap-1 shrink-0 transition-colors"
                             :class="bpdeSimIdx === idx
                                 ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
                                 : (ln.pu_source === 'manual_quote'
-                                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/20'
+                                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
                                     : 'bg-analysis-inset text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/70')">
-                        <span x-text="ln.pu_source === 'manual_quote' ? '✓' : (idx + 1)"></span>
-                        <span class="font-mono" x-text="ln.ref || ('L' + (idx + 1))"></span>
+                        <span x-show="ln.pu_source === 'manual_quote'" aria-hidden="true">✓</span>
+                        <span x-text="bpdeSimStepLabel(ln, idx)"></span>
                     </button>
                 </template>
             </div>
 
-            <!-- Selected BPDE Line Card: Real PDF Evidence + Grounded AI WBS + Live Validation -->
-            <div x-show="bpdeSimCurrentLine" class="rounded-xl bg-analysis-inset border border-emerald-500/30 p-3.5 sm:p-4 space-y-3">
-                <!-- Line Header + Analyze PDF button -->
-                <div class="flex flex-wrap items-start justify-between gap-2">
-                    <div class="min-w-0 flex-1 space-y-0.5">
+            <!-- Active Line Workspace -->
+            <div x-show="bpdeSimCurrentLine" class="rounded-2xl bg-analysis-inset border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
+                <!-- Line Header (Quiet secondary AI re-analyze button — never competes with primary Valider CTA) -->
+                <div class="flex items-start justify-between gap-2.5">
+                    <div class="min-w-0 flex-1 space-y-1">
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="px-2 py-0.5 rounded bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-mono text-[11px] font-bold"
-                                  x-text="bpdeSimCurrentLine?.ref"></span>
-                            <span class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
-                                  x-text="bpdeSimCurrentLine?.designation"></span>
+                            <span class="px-1.5 py-0.5 rounded bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-mono text-[10.5px] font-bold shrink-0"
+                                  x-text="'#' + bpdeSimStepLabel(bpdeSimCurrentLine, bpdeSimIdx)"></span>
+                            <h3 class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white leading-snug"
+                                x-text="bpdeSimCurrentLine?.designation"></h3>
                         </div>
-                        <div class="text-[11px] text-slate-600 dark:text-slate-300 font-mono"
-                             x-text="'Qté : ' + (bpdeSimCurrentLine?.qty ?? '—') + ' ' + (bpdeSimCurrentLine?.unit || '') + (bpdeSimCurrentLine?.page ? ' · BPDE p.' + bpdeSimCurrentLine.page : '') + (bpdeSimCurrentLine?.pu_ht != null ? ' · PU BPDE actuel : ' + formatMad(bpdeSimCurrentLine.pu_ht) + ' HT' : (bpdeSimCurrentLine?.pu_ht_min != null && bpdeSimCurrentLine?.pu_ht_max != null ? ' · Est. initiale : ' + formatMad(bpdeSimCurrentLine.pu_ht_min) + ' – ' + formatMad(bpdeSimCurrentLine.pu_ht_max) + ' HT' : ''))"></div>
+                        <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                            <span class="font-mono font-semibold"
+                                  x-text="(bpdeSimCurrentLine?.qty ?? '—') + ' ' + (bpdeSimCurrentLine?.unit || '')"></span>
+                            <span x-show="bpdeSimCurrentLine?.page" class="text-slate-400">·</span>
+                            <span x-show="bpdeSimCurrentLine?.page" class="font-mono" x-text="'BPDE p.' + bpdeSimCurrentLine?.page"></span>
+                            <template x-if="bpdeSimCurrentPlan">
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                      :class="bpdeSimCurrentPlan.confidence === 'HIGH' ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300' : (bpdeSimCurrentPlan.confidence === 'MEDIUM' ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-700 dark:text-cyan-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300')"
+                                      x-text="'Confiance PDF : ' + (bpdeSimCurrentPlan.confidence === 'HIGH' ? 'Élevée' : (bpdeSimCurrentPlan.confidence === 'MEDIUM' ? 'Moyenne' : 'Limitée'))"></span>
+                            </template>
+                        </div>
                     </div>
                     <button type="button" @click="analyzeCurrentBpdeLine(!!bpdeSimCurrentPlan)"
                             :disabled="!!bpdeSimAnalyzingRef"
-                            class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap shrink-0">
+                            title="Relancer l'extraction IA des PDF pour cette ligne"
+                            class="min-h-[34px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-indigo-400 disabled:opacity-50 text-slate-700 dark:text-slate-200 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors">
                         <span x-text="bpdeSimAnalyzingRef === bpdeSimCurrentRef
-                            ? 'Analyse des PDF…'
-                            : (bpdeSimCurrentPlan ? '↻ Ré-analyser PDF (IA)' : '📄 Analyser cette ligne dans les PDF (IA)')"></span>
+                            ? 'Analyse…'
+                            : (bpdeSimCurrentPlan ? '↻ Ré-analyser' : '✨ Analyser PDF')"></span>
                     </button>
                 </div>
 
                 <div x-show="bpdeSimError" x-cloak class="rounded-lg bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200" x-text="bpdeSimError"></div>
 
-                <!-- 1. Real Verbatim PDF Excerpts (0 LLM, loaded automatically!) -->
-                <div class="rounded-xl bg-white dark:bg-slate-900 border overflow-hidden">
-                    <button type="button" @click="bpdeSimExcerptsOpen = !bpdeSimExcerptsOpen"
-                            class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <span x-text="bpdeSimLoadingEvidence
-                            ? 'Recherche des extraits PDF en cours…'
-                            : ('📎 Preuves trouvées dans les documents (' + (bpdeSimCurrentEvidence?.excerpts?.length || 0) + ' extrait(s) sur ' + (bpdeSimCurrentEvidence?.files_scanned?.length || 0) + ' pièce(s))')"></span>
-                        <span class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300" x-text="bpdeSimExcerptsOpen ? 'Masquer ▴' : 'Voir ▾'"></span>
-                    </button>
-                    <div x-show="bpdeSimExcerptsOpen" x-cloak class="border-t p-3 space-y-2 max-h-60 overflow-y-auto">
-                        <template x-for="(ex, eIdx) in (bpdeSimCurrentEvidence?.excerpts || [])" :key="'bex-' + eIdx">
-                            <div class="rounded-lg bg-analysis-inset border p-2.5 space-y-1 text-[11px]">
-                                <div class="flex flex-wrap items-center justify-between gap-1">
-                                    <span class="font-bold text-indigo-700 dark:text-indigo-300" x-text="ex.file + (ex.article ? ' · ' + ex.article : '')"></span>
-                                    <span class="text-[9px] font-mono text-slate-500" x-text="(ex.matched_terms || []).slice(0, 4).join(', ')"></span>
+                <!-- TIER 1: PRICE & VALIDATION CORE (Top priority — immediately visible above the fold!) -->
+                <div class="rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 p-3 sm:p-3.5 space-y-3 shadow-sm">
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
+                        <!-- PU input -->
+                        <label class="md:col-span-4 space-y-1 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">PU achat HT retenu (DH)</span>
+                            <input type="number" min="1" step="any" x-model="bpdeSimDraftPuHt"
+                                   class="w-full px-3 py-2 rounded-lg bg-analysis-inset border border-emerald-500/45 font-mono text-base font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40">
+                        </label>
+                        <!-- Live Total HT -->
+                        <div class="md:col-span-3 space-y-1 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total ligne HT</span>
+                            <div class="px-3 py-2 rounded-lg bg-analysis-inset border font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums"
+                                 x-text="bpdeSimDraftLineTotal != null ? formatMad(bpdeSimDraftLineTotal) + ' HT' : '—'"></div>
+                        </div>
+                        <!-- Market Anchor / Unit Suggestion side-by-side -->
+                        <div class="md:col-span-5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                            <template x-if="!bpdeSimHasWbs && bpdeSimCurrentPlan?.unit_estimate_ht?.base > 0">
+                                <div class="min-w-0 flex-1 space-y-0.5">
+                                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                        <span>Repère marché vérifié</span>
+                                        <span x-show="bpdeSimMarketDeltaPct !== null && bpdeSimMarketDeltaPct !== 0"
+                                              class="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold normal-case"
+                                              :class="bpdeSimMarketDeltaPct < 0 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'"
+                                              x-text="(bpdeSimMarketDeltaPct > 0 ? '+' : '') + bpdeSimMarketDeltaPct + '% vs médiane'"></span>
+                                    </div>
+                                    <div class="font-mono text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white"
+                                         x-text="formatMad(bpdeSimCurrentPlan.unit_estimate_ht.base) + ' HT / ' + (bpdeSimCurrentLine?.unit || 'unité')"></div>
+                                    <div x-show="bpdeSimCurrentPlan.unit_estimate_ht.low > 0 && bpdeSimCurrentPlan.unit_estimate_ht.high > 0"
+                                         class="text-[10px] text-slate-500 font-mono"
+                                         x-text="'Fourchette : ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.low) + ' – ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.high) + ' HT'"></div>
                                 </div>
-                                <p class="text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line" x-text="ex.snippet"></p>
-                            </div>
-                        </template>
-                        <p x-show="!bpdeSimLoadingEvidence && !(bpdeSimCurrentEvidence?.excerpts || []).length"
-                           class="text-xs text-slate-500">Aucun passage correspondant trouvé dans le dossier ZIP. Vérifiez si le CPS/RC est bien importé.</p>
+                            </template>
+                            <template x-if="bpdeSimHasWbs">
+                                <div class="min-w-0 flex-1 space-y-0.5">
+                                    <div class="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">P80 recommandé (WBS)</div>
+                                    <div class="font-mono text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300"
+                                         x-text="formatMad(bpdeSimPertStats.p80Ht) + ' HT'"></div>
+                                    <div class="text-[10px] text-slate-500 font-mono"
+                                         x-text="'O: ' + formatMad(bpdeSimPertStats.lowHt) + ' · P: ' + formatMad(bpdeSimPertStats.highHt)"></div>
+                                </div>
+                            </template>
+                            <template x-if="!bpdeSimHasWbs && !(bpdeSimCurrentPlan?.unit_estimate_ht?.base > 0)">
+                                <div class="text-[11px] text-slate-500">
+                                    <span x-show="bpdeSimCurrentLine?.pu_ht != null" x-text="'PU BPDE actuel : ' + formatMad(bpdeSimCurrentLine?.pu_ht) + ' HT'"></span>
+                                    <span x-show="bpdeSimCurrentLine?.pu_ht == null">Aucun repère marché — saisissez un devis.</span>
+                                </div>
+                            </template>
+                            <button type="button"
+                                    x-show="!bpdeSimHasWbs && bpdeSimCurrentPlan?.unit_estimate_ht?.base > 0 && Math.round(Number(bpdeSimDraftPuHt || 0)) !== Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base || 0))"
+                                    @click="bpdeSimDraftPuHt = Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base))"
+                                    class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-100 hover:opacity-90 text-white dark:text-slate-900 text-[11px] font-bold shrink-0">
+                                Appliquer
+                            </button>
+                            <button type="button"
+                                    x-show="bpdeSimHasWbs"
+                                    @click="applyP80ToDraft()"
+                                    class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0">
+                                Appliquer P80
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Note + Primary Validate CTA -->
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                        <input type="text" x-model="bpdeSimDraftNote" placeholder="Justification / note (ex: devis fournisseur, équipe interne…)"
+                               class="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg bg-analysis-inset border text-xs text-slate-800 dark:text-slate-100">
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button type="button" @click="selectBpdeSimLine(bpdeSimIdx - 1, true)" :disabled="bpdeSimIdx <= 0"
+                                    aria-label="Ligne précédente"
+                                    class="min-h-[38px] px-3 py-1.5 rounded-lg border bg-analysis-inset text-xs font-bold disabled:opacity-40">←</button>
+                            <button type="button" @click="validateCurrentBpdeLineAndNext()" :disabled="bpdeSimValidating"
+                                    class="flex-1 sm:flex-none min-h-[38px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap shadow-sm">
+                                <span x-text="bpdeSimValidating
+                                    ? 'Enregistrement…'
+                                    : (bpdeSimIdx < bpdeSimLines.length - 1 ? '✓ Valider & ligne suivante →' : '✓ Valider cette ligne')"></span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
-                <!-- 2. Grounded AI PDF Breakdown (Scope + Requirements + Missing + Editable WBS Table) -->
-                <template x-if="bpdeSimCurrentPlan">
-                    <div class="rounded-xl bg-white dark:bg-slate-900 border border-indigo-500/30 p-3 space-y-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-xs font-bold text-indigo-800 dark:text-indigo-200">Synthèse &amp; décomposition tirées des PDF</span>
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
-                                  :class="bpdeSimCurrentPlan.confidence === 'HIGH' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-200' : (bpdeSimCurrentPlan.confidence === 'MEDIUM' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-700 dark:text-cyan-200' : 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-200')"
-                                  x-text="'Confiance PDF : ' + (bpdeSimCurrentPlan.confidence === 'HIGH' ? 'Élevée' : (bpdeSimCurrentPlan.confidence === 'MEDIUM' ? 'Moyenne' : 'Limitée'))"></span>
-                        </div>
-                        <p x-show="bpdeSimCurrentPlan.scope_summary" class="text-xs text-slate-700 dark:text-slate-200" x-text="bpdeSimCurrentPlan.scope_summary"></p>
+                <!-- TIER 2: BLOCKING GAPS (Single crisp alert — only when PDF is missing critical details) -->
+                <div x-show="bpdeSimMissingItems.length > 0" x-cloak
+                     class="rounded-xl bg-rose-500/8 border border-rose-500/35 px-3 py-2.5 space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold text-rose-700 dark:text-rose-300"
+                              x-text="'⚠️ À confirmer avant offre (' + bpdeSimMissingItems.length + ')'"></span>
+                        <span x-show="bpdeSimCurrentPlan?.confidence === 'LOW' && !bpdeSimHasWbs"
+                              class="text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                            Ne pas figer de forfait ferme avant confirmation
+                        </span>
+                    </div>
+                    <ul class="space-y-0.5 text-[11px] text-slate-800 dark:text-slate-100">
+                        <template x-for="(ms, mIdx) in bpdeSimMissingItems" :key="'bms-' + mIdx">
+                            <li class="flex items-start gap-1.5">
+                                <span class="text-rose-500 shrink-0 font-bold">•</span>
+                                <span x-text="ms"></span>
+                            </li>
+                        </template>
+                    </ul>
+                </div>
 
-                        <!-- Quoted requirements + Honest missing items -->
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-                            <div x-show="bpdeSimCurrentPlan.requirements?.length" class="rounded-lg bg-emerald-500/5 border border-emerald-500/20 p-2.5 space-y-1">
-                                <div class="font-bold text-emerald-800 dark:text-emerald-300">Exigences citées dans les PDF</div>
-                                <template x-for="(req, rIdx) in (bpdeSimCurrentPlan.requirements || [])" :key="'breq-' + rIdx">
-                                    <div class="text-slate-700 dark:text-slate-200 leading-snug">
-                                        • <span x-text="req.requirement"></span>
-                                        <span class="text-[10px] text-slate-500" x-text="' [' + req.source_file + (req.article ? ' ' + req.article : '') + ']'"></span>
-                                    </div>
-                                </template>
-                            </div>
-                            <div x-show="bpdeSimCurrentPlan.missing_from_pdf?.length || bpdeSimCurrentPlan.hidden_cost_flags?.length" class="rounded-lg bg-amber-500/5 border border-amber-500/25 p-2.5 space-y-1.5">
-                                <template x-if="bpdeSimCurrentPlan.hidden_cost_flags?.length">
-                                    <div class="space-y-0.5">
-                                        <div class="font-bold text-amber-800 dark:text-amber-300">Coûts annexes détectés</div>
-                                        <template x-for="(fl, fIdx) in (bpdeSimCurrentPlan.hidden_cost_flags || [])" :key="'bfl-' + fIdx">
-                                            <div class="text-slate-700 dark:text-slate-200" x-text="'• ' + fl"></div>
-                                        </template>
-                                    </div>
-                                </template>
-                                <template x-if="bpdeSimCurrentPlan.missing_from_pdf?.length">
-                                    <div class="space-y-0.5">
-                                        <div class="font-bold text-rose-700 dark:text-rose-300">Absent / à confirmer avant offre</div>
-                                        <template x-for="(ms, mIdx) in (bpdeSimCurrentPlan.missing_from_pdf || [])" :key="'bms-' + mIdx">
-                                            <div class="text-slate-700 dark:text-slate-200" x-text="'• ' + ms"></div>
-                                        </template>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
+                <!-- TIER 2: HIDDEN / ANCILLARY COSTS (Compact scannable chips instead of tall yellow block) -->
+                <div x-show="bpdeSimHiddenFlags.length > 0" x-cloak class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span class="text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300 shrink-0 mr-0.5">Coûts annexes :</span>
+                    <template x-for="(fl, fIdx) in bpdeSimHiddenFlags" :key="'bfl-' + fIdx">
+                        <span class="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 leading-snug"
+                              x-text="fl"></span>
+                    </template>
+                </div>
 
-                        <!-- Snapshot Drift Warning (when forced re-analysis shifts total >15%) -->
-                        <div x-show="bpdeSimCurrentPlan.previous_plan_summary && Math.abs(Number(bpdeSimCurrentPlan.previous_plan_summary.delta_pct || 0)) >= 15"
-                             class="rounded-lg bg-amber-500/10 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
-                            <span x-text="'⚠️ Dérive IA détectée vs version précédente : ' + (bpdeSimCurrentPlan.previous_plan_summary?.delta_pct > 0 ? '+' : '') + bpdeSimCurrentPlan.previous_plan_summary?.delta_pct + '% (' + formatMad(bpdeSimCurrentPlan.previous_plan_summary?.line_total_base_ht) + ' → ' + formatMad(bpdeSimCurrentPlan.line_total_base_ht) + ' DH HT). Utilisez le modèle déterministe ci-dessous pour figer les hypothèses.'"></span>
-                        </div>
+                <!-- Engineering Sanity Checks & Snapshot Drift (only when applicable) -->
+                <div x-show="bpdeSimHasWbs && bpdeSimCurrentPlan?.previous_plan_summary && Math.abs(Number(bpdeSimCurrentPlan.previous_plan_summary.delta_pct || 0)) >= 15" x-cloak
+                     class="rounded-lg bg-amber-500/10 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200"
+                     x-text="'⚠️ Dérive IA détectée vs version précédente : ' + (bpdeSimCurrentPlan?.previous_plan_summary?.delta_pct > 0 ? '+' : '') + bpdeSimCurrentPlan?.previous_plan_summary?.delta_pct + '% (' + formatMad(bpdeSimCurrentPlan?.previous_plan_summary?.line_total_base_ht) + ' → ' + formatMad(bpdeSimCurrentPlan?.line_total_base_ht) + ' DH HT).'"></div>
 
-                        <!-- Low-Confidence Gate Banner -->
-                        <div x-show="bpdeSimCurrentPlan.confidence === 'LOW'"
-                             class="rounded-lg bg-rose-500/10 border border-rose-500/40 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200 space-y-1">
-                            <div class="font-bold" x-text="'⛔ Confiance faible — ne pas chiffrer un forfait ferme sur une valeur unique' + (bpdeSimCurrentPlan.confidence_capped_reason ? ' (' + bpdeSimCurrentPlan.confidence_capped_reason + ')' : '')"></div>
-                            <div>Ajustez les paramètres de dimensionnement ci-dessous ou appliquez le <strong>P80 recommandé</strong> + réserve de risque.</div>
-                        </div>
+                <template x-if="bpdeSimCurrentPlan?.sanity_checks?.length">
+                    <div class="space-y-1">
+                        <template x-for="(sc, scIdx) in bpdeSimCurrentPlan.sanity_checks" :key="'bsc-' + scIdx">
+                            <div class="rounded-lg border px-2.5 py-1.5 text-[11px]"
+                                 :class="sc.severity === 'danger' ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : (sc.severity === 'warning' ? 'bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-200' : 'bg-sky-500/10 border-sky-500/35 text-sky-800 dark:text-sky-200')"
+                                 x-text="(sc.severity === 'danger' ? '⛔ ' : (sc.severity === 'warning' ? '⚠️ ' : 'ℹ️ ')) + sc.message"></div>
+                        </template>
+                    </div>
+                </template>
 
-                        <!-- Deterministic PERT Summary Strip (O / PERT / P80 / P + Blended TJM + % Senior) -->
-                        <div x-show="bpdeSimCurrentPlan.wbs_tasks?.length"
-                             class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[11px]">
+                <!-- TIER 3 (COLLAPSED): Service WBS & Deterministic Sizing — ONLY rendered when line actually has WBS tasks! -->
+                <template x-if="bpdeSimHasWbs">
+                    <div class="rounded-xl bg-white dark:bg-slate-900 border overflow-hidden space-y-0">
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 border-b text-[11px]">
                             <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
                                 <div class="text-[9px] uppercase text-slate-500 font-semibold">Optimiste (O)</div>
                                 <div class="font-mono font-bold text-slate-700 dark:text-slate-200" x-text="formatMad(bpdeSimPertStats.lowHt) + ' HT'"></div>
@@ -156,10 +214,6 @@
                             <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
                                 <div class="text-[9px] uppercase text-slate-500 font-semibold">PERT attendu (E)</div>
                                 <div class="font-mono font-bold text-slate-900 dark:text-white" x-text="formatMad(bpdeSimPertStats.pertHt) + ' HT'"></div>
-                            </div>
-                            <div class="rounded-lg bg-emerald-500/10 border border-emerald-500/40 px-2.5 py-1.5">
-                                <div class="text-[9px] uppercase text-emerald-700 dark:text-emerald-300 font-bold">P80 recommandé</div>
-                                <div class="font-mono font-extrabold text-emerald-700 dark:text-emerald-300" x-text="formatMad(bpdeSimPertStats.p80Ht) + ' HT'"></div>
                             </div>
                             <div class="rounded-lg bg-analysis-inset border px-2.5 py-1.5">
                                 <div class="text-[9px] uppercase text-slate-500 font-semibold">Pessimiste (P)</div>
@@ -169,219 +223,202 @@
                                 <div class="text-[9px] uppercase text-slate-500 font-semibold">TJM moyen / Mix</div>
                                 <div class="font-mono font-bold text-slate-700 dark:text-slate-200" x-text="formatMad(bpdeSimPertStats.blendedTjm) + ' · ' + bpdeSimPertStats.seniorSharePct + '% Sr'"></div>
                             </div>
-                            <button type="button" @click="applyP80ToDraft()"
-                                    class="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 text-[10px] font-bold text-center transition-colors">
-                                Utiliser P80<br>comme PU HT
-                            </button>
                         </div>
 
-                        <!-- Collapsible Deterministic Parametric Sizing Drivers (Zero-LLM, 0 Drift!) -->
-                        <div class="rounded-lg border bg-analysis-inset/60 overflow-hidden">
-                            <button type="button" @click="bpdeSimDriversOpen = !bpdeSimDriversOpen; if (bpdeSimDriversOpen) syncDriverDraftFromPlan()"
-                                    class="w-full px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-left text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-200/40 dark:hover:bg-slate-800/40">
-                                <span x-text="'📐 Paramètres déterministes (0 IA, reproductible à 100%)' + (bpdeSimCurrentPlan.service_archetype ? ' · ' + bpdeSimArchetypeLabel(bpdeSimCurrentPlan.service_archetype) : '')"></span>
-                                <span class="text-indigo-600 dark:text-indigo-300 font-semibold" x-text="bpdeSimDriversOpen ? 'Masquer ▴' : 'Ajuster ▾'"></span>
-                            </button>
-                            <div x-show="bpdeSimDriversOpen" x-cloak class="border-t p-3 space-y-3 text-[11px]">
-                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                                    <label class="space-y-0.5 col-span-2 sm:col-span-1">
-                                        <span class="text-[10px] font-semibold text-slate-500">Modèle de service</span>
-                                        <select x-model="bpdeSimDriverDraft.service_archetype" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
-                                            <option value="tma_corrective_evolutive">TMA (Correctif + Évolutif)</option>
-                                            <option value="forfait_project">Forfait Projet (Build)</option>
-                                            <option value="audit_study">Audit / Étude / Conseil</option>
-                                            <option value="regie_fte">Régie / Jours-Hommes</option>
-                                        </select>
+                        <button type="button" @click="bpdeSimDriversOpen = !bpdeSimDriversOpen; if (bpdeSimDriversOpen) syncDriverDraftFromPlan()"
+                                class="w-full px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-left text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <span x-text="'📐 Paramètres déterministes (0 IA)' + (bpdeSimCurrentPlan?.service_archetype ? ' · ' + bpdeSimArchetypeLabel(bpdeSimCurrentPlan.service_archetype) : '')"></span>
+                            <span class="text-slate-500 font-semibold" x-text="bpdeSimDriversOpen ? 'Masquer ▴' : 'Ajuster ▾'"></span>
+                        </button>
+                        <div x-show="bpdeSimDriversOpen" x-cloak class="border-t p-3 space-y-3 text-[11px]">
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                <label class="space-y-0.5 col-span-2 sm:col-span-1">
+                                    <span class="text-[10px] font-semibold text-slate-500">Modèle de service</span>
+                                    <select x-model="bpdeSimDriverDraft.service_archetype" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
+                                        <option value="tma_corrective_evolutive">TMA (Correctif + Évolutif)</option>
+                                        <option value="forfait_project">Forfait Projet (Build)</option>
+                                        <option value="audit_study">Audit / Étude / Conseil</option>
+                                        <option value="regie_fte">Régie / Jours-Hommes</option>
+                                    </select>
+                                </label>
+                                <label class="space-y-0.5">
+                                    <span class="text-[10px] font-semibold text-slate-500">Durée (mois)</span>
+                                    <input type="number" min="1" max="60" x-model.number="bpdeSimDriverDraft.duration_months" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5">
+                                    <span class="text-[10px] font-semibold text-slate-500">Complexité</span>
+                                    <select x-model="bpdeSimDriverDraft.complexity" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
+                                        <option value="S">S (Simple ×0.7)</option>
+                                        <option value="M">M (Standard ×1.0)</option>
+                                        <option value="L">L (Complexe ×1.45)</option>
+                                    </select>
+                                </label>
+                                <label class="space-y-0.5">
+                                    <span class="text-[10px] font-semibold text-slate-500">SLA</span>
+                                    <select x-model="bpdeSimDriverDraft.sla_tier" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
+                                        <option value="standard">Heures ouvrées (×1.0)</option>
+                                        <option value="4h">SLA ≤ 4h (×1.25)</option>
+                                        <option value="24_7">24×7 / Astreinte (×1.55)</option>
+                                    </select>
+                                </label>
+                                <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                    <span class="text-[10px] font-semibold text-slate-500">Tickets / mois</span>
+                                    <input type="number" min="0" max="500" x-model.number="bpdeSimDriverDraft.tickets_per_month" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                    <span class="text-[10px] font-semibold text-slate-500">Enveloppe Évolutif (JH)</span>
+                                    <input type="number" min="0" max="2000" x-model.number="bpdeSimDriverDraft.evolutive_jh" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                    <span class="text-[10px] font-semibold text-slate-500">Nb modules</span>
+                                    <input type="number" min="1" max="40" x-model.number="bpdeSimDriverDraft.module_count" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                    <span class="text-[10px] font-semibold text-slate-500">Nb intégrations / API</span>
+                                    <input type="number" min="0" max="20" x-model.number="bpdeSimDriverDraft.integration_count" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5">
+                                    <span class="text-[10px] font-semibold text-slate-500">Taux d'occupation (%)</span>
+                                    <input type="number" min="50" max="100" x-model.number="bpdeSimDriverDraft.utilization_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5">
+                                    <span class="text-[10px] font-semibold text-slate-500">Structure / outils (%)</span>
+                                    <input type="number" min="0" max="50" x-model.number="bpdeSimDriverDraft.overhead_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                                <label class="space-y-0.5">
+                                    <span class="text-[10px] font-semibold text-slate-500">Réserve risque (%)</span>
+                                    <input type="number" min="0" max="50" x-model.number="bpdeSimDriverDraft.risk_buffer_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                </label>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <div class="flex flex-wrap gap-3 text-[10px] text-slate-600 dark:text-slate-300">
+                                    <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                        <input type="checkbox" x-model="bpdeSimDriverDraft.include_transition"> Transition-in
                                     </label>
-                                    <label class="space-y-0.5">
-                                        <span class="text-[10px] font-semibold text-slate-500">Durée (mois)</span>
-                                        <input type="number" min="1" max="60" x-model.number="bpdeSimDriverDraft.duration_months" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
+                                        <input type="checkbox" x-model="bpdeSimDriverDraft.include_reversibility"> Réversibilité
                                     </label>
-                                    <label class="space-y-0.5">
-                                        <span class="text-[10px] font-semibold text-slate-500">Complexité</span>
-                                        <select x-model="bpdeSimDriverDraft.complexity" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
-                                            <option value="S">S (Simple ×0.7)</option>
-                                            <option value="M">M (Standard ×1.0)</option>
-                                            <option value="L">L (Complexe ×1.45)</option>
-                                        </select>
+                                    <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                        <input type="checkbox" x-model="bpdeSimDriverDraft.include_warranty"> Garantie corrective
                                     </label>
-                                    <label class="space-y-0.5">
-                                        <span class="text-[10px] font-semibold text-slate-500">SLA</span>
-                                        <select x-model="bpdeSimDriverDraft.sla_tier" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 text-[11px]">
-                                            <option value="standard">Heures ouvrées (×1.0)</option>
-                                            <option value="4h">SLA ≤ 4h (×1.25)</option>
-                                            <option value="24_7">24×7 / Astreinte (×1.55)</option>
-                                        </select>
-                                    </label>
-                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
-                                        <span class="text-[10px] font-semibold text-slate-500">Tickets / mois</span>
-                                        <input type="number" min="0" max="500" x-model.number="bpdeSimDriverDraft.tickets_per_month" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
-                                    </label>
-                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
-                                        <span class="text-[10px] font-semibold text-slate-500">Enveloppe Évolutif (JH)</span>
-                                        <input type="number" min="0" max="2000" x-model.number="bpdeSimDriverDraft.evolutive_jh" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
-                                    </label>
-                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
-                                        <span class="text-[10px] font-semibold text-slate-500">Nb modules</span>
-                                        <input type="number" min="1" max="40" x-model.number="bpdeSimDriverDraft.module_count" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
-                                    </label>
-                                    <label class="space-y-0.5" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
-                                        <span class="text-[10px] font-semibold text-slate-500">Nb intégrations / API</span>
-                                        <input type="number" min="0" max="20" x-model.number="bpdeSimDriverDraft.integration_count" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
-                                    </label>
-                                    <label class="space-y-0.5">
-                                        <span class="text-[10px] font-semibold text-slate-500">Taux d'occupation (%)</span>
-                                        <input type="number" min="50" max="100" x-model.number="bpdeSimDriverDraft.utilization_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
-                                    </label>
-                                    <label class="space-y-0.5">
-                                        <span class="text-[10px] font-semibold text-slate-500">Structure / outils (%)</span>
-                                        <input type="number" min="0" max="50" x-model.number="bpdeSimDriverDraft.overhead_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
-                                    </label>
-                                    <label class="space-y-0.5">
-                                        <span class="text-[10px] font-semibold text-slate-500">Réserve risque (%)</span>
-                                        <input type="number" min="0" max="50" x-model.number="bpdeSimDriverDraft.risk_buffer_pct" class="w-full px-2 py-1 rounded border bg-white dark:bg-slate-900 font-mono text-[11px]">
+                                    <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
+                                        <input type="checkbox" x-model="bpdeSimDriverDraft.include_training"> Formation
                                     </label>
                                 </div>
-                                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                                    <div class="flex flex-wrap gap-3 text-[10px] text-slate-600 dark:text-slate-300">
-                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
-                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_transition"> Transition-in
-                                        </label>
-                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'tma_corrective_evolutive'">
-                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_reversibility"> Réversibilité
-                                        </label>
-                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
-                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_warranty"> Garantie corrective
-                                        </label>
-                                        <label class="inline-flex items-center gap-1" x-show="bpdeSimDriverDraft.service_archetype === 'forfait_project'">
-                                            <input type="checkbox" x-model="bpdeSimDriverDraft.include_training"> Formation
-                                        </label>
-                                    </div>
-                                    <button type="button" @click="recalculateCurrentBpdeParametric()"
-                                            :disabled="bpdeSimRecalculating"
-                                            class="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 hover:opacity-90 disabled:opacity-50 text-white text-[11px] font-bold">
-                                        <span x-text="bpdeSimRecalculating ? 'Calcul…' : '⚙️ Recalculer WBS déterministe (0 IA)'"></span>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Interactive Editable WBS Table (when EFFORT_WBS) -->
-                        <template x-if="bpdeSimCurrentPlan.wbs_tasks?.length">
-                            <div class="overflow-x-auto rounded-lg border">
-                                <table class="w-full text-[11px] text-left">
-                                    <thead class="bg-analysis-inset border-b text-[10px] uppercase text-slate-500">
-                                        <tr>
-                                            <th class="px-2.5 py-1.5">Tâche (source)</th>
-                                            <th class="px-2.5 py-1.5">Profil</th>
-                                            <th class="px-2.5 py-1.5 text-right">Fourchette O / M / P</th>
-                                            <th class="px-2.5 py-1.5 text-right">TJM HT</th>
-                                            <th class="px-2.5 py-1.5 text-right">Coût HT</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
-                                        <template x-for="(wt, wIdx) in bpdeSimCurrentPlan.wbs_tasks" :key="'bwbs-' + wIdx">
-                                            <tr>
-                                                <td class="px-2.5 py-1.5 font-sans">
-                                                    <div class="flex flex-wrap items-center gap-1.5">
-                                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold font-mono"
-                                                              :class="wt.basis_type === 'CPS' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : (wt.basis_type === 'PARAMETRIC' ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300')"
-                                                              x-text="wt.basis_type === 'CPS' ? 'CPS' : (wt.basis_type === 'PARAMETRIC' ? 'PARAM' : 'HYP')"></span>
-                                                        <span class="font-medium text-slate-800 dark:text-slate-100" x-text="wt.task"></span>
-                                                    </div>
-                                                    <div x-show="wt.pdf_basis" class="text-[9px] text-slate-500 mt-0.5" x-text="wt.pdf_basis"></div>
-                                                </td>
-                                                <td class="px-2.5 py-1.5 font-sans">
-                                                    <select x-model="wt.profile" @change="syncBpdeDraftFromWbs()"
-                                                            class="px-1.5 py-0.5 rounded border bg-analysis-inset text-[10px]">
-                                                        <option value="junior">Débutant</option>
-                                                        <option value="confirmed">Confirmé</option>
-                                                        <option value="senior">Senior</option>
-                                                        <option value="lead">Chef de projet</option>
-                                                    </select>
-                                                </td>
-                                                <td class="px-2.5 py-1.5 text-right whitespace-nowrap">
-                                                    <span class="text-[9px] text-slate-400 mr-1" x-text="(wt.min_jh ?? wt.likely_jh) + ' /'"></span>
-                                                    <input type="number" min="0" max="500" step="0.5" x-model.number="wt.likely_jh" @input="syncBpdeDraftFromWbs()"
-                                                           class="w-14 px-1 py-0.5 rounded border bg-analysis-inset text-right text-[11px]">
-                                                    <span class="text-[9px] text-slate-400 ml-1" x-text="'/ ' + (wt.max_jh ?? wt.likely_jh)"></span>
-                                                </td>
-                                                <td class="px-2.5 py-1.5 text-right text-slate-500"
-                                                    x-text="formatMad((bpdeSimCurrentPlan.tjm_grid_used?.[wt.profile] ?? simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1))"></td>
-                                                <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white"
-                                                    x-text="formatMad(Math.round(Number(wt.likely_jh || 0) * Number(simParams.jh_multiplier ?? 1) * Number(bpdeSimCurrentPlan.tjm_grid_used?.[wt.profile] ?? simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1)))"></td>
-                                            </tr>
-                                        </template>
-                                    </tbody>
-                                    <tfoot class="border-t bg-analysis-inset text-[11px] font-mono">
-                                        <tr>
-                                            <td colspan="2" class="px-2.5 py-1.5 font-sans font-semibold text-slate-700 dark:text-slate-200">Total simulé depuis les tâches PDF</td>
-                                            <td class="px-2.5 py-1.5 text-right font-bold" x-text="bpdeSimCurrentWbsJh + ' JH'"></td>
-                                            <td></td>
-                                            <td class="px-2.5 py-1.5 text-right font-extrabold text-emerald-700 dark:text-emerald-300" x-text="formatMad(bpdeSimCurrentWbsTotal) + ' HT'"></td>
-                                        </tr>
-                                    </tfoot>
-                                </table>
-                            </div>
-                        </template>
-
-                        <!-- Engineering Sanity Checks -->
-                        <template x-if="bpdeSimCurrentPlan.sanity_checks?.length">
-                            <div class="space-y-1">
-                                <template x-for="(sc, scIdx) in bpdeSimCurrentPlan.sanity_checks" :key="'bsc-' + scIdx">
-                                    <div class="rounded-lg border px-2.5 py-1.5 text-[11px]"
-                                         :class="sc.severity === 'danger' ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-200' : (sc.severity === 'warning' ? 'bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-200' : 'bg-sky-500/10 border-sky-500/35 text-sky-800 dark:text-sky-200')"
-                                         x-text="(sc.severity === 'danger' ? '⛔ ' : (sc.severity === 'warning' ? '⚠️ ' : 'ℹ️ ')) + sc.message"></div>
-                                </template>
-                            </div>
-                        </template>
-
-                        <!-- Non-WBS unit estimate rationale (suggestion pill — never silently overwrites canonical BPDE PU) -->
-                        <div x-show="!bpdeSimCurrentPlan.wbs_tasks?.length && bpdeSimCurrentPlan.unit_estimate_ht?.base > 0"
-                             class="rounded-lg bg-analysis-inset border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-slate-700 dark:text-slate-200" x-text="bpdeSimCurrentPlan.unit_estimate_ht?.rationale || 'Estimation unitaire basée sur les PDF.'"></span>
-                            <div class="flex items-center gap-2 shrink-0">
-                                <span class="font-mono font-bold text-slate-700 dark:text-slate-200"
-                                      x-text="'Suggestion IA : ' + formatMad(bpdeSimCurrentPlan.unit_estimate_ht.base) + ' HT / ' + (bpdeSimCurrentLine?.unit || 'unité')"></span>
-                                <button type="button"
-                                        x-show="Math.round(Number(bpdeSimDraftPuHt || 0)) !== Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base || 0))"
-                                        @click="bpdeSimDraftPuHt = Math.round(Number(bpdeSimCurrentPlan.unit_estimate_ht.base))"
-                                        class="px-2 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-700 dark:text-indigo-200 text-[10px] font-bold">
-                                    Appliquer
+                                <button type="button" @click="recalculateCurrentBpdeParametric()"
+                                        :disabled="bpdeSimRecalculating"
+                                        class="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 hover:opacity-90 disabled:opacity-50 text-white text-[11px] font-bold">
+                                    <span x-text="bpdeSimRecalculating ? 'Calcul…' : '⚙️ Recalculer WBS déterministe'"></span>
                                 </button>
                             </div>
+                        </div>
+
+                        <div class="overflow-x-auto border-t">
+                            <table class="w-full text-[11px] text-left">
+                                <thead class="bg-analysis-inset border-b text-[10px] uppercase text-slate-500">
+                                    <tr>
+                                        <th class="px-2.5 py-1.5">Tâche (source)</th>
+                                        <th class="px-2.5 py-1.5">Profil</th>
+                                        <th class="px-2.5 py-1.5 text-right">Fourchette O / M / P</th>
+                                        <th class="px-2.5 py-1.5 text-right">TJM HT</th>
+                                        <th class="px-2.5 py-1.5 text-right">Coût HT</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
+                                    <template x-for="(wt, wIdx) in bpdeSimCurrentPlan.wbs_tasks" :key="'bwbs-' + wIdx">
+                                        <tr>
+                                            <td class="px-2.5 py-1.5 font-sans">
+                                                <div class="flex flex-wrap items-center gap-1.5">
+                                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold font-mono"
+                                                          :class="wt.basis_type === 'CPS' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : (wt.basis_type === 'PARAMETRIC' ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300')"
+                                                          x-text="wt.basis_type === 'CPS' ? 'CPS' : (wt.basis_type === 'PARAMETRIC' ? 'PARAM' : 'HYP')"></span>
+                                                    <span class="font-medium text-slate-800 dark:text-slate-100" x-text="wt.task"></span>
+                                                </div>
+                                                <div x-show="wt.pdf_basis" class="text-[9px] text-slate-500 mt-0.5" x-text="wt.pdf_basis"></div>
+                                            </td>
+                                            <td class="px-2.5 py-1.5 font-sans">
+                                                <select x-model="wt.profile" @change="syncBpdeDraftFromWbs()"
+                                                        class="px-1.5 py-0.5 rounded border bg-analysis-inset text-[10px]">
+                                                    <option value="junior">Débutant</option>
+                                                    <option value="confirmed">Confirmé</option>
+                                                    <option value="senior">Senior</option>
+                                                    <option value="lead">Chef de projet</option>
+                                                </select>
+                                            </td>
+                                            <td class="px-2.5 py-1.5 text-right whitespace-nowrap">
+                                                <span class="text-[9px] text-slate-400 mr-1" x-text="(wt.min_jh ?? wt.likely_jh) + ' /'"></span>
+                                                <input type="number" min="0" max="500" step="0.5" x-model.number="wt.likely_jh" @input="syncBpdeDraftFromWbs()"
+                                                       class="w-14 px-1 py-0.5 rounded border bg-analysis-inset text-right text-[11px]">
+                                                <span class="text-[9px] text-slate-400 ml-1" x-text="'/ ' + (wt.max_jh ?? wt.likely_jh)"></span>
+                                            </td>
+                                            <td class="px-2.5 py-1.5 text-right text-slate-500"
+                                                x-text="formatMad((bpdeSimCurrentPlan.tjm_grid_used?.[wt.profile] ?? simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1))"></td>
+                                            <td class="px-2.5 py-1.5 text-right font-bold text-slate-900 dark:text-white"
+                                                x-text="formatMad(Math.round(Number(wt.likely_jh || 0) * Number(simParams.jh_multiplier ?? 1) * Number(bpdeSimCurrentPlan.tjm_grid_used?.[wt.profile] ?? simParams.tjm_grid_ht?.[wt.profile] ?? 1000) * Number(simParams.overhead_multiplier ?? 1)))"></td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                                <tfoot class="border-t bg-analysis-inset text-[11px] font-mono">
+                                    <tr>
+                                        <td colspan="2" class="px-2.5 py-1.5 font-sans font-semibold text-slate-700 dark:text-slate-200">Total simulé depuis les tâches PDF</td>
+                                        <td class="px-2.5 py-1.5 text-right font-bold" x-text="bpdeSimCurrentWbsJh + ' JH'"></td>
+                                        <td></td>
+                                        <td class="px-2.5 py-1.5 text-right font-extrabold text-emerald-700 dark:text-emerald-300" x-text="formatMad(bpdeSimCurrentWbsTotal) + ' HT'"></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
                         </div>
                     </div>
                 </template>
 
-                <!-- 3. Validate THIS Line's PU HT & Move to Next -->
-                <div class="rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/40 p-3 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
-                        <label class="space-y-1">
-                            <span class="text-[10px] font-bold uppercase text-slate-500">PU achat HT retenu (DH)</span>
-                            <input type="number" min="1" step="any" x-model="bpdeSimDraftPuHt"
-                                   class="w-full px-3 py-2 rounded-lg bg-analysis-inset border border-emerald-500/40 font-mono text-sm font-bold text-slate-900 dark:text-white">
-                        </label>
-                        <div class="space-y-1">
-                            <span class="text-[10px] font-bold uppercase text-slate-500">Total ligne HT</span>
-                            <div class="px-3 py-2 rounded-lg bg-analysis-inset border font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-300"
-                                 x-text="bpdeSimDraftLineTotal != null ? formatMad(bpdeSimDraftLineTotal) + ' HT' : '—'"></div>
-                        </div>
-                        <label class="space-y-1">
-                            <span class="text-[10px] font-bold uppercase text-slate-500">Justification / note</span>
-                            <input type="text" x-model="bpdeSimDraftNote" placeholder="Ex: Équipe interne / devis"
-                                   class="w-full px-3 py-2 rounded-lg bg-analysis-inset border text-xs">
-                        </label>
-                    </div>
-                    <div class="flex items-center gap-2 shrink-0">
-                        <button type="button" @click="selectBpdeSimLine(bpdeSimIdx - 1, true)" :disabled="bpdeSimIdx <= 0"
-                                class="px-2.5 py-2 rounded-lg border bg-analysis-inset text-xs font-semibold disabled:opacity-40">←</button>
-                        <button type="button" @click="validateCurrentBpdeLineAndNext()" :disabled="bpdeSimValidating"
-                                class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap">
-                            <span x-text="bpdeSimValidating
-                                ? 'Enregistrement…'
-                                : (bpdeSimIdx < bpdeSimLines.length - 1 ? '✓ Valider & ligne suivante →' : '✓ Valider cette ligne')"></span>
+                <!-- TIER 3 (COLLAPSED): Quoted Requirements & Raw PDF Excerpts -->
+                <div class="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl bg-white dark:bg-slate-900 border overflow-hidden">
+                    <div x-show="bpdeSimCurrentPlan?.requirements?.length || bpdeSimCurrentPlan?.scope_summary" x-cloak>
+                        <button type="button" @click="bpdeSimRequirementsOpen = !bpdeSimRequirementsOpen"
+                                class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <span x-text="'Exigences CPS & périmètre (' + (bpdeSimCurrentPlan?.requirements?.length || 0) + ')'"></span>
+                            <span class="text-[11px] text-slate-500 font-semibold shrink-0" x-text="bpdeSimRequirementsOpen ? 'Masquer ▴' : 'Voir ▾'"></span>
                         </button>
+                        <div x-show="bpdeSimRequirementsOpen" x-cloak class="border-t px-3 py-2.5 space-y-2 text-[11px]">
+                            <p x-show="bpdeSimCurrentPlan?.scope_summary" class="text-slate-600 dark:text-slate-300 leading-relaxed" x-text="bpdeSimCurrentPlan?.scope_summary"></p>
+                            <template x-for="(req, rIdx) in (bpdeSimCurrentPlan?.requirements || [])" :key="'breq-' + rIdx">
+                                <div class="flex flex-wrap items-start gap-1.5 text-slate-700 dark:text-slate-200 leading-snug">
+                                    <span class="text-emerald-600 font-bold shrink-0">•</span>
+                                    <span class="flex-1 min-w-0" x-text="req.requirement"></span>
+                                    <span class="px-1.5 py-0.5 rounded bg-analysis-inset border text-[9.5px] font-mono text-slate-500 shrink-0"
+                                          :title="(req.source_file || '') + (req.article ? ' ' + req.article : '')"
+                                          x-text="bpdeSimShortSource(req.source_file, req.article)"></span>
+                                </div>
+                            </template>
+                            <p x-show="!bpdeSimHasWbs && bpdeSimCurrentPlan?.unit_estimate_ht?.rationale"
+                               class="text-[10.5px] text-slate-500 pt-1 border-t border-slate-100 dark:border-slate-800"
+                               x-text="bpdeSimCurrentPlan?.unit_estimate_ht?.rationale"></p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <button type="button" @click="bpdeSimExcerptsOpen = !bpdeSimExcerptsOpen"
+                                class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <span x-text="bpdeSimLoadingEvidence
+                                ? 'Recherche des extraits PDF en cours…'
+                                : ('Preuves PDF brutes (' + (bpdeSimCurrentEvidence?.excerpts?.length || 0) + ' extrait(s) · ' + (bpdeSimCurrentEvidence?.files_scanned?.length || 0) + ' pièce(s))')"></span>
+                            <span class="text-[11px] text-slate-500 font-semibold shrink-0" x-text="bpdeSimExcerptsOpen ? 'Masquer ▴' : 'Voir ▾'"></span>
+                        </button>
+                        <div x-show="bpdeSimExcerptsOpen" x-cloak class="border-t p-3 space-y-2 max-h-60 overflow-y-auto">
+                            <template x-for="(ex, eIdx) in (bpdeSimCurrentEvidence?.excerpts || [])" :key="'bex-' + eIdx">
+                                <div class="rounded-lg bg-analysis-inset border p-2.5 space-y-1 text-[11px]">
+                                    <div class="flex flex-wrap items-center justify-between gap-1">
+                                        <span class="font-bold text-slate-800 dark:text-slate-100"
+                                              :title="ex.file + (ex.article ? ' · ' + ex.article : '')"
+                                              x-text="bpdeSimShortSource(ex.file, ex.article)"></span>
+                                        <span class="text-[9px] font-mono text-slate-500" x-text="(ex.matched_terms || []).slice(0, 4).join(', ')"></span>
+                                    </div>
+                                    <p class="text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line" x-text="ex.snippet"></p>
+                                </div>
+                            </template>
+                            <p x-show="!bpdeSimLoadingEvidence && !(bpdeSimCurrentEvidence?.excerpts || []).length"
+                               class="text-xs text-slate-500">Aucun passage correspondant trouvé dans le dossier ZIP. Vérifiez si le CPS/RC est bien importé.</p>
+                        </div>
                     </div>
                 </div>
             </div>
