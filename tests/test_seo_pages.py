@@ -86,6 +86,9 @@ def test_arabic_ssr_pages_render_rtl_with_hreflang(client):
         if path == "/ar/":
             assert "submitLogin()" in html
             assert "qa-sec-badge" in html
+        elif path == "/ar/inscription":
+            assert "landingSignupWidget" in html
+            assert "إتمام التسجيل المجاني الآن" in html
         else:
             assert "alpine-3.17.6" not in html
 

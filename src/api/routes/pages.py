@@ -90,9 +90,24 @@ async def app_help_page(
 
 
 @router.get("/inscription", response_class=HTMLResponse)
-async def signup_landing_page(request: Request):
+async def signup_landing_page(request: Request, lang: Optional[str] = None):
     """Dedicated shareable landing page with embedded 3-step social-style subscription."""
-    return templates.TemplateResponse(request, "pages/signup.html", _page_ctx(None, active_nav="signup"))
+    is_ar = (lang or "").strip().lower() == "ar"
+    ctx = _page_ctx(None, active_nav="signup")
+    if is_ar:
+        from src.api.routes.seo_pages import AR_PAGES
+
+        ctx.update(
+            {
+                "initial_lang": "ar",
+                "html_lang": "ar",
+                "html_dir": "rtl",
+                "ar_page": AR_PAGES.get("inscription"),
+            }
+        )
+    else:
+        ctx.update({"initial_lang": "fr", "html_lang": "fr", "html_dir": None})
+    return templates.TemplateResponse(request, "pages/signup.html", ctx)
 
 
 @router.get("/bienvenue", include_in_schema=False)

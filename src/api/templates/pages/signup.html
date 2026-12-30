@@ -1,8 +1,32 @@
 {% extends "layouts/base.html" %}
+{% set is_ar = (initial_lang | default('fr')) == 'ar' %}
 
-{% block title %}Essai Gratuit 30j — Alertes Marchés Publics | Mostachar{% endblock %}
+{% block title %}{{ ar_page.title if (is_ar and ar_page) else "Essai Gratuit 30j — Alertes Marchés Publics | Mostachar" }}{% endblock %}
 
 {% block og_meta %}
+{% if is_ar and ar_page %}
+<meta name="description" content="{{ ar_page.description }}" />
+<link rel="canonical" href="https://mostachar.ma/ar/inscription" />
+<link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/inscription" />
+<link rel="alternate" hreflang="ar-MA" href="https://mostachar.ma/ar/inscription" />
+<link rel="alternate" hreflang="x-default" href="https://mostachar.ma/inscription" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "الرئيسية", "item": "https://mostachar.ma/ar/" },
+    { "@type": "ListItem", "position": 2, "name": "تسجيل مجاني 30 يوماً", "item": "https://mostachar.ma/ar/inscription" }
+  ]
+}
+</script>
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Mostachar" />
+<meta property="og:locale" content="ar_MA" />
+<meta property="og:url" content="https://mostachar.ma/ar/inscription" />
+<meta property="og:title" content="{{ ar_page.title }}" />
+<meta property="og:description" content="{{ ar_page.description }}" />
+{% else %}
 <meta name="description" content="Créez votre compte Mostachar : 30 jours d'essai gratuit sans carte pour recevoir les appels d'offres et bons de commande au Maroc." />
 <link rel="canonical" href="https://mostachar.ma/inscription" />
 <link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/inscription" />
@@ -24,6 +48,7 @@
 <meta property="og:url" content="https://mostachar.ma/inscription" />
 <meta property="og:title" content="Essai Gratuit 30j — Alertes Appels d'Offres Maroc | Mostachar" />
 <meta property="og:description" content="30 jours d'essai gratuit sans carte bancaire pour suivre les appels d'offres et bons de commande au Maroc." />
+{% endif %}
 <meta property="og:image" content="https://mostachar.ma/og-image.png" />
 <meta name="twitter:card" content="summary_large_image" />
 {% endblock %}
@@ -45,12 +70,12 @@
 <script>
     window.__BERGAG_STANDALONE_SIGNUP__ = true;
 </script>
-<script src="/static/js/core/landing_signup.js?v=20261216b" defer></script>
+<script src="/static/js/core/landing_signup.js?v=20261230d" defer></script>
 {% endblock %}
 
 {% block shell %}
 <div x-data="{
-        ...landingSignupWidget({ standalone: true }),
+        ...landingSignupWidget({ standalone: true, lang: '{{ 'ar' if is_ar else 'fr' }}' }),
         activeSessionEmail: '',
         async checkExistingSession() {
             this.init();
@@ -63,29 +88,38 @@
         }
      }"
      x-init="checkExistingSession()"
+     dir="{{ 'rtl' if is_ar else 'ltr' }}"
      class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col justify-between">
 
     <!-- Focused Header -->
     <header class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
-        <a href="/" class="flex items-center gap-2.5">
+        <a href="{{ '/ar/' if is_ar else '/' }}" class="flex items-center gap-2.5">
             <img src="/static/img/mascot/mascot-logo-80.webp?v=20261230a" decoding="async" alt="Mostachar" width="36" height="36"
                  class="w-9 h-9 rounded-full object-cover shrink-0 ring-1 ring-emerald-500/35">
             <span class="text-lg font-extrabold tracking-tight text-white">Mostachar</span>
         </a>
-        <div class="flex items-center gap-4 text-xs">
-            <a href="/decouvrir" class="text-slate-400 hover:text-white transition-colors">Découvrir Mostachar</a>
-            <a href="/connexion" class="font-semibold text-emerald-400 hover:text-emerald-300">Déjà inscrit ? Se connecter</a>
+        <div class="flex items-center gap-3 sm:gap-4 text-xs">
+            <a href="{{ '/ar/decouvrir' if is_ar else '/decouvrir' }}" class="hidden sm:inline-block text-slate-400 hover:text-white transition-colors">{{ 'اكتشف المنصة' if is_ar else 'Découvrir Mostachar' }}</a>
+            <a href="{{ '/ar/' if is_ar else '/connexion' }}" class="font-semibold text-emerald-400 hover:text-emerald-300">{{ 'لديك حساب؟ تسجيل الدخول' if is_ar else 'Déjà inscrit ? Se connecter' }}</a>
+            <div class="inline-flex items-center rounded-xl bg-[#11141b] border border-white/10 p-0.5 text-[11px] font-bold">
+                <a href="/inscription" lang="fr" class="px-2 py-0.5 rounded-lg transition-colors {{ 'text-slate-400 hover:text-white' if is_ar else 'bg-emerald-500 text-slate-950' }}">FR</a>
+                <a href="/ar/inscription" lang="ar" class="px-2 py-0.5 rounded-lg transition-colors {{ 'bg-emerald-500 text-slate-950' if is_ar else 'text-slate-400 hover:text-white' }}">AR</a>
+            </div>
         </div>
     </header>
 
     <!-- Focused 3-Step Social Registration Card -->
-    <main class="max-w-lg w-full mx-auto px-4 py-6 sm:py-10">
+    <main id="signup-form" class="max-w-lg w-full mx-auto px-4 py-6 sm:py-10">
         <div x-show="activeSessionEmail" x-cloak
              class="mb-4 px-4 py-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span class="text-slate-200">
+                {% if is_ar %}
+                جلسة نشطة (<strong class="text-white" x-text="activeSessionEmail"></strong>). يمكنك إنشاء مساحة عمل أخرى أدناه.
+                {% else %}
                 Session active (<strong class="text-white" x-text="activeSessionEmail"></strong>). Vous pouvez créer un autre espace ci-dessous.
+                {% endif %}
             </span>
-            <a href="/app" class="font-bold text-emerald-400 hover:text-emerald-300 shrink-0">Ouvrir mon espace &rarr;</a>
+            <a href="/app" class="font-bold text-emerald-400 hover:text-emerald-300 shrink-0">{{ 'فتح مساحتي ←' if is_ar else 'Ouvrir mon espace →' }}</a>
         </div>
         <div class="bg-[#11141b] border border-white/[0.08] rounded-3xl shadow-2xl p-6 sm:p-8 space-y-5">
             <div x-show="error" x-cloak role="alert" aria-live="polite"
@@ -102,8 +136,8 @@
                 <!-- Progress Header -->
                 <div class="space-y-2">
                     <div class="flex items-center justify-between text-[11px] font-semibold">
-                        <span class="text-emerald-400" x-text="'Étape ' + step + ' sur 3'"></span>
-                        <span class="text-slate-400" x-text="step === 1 ? 'Votre accès' : (step === 2 ? 'Entreprise &amp; Secteur' : 'Zone &amp; Alertes')"></span>
+                        <span class="text-emerald-400" x-text="lang === 'ar' ? ('الخطوة ' + step + ' من 3') : ('Étape ' + step + ' sur 3')"></span>
+                        <span class="text-slate-400" x-text="lang === 'ar' ? (step === 1 ? 'بيانات الدخول' : (step === 2 ? 'المقاولة والقطاع' : 'الجهة والتنبيهات')) : (step === 1 ? 'Votre accès' : (step === 2 ? 'Entreprise & Secteur' : 'Zone & Alertes'))"></span>
                     </div>
                     <div class="grid grid-cols-3 gap-1.5">
                         <div class="h-1.5 rounded-full transition-colors" :class="step >= 1 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
@@ -115,21 +149,21 @@
                 <!-- Step 1 -->
                 <div x-show="step === 1" class="space-y-4">
                     <div>
-                        <h1 class="text-lg font-bold text-white">Créer votre espace Mostachar</h1>
-                        <p class="text-xs text-slate-400 mt-0.5">Inscription gratuite, sans carte bancaire. 30 jours d’accès complet offerts.</p>
+                        <h1 class="text-lg font-bold text-white">{{ 'أنشئ مساحة عملك في Mostachar' if is_ar else 'Créer votre espace Mostachar' }}</h1>
+                        <p class="text-xs text-slate-400 mt-0.5">{{ 'تسجيل مجاني بدون بطاقة بنكية. 30 يوماً من الولوج الكامل.' if is_ar else 'Inscription gratuite, sans carte bancaire. 30 jours d’accès complet offerts.' }}</p>
                     </div>
                     <div class="space-y-1.5">
-                        <label for="signup-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">E-mail professionnel</label>
+                        <label for="signup-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'البريد الإلكتروني المهني' if is_ar else 'E-mail professionnel' }}</label>
                         <input id="signup-email" type="email" x-model="form.email" required autocomplete="email" placeholder="contact@votre-entreprise.ma"
                                class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
                     </div>
                     <div class="space-y-1.5">
-                        <label for="signup-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Mot de passe</label>
+                        <label for="signup-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'كلمة المرور' if is_ar else 'Mot de passe' }}</label>
                         <div class="relative">
-                            <input id="signup-password" :type="showPassword ? 'text' : 'password'" x-model="form.password" required minlength="8" autocomplete="new-password" placeholder="8 caractères minimum"
-                                   class="w-full px-3.5 py-2.5 pr-16 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
-                            <button type="button" @click="showPassword = !showPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white">
-                                <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
+                            <input id="signup-password" :type="showPassword ? 'text' : 'password'" x-model="form.password" required minlength="8" autocomplete="new-password" placeholder="{{ '8 أحرف على الأقل' if is_ar else '8 caractères minimum' }}"
+                                   class="w-full px-3.5 py-2.5 {{ 'pl-16' if is_ar else 'pr-16' }} rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                            <button type="button" @click="showPassword = !showPassword" class="absolute {{ 'left-3' if is_ar else 'right-3' }} top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white">
+                                <span x-text="showPassword ? (lang === 'ar' ? 'إخفاء' : 'Masquer') : (lang === 'ar' ? 'إظهار' : 'Voir')"></span>
                             </button>
                         </div>
                         <div x-show="form.password.length > 0" x-cloak class="space-y-1 pt-1">
@@ -140,33 +174,33 @@
                         </div>
                     </div>
                     <button type="submit" class="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
-                        <span>Continuer</span><span>&rarr;</span>
+                        <span>{{ 'متابعة' if is_ar else 'Continuer' }}</span><span>{{ '←' if is_ar else '→' }}</span>
                     </button>
                 </div>
 
                 <!-- Step 2 -->
                 <div x-show="step === 2" x-cloak class="space-y-4">
                     <div>
-                        <h2 class="text-lg font-bold text-white">Votre entreprise et secteur</h2>
-                        <p class="text-xs text-slate-400 mt-0.5">Sélectionnez votre activité principale pour recevoir les consultations adaptées.</p>
+                        <h2 class="text-lg font-bold text-white">{{ 'مقاولتك وقطاع نشاطك' if is_ar else 'Votre entreprise et secteur' }}</h2>
+                        <p class="text-xs text-slate-400 mt-0.5">{{ 'اختر نشاطك الرئيسي لتلقي الصفقات المطابقة لمجالك.' if is_ar else 'Sélectionnez votre activité principale pour recevoir les consultations adaptées.' }}</p>
                     </div>
                     <div class="space-y-1.5">
-                        <label for="signup-company" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Nom de l’entreprise</label>
-                        <input id="signup-company" type="text" x-model="form.company_name" required autocomplete="organization" placeholder="ex: Atlas Réseaux SARL"
+                        <label for="signup-company" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'اسم المقاولة' if is_ar else 'Nom de l’entreprise' }}</label>
+                        <input id="signup-company" type="text" x-model="form.company_name" required autocomplete="organization" placeholder="{{ 'مثال: Atlas Réseaux SARL' if is_ar else 'ex: Atlas Réseaux SARL' }}"
                                class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
                     </div>
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
-                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Secteur principal</span>
+                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'القطاع الرئيسي' if is_ar else 'Secteur principal' }}</span>
                             <button type="button" x-show="sectors.length > 8" @click="showAllSectors = !showAllSectors" class="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300">
-                                <span x-text="showAllSectors ? 'Voir moins' : ('Voir tout (' + sectors.length + ')')"></span>
+                                <span x-text="showAllSectors ? (lang === 'ar' ? 'عرض أقل' : 'Voir moins') : (lang === 'ar' ? ('عرض الكل (' + sectors.length + ')') : ('Voir tout (' + sectors.length + ')'))"></span>
                             </button>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
                             <template x-for="sec in visibleSectors()" :key="'su-sec-' + sec.id">
                                 <button type="button" @click="form.sector_slug = sec.id"
                                         :class="form.sector_slug === sec.id ? 'bg-emerald-500/15 border-emerald-500 text-white' : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'"
-                                        class="p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all">
+                                        class="p-2.5 rounded-xl border text-start flex items-center gap-2.5 transition-all">
                                     <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
                                           :class="form.sector_slug === sec.id ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300' : 'bg-white/[0.04] border-white/[0.08] text-slate-300'">
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(sec) : ('#i-' + (sec.icon_key || 'tag'))"></use></svg>
@@ -177,19 +211,19 @@
                         </div>
                     </div>
                     <div class="flex items-center gap-2.5 pt-1">
-                        <button type="button" @click="prevStep()" class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">&larr; Retour</button>
-                        <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm">Continuer &rarr;</button>
+                        <button type="button" @click="prevStep()" class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">{{ '→ رجوع' if is_ar else '← Retour' }}</button>
+                        <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm">{{ 'متابعة ←' if is_ar else 'Continuer →' }}</button>
                     </div>
                 </div>
 
                 <!-- Step 3 -->
                 <div x-show="step === 3" x-cloak class="space-y-4">
                     <div>
-                        <h2 class="text-lg font-bold text-white">Zone et alertes</h2>
-                        <p class="text-xs text-slate-400 mt-0.5">Préconfiguré pour démarrer immédiatement (modifiable ensuite).</p>
+                        <h2 class="text-lg font-bold text-white">{{ 'الجهة والتنبيهات' if is_ar else 'Zone et alertes' }}</h2>
+                        <p class="text-xs text-slate-400 mt-0.5">{{ 'مُعدّ مسبقاً للانطلاق فوراً (قابل للتعديل لاحقاً).' if is_ar else 'Préconfiguré pour démarrer immédiatement (modifiable ensuite).' }}</p>
                     </div>
                     <div class="space-y-2">
-                        <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Zone géographique</span>
+                        <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'المنطقة الجغرافية' if is_ar else 'Zone géographique' }}</span>
                         <div class="flex flex-wrap gap-1.5">
                             <template x-for="reg in regions" :key="'su-reg-' + reg">
                                 <button type="button" @click="form.region = reg"
@@ -200,42 +234,56 @@
                     </div>
                     <label class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-3 cursor-pointer">
                         <div class="space-y-0.5">
-                            <div class="text-xs font-bold text-white">Alertes quotidiennes par e-mail</div>
-                            <div class="text-[11px] text-slate-400">Recevez chaque matin les consultations pertinentes pour votre secteur.</div>
+                            <div class="text-xs font-bold text-white">{{ 'تنبيهات يومية عبر البريد الإلكتروني' if is_ar else 'Alertes quotidiennes par e-mail' }}</div>
+                            <div class="text-[11px] text-slate-400">{{ 'استقبل كل صباح الصفقات المطابقة لقطاعك.' if is_ar else 'Recevez chaque matin les consultations pertinentes pour votre secteur.' }}</div>
                         </div>
                         <input type="checkbox" x-model="form.alerts_enabled" class="mt-1 h-4 w-4 rounded border-slate-700 text-emerald-500" />
                     </label>
                     <div class="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs flex items-center gap-2.5">
-                        <span class="text-lg shrink-0" x-text="selectedSectorMeta().icon"></span>
+                        <span class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(selectedSectorMeta()) : '#i-tag'"></use></svg>
+                        </span>
                         <div class="min-w-0">
                             <div class="font-bold text-white truncate" x-text="form.company_name"></div>
                             <div class="text-[11px] text-emerald-300 truncate" x-text="selectedSectorMeta().name + ' · ' + form.region"></div>
                         </div>
                     </div>
                     <div class="flex items-center gap-2.5 pt-1">
-                        <button type="button" @click="prevStep()" :disabled="loading" class="px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">&larr; Retour</button>
+                        <button type="button" @click="prevStep()" :disabled="loading" class="px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">{{ '→ رجوع' if is_ar else '← Retour' }}</button>
                         <button type="submit" :disabled="loading"
                                 class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
                             <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
-                            <span x-text="loading ? 'Création de l’espace...' : 'Lancer mon espace Mostachar →'"></span>
+                            <span x-text="loading ? (lang === 'ar' ? 'جاري إنشاء المساحة...' : 'Création de l’espace...') : (lang === 'ar' ? 'إتمام التسجيل المجاني الآن ←' : 'Lancer mon espace Mostachar →')"></span>
                         </button>
                     </div>
                 </div>
 
                 <p class="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 leading-relaxed">
-                    Inscription gratuite, sans carte bancaire. Vos informations ICE et RC seront demandées uniquement lorsque vous souhaiterez compléter votre profil d’entreprise et préremplir vos documents.
+                    {{ 'تسجيل مجاني بالكامل بدون بطاقة بنكية. لا تُطلب بيانات ICE و RC إلا عند رغبتك في استكمال ملف مقاولتك والملء التلقائي للوثائق.' if is_ar else 'Inscription gratuite, sans carte bancaire. Vos informations ICE et RC seront demandées uniquement lorsque vous souhaiterez compléter votre profil d’entreprise et préremplir vos documents.' }}
                 </p>
             </form>
         </div>
+
+        {% if is_ar and ar_page and ar_page.faqs %}
+        <section class="mt-8 space-y-2.5">
+            <h2 class="text-sm font-bold text-white">أسئلة شائعة حول التسجيل</h2>
+            {% for f in ar_page.faqs %}
+            <div class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-1">
+                <h3 class="text-xs font-bold text-slate-100">{{ f.q }}</h3>
+                <p class="text-[11px] text-slate-400 leading-relaxed">{{ f.a }}</p>
+            </div>
+            {% endfor %}
+        </section>
+        {% endif %}
     </main>
 
     <footer class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-        <span>Mostachar, une solution NexenFlow</span>
+        <span>{{ 'Mostachar — مستشار الصفقات العمومية (NexenFlow)' if is_ar else 'Mostachar, une solution NexenFlow' }}</span>
         <div class="flex items-center gap-4">
-            <a href="/decouvrir" class="hover:text-white">Découvrir Mostachar</a>
-            <a href="/contact" class="hover:text-white">Contact commercial</a>
-            <a href="/conditions" class="hover:text-white">Conditions</a>
-            <a href="/confidentialite" class="hover:text-white">Confidentialité</a>
+            <a href="{{ '/ar/decouvrir' if is_ar else '/decouvrir' }}" class="hover:text-white">{{ 'اكتشف Mostachar' if is_ar else 'Découvrir Mostachar' }}</a>
+            <a href="{{ '/ar/contact' if is_ar else '/contact' }}" class="hover:text-white">{{ 'تواصل تجاري' if is_ar else 'Contact commercial' }}</a>
+            <a href="/conditions" class="hover:text-white">{{ 'الشروط' if is_ar else 'Conditions' }}</a>
+            <a href="/confidentialite" class="hover:text-white">{{ 'الخصوصية' if is_ar else 'Confidentialité' }}</a>
         </div>
     </footer>
 </div>

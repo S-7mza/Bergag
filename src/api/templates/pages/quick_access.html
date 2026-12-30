@@ -813,8 +813,8 @@
                                     class="font-bold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 hover:underline">
                                 <span x-text="lang === 'ar' ? 'تسجيل الدخول للتحليل' : 'Se connecter'">Se connecter</span>
                             </button>
-                            <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
-                               href="/inscription?sector={{ init_sec.get('id') or 'special_ai_hybrid' }}"
+                            <a :href="(lang === 'ar' ? '/ar/inscription?sector=' : '/inscription?sector=') + encodeURIComponent(selectedSectorId)"
+                               href="{{ '/ar/inscription?sector=' if is_ar else '/inscription?sector=' }}{{ init_sec.get('id') or 'special_ai_hybrid' }}"
                                class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 font-bold transition-colors whitespace-nowrap">
                                 <span x-text="lang === 'ar' ? 'اشترك لتحليل المزيد ←' : 'Analyser plus →'">Analyser plus →</span>
                             </a>
@@ -906,8 +906,8 @@
                     <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
                 </div>
 
-                <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
-                   href="/inscription?sector={{ init_sec.get('id') or 'special_ai_hybrid' }}"
+                <a :href="(lang === 'ar' ? '/ar/inscription?sector=' : '/inscription?sector=') + encodeURIComponent(selectedSectorId)"
+                   href="{{ '/ar/inscription?sector=' if is_ar else '/inscription?sector=' }}{{ init_sec.get('id') or 'special_ai_hybrid' }}"
                    class="w-full h-[46px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-white/[0.05] dark:hover:bg-white/[0.10] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white text-sm font-semibold transition-all flex items-center justify-center hover:-translate-y-0.5"
                    x-text="lang === 'ar' ? 'إنشاء حساب مجاني' : 'Créer un compte gratuitement'">Créer un compte gratuitement</a>
 
@@ -1081,7 +1081,7 @@
                             class="px-3.5 py-2 rounded-xl border border-emerald-600/35 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 text-xs font-bold text-emerald-800 dark:text-emerald-300 transition-colors">
                         <span x-text="lang === 'ar' ? 'تسجيل الدخول للتحليل' : 'Se connecter'"></span>
                     </button>
-                    <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
+                    <a :href="(lang === 'ar' ? '/ar/inscription?sector=' : '/inscription?sector=') + encodeURIComponent(selectedSectorId)"
                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-emerald-950 font-bold text-xs sm:text-sm transition-all shadow-sm">
                         <span x-text="lang === 'ar' ? 'تحليل الصفقة والعميل مجاناً ←' : 'Analyser l’offre & le client →'"></span>
                     </a>

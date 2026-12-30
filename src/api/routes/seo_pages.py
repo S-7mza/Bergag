@@ -732,7 +732,7 @@ AR_PAGES: Dict[str, Dict[str, Any]] = {
         "h1": "أنشئ مساحة عملك في مستشار الصفقات العمومية مجاناً",
         "lead": "في دقيقتين فقط، حدد قطاع نشاط مقاولتك وجهات العمل المفضلة لديك وابدأ في تلقي تنبيهات طلبات العروض المفتوحة وسندات الطلب من marchespublics.gov.ma مع تحليلات الأسعار الممنوحة والمشترين العموميين — مجاناً لمدة 30 يوماً دون بطاقة بنكية.",
         "primary_cta": "إتمام التسجيل المجاني الآن",
-        "primary_href": "/inscription",
+        "primary_href": "/ar/inscription#signup-form",
         "secondary_cta": "طلب عرض توضيحي أولاً",
         "secondary_href": "/ar/contact",
         "features": [
@@ -1136,6 +1136,22 @@ async def seo_ar_guide_detail(request: Request, slug: str):
 async def seo_ar_subpage(request: Request, subpath: str):
     if subpath not in AR_PAGES or subpath == "":
         raise HTTPException(status_code=404, detail="الصفحة غير موجودة")
+    if subpath == "inscription":
+        from src.api.routes.pages import STATIC_DIR
+
+        return templates.TemplateResponse(
+            request,
+            "pages/signup.html",
+            {
+                "ssr_user": None,
+                "active_nav": "signup",
+                "initial_lang": "ar",
+                "html_lang": "ar",
+                "html_dir": "rtl",
+                "ar_page": AR_PAGES["inscription"],
+                "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
+            },
+        )
     return _render_ar_page(request, subpath)
 
 

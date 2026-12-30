@@ -29,9 +29,10 @@
         'Oriental',
     ];
 
-    window.landingSignupWidget = function ({ standalone = false } = {}) {
+    window.landingSignupWidget = function ({ standalone = false, lang = 'fr' } = {}) {
         return {
             standalone,
+            lang: lang === 'ar' ? 'ar' : 'fr',
             mode: 'signup', // 'signup' | 'login'
             step: 1,
             loading: false,
@@ -123,9 +124,10 @@
                 if (pwd.length >= 12) score += 20;
                 if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) score += 20;
                 if (/[0-9]/.test(pwd) || /[^A-Za-z0-9]/.test(pwd)) score += 20;
-                if (score >= 80) return { label: 'Mot de passe solide', pct: 100, color: 'bg-emerald-500' };
-                if (score >= 50) return { label: 'Correct', pct: 66, color: 'bg-amber-400' };
-                return { label: '8 caractères minimum', pct: 33, color: 'bg-rose-500' };
+                const isAr = this.lang === 'ar';
+                if (score >= 80) return { label: isAr ? 'كلمة مرور قوية' : 'Mot de passe solide', pct: 100, color: 'bg-emerald-500' };
+                if (score >= 50) return { label: isAr ? 'متوسطة' : 'Correct', pct: 66, color: 'bg-amber-400' };
+                return { label: isAr ? '8 أحرف على الأقل' : '8 caractères minimum', pct: 33, color: 'bg-rose-500' };
             },
 
             switchMode(nextMode) {
@@ -151,13 +153,18 @@
 
             nextStep() {
                 this.error = '';
+                const isAr = this.lang === 'ar';
                 if (this.step === 1) {
                     if (!this.isValidEmail(this.form.email)) {
-                        this.error = 'Veuillez saisir une adresse email professionnelle valide.';
+                        this.error = isAr
+                            ? 'يرجى إدخال بريد إلكتروني مهني صحيح.'
+                            : 'Veuillez saisir une adresse email professionnelle valide.';
                         return;
                     }
                     if ((this.form.password || '').length < 8) {
-                        this.error = 'Le mot de passe doit contenir au moins 8 caractères.';
+                        this.error = isAr
+                            ? 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.'
+                            : 'Le mot de passe doit contenir au moins 8 caractères.';
                         return;
                     }
                     this.step = 2;
@@ -165,7 +172,9 @@
                 }
                 if (this.step === 2) {
                     if ((this.form.company_name || '').trim().length < 2) {
-                        this.error = 'Veuillez indiquer le nom de votre entreprise.';
+                        this.error = isAr
+                            ? 'يرجى إدخال اسم مقاولتك.'
+                            : 'Veuillez indiquer le nom de votre entreprise.';
                         return;
                     }
                     this.step = 3;
