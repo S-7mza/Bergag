@@ -50,6 +50,7 @@ function offerAnalysisPage(portalId) {
         dceUploadPct: 0,
         dceUploadPhase: '',
         dceUploadMeta: '',
+        dceGuideOpen: (typeof localStorage === 'undefined' || localStorage.getItem('mostachar_dce_guide_collapsed_v1') !== '1'),
         showFullTitle: false,
         versionHistory: [],
 
@@ -438,6 +439,27 @@ function offerAnalysisPage(portalId) {
                 return true;
             }
             return false;
+        },
+
+        get analysisMascotClass() {
+            if (this.dceUploading) return 'is-researching';
+            const st = this.serverRun?.status;
+            if (st === 'ok') return 'is-dossier-ready';
+            if (st === 'stopped' || st === 'incomplete' || st === 'error') return 'is-uncertain';
+            if (st === 'running' || st === 'queued') {
+                const activeSt = (this.serverRun?.stages || []).find((s) => s.state === 'running');
+                if (activeSt?.id === 'eligibilite') return 'is-researching';
+                if (activeSt?.id === 'prix') return 'is-comparing';
+                return 'is-thinking';
+            }
+            return this.running ? 'is-thinking' : 'is-idle';
+        },
+
+        toggleDceGuide() {
+            this.dceGuideOpen = !this.dceGuideOpen;
+            try {
+                localStorage.setItem('mostachar_dce_guide_collapsed_v1', this.dceGuideOpen ? '0' : '1');
+            } catch (_) {}
         },
 
         barSegmentWidthPct(stageId) {
@@ -2445,6 +2467,7 @@ function offerAnalysisPage(portalId) {
             const file = event?.target?.files?.[0];
             if (!file || this.dceUploading) return;
             this.dceUploading = true;
+            this.dceGuideOpen = false;
             this.dceUploadError = '';
             this.dceUploadPct = 0;
             this.dceUploadPhase = `Envoi du DCE…`;
@@ -2530,6 +2553,7 @@ function offerAnalysisPage(portalId) {
                     ? 'Forensique post-mortem en cours (audit coût → WBS/web → scénarios → synthèse)…'
                     : 'Analyse pré-offre en cours (pièces → éligibilité → Art. 44 / prix → synthèse)…'
             );
+            let attachedAsync = false;
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || null;
                 const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/ai-auto/run`, {
@@ -2547,6 +2571,7 @@ function offerAnalysisPage(portalId) {
                 }
                 // Phase 2/3: attach live server-owned 8px bar right on this page (no modal, no redirect!)
                 if ((res.status === 202 || data.async) && data.run_id) {
+                    attachedAsync = true;
                     if (data.snapshot) this._applyServerSnapshot(data.snapshot);
                     await this.attachServerRun(data.run_id);
                     return;
@@ -2615,9 +2640,12 @@ function offerAnalysisPage(portalId) {
                 this.runErrorReason = 'network';
                 Alpine.store('app')?.showToast?.("Erreur réseau lors de l'analyse.", 'error');
             } finally {
-                this.stopRunProgressTimer();
-                this.running = false;
-                this.runningMsg = '';
+                const stillRunningOnServer = Boolean(this.serverRun && ['queued', 'running'].includes(this.serverRun.status));
+                if (!attachedAsync || !stillRunningOnServer) {
+                    this.stopRunProgressTimer();
+                    this.running = false;
+                    this.runningMsg = '';
+                }
             }
         },
 

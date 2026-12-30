@@ -986,7 +986,8 @@ def test_markdown_studio_visualizer_tables_and_charts():
         assert "/static/js/core/markdown.js" in html
         assert "mermaid" in html
         assert 'id="text-studio-md-body"' in html
-        assert "hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" in html
+        assert "/analyse" in html
+        assert "autorun=1" in html
         assert "Relancer l'étude IA" in html
 
     md_js = client.get("/static/js/core/markdown.js")

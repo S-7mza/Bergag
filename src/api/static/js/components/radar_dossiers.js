@@ -27,6 +27,10 @@ window.BergagDossierMixin = function () {
         fullAnalysisRunning: false,
         fullAnalysisStep: '',
         _ocrPollTimer: null,
+        attachmentUploadPct: 0,
+        attachmentUploadPhase: '',
+        attachmentUploadMeta: '',
+        dceGuideOpen: (typeof localStorage === 'undefined' || localStorage.getItem('mostachar_dce_guide_collapsed_v1') !== '1'),
 
         // Pre-sales AI brief diff & point-by-point validation state
         aiProposals: null,
@@ -2901,23 +2905,57 @@ window.BergagDossierMixin = function () {
             return this.attachmentFiles?.available ? 'Prêt' : 'Non chargé';
         },
 
+        toggleDceGuide() {
+            this.dceGuideOpen = !this.dceGuideOpen;
+            try {
+                localStorage.setItem('mostachar_dce_guide_collapsed_v1', this.dceGuideOpen ? '0' : '1');
+            } catch (_) {}
+        },
+
         async uploadDceZip(event) {
             const file = event?.target?.files?.[0];
             if (!file) return;
             const pid = this.portalId || this.tender?.portal_id;
             if (!pid) return;
             this.attachmentUploading = true;
+            this.dceGuideOpen = false;
+            this.attachmentUploadPct = 0;
+            this.attachmentUploadPhase = 'Envoi du DCE…';
+            this.attachmentUploadMeta = `${(file.size / 1048576).toFixed(1)} Mo`;
             try {
-                const tok = localStorage.getItem('bergag_token') || '';
+                const tok = window.BergagAPI?.getToken?.() || localStorage.getItem('bergag_token') || '';
                 const form = new FormData();
                 form.append('file', file);
-                const res = await fetch(`/api/tenders/${pid}/attachment/upload`, {
-                    method: 'POST',
-                    headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
-                    body: form,
+                const data = await new Promise((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('POST', `/api/tenders/${pid}/attachment/upload`, true);
+                    xhr.withCredentials = true;
+                    if (tok) xhr.setRequestHeader('Authorization', `Bearer ${tok}`);
+                    xhr.upload.onprogress = (ev) => {
+                        if (!ev.lengthComputable || ev.total <= 0) return;
+                        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+                        this.attachmentUploadPct = pct;
+                        this.attachmentUploadPhase = 'Envoi du DCE en cours…';
+                        this.attachmentUploadMeta = `${(ev.loaded / 1048576).toFixed(1)} / ${(ev.total / 1048576).toFixed(1)} Mo`;
+                    };
+                    xhr.upload.onload = () => {
+                        this.attachmentUploadPct = 100;
+                        this.attachmentUploadPhase = 'Envoi terminé · Extraction des pièces…';
+                        this.attachmentUploadMeta = '';
+                    };
+                    xhr.onerror = () => reject(new Error("Erreur réseau pendant l'envoi du fichier."));
+                    xhr.onabort = () => reject(new Error('Envoi interrompu.'));
+                    xhr.onload = () => {
+                        let parsed = {};
+                        try { parsed = JSON.parse(xhr.responseText || '{}'); } catch {}
+                        if (xhr.status >= 200 && xhr.status < 300) {
+                            resolve(parsed);
+                        } else {
+                            reject(new Error(parsed.detail || `Erreur import ZIP (HTTP ${xhr.status})`));
+                        }
+                    };
+                    xhr.send(form);
                 });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.detail || `Erreur import ZIP (HTTP ${res.status})`);
                 this.attachmentFiles = data;
                 if (this.tender) {
                     this.tender.cached_zip_available = true;
@@ -2935,6 +2973,9 @@ window.BergagDossierMixin = function () {
                 Alpine.store('app').showToast('Erreur import DCE : ' + (e.message || e), 'error');
             } finally {
                 this.attachmentUploading = false;
+                this.attachmentUploadPct = 0;
+                this.attachmentUploadPhase = '';
+                this.attachmentUploadMeta = '';
                 if (event?.target) event.target.value = '';
             }
         },
