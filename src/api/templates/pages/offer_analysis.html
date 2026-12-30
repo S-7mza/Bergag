@@ -29,6 +29,7 @@
             <div class="no-print sticky top-2 z-30 bg-analysis-card backdrop-blur-md border rounded-2xl px-3 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <a :href="detailUrl"
+                       data-tender-step-link
                        class="px-2.5 py-1.5 rounded-xl bg-analysis-inset hover:bg-slate-200 dark:hover:bg-slate-800 border text-xs text-slate-800 dark:text-slate-200 font-semibold shrink-0">&larr; Fiche</a>
                     <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] shrink-0 border"
                           :class="isAo ? 'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30' : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'"

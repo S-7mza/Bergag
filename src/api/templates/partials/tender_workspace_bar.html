@@ -16,6 +16,7 @@
         <div class="ws-steps no-scrollbar">
             {% set _ws_detail_expr = "'/ao/' + " ~ portal_id if ws_source == 'ao' else ("'/avis/' + " ~ portal_id if ws_source == 'bdc' else "((tender?.source_type === 'ao' || isAo) ? '/ao/' : '/avis/') + " ~ portal_id) %}
             <a :href="{{ _ws_detail_expr }}"
+               data-tender-step-link
                class="ws-step {{ 'is-active is-detail' if ws_step == 'detail' else '' }}"
                {% if ws_step == 'detail' %}aria-current="step"{% endif %}
                title="1 · Fiche &amp; DCE">
@@ -24,6 +25,7 @@
                 <span class="ws-label-short">Fiche</span>
             </a>
             <a href="/dossier/{{ portal_id }}/analyse"
+               data-tender-step-link
                class="ws-step {{ 'is-active is-analyse' if ws_step == 'analyse' else '' }}"
                {% if ws_step == 'analyse' %}aria-current="step"{% endif %}
                title="2 · Analyse IA">
@@ -32,6 +34,7 @@
                 <span class="ws-label-short">Analyse</span>
             </a>
             <a href="/dossier/{{ portal_id }}/preparer"
+               data-tender-step-link
                class="ws-step {{ 'is-active is-preparer' if ws_step == 'preparer' else '' }}"
                {% if ws_step == 'preparer' %}aria-current="step"{% endif %}
                title="3 · Préparation">

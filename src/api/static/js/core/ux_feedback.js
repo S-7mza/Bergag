@@ -56,59 +56,150 @@
     window.bergagStartNavFeedback = startNavBar;
     window.bergagResetNavUI = resetNavUI;
 
-    const LIST_PATHS = ['/', '/pipeline', '/radar'];
+    const FEED_PATHS = ['/', '/app'];
+    const LIST_PATHS = ['/', '/app', '/pipeline', '/radar'];
+    const TENDER_STEP_RE = /^\/(ao|avis|dossier)\/(\d+)/;
+
+    function isFeedPath(pathname) {
+        const p = String(pathname || '/');
+        return FEED_PATHS.includes(p) || p.startsWith('/offres');
+    }
+
+    function extractTenderId(pathname) {
+        const m = String(pathname || '').match(TENDER_STEP_RE);
+        return m ? m[2] : null;
+    }
+
+    function safeRelativeUrl(raw) {
+        if (!raw || typeof raw !== 'string') return null;
+        if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+        return null;
+    }
+
+    function readOriginMap() {
+        try {
+            const raw = sessionStorage.getItem('bergag_nav_origin_map');
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object') ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function writeOriginForTender(portalId, originUrl) {
+        const safe = safeRelativeUrl(originUrl);
+        if (!portalId || !safe) return;
+        try {
+            const originPath = new URL(safe, window.location.origin).pathname;
+            // Never record another step of the same tender as the return origin
+            if (extractTenderId(originPath) === String(portalId)) return;
+            const map = readOriginMap();
+            delete map[String(portalId)];
+            map[String(portalId)] = safe;
+            const keys = Object.keys(map);
+            while (keys.length > 30) {
+                delete map[keys.shift()];
+            }
+            sessionStorage.setItem('bergag_nav_origin_map', JSON.stringify(map));
+        } catch (e) {}
+    }
+
+    function readOriginForTender(portalId) {
+        if (!portalId) return null;
+        const map = readOriginMap();
+        return safeRelativeUrl(map[String(portalId)]);
+    }
+
     function rememberListUrlIfApplicable() {
         try {
             const p = window.location.pathname || '/';
-            if (LIST_PATHS.includes(p)) {
-                sessionStorage.setItem('bergag_last_list_url', p + (window.location.search || ''));
+            const full = p + (window.location.search || '');
+            // Dedicated feed tracker for "← Liste" — NEVER overwritten by /radar or /pipeline!
+            if (isFeedPath(p)) {
+                sessionStorage.setItem('bergag_last_feed_url', full);
+                sessionStorage.setItem('bergag_last_list_url', full);
+                sessionStorage.setItem('bergag_last_list_scroll_/', String(Math.round(window.scrollY || 0)));
+                sessionStorage.setItem('bergag_last_list_scroll_' + p, String(Math.round(window.scrollY || 0)));
+            } else if (LIST_PATHS.includes(p)) {
                 sessionStorage.setItem('bergag_last_list_scroll_' + p, String(Math.round(window.scrollY || 0)));
             }
         } catch (e) {}
     }
     rememberListUrlIfApplicable();
 
+    // Record true non-tender origin on first load of a tender page (handles redirects & direct links)
+    (function recordOriginFromReferrerIfNeeded() {
+        try {
+            const curTid = extractTenderId(window.location.pathname);
+            if (!curTid || !document.referrer) return;
+            const refUrl = new URL(document.referrer);
+            if (refUrl.origin !== window.location.origin) return;
+            if (extractTenderId(refUrl.pathname) === curTid) return;
+            writeOriginForTender(curTid, refUrl.pathname + (refUrl.search || ''));
+        } catch (e) {}
+    })();
+
     // Restore scroll position gently when returning via "← Liste"
     (function restoreListScrollIfReturning() {
         try {
             if (sessionStorage.getItem('bergag_restore_list_scroll') !== '1') return;
             const p = window.location.pathname || '/';
-            if (!LIST_PATHS.includes(p)) return;
+            if (!isFeedPath(p)) return;
             sessionStorage.removeItem('bergag_restore_list_scroll');
-            const y = parseInt(sessionStorage.getItem('bergag_last_list_scroll_' + p) || '0', 10);
+            const y = parseInt(
+                sessionStorage.getItem('bergag_last_list_scroll_' + p) ||
+                sessionStorage.getItem('bergag_last_list_scroll_/') || '0',
+                10
+            );
             if (y > 80) {
                 setTimeout(() => { try { window.scrollTo({ top: y, behavior: 'instant' }); } catch (_) { window.scrollTo(0, y); } }, 450);
             }
         } catch (e) {}
     })();
 
-    window.bergagGetLastListUrl = function (fallback) {
+    window.bergagGetLastFeedUrl = function (fallback) {
         try {
-            const saved = sessionStorage.getItem('bergag_last_list_url');
-            if (saved && saved.startsWith('/') && !saved.startsWith('//')) return saved;
+            const saved = sessionStorage.getItem('bergag_last_feed_url');
+            const safe = safeRelativeUrl(saved);
+            if (safe) {
+                const sp = new URL(safe, window.location.origin).pathname;
+                if (isFeedPath(sp)) return safe;
+            }
         } catch (e) {}
-        return fallback || '/';
+        return safeRelativeUrl(fallback) || '/';
+    };
+
+    window.bergagGetLastListUrl = function (fallback) {
+        return window.bergagGetLastFeedUrl(fallback || '/');
     };
 
     window.bergagGoBack = function (fallbackUrl, triggerEl) {
-        const target = window.bergagGetLastListUrl(fallbackUrl || '/');
+        const curTid = extractTenderId(window.location.pathname);
+        const savedOrigin = readOriginForTender(curTid);
+        const fallbackSafe = safeRelativeUrl(fallbackUrl);
+        const target = savedOrigin || window.bergagGetLastFeedUrl(fallbackSafe || '/');
+
         if (triggerEl) {
             triggerEl.classList.add('is-navigating');
         }
         startNavBar();
 
         let sameOriginRef = false;
-        let refIsTenderStep = false;
+        let refIsSameTenderStep = false;
         try {
             if (document.referrer) {
                 const refUrl = new URL(document.referrer);
                 sameOriginRef = refUrl.origin === window.location.origin;
-                refIsTenderStep = /^\/(ao|avis|dossier)\/\d+/.test(refUrl.pathname || '');
+                if (curTid) {
+                    refIsSameTenderStep = extractTenderId(refUrl.pathname) === curTid;
+                }
             }
         } catch (e) {}
 
-        // Avoid ping-ponging between Detail <-> Analysis <-> Prep of the same tender
-        if (sameOriginRef && !refIsTenderStep && window.history.length > 1) {
+        // If we came straight from a real non-tender page (and not another step of this same tender),
+        // prefer bfcache history.back() — otherwise jump directly to the recorded non-tender origin / feed list
+        // so Detail <-> Analysis <-> Prep can NEVER ping-pong loop!
+        if (!curTid && sameOriginRef && window.history.length > 1) {
             let leftPage = false;
             const onLeave = () => {
                 leftPage = true;
@@ -123,6 +214,34 @@
                 }
             }, 450);
             return;
+        }
+
+        if (curTid && sameOriginRef && !refIsSameTenderStep && window.history.length > 1) {
+            // Confirm referrer matches saved non-tender origin before trusting history.back()
+            let refMatchesOrigin = true;
+            if (savedOrigin) {
+                try {
+                    const refU = new URL(document.referrer);
+                    const origU = new URL(savedOrigin, window.location.origin);
+                    refMatchesOrigin = refU.pathname === origU.pathname;
+                } catch (e) {}
+            }
+            if (refMatchesOrigin) {
+                let leftPage = false;
+                const onLeave = () => {
+                    leftPage = true;
+                    window.removeEventListener('pagehide', onLeave);
+                };
+                window.addEventListener('pagehide', onLeave, { once: true });
+                window.history.back();
+                setTimeout(() => {
+                    window.removeEventListener('pagehide', onLeave);
+                    if (!leftPage && !document.hidden) {
+                        window.location.assign(target);
+                    }
+                }, 450);
+                return;
+            }
         }
 
         window.location.assign(target);
@@ -148,7 +267,7 @@
         if (anchor.hasAttribute('data-return-list')) {
             e.preventDefault();
             try { sessionStorage.setItem('bergag_restore_list_scroll', '1'); } catch (err) {}
-            const listTarget = window.bergagGetLastListUrl(href || '/');
+            const listTarget = window.bergagGetLastFeedUrl(href || '/');
             anchor.classList.add('is-navigating');
             startNavBar();
             window.location.assign(listTarget);
@@ -165,6 +284,22 @@
             const url = new URL(href, window.location.href);
             if (url.origin !== window.location.origin) return;
             if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return;
+
+            const curTid = extractTenderId(window.location.pathname);
+            const destTid = extractTenderId(url.pathname);
+            // Leaving a non-tender page into a tender page: save exact origin URL
+            if (!curTid && destTid) {
+                writeOriginForTender(destTid, window.location.pathname + (window.location.search || ''));
+            }
+            // Moving between steps of the SAME tender (Fiche <-> Analyse <-> Prépa): replace history entry
+            // so browser native Back exits straight to the origin page instead of looping!
+            if (anchor.hasAttribute('data-tender-step-link') && curTid && destTid && curTid === destTid) {
+                e.preventDefault();
+                anchor.classList.add('is-navigating');
+                startNavBar();
+                window.location.replace(url.pathname + url.search + url.hash);
+                return;
+            }
         } catch (err) {
             return;
         }

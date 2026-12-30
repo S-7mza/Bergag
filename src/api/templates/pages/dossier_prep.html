@@ -25,8 +25,10 @@
             <div class="sticky top-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-2xl px-3 py-2 shadow-xl flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <a :href="(tender.source_type === 'ao' ? '/ao/' : '/avis/') + tender.portal_id"
+                       data-tender-step-link
                        class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold shrink-0">&larr; Fiche</a>
                     <a :href="'/dossier/' + tender.portal_id + '/analyse'"
+                       data-tender-step-link
                        class="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 font-semibold shrink-0">Analyse</a>
                     <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] shrink-0"
                           :class="tender.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'"
