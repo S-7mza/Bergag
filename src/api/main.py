@@ -150,6 +150,14 @@ app.add_middleware(
 async def add_security_headers(request: Request, call_next):
     from src.core.tenant_context import reset_tenant_context, set_tenant_context
 
+    # Canonicalize www.mostachar.ma -> https://mostachar.ma (301) to prevent duplicate indexing
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    if host == "www.mostachar.ma" and request.method in ("GET", "HEAD"):
+        target = f"https://mostachar.ma{request.url.path}"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(url=target, status_code=301)
+
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
     start = time.perf_counter()
     ctx_token = set_tenant_context(None)
@@ -570,22 +578,56 @@ async def robots_txt(request: Request) -> Response:
         "Disallow: /dossier",
         "Disallow: /profil",
         "Disallow: /abonnement",
+        "Disallow: /tuner",
+        "Disallow: /documents",
+        "Disallow: /notifications",
         f"Sitemap: {base_url}/sitemap.xml",
     ])
     return Response(content=body, media_type="text/plain; charset=utf-8")
+
+
+@app.get("/llms.txt", include_in_schema=False)
+async def llms_txt() -> Response:
+    """Concise Markdown site summary for AI search engines and agentic browsers (llmstxt.org)."""
+    body = "\n".join([
+        "# Mostachar — Veille Marchés Publics Maroc",
+        "",
+        "> Plateforme intelligente éditée par NexenFlow pour identifier, analyser et préparer",
+        "> les réponses aux marchés publics au Maroc : Bons de commande (BDC, Décret 2-22-431 Art. 91)",
+        "> et Appels d'offres (AO) issus de marchespublics.gov.ma.",
+        "",
+        "## Pages principales",
+        "- [Accueil & Aperçu par secteur](https://mostachar.ma/): Connexion et démonstration interactive d'offres ciblées par secteur.",
+        "- [Découvrir Mostachar](https://mostachar.ma/decouvrir): Fonctionnalités, scoring multi-profils, Radar Acheteurs & Concurrents, préparation de dossier, tarifs et FAQ.",
+        "- [Contact commercial](https://mostachar.ma/contact): Démonstration B2B, devis entreprise et accompagnement au Maroc (contact@mostachar.ma).",
+        "- [Inscription gratuite](https://mostachar.ma/inscription): Création de compte et essai gratuit de 30 jours sans carte bancaire.",
+        "- [Conditions d'utilisation](https://mostachar.ma/conditions): Cadre légal et conditions du service.",
+        "- [Confidentialité](https://mostachar.ma/confidentialite): Cloisonnement des données et protection des chiffrages clients.",
+        "",
+        "## Langues & Zone",
+        "- Langues : Français (fr-MA), Arabe (ar-MA)",
+        "- Zone couverte : Maroc (MA)",
+        "- Cadre réglementaire : Décret n° 2-22-431 relatif aux marchés publics",
+    ])
+    return Response(
+        content=body,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/sitemap.xml", include_in_schema=False)
 async def sitemap_xml(request: Request) -> Response:
     """Public sitemap covering only discovery, access, registration, and trust pages."""
     base_url = _get_public_base_url(request)
+    lastmod = "2026-12-30"
     urls = ["/", "/decouvrir", "/contact", "/inscription", "/conditions", "/confidentialite"]
-    items = "".join(f"<url><loc>{base_url}{u}</loc></url>" for u in urls)
+    items = "".join(f"<url><loc>{base_url}{u}</loc><lastmod>{lastmod}</lastmod></url>" for u in urls)
     xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
     return Response(content=xml, media_type="application/xml; charset=utf-8")
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_quick_access_home(
     request: Request,
     tender: Optional[int] = Query(default=None, description="Optional portal_id deep-link"),

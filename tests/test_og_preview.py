@@ -37,10 +37,11 @@ def test_default_dashboard_og_tags_and_image(client):
             },
         )
         assert res.status_code == 200
-        assert '<meta property="og:title" content="Mostachar • Veille Marchés Publics Maroc &amp; Intelligence IA">' in res.text
-        assert '<meta property="og:image" content="https://bergag.nexenflow.com/og-image.png">' in res.text
-        assert '<meta property="og:url" content="https://bergag.nexenflow.com/">' in res.text
-        assert '<meta name="twitter:card" content="summary_large_image">' in res.text
+        assert '<link rel="canonical" href="https://mostachar.ma/" />' in res.text
+        assert '<meta property="og:title" content="Mostachar — Veille Marchés Publics Maroc (BDC &amp; Appels d\'Offres)" />' in res.text
+        assert '<meta property="og:image" content="https://mostachar.ma/og-image.png" />' in res.text
+        assert '<meta property="og:url" content="https://mostachar.ma/" />' in res.text
+        assert '<meta name="twitter:card" content="summary_large_image" />' in res.text
 
         img_res = client.get("/og-image.png")
         assert img_res.status_code == 200

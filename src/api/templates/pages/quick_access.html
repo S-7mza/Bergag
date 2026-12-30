@@ -1,9 +1,69 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Mostachar &bull; Connexion &amp; Veille Marchés Publics Maroc{% endblock %}
+{% block title %}Mostachar — Marchés Publics, BDC &amp; Appels d'Offres Maroc{% endblock %}
+
+{% block og_meta %}
+<meta name="description" content="Veille intelligente des marchés publics au Maroc (bons de commande &amp; appels d'offres, Décret 2-22-431) : ciblage par secteur, analyse acheteur et concurrence, préparation de dossier." />
+<link rel="canonical" href="https://mostachar.ma/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Mostachar" />
+<meta property="og:locale" content="fr_MA" />
+<meta property="og:url" content="https://mostachar.ma/" />
+<meta property="og:title" content="Mostachar — Veille Marchés Publics Maroc (BDC &amp; Appels d'Offres)" />
+<meta property="og:description" content="Identifiez, scorez et préparez vos réponses aux bons de commande et appels d'offres publics au Maroc avec l'analyse acheteur et concurrence." />
+<meta property="og:image" content="https://mostachar.ma/og-image.png" />
+<meta property="og:image:secure_url" content="https://mostachar.ma/og-image.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Mostachar — Veille Marchés Publics Maroc (BDC &amp; Appels d'Offres)" />
+<meta name="twitter:description" content="Identifiez, scorez et préparez vos réponses aux bons de commande et appels d'offres publics au Maroc." />
+<meta name="twitter:image" content="https://mostachar.ma/og-image.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://mostachar.ma/#organization",
+      "name": "Mostachar",
+      "url": "https://mostachar.ma/",
+      "logo": "https://mostachar.ma/static/icons/icon-512.png",
+      "email": "contact@mostachar.ma",
+      "parentOrganization": { "@type": "Organization", "name": "NexenFlow" },
+      "areaServed": { "@type": "Country", "name": "Morocco" }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://mostachar.ma/#website",
+      "url": "https://mostachar.ma/",
+      "name": "Mostachar",
+      "inLanguage": ["fr-MA", "ar-MA"],
+      "publisher": { "@id": "https://mostachar.ma/#organization" }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Mostachar",
+      "applicationCategory": "BusinessApplication",
+      "operatingSystem": "Web",
+      "url": "https://mostachar.ma/",
+      "description": "Plateforme de veille et d'analyse des marchés publics au Maroc (bons de commande et appels d'offres, Décret 2-22-431).",
+      "inLanguage": ["fr-MA", "ar-MA"],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "MAD",
+        "description": "Essai gratuit de 30 jours sans carte bancaire"
+      },
+      "provider": { "@id": "https://mostachar.ma/#organization" }
+    }
+  ]
+}
+</script>
+{% endblock %}
 
 {% block head_extra %}
-<meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
 <link rel="preload" as="image" href="/static/img/mascot/mascot-med-384.webp?v=20261230e" fetchpriority="high">
 <link rel="preload" as="image" href="/static/img/mascot/hero/base.webp?v=20261230e" fetchpriority="high">
 <script src="/static/js/components/mostachar_mascot.js?v=20261230e" defer></script>
