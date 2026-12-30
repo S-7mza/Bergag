@@ -34,11 +34,13 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
 
-    # Gmail SMTP Alert Settings
+    # SMTP Alert & Transactional Email Settings (Brevo / Resend / Gmail)
     smtp_host: str = Field(default="smtp.gmail.com", alias="SMTP_HOST")
     smtp_port: int = Field(default=587, alias="SMTP_PORT")
     smtp_user: str | None = Field(default=None, alias="SMTP_USER")
-    smtp_password: str | None = Field(default=None, alias="SMTP_PASSWORD") # Gmail App Password
+    smtp_password: str | None = Field(default=None, alias="SMTP_PASSWORD") # SMTP Key or App Password
+    smtp_from_email: str | None = Field(default=None, alias="SMTP_FROM_EMAIL")
+    smtp_reply_to: str | None = Field(default=None, alias="SMTP_REPLY_TO")
     alert_recipient_email: str | None = Field(default=None, alias="ALERT_RECIPIENT_EMAIL")
 
     # Enterprise Alerting & Webhooks

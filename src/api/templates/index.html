@@ -1269,93 +1269,6 @@
                     </div>
                 </div>
 
-                <!-- Cross-Device Resume Strip: Recently opened & worked BDC / AO (Desktop, Mobile & PWA) -->
-                <div x-data="{
-                         items: [],
-                         counts: { total: 0, with_actions: 0, active_ai: 0 },
-                         loaded: false,
-                         collapsed: (function(){ try { return localStorage.getItem('bergag_resume_strip_collapsed') === '1'; } catch(e){ return false; } })(),
-                         toggle() {
-                             this.collapsed = !this.collapsed;
-                             try { localStorage.setItem('bergag_resume_strip_collapsed', this.collapsed ? '1' : '0'); } catch(e){}
-                         },
-                         async load() {
-                             if (!window.BergagWorkspace) return;
-                             const cached = window.BergagWorkspace.cachedItems();
-                             if (cached.length && !this.items.length) this.items = cached.slice(0, 8);
-                             const data = await window.BergagWorkspace.fetchRecent({ limit: 8 });
-                             if (data && Array.isArray(data.items)) {
-                                 this.items = data.items;
-                                 this.counts = data.counts || this.counts;
-                             }
-                             this.loaded = true;
-                         },
-                         async dismiss(pid) {
-                             if (!window.BergagWorkspace) return;
-                             this.items = this.items.filter(x => x.portal_id !== pid);
-                             await window.BergagWorkspace.dismiss(pid);
-                         },
-                         init() {
-                             const kick = () => {
-                                 if (window.BergagWorkspace) this.load();
-                                 else setTimeout(() => this.load(), 300);
-                             };
-                             kick();
-                             document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.load(); });
-                         }
-                     }"
-                     x-show="isAuthenticated && items.length > 0"
-                     x-cloak
-                     class="rounded-2xl bg-slate-900/85 border border-slate-800/90 px-3 py-2.5 shadow-sm">
-                    <div class="flex items-center justify-between gap-2 mb-2" :class="collapsed ? '!mb-0' : ''">
-                        <button type="button" @click="toggle()"
-                                class="flex items-center gap-2 text-left min-w-0">
-                            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 whitespace-nowrap">↺ Reprendre</span>
-                            <span class="px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-mono font-bold text-slate-200 tabular-nums"
-                                  x-text="(counts.with_actions || items.filter(i => i.has_work_in_progress).length || items.length)"></span>
-                            <span x-show="counts.active_ai > 0" x-cloak
-                                  class="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-[10px] font-semibold text-cyan-300 inline-flex items-center gap-1 whitespace-nowrap">
-                                <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-                                <span x-text="counts.active_ai + ' IA'"></span>
-                            </span>
-                            <span class="text-[10px] text-slate-400" x-text="collapsed ? '▾ Afficher' : '▴ Masquer'"></span>
-                        </button>
-                        <a href="/pipeline?tab=history"
-                           class="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0">
-                            Historique complet &rarr;
-                        </a>
-                    </div>
-                    <div x-show="!collapsed" class="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                        <template x-for="r in items" :key="'ws-' + r.portal_id">
-                            <div class="group relative shrink-0 w-[236px] sm:w-[258px] rounded-xl bg-slate-950/90 border border-slate-800 hover:border-emerald-500/45 p-2.5 flex flex-col justify-between gap-1.5 transition-colors">
-                                <div class="flex items-center justify-between gap-1.5 text-[10px]">
-                                    <div class="flex items-center gap-1.5 min-w-0">
-                                        <span class="px-1.5 py-0.5 rounded font-mono font-bold uppercase shrink-0"
-                                              :class="r.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-emerald-500/15 text-emerald-300'"
-                                              x-text="r.source_type === 'ao' ? 'AO' : 'BDC'"></span>
-                                        <span class="font-mono text-slate-400 truncate" x-text="'#' + r.portal_id"></span>
-                                        <span x-show="r.active_run_status" class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" title="Analyse IA en cours"></span>
-                                    </div>
-                                    <div class="flex items-center gap-1 shrink-0">
-                                        <span class="text-slate-500 tabular-nums" x-text="window.BergagWorkspace ? BergagWorkspace.relativeTime(r.last_action_at) : ''"></span>
-                                        <button type="button" @click.prevent.stop="dismiss(r.portal_id)"
-                                                class="text-slate-500 hover:text-rose-400 px-0.5 leading-none opacity-70 hover:opacity-100"
-                                                title="Retirer de la reprise rapide">&times;</button>
-                                    </div>
-                                </div>
-                                <a :href="r.resume_url || ((r.source_type === 'ao' ? '/ao/' : '/avis/') + r.portal_id)"
-                                   class="block min-w-0 space-y-1">
-                                    <div class="text-xs font-semibold text-white group-hover:text-emerald-300 truncate leading-tight" x-text="r.title"></div>
-                                    <div class="flex items-center gap-1.5 text-[10.5px] text-slate-400 min-w-0">
-                                        <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(r.last_event_type) : '•'"></span>
-                                        <span class="truncate" x-text="(r.action_count > 1 ? r.action_count + ' · ' : '') + (r.last_event_label || 'Consulté')"></span>
-                                    </div>
-                                </a>
-                            </div>
-                        </template>
-                    </div>
-                </div>
-
                 <!-- Mobile Hero Segmented Switcher: BDC vs AO (Desktop uses the unified h-14 toolbar above) -->
                 <div class="md:hidden flex flex-wrap items-center justify-between gap-3 !mt-0">
                     <div class="w-full md:w-auto md:min-w-[460px] grid grid-cols-2 gap-1.5 bg-slate-900/95 backdrop-blur-md p-1.5 rounded-2xl border border-slate-700/80 bergag-hero-switcher">
@@ -2099,8 +2012,8 @@
 
                 <!-- Native Mobile Search & Swipeable Quick-Filter Chip Rail -->
                 <div class="md:hidden sticky top-0 z-20 bg-[#0a0c10]/95 backdrop-blur-md py-1 space-y-2.5">
-                    <div class="flex items-center gap-2">
-                        <div class="relative flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="relative flex-1 min-w-[160px]">
                             <svg class="w-4 h-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                             <input type="search" aria-label="Rechercher un marché, acheteur ou entreprise" x-model="searchQuery"
                                    @input="onUnifiedSearchInput()"
@@ -2110,6 +2023,22 @@
                                    class="w-full min-h-[44px] bg-[#11141b] border border-white/[0.09] pl-10 pr-11 py-2.5 rounded-2xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 shadow-sm">
                             <button type="button" x-show="searchQuery" @click="clearUnifiedSearch()" aria-label="Effacer la recherche" class="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white text-base leading-none">&times;</button>
                         </div>
+                        <button type="button"
+                                x-ref="resumeMobileBtn"
+                                x-show="isAuthenticated && resumeItems.length > 0"
+                                x-cloak
+                                @click="openMobileResumeSheet()"
+                                :aria-expanded="mobileResumeSheetOpen.toString()"
+                                aria-haspopup="dialog"
+                                aria-controls="feed-resume-mobile-sheet"
+                                aria-label="Reprendre les dossiers récents"
+                                title="Reprendre"
+                                :class="mobileResumeSheetOpen ? 'bg-white/[0.09] text-white border-white/20' : 'bg-[#11141b] text-slate-200 border-white/[0.09]'"
+                                class="relative h-[44px] px-3 rounded-2xl border flex items-center justify-center gap-1.5 shrink-0 tap-scale shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
+                            <span class="text-sm leading-none text-slate-300" aria-hidden="true">↺</span>
+                            <span class="text-xs font-mono font-bold tabular-nums" x-text="resumeDisplayCount"></span>
+                            <span x-show="resumeCounts.active_ai > 0" x-cloak class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" title="Analyse IA en cours"></span>
+                        </button>
                         <button type="button" @click="mobileFilterSheetOpen = true"
                                 :class="activeFilterChips.length > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-[#11141b] text-slate-200 border-white/[0.09]'"
                                 class="relative h-[44px] px-3.5 rounded-2xl border flex items-center justify-center gap-1.5 shrink-0 tap-scale shadow-sm">
@@ -2156,6 +2085,82 @@
                                 <option value="id_desc">Tri : Plus récentes</option>
                                 <option value="items_desc">Tri : Plus d'articles</option>
                             </select>
+                        </div>
+
+                        <!-- Compact "Reprendre" Control + Popover (Desktop) -->
+                        <div x-show="isAuthenticated && resumeItems.length > 0"
+                             x-cloak
+                             class="relative shrink-0"
+                             @click.outside="if (resumePopoverOpen) closeResumePopover(false)"
+                             @keydown.escape.window="if (resumePopoverOpen) closeResumePopover(true)">
+                            <button type="button"
+                                    x-ref="resumeDesktopBtn"
+                                    @click="toggleResumePopover()"
+                                    :aria-expanded="resumePopoverOpen.toString()"
+                                    aria-haspopup="dialog"
+                                    aria-controls="feed-resume-popover"
+                                    :class="resumePopoverOpen ? 'bg-white/[0.09] text-white border-white/20' : 'bg-[#0a0c10] text-slate-300 border-white/[0.08] hover:bg-white/[0.04]'"
+                                    class="px-3 py-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
+                                <span class="text-slate-400 leading-none" aria-hidden="true">↺</span>
+                                <span>Reprendre</span>
+                                <span class="px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-200 text-[10px] font-mono tabular-nums" x-text="resumeDisplayCount"></span>
+                                <span x-show="resumeCounts.active_ai > 0" x-cloak class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" title="Analyse IA en cours"></span>
+                            </button>
+
+                            <div id="feed-resume-popover"
+                                 role="dialog"
+                                 aria-label="Reprendre vos dossiers récents"
+                                 x-show="resumePopoverOpen"
+                                 x-cloak
+                                 x-transition:enter="transition ease-out duration-150"
+                                 x-transition:enter-start="opacity-0 translate-y-1"
+                                 x-transition:enter-end="opacity-100 translate-y-0"
+                                 x-transition:leave="transition ease-in duration-100"
+                                 x-transition:leave-start="opacity-100 translate-y-0"
+                                 x-transition:leave-end="opacity-0 translate-y-1"
+                                 class="absolute right-0 top-full mt-2 w-[360px] max-w-[calc(100vw-2rem)] z-[60] rounded-2xl bg-[#11141b] border border-white/[0.12] shadow-2xl shadow-black/60 flex flex-col max-h-[420px] overflow-hidden">
+                                <div class="overflow-y-auto p-2 space-y-1.5 flex-1 min-h-0">
+                                    <template x-for="r in resumeItems" :key="'ws-pop-' + r.portal_id">
+                                        <div class="group relative rounded-xl bg-slate-950/90 border border-slate-800 hover:border-emerald-500/45 p-2.5 flex flex-col justify-between gap-1.5 transition-colors">
+                                            <div class="flex items-center justify-between gap-1.5 text-[10px]">
+                                                <div class="flex items-center gap-1.5 min-w-0">
+                                                    <span class="px-1.5 py-0.5 rounded font-mono font-bold uppercase shrink-0"
+                                                          :class="r.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-emerald-500/15 text-emerald-300'"
+                                                          x-text="r.source_type === 'ao' ? 'AO' : 'BDC'"></span>
+                                                    <span class="font-mono text-slate-400 truncate" x-text="'#' + r.portal_id"></span>
+                                                    <span x-show="r.active_run_status" class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" title="Analyse IA en cours"></span>
+                                                </div>
+                                                <div class="flex items-center gap-1 shrink-0">
+                                                    <span class="text-slate-500 tabular-nums" x-text="window.BergagWorkspace ? BergagWorkspace.relativeTime(r.last_action_at) : ''"></span>
+                                                    <button type="button" @click.prevent.stop="dismissResumeItem(r.portal_id)"
+                                                            aria-label="Retirer de la reprise rapide"
+                                                            class="text-slate-500 hover:text-rose-400 px-1 leading-none opacity-70 hover:opacity-100 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80"
+                                                            title="Retirer de la reprise rapide">&times;</button>
+                                                </div>
+                                            </div>
+                                            <a :href="r.resume_url || ((r.source_type === 'ao' ? '/ao/' : '/avis/') + r.portal_id)"
+                                               class="block min-w-0 space-y-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
+                                                <div class="text-xs font-semibold text-white group-hover:text-emerald-300 truncate leading-tight" x-text="r.title"></div>
+                                                <div class="flex items-center gap-1.5 text-[10.5px] text-slate-400 min-w-0">
+                                                    <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(r.last_event_type) : '•'"></span>
+                                                    <span class="truncate" x-text="(r.action_count > 1 ? r.action_count + ' · ' : '') + (r.last_event_label || 'Consulté')"></span>
+                                                </div>
+                                            </a>
+                                        </div>
+                                    </template>
+                                </div>
+                                <div class="shrink-0 px-3 py-2.5 border-t border-white/[0.08] bg-[#0a0c10]/95 flex items-center justify-between gap-2">
+                                    <span x-show="resumeCounts.active_ai > 0" x-cloak
+                                          class="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-[10px] font-semibold text-cyan-300 inline-flex items-center gap-1 whitespace-nowrap">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+                                        <span x-text="resumeCounts.active_ai + ' IA'"></span>
+                                    </span>
+                                    <a href="/pipeline?tab=history"
+                                       class="ml-auto text-xs font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
+                                        Historique complet &rarr;
+                                    </a>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Collapsible Faceted Filters Button (anchor for desktop unified toolbar Filtres button) -->
@@ -2262,11 +2267,14 @@
                                 </button>
                             </div>
 
-                            <button @click="statusFilter = (statusFilter === 'open' ? 'all' : 'open'); fetchFeed()"
-                                    :class="statusFilter === 'open' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-[#0a0c10] text-slate-400 border-white/[0.07] hover:text-slate-200'"
+                            <button type="button"
+                                    role="switch"
+                                    :aria-checked="(statusFilter === 'all').toString()"
+                                    @click="statusFilter = (statusFilter === 'all' ? 'open' : 'all'); fetchFeed()"
+                                    :class="statusFilter === 'all' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-[#0a0c10] text-slate-400 border-white/[0.07] hover:text-slate-200'"
                                     class="px-2 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0">
-                                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
-                                <span x-text="statusFilter === 'open' ? 'Actives uniquement' : 'Inclure clôturées'"></span>
+                                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="statusFilter === 'all' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
+                                <span>Inclure les offres clôturées</span>
                             </button>
 
                             <!-- Launch Recency Pills (Just Launched BDC / AO) -->
@@ -2337,7 +2345,7 @@
 
                     <!-- Active Filter Chips Bar -->
 
-                    <div x-show="activeFilterChips.length > 0" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/50">
+                    <div x-show="activeFilterChips.length > 0" x-cloak class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/50">
 
                         <span class="text-[10px] text-slate-500 uppercase font-semibold mr-1">Filtres Actifs :</span>
 
@@ -3675,6 +3683,86 @@
                 class="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm tap-scale shadow-lg shadow-emerald-500/20">
             Voir les résultats (<span x-text="activeViewTotal"></span>)
         </button>
+    </div>
+</div>
+
+<!-- Mobile Bottom Sheet: Reprendre (reuses existing mobile sheet pattern) -->
+<div id="feed-resume-mobile-sheet"
+     role="dialog"
+     aria-modal="true"
+     aria-label="Reprendre vos dossiers récents"
+     x-show="mobileResumeSheetOpen" x-cloak
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @click="closeMobileResumeSheet(true)"
+     @keydown.escape.window="if (mobileResumeSheetOpen) closeMobileResumeSheet(true)"
+     class="md:hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end">
+    <div @click.stop
+         x-transition:enter="transition ease-out duration-220"
+         x-transition:enter-start="translate-y-full"
+         x-transition:enter-end="translate-y-0"
+         x-transition:leave="transition ease-in duration-160"
+         x-transition:leave-start="translate-y-0"
+         x-transition:leave-end="translate-y-full"
+         class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl flex flex-col max-h-[82dvh] shadow-2xl overflow-hidden">
+        <div class="px-4 pt-3 pb-2.5 border-b border-white/[0.07] shrink-0">
+            <div class="mobile-sheet-handle mb-2.5"></div>
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-xs font-bold uppercase tracking-wider text-emerald-400 whitespace-nowrap">↺ Reprendre</span>
+                    <span class="px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] font-mono font-bold text-slate-200 tabular-nums"
+                          x-text="resumeDisplayCount"></span>
+                    <span x-show="resumeCounts.active_ai > 0" x-cloak
+                          class="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-[10px] font-semibold text-cyan-300 inline-flex items-center gap-1 whitespace-nowrap">
+                        <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+                        <span x-text="resumeCounts.active_ai + ' IA'"></span>
+                    </span>
+                </div>
+                <button type="button" @click="closeMobileResumeSheet(true)"
+                        aria-label="Fermer"
+                        class="w-8 h-8 rounded-full bg-white/[0.06] text-slate-300 hover:text-white flex items-center justify-center text-base leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">&times;</button>
+            </div>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
+            <template x-for="r in resumeItems" :key="'ws-mob-' + r.portal_id">
+                <div class="group relative rounded-xl bg-slate-950/90 border border-slate-800 hover:border-emerald-500/45 p-3 flex flex-col justify-between gap-1.5 transition-colors">
+                    <div class="flex items-center justify-between gap-1.5 text-[10px]">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="px-1.5 py-0.5 rounded font-mono font-bold uppercase shrink-0"
+                                  :class="r.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-emerald-500/15 text-emerald-300'"
+                                  x-text="r.source_type === 'ao' ? 'AO' : 'BDC'"></span>
+                            <span class="font-mono text-slate-400 truncate" x-text="'#' + r.portal_id"></span>
+                            <span x-show="r.active_run_status" class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" title="Analyse IA en cours"></span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <span class="text-slate-500 tabular-nums" x-text="window.BergagWorkspace ? BergagWorkspace.relativeTime(r.last_action_at) : ''"></span>
+                            <button type="button" @click.prevent.stop="dismissResumeItem(r.portal_id)"
+                                    aria-label="Retirer de la reprise rapide"
+                                    class="text-slate-500 hover:text-rose-400 px-1 py-0.5 leading-none opacity-80 hover:opacity-100 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80"
+                                    title="Retirer de la reprise rapide">&times;</button>
+                        </div>
+                    </div>
+                    <a :href="r.resume_url || ((r.source_type === 'ao' ? '/ao/' : '/avis/') + r.portal_id)"
+                       class="block min-w-0 space-y-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
+                        <div class="text-xs font-semibold text-white group-hover:text-emerald-300 truncate leading-tight" x-text="r.title"></div>
+                        <div class="flex items-center gap-1.5 text-[11px] text-slate-400 min-w-0">
+                            <span class="shrink-0" x-text="window.BergagWorkspace ? BergagWorkspace.eventIcon(r.last_event_type) : '•'"></span>
+                            <span class="truncate" x-text="(r.action_count > 1 ? r.action_count + ' · ' : '') + (r.last_event_label || 'Consulté')"></span>
+                        </div>
+                    </a>
+                </div>
+            </template>
+        </div>
+        <div class="shrink-0 px-4 py-3 pb-safe border-t border-white/[0.08] bg-[#0a0c10]/95 flex items-center justify-end">
+            <a href="/pipeline?tab=history"
+               class="text-xs font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap rounded px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80">
+                Historique complet &rarr;
+            </a>
+        </div>
     </div>
 </div>
 
@@ -5910,7 +5998,7 @@
     </div>
 
     <!-- AGENT_DRAWER_PLACEHOLDER -->
-    <script src="/static/js/pages/feed.js?v=20261230b"></script>
+    <script src="/static/js/pages/feed.js?v=20261230c"></script>
 
 </body>
 

@@ -76,6 +76,14 @@
 
                 statusFilter: 'open',
 
+                // Compact "Reprendre" popover (desktop) & bottom sheet (mobile)
+                resumeItems: [],
+                resumeCounts: { total: 0, with_actions: 0, active_ai: 0 },
+                resumeLoaded: false,
+                resumePopoverOpen: false,
+                mobileResumeSheetOpen: false,
+                _resumeVisBound: false,
+
                 alignmentFilter: 'all',
 
                 competitorsPage: 1,
@@ -1179,11 +1187,83 @@
                     } catch (e) {}
                 },
 
+                get resumeDisplayCount() {
+                    return this.resumeCounts.with_actions || this.resumeItems.filter(i => i.has_work_in_progress).length || this.resumeItems.length;
+                },
+
+                initResumeWorkspace() {
+                    const kick = () => {
+                        if (window.BergagWorkspace) this.loadResumeItems();
+                        else setTimeout(() => this.loadResumeItems(), 300);
+                    };
+                    kick();
+                    if (!this._resumeVisBound) {
+                        this._resumeVisBound = true;
+                        document.addEventListener('visibilitychange', () => {
+                            if (document.visibilityState === 'visible') this.loadResumeItems();
+                        });
+                    }
+                },
+
+                async loadResumeItems() {
+                    if (!window.BergagWorkspace) return;
+                    const cached = window.BergagWorkspace.cachedItems();
+                    if (cached.length && !this.resumeItems.length) {
+                        this.resumeItems = cached.slice(0, 8);
+                    }
+                    const data = await window.BergagWorkspace.fetchRecent({ limit: 8 });
+                    if (data && Array.isArray(data.items)) {
+                        this.resumeItems = data.items;
+                        this.resumeCounts = data.counts || this.resumeCounts;
+                    }
+                    this.resumeLoaded = true;
+                },
+
+                async dismissResumeItem(pid) {
+                    if (!window.BergagWorkspace) return;
+                    const removed = this.resumeItems.find(x => x.portal_id === pid);
+                    this.resumeItems = this.resumeItems.filter(x => x.portal_id !== pid);
+                    if (removed && removed.has_work_in_progress && this.resumeCounts.with_actions > 0) {
+                        this.resumeCounts = { ...this.resumeCounts, with_actions: this.resumeCounts.with_actions - 1 };
+                    }
+                    if (this.resumeItems.length === 0) {
+                        this.resumePopoverOpen = false;
+                        this.mobileResumeSheetOpen = false;
+                    }
+                    await window.BergagWorkspace.dismiss(pid);
+                },
+
+                toggleResumePopover() {
+                    this.resumePopoverOpen = !this.resumePopoverOpen;
+                },
+
+                closeResumePopover(restoreFocus = false) {
+                    if (!this.resumePopoverOpen) return;
+                    this.resumePopoverOpen = false;
+                    if (restoreFocus) {
+                        this.$nextTick(() => { this.$refs.resumeDesktopBtn?.focus(); });
+                    }
+                },
+
+                openMobileResumeSheet() {
+                    this.mobileResumeSheetOpen = true;
+                },
+
+                closeMobileResumeSheet(restoreFocus = false) {
+                    if (!this.mobileResumeSheetOpen) return;
+                    this.mobileResumeSheetOpen = false;
+                    if (restoreFocus) {
+                        this.$nextTick(() => { this.$refs.resumeMobileBtn?.focus(); });
+                    }
+                },
+
                 init() {
+                    this.initResumeWorkspace();
                     window.__BERGAG_SHOW_TOAST__ = (msg, type, duration) => this.showToast(msg, type, duration);
                     window.addEventListener('bergag:auth-success', (ev) => {
                         if (ev?.detail?.user) {
                             this._applyAuthenticatedSession(ev.detail, { isNewSignup: Boolean(ev.detail.onboarding) });
+                            this.loadResumeItems();
                         }
                     });
                     window.__bergagPullRefreshHandler = async () => {
@@ -2193,7 +2273,7 @@
 
 
 
-                    if (this.statusFilter === 'open') chips.push({ key: 'statusFilter', label: '🟢 Clôturés éliminés' });
+                    if (this.statusFilter === 'all') chips.push({ key: 'statusFilter', label: 'Clôturées incluses' });
 
 
 
@@ -2307,7 +2387,7 @@
 
                     if (key === 'publishedWithin') this.publishedWithin = 'all';
 
-                    if (key === 'statusFilter') this.statusFilter = 'all';
+                    if (key === 'statusFilter') this.statusFilter = 'open';
 
                     if (key === 'alignmentFilter') this.alignmentFilter = 'all';
 
@@ -3629,6 +3709,8 @@
                     this.selectedUrgency = 'all';
 
                     this.publishedWithin = 'all';
+
+                    this.statusFilter = 'open';
 
                     this.alignmentFilter = 'all';
 

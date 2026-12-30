@@ -462,6 +462,9 @@ class EmailDispatcher:
         sender_label = (from_name or "Mostachar").strip()
         sender_addr = (getattr(settings, "smtp_from_email", None) or self.user).strip()
         msg["From"] = f"{sender_label} <{sender_addr}>"
+        reply_to = (getattr(settings, "smtp_reply_to", None) or "").strip()
+        if reply_to and is_valid_email(reply_to):
+            msg["Reply-To"] = reply_to
         msg["To"] = target_recipient
         app_base = (settings.app_url or "https://mostachar.ma").rstrip("/")
         msg["List-Unsubscribe"] = f"<{app_base}/notifications>"
