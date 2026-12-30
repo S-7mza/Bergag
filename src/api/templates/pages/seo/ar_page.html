@@ -50,7 +50,9 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {% for s in sectors %}
         <a href="/secteurs/{{ s.slug }}" lang="fr" class="p-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 text-sm font-bold text-slate-900 flex items-center gap-2.5 transition-colors">
-            <span>{{ s.icon }}</span>
+            <span class="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-{{ s.icon_key or 'tag' }}"></use></svg>
+            </span>
             <span>{{ s.name }}</span>
         </a>
         {% endfor %}

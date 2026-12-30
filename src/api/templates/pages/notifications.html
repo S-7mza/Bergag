@@ -71,7 +71,7 @@
                     class="bg-[#0a0c10] border border-white/10 rounded-xl px-2.5 py-1.5 text-slate-200 text-xs max-w-[180px]">
                 <option value="all">Tous secteurs</option>
                 <template x-for="sec in sectors" :key="sec.id">
-                    <option :value="sec.id" x-text="(sec.icon || '') + ' ' + sec.name"></option>
+                    <option :value="sec.id" x-text="sec.name"></option>
                 </template>
             </select>
         </div>

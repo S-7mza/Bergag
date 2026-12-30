@@ -18,7 +18,7 @@ def test_base_html_defers_core_scripts_and_async_fonts():
     for script in (
         "api.js?v=20261230c",
         "labels.js?v=20261225a",
-        "icons.js?v=20261214a",
+        "icons.js?v=20261230d",
         "ao_types.js?v=20261225a",
         "store.js?v=20261229p8",
         "notifications_center.js?v=20261230d",

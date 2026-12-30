@@ -76,10 +76,10 @@
 
 {% block core_app_scripts %}
 <script src="/static/js/core/api.js?v=20261230c" defer></script>
+<script src="/static/js/core/icons.js?v=20261230d" defer></script>
 <script src="/static/js/core/store.js?v=20261229p8" defer></script>
 {% endblock %}
 
-{% block icon_sprite %}{% endblock %}
 {% block app_overlays %}{% endblock %}
 {% block app_css %}{% endblock %}
 
@@ -118,6 +118,62 @@
         border-radius: 16px;
         padding: 14px;
         box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+    }
+
+    /* Executive Duotone Sector Vector Badges (deterministic in light & dark mode) */
+    .qa-sec-badge {
+        border: 1px solid transparent;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .qa-sec-badge[data-tone="emerald"] {
+        background: #ecfdf5;
+        border-color: #a7f3d0;
+        color: #047857;
+    }
+    html.dark .qa-sec-badge[data-tone="emerald"] {
+        background: rgba(16, 185, 129, 0.14);
+        border-color: rgba(16, 185, 129, 0.30);
+        color: #34d399;
+    }
+    .qa-sec-badge[data-tone="amber"] {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #b45309;
+    }
+    html.dark .qa-sec-badge[data-tone="amber"] {
+        background: rgba(245, 158, 11, 0.14);
+        border-color: rgba(245, 158, 11, 0.30);
+        color: #fbbf24;
+    }
+    .qa-sec-badge[data-tone="sky"] {
+        background: #f0f9ff;
+        border-color: #bae6fd;
+        color: #0369a1;
+    }
+    html.dark .qa-sec-badge[data-tone="sky"] {
+        background: rgba(14, 165, 233, 0.14);
+        border-color: rgba(14, 165, 233, 0.30);
+        color: #38bdf8;
+    }
+    .qa-sec-badge[data-tone="indigo"] {
+        background: #eef2ff;
+        border-color: #c7d2fe;
+        color: #4338ca;
+    }
+    html.dark .qa-sec-badge[data-tone="indigo"] {
+        background: rgba(99, 102, 241, 0.15);
+        border-color: rgba(99, 102, 241, 0.32);
+        color: #818cf8;
+    }
+    .qa-sec-badge[data-tone="slate"] {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+        color: #334155;
+    }
+    html.dark .qa-sec-badge[data-tone="slate"] {
+        background: rgba(148, 163, 184, 0.14);
+        border-color: rgba(148, 163, 184, 0.28);
+        color: #cbd5e1;
     }
     html.dark .qa-panel {
         background: #11141b;
@@ -318,7 +374,20 @@
         get selectedSector() {
             return this.sectors.find(s => s.id === this.selectedSectorId)
                 || this.showcase?.sector
-                || { id: this.selectedSectorId, name: 'Solutions Numériques & IA', icon: '⚡', description: 'Digital, IT & services' };
+                || { id: this.selectedSectorId, name: 'Solutions Numériques & IA', icon_key: 'sparkles', tone: 'emerald', description: 'Digital, IT & services' };
+        },
+        sectorIconHref(sec) {
+            if (window.BergagIcons && typeof window.BergagIcons.href === 'function') {
+                return window.BergagIcons.href(sec);
+            }
+            const k = (sec && sec.icon_key) ? String(sec.icon_key).trim() : 'sparkles';
+            return `#i-${k || 'tag'}`;
+        },
+        sectorTone(sec) {
+            if (window.BergagIcons && typeof window.BergagIcons.resolveTone === 'function') {
+                return window.BergagIcons.resolveTone(sec);
+            }
+            return (sec && sec.tone) ? String(sec.tone).trim() : 'emerald';
         },
         get currentOffer() {
             return this.showcase?.offer || {};
@@ -529,8 +598,13 @@
                         class="w-full bg-white dark:bg-[#11141b] border-2 rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-3 text-left transition-all"
                         :class="sectorDropdownOpen ? 'border-emerald-500 ring-4 ring-emerald-500/15' : 'border-[#cbd5e1] dark:border-white/10 hover:border-emerald-500/70'">
                     <div class="flex items-center gap-3 min-w-0">
-                        <span class="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-lg shrink-0"
-                              x-text="selectedSector.icon || '🏷️'">{{ init_sec.get('icon') or '⚡' }}</span>
+                        <span class="qa-sec-badge w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                              :data-tone="sectorTone(selectedSector)"
+                              data-tone="{{ init_sec.get('tone') or 'emerald' }}">
+                            <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <use :href="sectorIconHref(selectedSector)" href="#i-{{ init_sec.get('icon_key') or 'sparkles' }}"></use>
+                            </svg>
+                        </span>
                         <div class="min-w-0">
                             <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate" x-text="selectedSector.name">{{ init_sec.get('name') or 'Solutions Numériques & IA' }}</div>
                             <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate" x-text="selectedSector.description || 'Veille ciblée BDC & AO'">{{ init_sec.get('description') or 'Veille ciblée BDC & AO' }}</div>
@@ -573,8 +647,12 @@
                                                 ? 'bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-400/70 text-slate-900 dark:text-white'
                                                 : 'hover:bg-slate-50 dark:hover:bg-white/[0.04] border border-transparent text-slate-700 dark:text-slate-200'">
                                         <div class="flex items-center gap-2.5 min-w-0">
-                                            <span class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-base shrink-0"
-                                                  x-text="sec.icon || '🏷️'"></span>
+                                            <span class="qa-sec-badge w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                                                  :data-tone="sectorTone(sec)">
+                                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <use :href="sectorIconHref(sec)"></use>
+                                                </svg>
+                                            </span>
                                             <div class="min-w-0">
                                                 <div class="text-xs font-bold truncate" x-text="sec.name"></div>
                                                 <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate" x-text="sec.description"></div>
@@ -671,8 +749,10 @@
                                 <span class="truncate" :title="pt.text" x-text="pt.text"></span>
                             </div>
                         </template>
-                        <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate pt-0.5"
-                             x-text="'🔒 ' + (currentOffer.client_report?.locked_hint || 'Historique complet sur compte')">🔒 {{ (init_off.get('client_report') or {}).get('locked_hint') or 'Historique complet sur compte' }}</div>
+                        <div class="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400 truncate pt-0.5 max-w-full">
+                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
+                            <span class="truncate" x-text="currentOffer.client_report?.locked_hint || 'Historique complet sur compte'">{{ (init_off.get('client_report') or {}).get('locked_hint') or 'Historique complet sur compte' }}</span>
+                        </div>
                     </div>
 
                     <!-- Stage 3 Card: Partial Competitors Report + Subscribe/Auth CTA -->
@@ -681,7 +761,10 @@
                             <div class="flex items-center justify-between gap-2">
                                 <strong class="text-slate-900 dark:text-white text-[13px]"
                                         x-text="lang === 'ar' ? 'تقرير المنافسين (مقتطف)' : 'Rapport Concurrents'">Rapport Concurrents</strong>
-                                <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">🔒 Aperçu</span>
+                                <span class="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                    <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
+                                    <span>Aperçu</span>
+                                </span>
                             </div>
                             {% set init_cp_pts = (init_off.get('competitors_report') or {}).get('points') or [] %}
                             <div x-show="!hydrated" class="space-y-1.5">
@@ -698,8 +781,10 @@
                                     <span class="truncate" :title="cp.text" x-text="cp.text"></span>
                                 </div>
                             </template>
-                            <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate"
-                                 x-text="'🔒 ' + (currentOffer.competitors_report?.locked_hint || 'Prix & marges réservés aux membres')">🔒 {{ (init_off.get('competitors_report') or {}).get('locked_hint') or 'Prix & marges réservés aux membres' }}</div>
+                            <div class="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400 truncate max-w-full">
+                                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
+                                <span class="truncate" x-text="currentOffer.competitors_report?.locked_hint || 'Prix & marges réservés aux membres'">{{ (init_off.get('competitors_report') or {}).get('locked_hint') or 'Prix & marges réservés aux membres' }}</span>
+                            </div>
                         </div>
 
                         <div class="pt-2 border-t border-slate-100 dark:border-white/[0.07] flex items-center justify-between gap-2 text-[11px]">
@@ -837,8 +922,12 @@
                           x-text="currentOffer.source_label || 'Bon de commande'"></span>
                     <span class="px-2.5 py-0.5 rounded-full bg-emerald-800 text-white text-[10.5px] font-extrabold tabular-nums"
                           x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || 'Ciblé')"></span>
-                    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate"
-                          x-text="(selectedSector.icon || '') + ' ' + (selectedSector.name || '')"></span>
+                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">
+                        <svg class="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <use :href="sectorIconHref(selectedSector)"></use>
+                        </svg>
+                        <span class="truncate" x-text="selectedSector.name || ''"></span>
+                    </span>
                 </div>
                 <button type="button"
                         @click="offerDetailOpen = false"
@@ -862,11 +951,11 @@
 
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
                         <span class="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
-                            <span>🏛️</span>
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg>
                             <span x-text="currentOffer.buyer_name || 'Acheteur public'"></span>
                         </span>
                         <span class="inline-flex items-center gap-1">
-                            <span>📍</span>
+                            <svg class="w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-map-pin"></use></svg>
                             <span x-text="currentOffer.location || 'Maroc'"></span>
                         </span>
                     </div>
@@ -880,8 +969,9 @@
                             <span class="text-slate-500 dark:text-slate-400">Clôture :</span>
                             <strong x-text="(currentOffer.deadline_display || '') + (currentOffer.deadline_hint ? ' · ' + currentOffer.deadline_hint : '')"></strong>
                         </span>
-                        <span class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 font-sans font-semibold">
-                            🔒 Référence &amp; lien officiel sur compte
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 font-sans font-semibold">
+                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
+                            <span>Référence &amp; lien officiel sur compte</span>
                         </span>
                     </div>
 
@@ -904,10 +994,11 @@
                                 Consultation dans la catégorie <strong class="text-slate-700 dark:text-slate-200" x-text="currentOffer.prestation_type || currentOffer.main_category"></strong>.
                             </div>
                         </div>
-                        <div class="px-3.5 py-2 bg-slate-100/80 dark:bg-white/[0.03] border-t border-slate-200 dark:border-white/[0.07] text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between gap-2">
+                        <div class="px-3.5 py-2 bg-slate-100/80 dark:bg-white/[0.03] border-t border-slate-200 dark:border-white/[0.07] text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
                             <span x-text="currentOffer.remaining_items_count > 0
-                                ? ('🔒 + ' + currentOffer.remaining_items_count + ' autre(s) article(s), spécifications &amp; DCE téléchargeable après connexion')
-                                : '🔒 Spécifications détaillées, estimation des prix &amp; DCE ZIP débloqués sur votre compte'"></span>
+                                ? ('+ ' + currentOffer.remaining_items_count + ' autre(s) article(s), spécifications & DCE téléchargeable après connexion')
+                                : 'Spécifications détaillées, estimation des prix & DCE ZIP débloqués sur votre compte'"></span>
                         </div>
                     </div>
                 </div>
@@ -928,8 +1019,10 @@
                                 </div>
                             </template>
                         </div>
-                        <div class="pt-1.5 border-t border-emerald-200/80 dark:border-emerald-500/20 text-[11px] text-slate-600 dark:text-slate-400"
-                             x-text="'🔒 ' + (currentOffer.client_report?.locked_hint || 'Plafonds annuels & historique complet client sur compte')"></div>
+                        <div class="pt-1.5 border-t border-emerald-200/80 dark:border-emerald-500/20 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
+                            <span x-text="currentOffer.client_report?.locked_hint || 'Plafonds annuels & historique complet client sur compte'"></span>
+                        </div>
                     </div>
 
                     <div class="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0a0c10] p-4 space-y-2">
@@ -943,8 +1036,10 @@
                                 </div>
                             </template>
                         </div>
-                        <div class="pt-1.5 border-t border-slate-200 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-400"
-                             x-text="'🔒 ' + (currentOffer.competitors_report?.locked_hint || 'Prix attribués, marges estimées & concurrents réservés aux membres')"></div>
+                        <div class="pt-1.5 border-t border-slate-200 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-lock"></use></svg>
+                            <span x-text="currentOffer.competitors_report?.locked_hint || 'Prix attribués, marges estimées & concurrents réservés aux membres'"></span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -955,7 +1050,7 @@
                         @click="shuffleShowcase()"
                         :disabled="showcaseLoading"
                         class="px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.04] hover:bg-slate-100 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50">
-                    <span>🔄</span>
+                    <svg class="w-3.5 h-3.5 shrink-0 transition-transform" :class="showcaseLoading ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-refresh"></use></svg>
                     <span x-text="lang === 'ar' ? 'عرض صفقة أخرى' : 'Autre offre'"></span>
                 </button>
 

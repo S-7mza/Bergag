@@ -4,18 +4,18 @@
  */
 (function () {
     const FALLBACK_SECTORS = [
-        { id: 'special_ai_hybrid', name: 'Solutions Numériques & IA', icon: '⚡', description: 'Digital, logiciels, matériel IT & services hybrides' },
-        { id: 'software_data', name: 'Logiciels, Web & Data', icon: '💻', description: 'Développement applicatif, cloud, ERP & cybersécurité' },
-        { id: 'it_hardware', name: 'Matériel Informatique & Réseaux', icon: '🖥️', description: 'Serveurs, postes de travail, switches & infrastructure' },
-        { id: 'cctv_security', name: 'Vidéosurveillance & Contrôle d’Accès', icon: '📹', description: 'Caméras IP, NVR, alarmes & sécurité électronique' },
-        { id: 'btp_construction', name: 'BTP, Génie Civil & Aménagement', icon: '🏗️', description: 'Travaux publics, gros œuvre, voirie & réhabilitation' },
-        { id: 'electricite_fluides', name: 'Électricité, Éclairage & Fluides', icon: '🔌', description: 'Câblage, solaire, climatisation & groupes électrogènes' },
-        { id: 'medical_pharma', name: 'Médical, Laboratoire & Pharma', icon: '🏥', description: 'Équipements hospitaliers, réactifs & consommables' },
-        { id: 'transport_vehicules', name: 'Transport, Véhicules & Logistique', icon: '🚚', description: 'Flotte auto, location, maintenance & acheminement' },
-        { id: 'nettoyage_gardiennage', name: 'Nettoyage, Hygiène & Gardiennage', icon: '🧹', description: 'Propreté des locaux, sécurité privée & espaces verts' },
-        { id: 'bureau_mobilier', name: 'Fournitures & Mobilier de Bureau', icon: '📑', description: 'Papeterie, mobilier ergonomique & impression' },
-        { id: 'etudes_conseil', name: 'Études, Audit & Conseil', icon: '📊', description: 'Assistance technique, maîtrise d’œuvre & formation' },
-        { id: 'communication_event', name: 'Communication & Événementiel', icon: '📢', description: 'Impression, signalétique, régie & campagnes' },
+        { id: 'special_ai_hybrid', name: 'Solutions Numériques & IA', icon: '⚡', icon_key: 'sparkles', tone: 'emerald', description: 'Digital, logiciels, matériel IT & services hybrides' },
+        { id: 'software_data', name: 'Logiciels, Web & Data', icon: '💻', icon_key: 'code', tone: 'emerald', description: 'Développement applicatif, cloud, ERP & cybersécurité' },
+        { id: 'it_hardware', name: 'Matériel Informatique & Réseaux', icon: '🖥️', icon_key: 'server', tone: 'emerald', description: 'Serveurs, postes de travail, switches & infrastructure' },
+        { id: 'cctv_security', name: 'Vidéosurveillance & Contrôle d’Accès', icon: '📹', icon_key: 'video', tone: 'indigo', description: 'Caméras IP, NVR, alarmes & sécurité électronique' },
+        { id: 'btp_construction', name: 'BTP, Génie Civil & Aménagement', icon: '🏗️', icon_key: 'hard-hat', tone: 'amber', description: 'Travaux publics, gros œuvre, voirie & réhabilitation' },
+        { id: 'electricite_fluides', name: 'Électricité, Éclairage & Fluides', icon: '⚡', icon_key: 'zap', tone: 'amber', description: 'Câblage, solaire, climatisation & groupes électrogènes' },
+        { id: 'medical_pharma', name: 'Médical, Laboratoire & Pharma', icon: '🏥', icon_key: 'heart-pulse', tone: 'sky', description: 'Équipements hospitaliers, réactifs & consommables' },
+        { id: 'transport_vehicules', name: 'Transport, Véhicules & Logistique', icon: '🚚', icon_key: 'truck', tone: 'slate', description: 'Flotte auto, location, maintenance & acheminement' },
+        { id: 'nettoyage_gardiennage', name: 'Nettoyage, Hygiène & Gardiennage', icon: '🧹', icon_key: 'shield', tone: 'slate', description: 'Propreté des locaux, sécurité privée & espaces verts' },
+        { id: 'bureau_mobilier', name: 'Fournitures & Mobilier de Bureau', icon: '📑', icon_key: 'package', tone: 'slate', description: 'Papeterie, mobilier ergonomique & impression' },
+        { id: 'etudes_conseil', name: 'Études, Audit & Conseil', icon: '📊', icon_key: 'compass', tone: 'indigo', description: 'Assistance technique, maîtrise d’œuvre & formation' },
+        { id: 'communication_event', name: 'Communication & Événementiel', icon: '📢', icon_key: 'megaphone', tone: 'indigo', description: 'Impression, signalétique, régie & campagnes' },
     ];
 
     const FALLBACK_REGIONS = [

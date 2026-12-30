@@ -140,7 +140,7 @@
                     <select x-model="u.default_profile" @change="updateUserAccess(u)"
                             class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#11141b] border border-white/10 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 focus:border-emerald-500 outline-none">
                         <template x-for="prof in availableProfiles.filter(x => x.id !== 'all')" :key="prof.id">
-                            <option :value="prof.id" x-text="(prof.icon || '🏷️') + ' ' + prof.id"></option>
+                            <option :value="prof.id" x-text="prof.profile_name ? (prof.profile_name + ' (' + prof.id + ')') : prof.id"></option>
                         </template>
                     </select>
                 </div>
@@ -181,7 +181,8 @@
                                        :checked="Array.isArray(u.allowed_profiles) && u.allowed_profiles.includes(prof.id)"
                                        @change="toggleUserAllowedProfile(u, prof.id)"
                                        class="rounded border-slate-700 bg-slate-900 text-emerald-500" />
-                                <span x-text="(prof.icon || '🏷️') + ' ' + prof.id"></span>
+                                <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(prof) : '#i-tag'"></use></svg>
+                                <span x-text="prof.id"></span>
                             </label>
                         </template>
                     </div>
@@ -321,7 +322,7 @@
                             <select x-model="newUserForm.default_profile"
                                     class="w-full max-w-full min-w-0 truncate px-3 py-2.5 bg-[#11141b] border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500">
                                 <template x-for="prof in availableProfiles.filter(x => x.id !== 'all')" :key="prof.id">
-                                    <option :value="prof.id" x-text="(prof.icon || '🏷️') + ' ' + prof.profile_name + ' (' + prof.id + ')'"></option>
+                                    <option :value="prof.id" x-text="prof.profile_name + ' (' + prof.id + ')'"></option>
                                 </template>
                             </select>
                         </div>
@@ -340,7 +341,8 @@
                                                :checked="newUserForm.allowed_profiles.includes(prof.id) || prof.id === newUserForm.default_profile"
                                                @change="toggleNewUserAllowedProfile(prof.id)"
                                                class="rounded border-slate-700 bg-slate-900 text-indigo-500" />
-                                        <span x-text="(prof.icon || '🏷️') + ' ' + prof.profile_name"></span>
+                                        <svg class="w-3.5 h-3.5 text-indigo-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(prof) : '#i-tag'"></use></svg>
+                                        <span x-text="prof.profile_name"></span>
                                     </label>
                                 </template>
                             </div>

@@ -105,7 +105,9 @@
                         <div class="min-w-0">
                             <div class="font-bold text-sm flex items-center gap-2"
                                  :class="prof.is_active === false ? 'text-amber-200' : (prof.scoring_mode === 'hybrid' ? 'text-amber-300' : 'text-emerald-400')">
-                                <span x-text="prof.icon || '🏷️'"></span>
+                                <span class="w-7 h-7 rounded-lg bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(prof) : '#i-tag'"></use></svg>
+                                </span>
                                 <span class="truncate" x-text="prof.profile_name"></span>
                             </div>
                             <div class="flex items-center gap-1.5 mt-1.5 flex-wrap">
@@ -225,7 +227,7 @@
                             class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100 outline-none">
                         <option value="">— Partir de zéro (valeurs par défaut complètes) —</option>
                         <template x-for="p in sectorProfiles" :key="'tmpl-' + p.id">
-                            <option :value="p.id" x-text="(p.icon || '🏷️') + ' ' + p.profile_name + ' (' + p.file_name + ')'"></option>
+                            <option :value="p.id" x-text="p.profile_name + ' (' + p.file_name + ')'"></option>
                         </template>
                     </select>
                 </div>

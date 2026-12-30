@@ -37,6 +37,7 @@
     {% endfor %}
 </head>
 <body class="min-h-screen font-sans antialiased bg-[#eef2f7] text-slate-900 flex flex-col">
+    {% include "partials/_icon_sprite.html" %}
     <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
             <a href="{{ '/ar/' if html_lang == 'ar' else '/' }}" class="flex items-center gap-2.5">

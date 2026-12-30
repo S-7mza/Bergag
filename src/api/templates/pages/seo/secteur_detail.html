@@ -11,7 +11,7 @@
 <section class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mb-12">
     <div class="lg:col-span-2 space-y-5">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold">
-            <span>{{ sector.icon }}</span>
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-{{ sector.icon_key or 'tag' }}"></use></svg>
             <span>{{ sector.name }}</span>
         </div>
         <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">

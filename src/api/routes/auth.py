@@ -877,7 +877,12 @@ class SelfServeRegisterResponse(BaseModel):
 
 
 def _list_public_signup_sectors() -> List[Dict[str, str]]:
-    from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles
+    from src.profiles.loader import (
+        DEFAULT_SECTOR_ICON_KEYS,
+        DEFAULT_SECTOR_ICONS,
+        DEFAULT_SECTOR_TONES,
+        load_all_profiles,
+    )
 
     items: List[Dict[str, str]] = []
     for prof in load_all_profiles(include_inactive=False):
@@ -889,6 +894,8 @@ def _list_public_signup_sectors() -> List[Dict[str, str]]:
                 "id": slug,
                 "name": prof.profile_name,
                 "icon": prof.icon or DEFAULT_SECTOR_ICONS.get(slug, "🏷️"),
+                "icon_key": DEFAULT_SECTOR_ICON_KEYS.get(slug, "tag"),
+                "tone": DEFAULT_SECTOR_TONES.get(slug, "emerald"),
                 "description": (prof.description or "")[:140],
             }
         )
@@ -1832,6 +1839,8 @@ async def get_public_showcase_payload(
                 "id": "special_ai_hybrid",
                 "name": "Solutions Numériques & IA",
                 "icon": "⚡",
+                "icon_key": "sparkles",
+                "tone": "emerald",
                 "description": "Digital, logiciels, matériel IT & services",
             }
         ]

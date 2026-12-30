@@ -732,7 +732,7 @@ async def serve_quick_access_home(
         return RedirectResponse(url="/app", status_code=302)
 
     public_sectors = _list_public_signup_sectors()
-    default_sector = next((s for s in public_sectors if s["id"] == "special_ai_hybrid"), public_sectors[0] if public_sectors else {"id": "special_ai_hybrid", "name": "Solutions Numériques & IA", "icon": "⚡", "description": "Digital, logiciels, matériel IT & services"})
+    default_sector = next((s for s in public_sectors if s["id"] == "special_ai_hybrid"), public_sectors[0] if public_sectors else {"id": "special_ai_hybrid", "name": "Solutions Numériques & IA", "icon": "⚡", "icon_key": "sparkles", "tone": "emerald", "description": "Digital, logiciels, matériel IT & services"})
     if os.environ.get("PYTEST_CURRENT_TEST") and get_db_session not in app.dependency_overrides:
         initial_showcase = {
             "sector": default_sector,

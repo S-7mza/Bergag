@@ -21,7 +21,9 @@
 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-12">
     {% for s in sectors %}
     <a href="/secteurs/{{ s.slug }}" class="group p-5 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 shadow-sm transition-all flex flex-col gap-3">
-        <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-xl">{{ s.icon }}</div>
+        <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-{{ s.icon_key or 'tag' }}"></use></svg>
+        </div>
         <h2 class="text-base font-extrabold text-slate-900 group-hover:text-emerald-800 transition-colors">{{ s.name }}</h2>
         <p class="text-xs text-slate-600 leading-relaxed flex-1">{{ s.description }}</p>
         <span class="text-xs font-bold text-emerald-800">Voir les marchés →</span>

@@ -92,7 +92,6 @@
 {% endblock %}
 
 {% block core_app_scripts %}{% endblock %}
-{% block icon_sprite %}{% endblock %}
 {% block toast_stack %}{% endblock %}
 {% block app_overlays %}{% endblock %}
 
@@ -334,7 +333,9 @@
                 {% for sec in public_sectors %}
                 <a href="/inscription?sector={{ sec.id }}"
                    class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.08] hover:border-emerald-500/40 transition-colors space-y-1.5 block">
-                    <div class="text-2xl">{{ sec.icon }}</div>
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mb-1">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-{{ sec.icon_key or 'tag' }}"></use></svg>
+                    </div>
                     <div class="text-xs font-bold text-white">{{ sec.name }}</div>
                     <p class="text-[11px] text-slate-400 line-clamp-2">{{ sec.description }}</p>
                 </a>

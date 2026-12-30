@@ -30,10 +30,10 @@
 
 {% block core_app_scripts %}
 <script src="/static/js/core/api.js?v=20261230c" defer></script>
+<script src="/static/js/core/icons.js?v=20261230d" defer></script>
 <script src="/static/js/core/store.js?v=20261229p8" defer></script>
 {% endblock %}
 
-{% block icon_sprite %}{% endblock %}
 {% block app_overlays %}{% endblock %}
 {% block app_css %}{% endblock %}
 
@@ -167,7 +167,10 @@
                                 <button type="button" @click="form.sector_slug = sec.id"
                                         :class="form.sector_slug === sec.id ? 'bg-emerald-500/15 border-emerald-500 text-white' : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'"
                                         class="p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all">
-                                    <span class="text-lg shrink-0" x-text="sec.icon"></span>
+                                    <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
+                                          :class="form.sector_slug === sec.id ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300' : 'bg-white/[0.04] border-white/[0.08] text-slate-300'">
+                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(sec) : ('#i-' + (sec.icon_key || 'tag'))"></use></svg>
+                                    </span>
                                     <span class="text-xs font-semibold leading-tight line-clamp-2" x-text="sec.name"></span>
                                 </button>
                             </template>

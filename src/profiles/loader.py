@@ -48,6 +48,52 @@ DEFAULT_SECTOR_ICONS: Dict[str, str] = {
     "bascule_mondial": "⚖️"
 }
 
+DEFAULT_SECTOR_ICON_KEYS: Dict[str, str] = {
+    "special_ai_hybrid": "sparkles",
+    "it_hardware": "server",
+    "software_data": "code",
+    "cctv_security": "video",
+    "btp_construction": "hard-hat",
+    "electricite_fluides": "zap",
+    "medical_pharma": "heart-pulse",
+    "transport_vehicules": "truck",
+    "nettoyage_gardiennage": "shield",
+    "bureau_mobilier": "package",
+    "etudes_conseil": "compass",
+    "communication_event": "megaphone",
+    "bascule_mondial": "scale",
+    "chimie_labo_traitement_eau": "flask",
+    "equipement_agriculture_irrig": "sprout",
+    "froid_cuisines_equipement_hotelier": "snowflake",
+    "incendie_securite_industrielle": "flame",
+    "outillage_quincaillerie_atelier": "wrench",
+    "restauration_alimentaire": "utensils",
+    "textile_habillement_epi": "shirt",
+}
+
+DEFAULT_SECTOR_TONES: Dict[str, str] = {
+    "special_ai_hybrid": "emerald",
+    "software_data": "emerald",
+    "it_hardware": "emerald",
+    "electricite_fluides": "amber",
+    "btp_construction": "amber",
+    "outillage_quincaillerie_atelier": "amber",
+    "incendie_securite_industrielle": "amber",
+    "medical_pharma": "sky",
+    "chimie_labo_traitement_eau": "sky",
+    "froid_cuisines_equipement_hotelier": "sky",
+    "cctv_security": "indigo",
+    "etudes_conseil": "indigo",
+    "bascule_mondial": "indigo",
+    "communication_event": "indigo",
+    "transport_vehicules": "slate",
+    "nettoyage_gardiennage": "slate",
+    "bureau_mobilier": "slate",
+    "equipement_agriculture_irrig": "emerald",
+    "restauration_alimentaire": "amber",
+    "textile_habillement_epi": "slate",
+}
+
 
 def load_profile(profile_path: Path | str, tenant_id: Optional[object] = None) -> CompanyProfileSchema:
     path = Path(profile_path)
