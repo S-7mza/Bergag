@@ -190,7 +190,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
     # SEO crawl hygiene: keep legacy mirror host and authenticated/private routes out of Google's index
     _noindex_nofollow_prefixes = (
         "/app", "/admin", "/pipeline", "/radar", "/chiffrage",
