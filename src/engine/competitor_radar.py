@@ -2974,6 +2974,7 @@ class CompetitorRadar:
                 "decision_rationale": rationale,
                 "line_items": [],
                 "attachment_available": False,
+                "source_url": (str(getattr(a, "source_url", None)).strip() or None) if getattr(a, "source_url", None) else None,
                 "portal_url": "https://www.marchespublics.gov.ma/bdc/entreprise/consultation/resultat",
             },
         }

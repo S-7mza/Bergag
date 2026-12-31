@@ -4417,11 +4417,18 @@
                                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
                                 Ouvrir Consultation Complète &rarr;
                             </a>
-                            <a x-show="!awardModalData.tender_id && awardModalData.source_url"
-                               :href="awardModalData.source_url"
+                            <button type="button"
+                                    x-show="!awardModalData.tender_id && awardModalData.reference"
+                                    @click="navigator.clipboard?.writeText(awardModalData.reference || ''); Alpine.store('app')?.showToast?.('Référence copiée : ' + awardModalData.reference, 'success', 2200)"
+                                    class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold">
+                                Copier réf.
+                            </button>
+                            <a x-show="awardModalData.source_url || awardModalData.portal_url || !awardModalData.tender_id"
+                               :href="awardModalData.source_url || awardModalData.portal_url || 'https://www.marchespublics.gov.ma/bdc/entreprise/consultation/resultat'"
                                target="_blank" rel="noopener noreferrer"
-                               class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-semibold">
-                                Voir source PMMP &nearr;
+                               class="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 font-semibold inline-flex items-center gap-1.5">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-external-link"></use></svg>
+                                <span x-text="awardModalData.source_url ? 'Avis officiel PMMP' : 'Résultats officiels PMMP'"></span>
                             </a>
                             <button type="button" @click="awardModalOpen = false"
                                     class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">
