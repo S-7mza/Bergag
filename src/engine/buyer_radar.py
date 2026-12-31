@@ -270,6 +270,7 @@ class BuyerRadar:
                 func.coalesce(func.sum(Award.amount_ttc), 0).label("total_mad"),
             )
             .where(Award.status == "Attribué")
+            .where(~Award.buyer_name_raw.ilike("%testpdcp%"))
             .where(and_(*conditions))
             .group_by(Award.buyer_name_raw)
             .order_by(desc("total_contracts"), desc("total_mad"))
@@ -296,6 +297,7 @@ class BuyerRadar:
         ]
         b_stmt = (
             select(Buyer.official_name.label("buyer_name"))
+            .where(~Buyer.official_name.ilike("%testpdcp%"))
             .where(and_(*buyer_conds))
             .order_by(Buyer.official_name.asc())
             .limit(limit)
@@ -339,6 +341,8 @@ class BuyerRadar:
             .join(Buyer, Tender.buyer_id == Buyer.id)
             .where(Tender.status == "active")
             .where(Tender.deadline_at > now_utc)
+            .where(~Buyer.official_name.ilike("%testpdcp%"))
+            .where(~Tender.title.ilike("%ne pas repond%"))
         )
         if st_clean in ("bdc", "ao"):
             stmt = stmt.where(Tender.source_type == st_clean)

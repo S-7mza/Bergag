@@ -73,6 +73,7 @@ _NON_COMPANY_WINNER_PHRASES = (
     "offre retenue",
     "montant de l'offre",
     "travaux de la commission",
+    "testae",
     "ouverture des plis",
     "sans suite",
     "infructueux",

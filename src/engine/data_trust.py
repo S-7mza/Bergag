@@ -9,6 +9,7 @@ Zero database queries, zero global mutable state, and strict separation between:
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -18,6 +19,57 @@ from src.ingestion.utils import company_group_key, is_non_company_winner
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
 AO_PORTAL_ID_THRESHOLD = 10_000_000_000
 LEGAL_BDC_CEILING_MAD = 500_000.0
+
+_PORTAL_TEST_BUYER_RE = re.compile(r"\btestpdcp\d*\b", re.IGNORECASE)
+_PORTAL_TEST_WINNER_RE = re.compile(r"^testae\d*$", re.IGNORECASE)
+_PORTAL_TEST_REF_RE = re.compile(r"^test(?:/test\d*|\d*)$", re.IGNORECASE)
+_PORTAL_TEST_TITLE_RE = re.compile(
+    r"ne\s+pas\s+r[ée]pondr?s?\b|^test(?:\s+\d+)?$",
+    re.IGNORECASE,
+)
+
+
+def is_portal_test_record(
+    *,
+    reference: Optional[str] = None,
+    title: Optional[str] = None,
+    buyer_name: Optional[str] = None,
+    winner_name: Optional[str] = None,
+) -> bool:
+    """Returns True for TGR portal sandbox/test notices (e.g. TESTPDCP, TESTAE, TEST/TEST2, TEST NE PAS REPONDRE).
+
+    Carefully avoids false positives on real procurement notices containing the French word
+    'test' (e.g. 'Tests et essais de laboratoire', 'Achat de tests rapides').
+    """
+    if buyer_name and _PORTAL_TEST_BUYER_RE.search(buyer_name.strip()):
+        return True
+    if winner_name and _PORTAL_TEST_WINNER_RE.match(winner_name.strip()):
+        return True
+    if reference and _PORTAL_TEST_REF_RE.match(reference.strip()):
+        return True
+    if title and _PORTAL_TEST_TITLE_RE.search(title.strip()):
+        return True
+    return False
+
+
+def non_test_tender_sql_clause(alias: str = "t") -> str:
+    """SQL predicate excluding TGR portal test notices from tender analytics queries."""
+    return (
+        f"UPPER(TRIM(COALESCE({alias}.reference, ''))) NOT LIKE 'TEST/TEST%' "
+        f"AND UPPER(TRIM(COALESCE({alias}.reference, ''))) <> 'TEST' "
+        f"AND UPPER(COALESCE({alias}.title, '')) NOT LIKE '%NE PAS REPOND%' "
+        f"AND UPPER(TRIM(COALESCE({alias}.title, ''))) <> 'TEST'"
+    )
+
+
+def non_test_award_sql_clause(alias: str = "a") -> str:
+    """SQL predicate excluding TGR portal test notices from award analytics queries."""
+    return (
+        f"UPPER(COALESCE({alias}.buyer_name_raw, '')) NOT LIKE '%TESTPDCP%' "
+        f"AND UPPER(TRIM(COALESCE({alias}.winner_name, ''))) NOT LIKE 'TESTAE%' "
+        f"AND UPPER(TRIM(COALESCE({alias}.reference, ''))) NOT LIKE 'TEST/TEST%' "
+        f"AND UPPER(COALESCE({alias}.title_raw, '')) NOT LIKE '%NE PAS REPOND%'"
+    )
 
 
 def normalize_optional_float(value: Any) -> Optional[float]:

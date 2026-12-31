@@ -1573,6 +1573,10 @@ html.light .bg-emerald-500.text-slate-950 {
     background-color: #047857 !important;
     color: #ffffff !important;
 }
+html.light .bg-emerald-500.text-zinc-950 *,
+html.light .bg-emerald-500.text-slate-950 * {
+    color: #ffffff !important;
+}
 html.light .bg-emerald-500.text-zinc-950:hover,
 html.light .bg-emerald-500.text-slate-950:hover {
     background-color: #065f46 !important;

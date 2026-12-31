@@ -144,3 +144,31 @@ def test_averages_shares_winner_identity_and_trust_summary():
     assert summary["freshness"]["status"] == "current"
     assert summary["quality"]["status"] == "partial"
     assert summary["methodology"]["average_denominator"] == "published_amount_count"
+
+
+def test_is_portal_test_record_detects_tgr_sandbox_notices():
+    from src.engine.data_trust import (
+        is_portal_test_record,
+        non_test_award_sql_clause,
+        non_test_tender_sql_clause,
+    )
+    from src.ingestion.utils import is_non_company_winner
+
+    # Real TGR sandbox notices observed on marchespublics.gov.ma (#401888, #401887)
+    assert is_portal_test_record(reference="TEST/TEST2", title="TEST NE PAS REPONDRE", buyer_name="TESTPDCP", winner_name="TESTAE") is True
+    assert is_portal_test_record(reference="TEST/TEST", title="TEST ne pas reponds") is True
+    assert is_portal_test_record(buyer_name="TESTPDCP") is True
+    assert is_portal_test_record(winner_name="TESTAE") is True
+    assert is_portal_test_record(title="TEST") is True
+    assert is_non_company_winner("TESTAE") is True
+
+    # Real Moroccan procurement notices containing 'test' MUST NOT be flagged
+    assert is_portal_test_record(reference="BC 42/2026", title="Achat de tests rapides médicaux", buyer_name="CHU Ibn Sina") is False
+    assert is_portal_test_record(reference="12/2026/DPA", title="Tests et essais de laboratoire géotechnique", buyer_name="DPA Beni Mellal", winner_name="LABO TEST MAROC SARL") is False
+    assert is_portal_test_record(reference="05/2026", title="Test de pression et contrôle des réseaux d'eau") is False
+
+    # SQL predicates target the expected table alias
+    assert "t.reference" in non_test_tender_sql_clause("t")
+    assert "NE PAS REPOND" in non_test_tender_sql_clause("t")
+    assert "TESTPDCP" in non_test_award_sql_clause("a")
+    assert "TESTAE" in non_test_award_sql_clause("a")

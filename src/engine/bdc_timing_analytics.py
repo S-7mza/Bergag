@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.engine.data_trust import non_test_tender_sql_clause
+
 _CASABLANCA_TZ = ZoneInfo("Africa/Casablanca")
 
 DAY_LABELS_FR = {
@@ -814,6 +816,7 @@ async def compute_bdc_timing_analytics(
         "t.deadline_at IS NOT NULL",
         "t.deadline_at > t.published_at",
         "NOT (EXTRACT(HOUR FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) = 0 AND EXTRACT(MINUTE FROM (t.published_at AT TIME ZONE 'Africa/Casablanca')) = 0)",
+        non_test_tender_sql_clause("t"),
     ]
     d_from = _parse_iso_date(date_from)
     d_to = _parse_iso_date(date_to)

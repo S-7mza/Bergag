@@ -59,7 +59,7 @@ PROFILE_ROW_CAP = 5000
 _NON_COMPANY_WINNER_PG_REGEX = (
     r"plus avantageuse|moins[- ]disant|mieux[- ]disant|"
     r"crit[eè]re d.?attribution|mode d.?attribution|offre retenue|voir avis ao|"
-    r"infructueux|\bn[eé]ant\b|annul[eé]|sans suite"
+    r"infructueux|\bn[eé]ant\b|annul[eé]|sans suite|^testae\d*$"
 )
 
 
@@ -101,6 +101,7 @@ def _named_winner_expr(*, is_pg: Optional[bool] = None):
         ~Award.winner_name.ilike("%annulé%"),
         ~Award.winner_name.ilike("%annule%"),
         ~Award.winner_name.ilike("%sans suite%"),
+        ~Award.winner_name.ilike("testae%"),
     )
 
 
