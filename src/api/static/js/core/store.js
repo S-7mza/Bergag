@@ -160,6 +160,11 @@ document.addEventListener('alpine:init', () => {
                 this.fetchMarketPulse();
                 return true;
             }
+            if (!requireAuth && !requireAdmin && !requirePlatformAdmin && !localStorage.getItem('bergag_token')) {
+                this.isAuthenticated = false;
+                this.authLoading = false;
+                return false;
+            }
             this.authLoading = true;
             try {
                 const res = await window.BergagAPI.get('/api/auth/me');

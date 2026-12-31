@@ -47,12 +47,13 @@
             }
         },
         async refreshMe() {
+            const ssrUser = window.__BERGAG_SSR_USER__;
+            if (ssrUser && ssrUser.email) {
+                this._syncUser(ssrUser);
+            }
             const tok = localStorage.getItem('bergag_token') || '';
-            if (!tok) {
-                try {
-                    const cached = JSON.parse(localStorage.getItem('bergag_user') || 'null');
-                    if (cached && cached.email_verified === false) this._syncUser(cached);
-                } catch (e) {}
+            if (!tok && !(ssrUser && ssrUser.email)) {
+                return;
             }
             try {
                 const headers = tok ? { 'Authorization': 'Bearer ' + tok } : {};
