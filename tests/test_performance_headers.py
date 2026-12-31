@@ -23,7 +23,7 @@ def test_base_html_defers_core_scripts_and_async_fonts():
         "store.js?v=20261229p8",
         "notifications_center.js?v=20261230d",
         "jobs_center.js?v=20261218b",
-        "pwa.js?v=20261223b",
+        "pwa.js?v=20261231a",
         "markdown.js?v=20261229a",
     ):
         assert f'src="/static/js/core/{script}" defer' in html

@@ -244,6 +244,17 @@
     async function getActiveSwRegistration() {
         if (!('serviceWorker' in navigator)) return null;
         try {
+            if (!window.__bergagSwControllerHooked) {
+                window.__bergagSwControllerHooked = true;
+                const hadController = Boolean(navigator.serviceWorker.controller);
+                let reloadingForSwUpdate = false;
+                navigator.serviceWorker.addEventListener('controllerchange', () => {
+                    if (!hadController || reloadingForSwUpdate) return;
+                    reloadingForSwUpdate = true;
+                    // Auto-refresh once when a new SW deploys so installed PWAs pick up new JS/HTML without manual reinstall
+                    window.location.reload();
+                });
+            }
             if (!swRegistration) {
                 swRegistration = await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
             }
