@@ -817,6 +817,12 @@ async def serve_dashboard(
             bergag_session=request.cookies.get("bergag_session"),
             session=session,
         )
+    if "<!-- EMAIL_VERIFICATION_BAR_PLACEHOLDER -->" in html_out:
+        otp_bar_html = page_templates.env.get_template("partials/_email_verification_bar.html").render(
+            request=request,
+            ssr_user=ssr_user,
+        )
+        html_out = html_out.replace("<!-- EMAIL_VERIFICATION_BAR_PLACEHOLDER -->", otp_bar_html, 1)
     if ssr_user is not None and "<!-- AGENT_DRAWER_PLACEHOLDER -->" in html_out:
         drawer_html = page_templates.env.get_template("partials/agent_chat_drawer.html").render(
             request=request,
