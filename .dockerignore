@@ -40,3 +40,9 @@ tests/evals/results/
 .env.*
 *.pem
 cookies.txt
+
+# Generated videos & local studio assets
+neo-editorial-studio/
+*.mp4
+*.mov
+*.mkv

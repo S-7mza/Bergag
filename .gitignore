@@ -47,3 +47,9 @@ logs/
 downloads/
 src/api/static/css/tailwind.min.css
 
+# Generated videos & local studio assets (never commit or deploy)
+neo-editorial-studio/
+*.mp4
+*.mov
+*.mkv
+
