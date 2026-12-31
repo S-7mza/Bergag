@@ -1,15 +1,15 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Confidentialité &amp; Protection des Données &bull; Mostachar{% endblock %}
+{% block title %}Règles de confidentialité &amp; Protection des Données &bull; Mostachar{% endblock %}
 
 {% block og_meta %}
-<meta name="description" content="Politique de confidentialité et de cloisonnement des données de la plateforme Mostachar (NexenFlow)." />
+<meta name="description" content="Règles de confidentialité publiques de Mostachar (NexenFlow) : protection des données, Google Sign-In, vérification par code OTP et conformité Loi 09-08." />
 <link rel="canonical" href="https://mostachar.ma/confidentialite" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Mostachar" />
 <meta property="og:url" content="https://mostachar.ma/confidentialite" />
-<meta property="og:title" content="Politique de confidentialité — Mostachar" />
-<meta property="og:description" content="Cloisonnement strict des données et protection des chiffrages clients sur Mostachar." />
+<meta property="og:title" content="Règles de confidentialité — Mostachar" />
+<meta property="og:description" content="Cloisonnement strict des données, usage minimal de Google Sign-In et protection des chiffrages clients sur Mostachar." />
 <meta property="og:image" content="https://mostachar.ma/og-image.png" />
 {% endblock %}
 
@@ -43,36 +43,61 @@
             </a>
             <div class="flex items-center gap-3 text-xs">
                 <a href="/decouvrir" class="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white font-medium">Découvrir Mostachar</a>
-                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 hover:underline font-semibold">Contact commercial</a>
+                <a href="/conditions" class="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white font-medium">Conditions</a>
+                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 hover:underline font-semibold">Contact</a>
             </div>
         </div>
     </header>
 
-    <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+    <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-5 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
         <div class="space-y-1">
-            <div class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Confiance &amp; Sécurité</div>
-            <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white">Politique de confidentialité</h1>
-            <p class="text-xs text-slate-600 dark:text-slate-400">Mostachar, une solution NexenFlow</p>
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Confiance &amp; Protection des Données</div>
+            <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white">Règles de confidentialité de Mostachar</h1>
+            <p class="text-xs text-slate-600 dark:text-slate-400">Édité par NexenFlow &bull; Plateforme <a href="https://mostachar.ma" class="underline">mostachar.ma</a> &bull; Dernière mise à jour : 31 décembre 2026</p>
         </div>
 
         <section class="su-card p-5 rounded-2xl space-y-2">
-            <h2 class="text-sm font-bold text-slate-900 dark:text-white">1. Isolation stricte des données par entreprise</h2>
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">1. Responsable du traitement et données collectées</h2>
             <p class="text-xs text-slate-600 dark:text-slate-400">
-                Chaque organisation inscrite sur Mostachar dispose d’un espace cloisonné. Vos chiffrages, marges cibles, sélections de dossiers, devis fournisseurs et informations légales (ICE, RC, RIB) ne sont accessibles qu’aux membres autorisés de votre entreprise.
+                Mostachar (une solution NexenFlow) collecte uniquement les données strictement nécessaires à la création de votre espace entreprise, à votre authentification et à l’envoi des alertes marchés publics que vous configurez : nom complet, adresse e-mail professionnelle, nom de l’entreprise, secteur d’activité et préférences de veille. Les informations administratives facultatives (ICE, RC, CNSS, RIB) ne sont enregistrées que lorsque vous choisissez d’utiliser le coffre documentaire ou la génération de pièces préremplies.
             </p>
         </section>
 
         <section class="su-card p-5 rounded-2xl space-y-2">
-            <h2 class="text-sm font-bold text-slate-900 dark:text-white">2. Collecte minimale à l’inscription</h2>
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">2. Authentification Google (Google Sign-In / OAuth 2.0)</h2>
             <p class="text-xs text-slate-600 dark:text-slate-400">
-                Nous collectons uniquement les données nécessaires à l’ouverture de votre espace et à l’envoi des alertes demandées. Les pièces d’identité légale de l’entreprise ne sont requises que lorsque vous choisissez de générer des documents préremplis.
+                Lorsque vous choisissez <strong>« Continuer avec Google »</strong>, Mostachar demande uniquement l’accès aux informations d’identité de base (<code>openid</code>, <code>email</code>, <code>profile</code> : identifiant unique Google, adresse e-mail vérifiée et nom d’affichage) afin de créer votre espace ou de vous connecter sans mot de passe.
+            </p>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
+                Mostachar <strong>n’accède jamais</strong> à votre boîte Gmail, à votre Google Drive, à votre agenda ni à vos contacts. Les données reçues via les API Google ne sont jamais vendues, louées ni utilisées à des fins publicitaires, et leur traitement respecte intégralement la <em>Google API Services User Data Policy</em> (y compris les exigences <em>Limited Use</em>).
             </p>
         </section>
 
         <section class="su-card p-5 rounded-2xl space-y-2">
-            <h2 class="text-sm font-bold text-slate-900 dark:text-white">3. Vos droits &amp; support</h2>
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">3. Vérification par code OTP et e-mails transactionnels</h2>
             <p class="text-xs text-slate-600 dark:text-slate-400">
-                Vous pouvez demander la modification, l’export ou la suppression de votre espace entreprise à tout moment en écrivant à <a href="mailto:contact@mostachar.ma" class="text-emerald-700 dark:text-emerald-400 font-semibold underline">contact@mostachar.ma</a>.
+                Pour sécuriser l’accès et valider la propriété de votre adresse e-mail, Mostachar envoie des codes de vérification à 6 chiffres (stockés uniquement sous forme d’empreinte cryptographique temporaire) ainsi que vos alertes marchés publics depuis <code>alertes@mostachar.ma</code> via notre prestataire d’acheminement transactionnel (Brevo). Vous pouvez gérer ou désactiver vos alertes à tout moment depuis votre espace.
+            </p>
+        </section>
+
+        <section class="su-card p-5 rounded-2xl space-y-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">4. Isolation stricte des données et sécurité</h2>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
+                Chaque organisation dispose d’un espace cloisonné (isolation multi-tenant). Vos chiffrages, marges cibles, devis fournisseurs, analyses de dossiers et documents internes ne sont accessibles qu’aux utilisateurs autorisés de votre entreprise. Les échanges sont chiffrés en HTTPS/TLS, les sessions protégées par cookies <code>HttpOnly</code>, et vos données confidentielles ne sont jamais partagées avec d’autres entreprises ni utilisées pour entraîner des modèles publics.
+            </p>
+        </section>
+
+        <section class="su-card p-5 rounded-2xl space-y-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">5. Cookies et durée de conservation</h2>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
+                Mostachar utilise exclusivement des cookies et stockages techniques indispensables au fonctionnement du service (session d’authentification, préférences de langue et d’affichage). Aucun cookie publicitaire tiers n’est déposé. Vos données sont conservées pendant la durée d’activité de votre compte et supprimées sous 30 jours maximum après toute demande de clôture.
+            </p>
+        </section>
+
+        <section class="su-card p-5 rounded-2xl space-y-2">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">6. Vos droits (Loi n° 09-08 / CNDP) et contact</h2>
+            <p class="text-xs text-slate-600 dark:text-slate-400">
+                Conformément à la loi marocaine n° 09-08 relative à la protection des personnes physiques à l’égard du traitement des données à caractère personnel, vous disposez d’un droit d’accès, de rectification, d’opposition, d’export et de suppression de vos données. Pour exercer vos droits ou demander la suppression définitive de votre compte, écrivez à <a href="mailto:contact@mostachar.ma" class="text-emerald-700 dark:text-emerald-400 font-semibold underline">contact@mostachar.ma</a> (réponse sous 72h ouvrées).
             </p>
         </section>
     </main>
@@ -82,7 +107,7 @@
             <span>Mostachar, une solution NexenFlow</span>
             <div class="flex items-center gap-4 font-medium">
                 <a href="/" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Accueil</a>
-                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Conditions</a>
+                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Conditions d’utilisation</a>
                 <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">Contact</a>
             </div>
         </div>
