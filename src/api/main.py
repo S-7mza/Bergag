@@ -727,6 +727,7 @@ async def render_quick_access_home(
     ssr_user = None
     if request.cookies.get("bergag_session") or request.headers.get("authorization"):
         ssr_user = await get_optional_current_user(
+            request=request,
             authorization=request.headers.get("authorization"),
             bergag_session=request.cookies.get("bergag_session"),
             session=session,
@@ -811,6 +812,7 @@ async def serve_dashboard(
     ssr_user = None
     if request.cookies.get("bergag_session") or request.headers.get("authorization"):
         ssr_user = await get_optional_current_user(
+            request=request,
             authorization=request.headers.get("authorization"),
             bergag_session=request.cookies.get("bergag_session"),
             session=session,
@@ -846,6 +848,7 @@ async def serve_avis_deep_link(
     page_url = f"{base_url}/avis/{portal_id}"
     og_tags = render_og_meta_tags(base_url, tender_info=tender_info, page_url=page_url)
     ssr_user = await get_optional_current_user(
+        request=request,
         authorization=request.headers.get("authorization"),
         bergag_session=request.cookies.get("bergag_session"),
         session=session,
