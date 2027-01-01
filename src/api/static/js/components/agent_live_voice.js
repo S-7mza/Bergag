@@ -5,7 +5,7 @@
  * - Real-time AnalyserNode waveform bars (mic & speaker) + Mostachar avatar state sync.
  * - Mute mic toggle, live session timer (00:00 / 10:00), normalized transcript spacing.
  * - Passes/syncs `thread_id` so voice turns persist in PostgreSQL alongside typed chat.
- * - Bounded auto-reconnect on unexpected drop; stops cleanly on close or tab hidden.
+ * - Bounded auto-reconnect on unexpected drop; stays alive across mobile screen lock / tab switch with Wake Lock + auto-resume.
  */
 (() => {
   if (window.__BERGAG_LIVE_VOICE_INIT__) return;
@@ -93,11 +93,17 @@
   let liveReadyAnnounced = false;
   let liveReadinessTimer = null;
   let liveReadyHideTimer = null;
+  let greetingFallbackTimer = null;
+  let zeroChunkWatchdogTimer = null;
+  let setupMicPipelinePromise = null;
+  let inTrAtSpeechStart = 0;
   let liveErrorState = null;
   const preRollBuffer = VR ? VR.createPreRollBuffer(24000) : null;
   let userStopped = false;
   let reconnectAttempts = 0;
   const MAX_RECONNECTS = 2;
+  let wakeLockSentinel = null;
+  let isReconnectingOnResume = false;
   let activeThreadId = null;
   let liveUserBubble = null;
   let lastUserBubble = null;
@@ -226,9 +232,71 @@
     });
   }
 
+  function clearGreetingFallback() {
+    if (greetingFallbackTimer) {
+      clearTimeout(greetingFallbackTimer);
+      greetingFallbackTimer = null;
+    }
+  }
+
+  function scheduleGreetingFallback() {
+    clearGreetingFallback();
+    greetingFallbackTimer = setTimeout(() => {
+      greetingFallbackTimer = null;
+      if (isActive && liveGreetingPending && !isPlaybackActive()) {
+        liveGreetingPending = false;
+        syncLiveReadinessUi();
+      }
+    }, 8000);
+  }
+
+  function clearZeroChunkWatchdog() {
+    if (zeroChunkWatchdogTimer) {
+      clearTimeout(zeroChunkWatchdogTimer);
+      zeroChunkWatchdogTimer = null;
+    }
+  }
+
+  function scheduleZeroChunkWatchdog() {
+    clearZeroChunkWatchdog();
+    zeroChunkWatchdogTimer = setTimeout(async () => {
+      zeroChunkWatchdogTimer = null;
+      if (!isActive || isMuted || !liveMicStreamReady || diagChunksSent > 0) return;
+      if (audioCtx && audioCtx.state === "suspended") {
+        try { await audioCtx.resume(); } catch {}
+      }
+      if (!isActive || isMuted || !liveMicStreamReady || diagChunksSent > 0) return;
+      if (liveMicStreamReady && !liveMicPipelineReady) {
+        try { await setupMicPipeline(); } catch {}
+      }
+      setTimeout(() => {
+        if (!isActive || isMuted || !liveMicStreamReady || diagChunksSent > 0 || silentMicWarned) return;
+        silentMicWarned = true;
+        console.warn("[BergagLiveVoice] zero PCM chunks sent after session_ready", {
+          audioCtxState: audioCtx ? audioCtx.state : "none",
+          liveMicStreamReady,
+          liveMicPipelineReady,
+        });
+        setVoiceStatus("Micro inactif — touchez Micro ou réessayez");
+        if (VR && typeof VR.updateStageUi === "function") {
+          VR.updateStageUi({
+            visible: true,
+            owner: "live",
+            phase: "error",
+            label: "Aucun flux micro détecté",
+            detail: "Le flux audio n'a pas démarré. Coupez puis relancez le micro.",
+            hideTimer: true,
+          });
+        }
+      }, 1500);
+    }, 2500);
+  }
+
   function clearReadinessTimers() {
     if (liveReadinessTimer) { clearInterval(liveReadinessTimer); liveReadinessTimer = null; }
     if (liveReadyHideTimer) { clearTimeout(liveReadyHideTimer); liveReadyHideTimer = null; }
+    clearGreetingFallback();
+    clearZeroChunkWatchdog();
   }
 
   function syncLiveReadinessUi() {
@@ -681,7 +749,14 @@
     const buffer = new ArrayBuffer(data.length * 2);
     const view = new DataView(buffer);
     for (let i = 0; i < data.length; i++) {
-      const s = Math.max(-1, Math.min(1, data[i]));
+      let s = data[i];
+      // Soft-knee limiter above 0.75 prevents harsh square-wave clipping on close-mic speech
+      // (which previously collapsed Gemini Live transcription to '.').
+      const abs = Math.abs(s);
+      if (abs > 0.75) {
+        s = Math.sign(s) * (0.75 + 0.25 * Math.tanh((abs - 0.75) / 0.25));
+      }
+      s = Math.max(-1, Math.min(1, s));
       view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
     }
     const bytes = new Uint8Array(buffer);
@@ -836,6 +911,7 @@
         if (isActive && !isMuted) {
           if (liveGreetingPending) {
             liveGreetingPending = false;
+            clearGreetingFallback();
             syncLiveReadinessUi();
           } else {
             setVoicePhase("listening");
@@ -868,6 +944,15 @@
 
     // Update UI phase indicator from real mic level — NEVER drop silence frames from Gemini's stream,
     // because Gemini's server-side VAD needs continuous trailing silence to detect end-of-speech!
+    // Also keep sending digital silence while the opening greeting is pending (before its first audio
+    // chunk arrives) so room noise or early speech never collides with send_client_content(greet_hint).
+    if (liveGreetingPending && !playingNow) {
+      const silentBuf = getSilentPcmBase64(float32Arr.length, sampleRate, 16000);
+      diagSilentChunks += 1;
+      diagChunksSent += 1;
+      ws.send(JSON.stringify({ type: "audio", data: silentBuf }));
+      return;
+    }
     if (playingNow || (nowMs - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
       if (rms < ECHO_BARGE_IN_RMS) {
         // Send cached digital silence instead of dropping frames so playback echo never triggers self-replies.
@@ -884,6 +969,7 @@
         if (!userSpeechStartMs || sentEndTurnForUtterance) {
           userSpeechStartMs = nowMs;
           sentEndTurnForUtterance = false;
+          inTrAtSpeechStart = diagInTr;
         }
         lastUserSpeechMs = nowMs;
         // Allow returning from local "Traitement…" hangover if the user keeps speaking!
@@ -894,10 +980,14 @@
       } else {
         noiseFloorRms = Math.max(0.002, Math.min(0.015, noiseFloorRms * 0.94 + rms * 0.06));
         const silenceMs = nowMs - lastUserSpeechMs;
+        const spokeMs = userSpeechStartMs ? (lastUserSpeechMs - userSpeechStartMs) : 0;
+        if (spokeMs >= 350 && silenceMs >= 1400 && !sentEndTurnForUtterance && diagInTr === inTrAtSpeechStart) {
+          sentEndTurnForUtterance = true;
+          try { ws.send(JSON.stringify({ type: "end_turn" })); } catch {}
+        }
         if (silenceMs > GATE_HANGOVER_MS && currentPhase === "user_speaking") {
           // Stay quietly in "listening" during short pauses instead of flashing "Traitement…"
           // mid-sentence. Only show "Traitement…" on real server tool calls or long (>1.6s) wait.
-          const spokeMs = userSpeechStartMs ? (lastUserSpeechMs - userSpeechStartMs) : 0;
           if (spokeMs >= 350 && silenceMs >= LOCAL_THINKING_DELAY_MS) {
             userSpeechStartMs = 0;
             setVoicePhase("thinking", "Traitement…");
@@ -1035,60 +1125,91 @@
   }
 
   async function setupMicPipeline() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!audioCtx || audioCtx.state === "closed") {
-      audioCtx = new AC();
-    }
-    if (audioCtx.state === "suspended") {
-      try { await audioCtx.resume(); } catch {}
-    }
-    const source = audioCtx.createMediaStreamSource(micStream);
-    // Clean speech-band filtering: remove hum/rumble (<90Hz) and prevent >7.2kHz aliasing before 16kHz resample.
-    // Avoid DynamicsCompressor so soft speech vs noise SNR stays natural for Gemini's VAD.
-    const highpass = audioCtx.createBiquadFilter();
-    highpass.type = "highpass";
-    highpass.frequency.value = 70;
-    highpass.Q.value = 0.7;
-
-    const lowpass = audioCtx.createBiquadFilter();
-    lowpass.type = "lowpass";
-    lowpass.frequency.value = 7600;
-    lowpass.Q.value = 0.7;
-
-    source.connect(highpass);
-    highpass.connect(lowpass);
-    dspNodes = [highpass, lowpass];
-
-    micAnalyser = audioCtx.createAnalyser();
-    micAnalyser.fftSize = 64;
-    micFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
-    lowpass.connect(micAnalyser);
-
-    // Preferred: off-main-thread AudioWorkletNode (reuses pre-warmed Blob URL).
-    if (audioCtx.audioWorklet && typeof AudioWorkletNode === "function") {
+    if (liveMicPipelineReady && micNode) return;
+    if (setupMicPipelinePromise) return setupMicPipelinePromise;
+    setupMicPipelinePromise = (async () => {
       try {
-        const url = ensureWorkletUrl();
-        if (url) {
-          await audioCtx.audioWorklet.addModule(url);
-          const node = new AudioWorkletNode(audioCtx, "bergag-pcm-capture");
-          node.port.onmessage = (ev) => sendPcmChunk(ev.data, audioCtx.sampleRate);
-          lowpass.connect(node);
-          micNode = node;
-          return;
+        if (!micStream) return;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx || audioCtx.state === "closed") {
+          audioCtx = new AC();
         }
-      } catch {
-        // Fall through to muted-gain ScriptProcessor fallback for older Safari.
-      }
-    }
+        if (audioCtx.state === "suspended") {
+          try { await audioCtx.resume(); } catch {}
+        }
+        if (micNode) {
+          try { micNode.disconnect(); } catch {}
+          micNode = null;
+        }
+        for (const n of dspNodes) {
+          try { n.disconnect(); } catch {}
+        }
+        dspNodes = [];
+        if (silentGain) {
+          try { silentGain.disconnect(); } catch {}
+          silentGain = null;
+        }
 
-    const proc = audioCtx.createScriptProcessor(4096, 1, 1);
-    proc.onaudioprocess = (ae) => sendPcmChunk(ae.inputBuffer.getChannelData(0), audioCtx.sampleRate);
-    silentGain = audioCtx.createGain();
-    silentGain.gain.value = 0; // Mute mic path to speakers to prevent echo!
-    lowpass.connect(proc);
-    proc.connect(silentGain);
-    silentGain.connect(audioCtx.destination);
-    micNode = proc;
+        const source = audioCtx.createMediaStreamSource(micStream);
+        // Clean speech-band filtering: remove hum/rumble (<90Hz) and prevent >7.2kHz aliasing before 16kHz resample.
+        // Avoid DynamicsCompressor so soft speech vs noise SNR stays natural for Gemini's VAD.
+        const highpass = audioCtx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.value = 70;
+        highpass.Q.value = 0.7;
+
+        const lowpass = audioCtx.createBiquadFilter();
+        lowpass.type = "lowpass";
+        lowpass.frequency.value = 7600;
+        lowpass.Q.value = 0.7;
+
+        source.connect(highpass);
+        highpass.connect(lowpass);
+        dspNodes = [source, highpass, lowpass];
+
+        micAnalyser = audioCtx.createAnalyser();
+        micAnalyser.fftSize = 64;
+        micFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
+        lowpass.connect(micAnalyser);
+
+        silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0; // Mute mic path to speakers while keeping graph pulled!
+        silentGain.connect(audioCtx.destination);
+
+        // Preferred: off-main-thread AudioWorkletNode (reuses pre-warmed Blob URL).
+        if (audioCtx.audioWorklet && typeof AudioWorkletNode === "function") {
+          try {
+            const url = ensureWorkletUrl();
+            if (url) {
+              await audioCtx.audioWorklet.addModule(url);
+              const node = new AudioWorkletNode(audioCtx, "bergag-pcm-capture", {
+                numberOfInputs: 1,
+                numberOfOutputs: 1,
+                outputChannelCount: [1],
+              });
+              node.port.onmessage = (ev) => sendPcmChunk(ev.data, audioCtx.sampleRate);
+              lowpass.connect(node);
+              node.connect(silentGain); // Prevents Chromium/WebKit from culling the capture node!
+              micNode = node;
+              liveMicPipelineReady = true;
+              return;
+            }
+          } catch {
+            // Fall through to muted-gain ScriptProcessor fallback for older Safari or duplicate registration.
+          }
+        }
+
+        const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+        proc.onaudioprocess = (ae) => sendPcmChunk(ae.inputBuffer.getChannelData(0), audioCtx.sampleRate);
+        lowpass.connect(proc);
+        proc.connect(silentGain);
+        micNode = proc;
+        liveMicPipelineReady = true;
+      } finally {
+        setupMicPipelinePromise = null;
+      }
+    })();
+    return setupMicPipelinePromise;
   }
 
   async function cleanupMediaAndWs() {
@@ -1099,8 +1220,10 @@
     liveWsReady = false;
     liveMicStreamReady = false;
     liveMicPipelineReady = false;
+    setupMicPipelinePromise = null;
     liveGreetingPending = false;
     liveReadyAnnounced = false;
+    inTrAtSpeechStart = 0;
     if (preRollBuffer) preRollBuffer.clear();
     inServerTool = false;
     pendingSpokenActionId = null;
@@ -1148,10 +1271,115 @@
     liveAsstBubble = null;
   }
 
+  async function requestWakeLock() {
+    if (!isActive || userStopped || document.hidden) return;
+    if (!("wakeLock" in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+    if (wakeLockSentinel && !wakeLockSentinel.released) return;
+    try {
+      const sentinel = await navigator.wakeLock.request("screen");
+      wakeLockSentinel = sentinel;
+      sentinel.addEventListener("release", () => {
+        if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      });
+    } catch {
+      // Unsupported context (e.g. battery saver / HTTP) — gracefully continue.
+    }
+  }
+
+  function releaseWakeLock() {
+    const s = wakeLockSentinel;
+    wakeLockSentinel = null;
+    if (s && !s.released) {
+      try { s.release().catch(() => {}); } catch {}
+    }
+  }
+
+  function setMediaSessionActive(active) {
+    if (!("mediaSession" in navigator) || !navigator.mediaSession) return;
+    try {
+      if (active) {
+        if (typeof MediaMetadata === "function") {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: "Mostachar AI — Appel en direct",
+            artist: "Bergag Marchés Publics",
+          });
+        }
+        navigator.mediaSession.playbackState = "playing";
+        try {
+          navigator.mediaSession.setActionHandler("pause", () => { if (isActive && !isMuted) toggleMute(); });
+          navigator.mediaSession.setActionHandler("play", () => { if (isActive && isMuted) toggleMute(); });
+          navigator.mediaSession.setActionHandler("stop", () => { if (isActive) stopSession(); });
+        } catch {}
+      } else {
+        navigator.mediaSession.playbackState = "none";
+        navigator.mediaSession.metadata = null;
+        try {
+          navigator.mediaSession.setActionHandler("pause", null);
+          navigator.mediaSession.setActionHandler("play", null);
+          navigator.mediaSession.setActionHandler("stop", null);
+        } catch {}
+      }
+    } catch {}
+  }
+
+  async function resumeAfterVisibilityChange() {
+    if (!isActive || userStopped || isReconnectingOnResume) return;
+    await requestWakeLock();
+    setMediaSessionActive(true);
+    // Resume Web Audio contexts suspended by mobile OS during screen lock.
+    try {
+      if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
+    } catch {}
+    try {
+      if (playCtx && playCtx.state === "suspended") await playCtx.resume();
+    } catch {}
+    const micEnded = !micStream || micStream.getTracks().every((t) => t.readyState === "ended");
+    const wsClosed = !ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING;
+    if (wsClosed || micEnded) {
+      isReconnectingOnResume = true;
+      try {
+        reconnectAttempts = 0;
+        setVoiceStatus("Reprise de l'appel…");
+        setAvatarState("is-thinking");
+        if (wsClosed) {
+          await cleanupMediaAndWs();
+        }
+        const needMic = !micStream || micStream.getTracks().every((t) => t.readyState === "ended");
+        if (needMic) {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+          liveMicStreamReady = true;
+          await setupMicPipeline();
+          liveMicPipelineReady = Boolean(micNode);
+          startMeterLoop();
+        }
+        if (isActive && !userStopped && (!ws || ws.readyState !== WebSocket.OPEN)) {
+          await connectWs();
+        }
+        syncLiveReadinessUi();
+      } catch (err) {
+        console.warn("[BergagLiveVoice] resume after unlock failed:", err);
+        setVoiceStatus("Appuyez sur Micro pour reprendre");
+      } finally {
+        isReconnectingOnResume = false;
+      }
+    } else {
+      syncLiveReadinessUi();
+    }
+  }
+
   async function stopSession() {
     userStopped = true;
     reconnectAttempts = 0;
     isMuted = false;
+    releaseWakeLock();
+    setMediaSessionActive(false);
     updateMuteUi();
     setUiActive(false);
     await cleanupMediaAndWs();
@@ -1218,17 +1446,26 @@
         if (msg.thread_id) activeThreadId = msg.thread_id;
         if (msg.max_seconds) maxSessionSeconds = Number(msg.max_seconds) || 600;
         liveGreetingPending = Boolean(msg.greeting_expected);
+        if (liveGreetingPending) scheduleGreetingFallback();
+        else clearGreetingFallback();
         startTimer();
         if (liveMicStreamReady && !liveMicPipelineReady) {
-          await setupMicPipeline();
-          liveMicPipelineReady = Boolean(micNode);
-          if (liveMicPipelineReady && liveTracer) liveTracer.mark("mic_pipeline_ready");
-          startMeterLoop();
+          try {
+            await setupMicPipeline();
+            if (liveMicPipelineReady && liveTracer) liveTracer.mark("mic_pipeline_ready");
+            startMeterLoop();
+          } catch (micErr) {
+            console.warn("[BergagLiveVoice] setupMicPipeline on session_ready failed:", micErr);
+          }
         }
+        scheduleZeroChunkWatchdog();
         flushPreRollIfReady();
         syncLiveReadinessUi();
       } else if (msg.type === "phase" && msg.phase) {
-        if (msg.phase === "greeting") liveGreetingPending = true;
+        if (msg.phase === "greeting") {
+          liveGreetingPending = true;
+          scheduleGreetingFallback();
+        }
         setVoicePhase(msg.phase);
       } else if (msg.type === "audio" && msg.data) {
         if (liveTracer) liveTracer.mark("first_audio_in");
@@ -1381,6 +1618,7 @@
         if (!isPlaybackActive()) {
           if (liveGreetingPending) {
             liveGreetingPending = false;
+            clearGreetingFallback();
             syncLiveReadinessUi();
           } else {
             setVoicePhase(isMuted ? "muted" : "listening");
@@ -1409,6 +1647,12 @@
 
     ws.onclose = async () => {
       if (!isActive || userStopped) return;
+      // If mobile screen is locked / tab hidden, keep session alive and auto-resume on unlock.
+      if (document.hidden) {
+        liveWsReady = false;
+        setVoiceStatus("En veille — reprise au déverrouillage");
+        return;
+      }
       if (reconnectAttempts < MAX_RECONNECTS) {
         reconnectAttempts += 1;
         setVoiceStatus(`Reconnexion (${reconnectAttempts}/${MAX_RECONNECTS})…`);
@@ -1477,6 +1721,8 @@
     noiseFloorRms = 0.006;
     updateMuteUi();
     setUiActive(true);
+    requestWakeLock();
+    setMediaSessionActive(true);
     syncLiveReadinessUi();
     clearReadinessTimers();
     liveReadinessTimer = setInterval(() => {
@@ -1559,7 +1805,25 @@
     }
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && isActive) stopSession();
+    if (!isActive || userStopped) return;
+    if (!document.hidden) {
+      resumeAfterVisibilityChange();
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    if (isActive && !userStopped && !document.hidden) {
+      resumeAfterVisibilityChange();
+    }
+  });
+  window.addEventListener("online", () => {
+    if (isActive && !userStopped && !document.hidden) {
+      resumeAfterVisibilityChange();
+    }
+  });
+  window.addEventListener("pagehide", (e) => {
+    if (!e.persisted && isActive) {
+      stopSession();
+    }
   });
   // Decoupled: [data-agent-close] only minimizes during an active call (handled in agent_chat.js).
   // ONLY #bergag-agent-voice-stop terminates the Live Voice session.

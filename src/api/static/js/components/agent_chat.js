@@ -566,12 +566,14 @@
     if (window.innerWidth >= 768) {
       panel.classList.remove("ms-sheet-closed", "is-kb-open", "is-peek");
       panel.style.bottom = "";
+      panel.style.removeProperty("--ms-vv-h");
       return;
     }
     const vv = window.visualViewport;
     const curW = window.innerWidth;
     const vh = Math.round(vv ? vv.height : window.innerHeight);
     const vvOffsetTop = vv ? Math.max(0, vv.offsetTop || 0) : 0;
+    panel.style.setProperty("--ms-vv-h", `${vh}px`);
     // Track baseline mobile height per orientation (needed when Android interactive-widget=resizes-content shrinks innerHeight too)
     if (Math.abs(curW - lastMobileWidth) > 80) {
       lastMobileWidth = curW;
@@ -583,8 +585,8 @@
     const kbHeightDiff = vv ? (window.innerHeight - vh) : 0;
     const baselineDrop = Math.max(0, maxMobileViewportH - vh);
     const kbOpen = Boolean(mobileSheetState !== "peek" && (kbHeightDiff > 120 || (inputFocused && baselineDrop > 130)));
-    // Anchor sheet flush above the keyboard on iOS Safari & Android Chrome (0px when resizes-content shrinks innerHeight)
-    const kbInset = vv ? Math.max(0, Math.round(window.innerHeight - vh - vvOffsetTop)) : 0;
+    // Always anchor sheet flush to the bottom of the visual viewport (covers keyboard AND dynamic mobile browser toolbars)
+    const vvBottomInset = vv ? Math.max(0, Math.round(window.innerHeight - vh - vvOffsetTop)) : 0;
     const prevKbOpen = wasKbOpen;
     const wasNearBottom = isNearBottom();
     wasKbOpen = kbOpen;
@@ -608,7 +610,7 @@
     }
     panel.classList.remove("is-peek");
     panel.classList.toggle("is-kb-open", kbOpen);
-    panel.style.bottom = `${kbOpen ? kbInset : 0}px`;
+    panel.style.bottom = `${vvBottomInset}px`;
     backdrop?.classList.add("hidden"); // Non-modal on mobile so the real Avis/AO page stays visible & scrollable!
     const topZone = measureOfferTopZone();
 
