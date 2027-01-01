@@ -118,23 +118,52 @@ html.light {
   }
   /* Keep bottom composer always visible & padded above iOS/Android safe-area / home indicator */
   #bergag-agent-panel #bergag-agent-composer-wrap {
-    padding-bottom: max(0.625rem, env(safe-area-inset-bottom, 0px)) !important;
-    max-height: 58%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px)) !important;
+    max-height: none;
+    overflow: visible;
   }
   #bergag-agent-panel.is-kb-open #bergag-agent-composer-wrap {
-    max-height: 50%;
+    max-height: none;
     padding-bottom: 0.45rem !important;
   }
-  #bergag-agent-panel .ms-voice-stage {
-    padding: 10px 10px 9px;
-    gap: 6px;
+  /* Hide follow-up chips on mobile while a Live Voice call is active to keep messages + composer roomy */
+  #bergag-agent-panel:has(#bergag-agent-voice-bar:not(.hidden)) #bergag-agent-quick-chips {
+    display: none !important;
+  }
+  /* Compact Live Voice stage card into a sleek horizontal bar on mobile so the composer never clips */
+  #bergag-agent-panel .ms-voice-stage:not(.hidden) {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    padding: 7px 10px;
+    gap: 8px;
+    margin-bottom: 6px;
   }
   #bergag-agent-panel .ms-voice-orb {
-    width: 48px;
-    height: 48px;
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+  }
+  #bergag-agent-panel .ms-voice-stage-label {
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  #bergag-agent-panel .ms-voice-stage-meta {
+    margin-top: 0;
+    font-size: 11px;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+  #bergag-agent-panel #bergag-agent-dictate-controls {
+    width: 100%;
+  }
+  #bergag-agent-panel #bergag-agent-voice-bar {
+    padding: 6px 8px;
+    margin-bottom: 6px;
   }
   #bergag-agent-panel.ms-sheet-closed {
     display: flex !important;
