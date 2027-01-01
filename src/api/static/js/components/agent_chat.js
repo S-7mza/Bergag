@@ -3546,6 +3546,9 @@
         setTimeout(() => {
           if (cancelled) return;
           try {
+            if (window.BergagLiveVoice && typeof window.BergagLiveVoice.persistForNavigation === "function") {
+              window.BergagLiveVoice.persistForNavigation(navUrl);
+            }
             if (threadId) sessionStorage.setItem(LAST_THREAD_KEY, String(threadId));
             // Keep active thread across the redirect without silently wiping it
             sessionStorage.setItem("bergag_agent_keep_thread_once", "1");
@@ -3557,6 +3560,9 @@
       } else if (action.guide) {
         navCard.querySelector("a[href]")?.addEventListener("click", () => {
           try {
+            if (window.BergagLiveVoice && typeof window.BergagLiveVoice.persistForNavigation === "function") {
+              window.BergagLiveVoice.persistForNavigation(navUrl);
+            }
             if (threadId) sessionStorage.setItem(LAST_THREAD_KEY, String(threadId));
             sessionStorage.setItem("bergag_agent_keep_thread_once", "1");
             queuePendingUiGuide(action.guide, navUrl);
@@ -4646,14 +4652,22 @@
     if (pendingGuide) {
       consumePendingUiGuideIfAny();
     }
+    let hasLiveResume = false;
+    try {
+      const rawResume = sessionStorage.getItem("bergag_live_voice_resume");
+      if (rawResume) {
+        const parsed = JSON.parse(rawResume);
+        hasLiveResume = Boolean(parsed && parsed.active && parsed.savedAt && (Date.now() - Number(parsed.savedAt) <= (Number(parsed.ttlMs) || 20000)));
+      }
+    } catch {}
     const explicitOpen = readOpenState() === "1";
-    // Honor defaultClosed ONLY when there is no active session navigation handover / guide
-    if (root.dataset.defaultClosed === "1" && !explicitOpen && !pendingGuide) return;
-    if (explicitOpen || pendingGuide) {
+    // Honor defaultClosed ONLY when there is no active session navigation handover / guide / live call resume
+    if (root.dataset.defaultClosed === "1" && !explicitOpen && !pendingGuide && !hasLiveResume) return;
+    if (explicitOpen || pendingGuide || hasLiveResume) {
       if (window.innerWidth >= 768) {
         openPanel("expanded", { pushHistory: false, instant: true, scrollPage: false, isRestore: true });
-      } else if (pendingGuide) {
-        // On mobile, keep split sheet open so user sees both the spotlighted target and instructions
+      } else if (pendingGuide || hasLiveResume) {
+        // On mobile, keep split sheet open so user sees both the new page and the active live conversation
         openPanel("split", { pushHistory: false, instant: true, scrollPage: false, isRestore: true });
       }
     }

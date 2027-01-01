@@ -31,6 +31,10 @@
   if (!voiceBtn || !root) return;
 
   const VOICE_STORAGE_KEY = "bergag_live_voice";
+  const LIVE_RESUME_KEY = "bergag_live_voice_resume";
+  const LIVE_RESUME_TTL_MS = 20000;
+  let resumedElapsedSec = 0;
+  let pendingManualResume = false;
   try {
     const savedVoice = localStorage.getItem(VOICE_STORAGE_KEY);
     if (voiceSelect && savedVoice && voiceSelect.querySelector(`option[value="${savedVoice}"]`)) {
@@ -489,7 +493,8 @@
 
   function startTimer() {
     stopTimer();
-    sessionStartMs = Date.now();
+    sessionStartMs = Date.now() - Math.max(0, resumedElapsedSec) * 1000;
+    resumedElapsedSec = 0;
     const tick = () => {
       const elapsed = (Date.now() - sessionStartMs) / 1000;
       if (voiceTimer) voiceTimer.textContent = `${fmtMMSS(elapsed)} / ${fmtMMSS(maxSessionSeconds)}`;
@@ -1818,8 +1823,58 @@
     });
   }
 
+  function clearLiveCallResume() {
+    pendingManualResume = false;
+    try { sessionStorage.removeItem(LIVE_RESUME_KEY); } catch {}
+  }
+
+  function persistLiveCallForNavigation(navUrl = "") {
+    if (!isActive || userStopped) return false;
+    try {
+      const elapsedSec = sessionStartMs > 0 ? Math.max(0, Math.floor((Date.now() - sessionStartMs) / 1000)) : 0;
+      const payload = {
+        active: true,
+        threadId: activeThreadId || null,
+        muted: Boolean(isMuted),
+        voice: voiceSelect && voiceSelect.value ? voiceSelect.value : null,
+        resumeHandle: resumeHandle || null,
+        resumableSession: Boolean(resumableSession && resumeHandle),
+        elapsedSec,
+        maxSeconds: maxSessionSeconds || 600,
+        navUrl: String(navUrl || ""),
+        savedAt: Date.now(),
+        ttlMs: LIVE_RESUME_TTL_MS,
+      };
+      sessionStorage.setItem(LIVE_RESUME_KEY, JSON.stringify(payload));
+      if (activeThreadId) {
+        sessionStorage.setItem("bergag_agent_last_thread_id", String(activeThreadId));
+      }
+      sessionStorage.setItem("bergag_agent_open", "1");
+      sessionStorage.setItem("bergag_agent_keep_thread_once", "1");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function consumeLiveCallResumeState() {
+    try {
+      const raw = sessionStorage.getItem(LIVE_RESUME_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(LIVE_RESUME_KEY);
+      const data = JSON.parse(raw);
+      if (!data || !data.active || !data.savedAt) return null;
+      const ttl = Number(data.ttlMs) || LIVE_RESUME_TTL_MS;
+      if (Date.now() - Number(data.savedAt) > ttl) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
   async function stopSession() {
     userStopped = true;
+    clearLiveCallResume();
     reconnectAttempts = 0;
     isMuted = false;
     releaseWakeLock();
@@ -2034,6 +2089,7 @@
           </span>`;
         const persistHandover = () => {
           try {
+            persistLiveCallForNavigation(navUrl);
             if (activeThreadId) {
               sessionStorage.setItem("bergag_agent_last_thread_id", String(activeThreadId));
             }
@@ -2188,14 +2244,32 @@
     };
   }
 
-  async function startSession() {
-    if (isActive) {
+  async function startSession(opts = null) {
+    const resumeOpts = (opts && typeof opts === "object" && opts.isNavResume) ? opts : null;
+    if (isActive && !resumeOpts) {
       await stopSession();
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       appendLiveBubble("assistant", "Micro non disponible sur ce navigateur — vous pouvez continuer par écrit.");
       return;
+    }
+
+    if (resumeOpts) {
+      if (resumeOpts.threadId) activeThreadId = String(resumeOpts.threadId);
+      if (resumeOpts.voice && voiceSelect && voiceSelect.querySelector(`option[value="${resumeOpts.voice}"]`)) {
+        voiceSelect.value = resumeOpts.voice;
+      }
+      if (resumeOpts.resumeHandle && resumeOpts.resumableSession) {
+        resumeHandle = String(resumeOpts.resumeHandle);
+        resumableSession = true;
+      }
+      if (Number.isFinite(resumeOpts.maxSeconds) && resumeOpts.maxSeconds > 0) {
+        maxSessionSeconds = Number(resumeOpts.maxSeconds);
+      }
+      resumedElapsedSec = Number.isFinite(resumeOpts.elapsedSec) ? Math.max(0, Number(resumeOpts.elapsedSec)) : 0;
+    } else {
+      resumedElapsedSec = 0;
     }
 
     // Unlock BOTH playback and capture AudioContexts synchronously inside the user click gesture!
@@ -2217,7 +2291,7 @@
     liveWsReady = false;
     liveMicStreamReady = false;
     liveMicPipelineReady = false;
-    liveGreetingPending = !pendingVoiceSwitch;
+    liveGreetingPending = !pendingVoiceSwitch && !resumeOpts;
     liveReadyAnnounced = false;
     liveErrorState = null;
     if (preRollBuffer) preRollBuffer.clear();
@@ -2228,11 +2302,12 @@
 
     userStopped = false;
     reconnectAttempts = 0;
-    isMuted = false;
-    pendingGreet = !pendingVoiceSwitch;
+    isMuted = Boolean(resumeOpts && resumeOpts.muted);
+    pendingGreet = !pendingVoiceSwitch && !resumeOpts;
     noiseFloorRms = 0.006;
     updateMuteUi();
     setUiActive(true);
+    if (resumeOpts) setVoiceStatus("Reprise de la conversation…");
     requestWakeLock();
     setMediaSessionActive(true);
     syncLiveReadinessUi();
@@ -2269,6 +2344,22 @@
       flushPreRollIfReady();
       syncLiveReadinessUi();
     } catch (err) {
+      if (resumeOpts) {
+        // Mobile browsers (especially iOS Safari) may block auto-resume without a tap gesture.
+        pendingManualResume = true;
+        await cleanupMediaAndWs({ resetSession: false, closePlayback: false });
+        setUiActive(false);
+        if (VR && typeof VR.updateStageUi === "function") {
+          VR.updateStageUi({
+            visible: true,
+            owner: "live",
+            phase: "audio_suspended",
+            label: "Touchez pour reprendre l'appel",
+            detail: "Votre conversation continue sur cette page.",
+          });
+        }
+        return;
+      }
       const info = VR ? VR.classifyMicError(err) : { code: "not_allowed", message: "Autorisez l'accès au microphone pour utiliser le mode vocal." };
       liveErrorState = { code: info.code, label: "Micro indisponible", message: info.message };
       syncLiveReadinessUi();
@@ -2286,10 +2377,15 @@
     await wsPromise;
   }
 
-  // Allow tapping the stage banner when AudioContext is suspended (mobile autoplay policy).
+  // Allow tapping the stage banner when AudioContext is suspended (mobile autoplay policy) or manual nav resume.
   document.getElementById("bergag-agent-voice-stage")?.addEventListener("click", () => {
     const el = document.getElementById("bergag-agent-voice-stage");
     if (!el || el.dataset.phase !== "audio_suspended") return;
+    if (pendingManualResume) {
+      pendingManualResume = false;
+      startSession({ isNavResume: true });
+      return;
+    }
     if (audioCtx && audioCtx.state === "suspended") {
       audioCtx.resume().then(() => syncLiveReadinessUi()).catch(() => {});
     }
@@ -2298,7 +2394,26 @@
     }
   });
 
-  voiceBtn.addEventListener("click", startSession);
+  // Preserve active live voice conversation when user clicks any same-origin navigation link.
+  document.addEventListener("click", (e) => {
+    if (!isActive || userStopped) return;
+    const t = e.target;
+    if (!t || typeof t.closest !== "function") return;
+    const link = t.closest("a[href]");
+    if (!link) return;
+    if (link.target && link.target !== "_self") return;
+    if (link.hasAttribute("download")) return;
+    const rawHref = link.getAttribute("href") || "";
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:")) return;
+    try {
+      const targetUrl = new URL(rawHref, location.origin);
+      if (targetUrl.origin !== location.origin) return;
+      if (targetUrl.pathname === location.pathname && targetUrl.search === location.search) return;
+      persistLiveCallForNavigation(targetUrl.pathname + targetUrl.search + targetUrl.hash);
+    } catch {}
+  }, true);
+
+  voiceBtn.addEventListener("click", () => startSession());
   voiceBtn.addEventListener("pointerenter", prewarmVoiceSafely, { passive: true });
   voiceBtn.addEventListener("focus", prewarmVoiceSafely, { passive: true });
   document.getElementById("bergag-agent-dictate-btn")?.addEventListener("pointerenter", prewarmVoiceSafely, { passive: true });
@@ -2334,8 +2449,18 @@
     }
   });
   window.addEventListener("pagehide", (e) => {
-    if (!e.persisted && isActive) {
-      stopSession();
+    if (!e.persisted && isActive && !userStopped) {
+      // Check whether this unload is an active handover navigation (already persisted).
+      let hasHandover = false;
+      try { hasHandover = Boolean(sessionStorage.getItem(LIVE_RESUME_KEY)); } catch {}
+      if (!hasHandover) {
+        persistLiveCallForNavigation(location.pathname + location.search);
+      }
+      // Close local WS/media cleanly without clearing the handover flag.
+      userStopped = true;
+      releaseWakeLock();
+      setMediaSessionActive(false);
+      cleanupMediaAndWs({ resetSession: false, closePlayback: true });
     }
   });
   // Decoupled: [data-agent-close] only minimizes during an active call (handled in agent_chat.js).
@@ -2361,6 +2486,7 @@
     toggleMute,
     minimizeToDock,
     restoreFromDock,
+    persistForNavigation: persistLiveCallForNavigation,
     isCallActive: () => isActive,
     isCallMuted: () => isMuted,
     getCallState: () => ({
@@ -2384,4 +2510,40 @@
     getThreadId: () => activeThreadId,
     setThreadId: (id) => { activeThreadId = id || null; },
   };
+
+  // Auto-resume live voice seamlessly after cross-page navigation.
+  function tryAutoResumeAfterNavigation() {
+    const resumeState = consumeLiveCallResumeState();
+    if (!resumeState) return;
+    setTimeout(async () => {
+      if (isActive || userStopped) return;
+      try {
+        await startSession({ ...resumeState, isNavResume: true });
+        if (isActive && ((audioCtx && audioCtx.state === "suspended") || (playCtx && playCtx.state === "suspended"))) {
+          if (VR && typeof VR.updateStageUi === "function") {
+            VR.updateStageUi({
+              visible: true,
+              owner: "live",
+              phase: "audio_suspended",
+              label: "Touchez pour reprendre l'audio",
+              detail: "La conversation continue sur cette page.",
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("[BergagLiveVoice] auto-resume after navigation blocked:", err);
+        pendingManualResume = true;
+        if (VR && typeof VR.updateStageUi === "function") {
+          VR.updateStageUi({
+            visible: true,
+            owner: "live",
+            phase: "audio_suspended",
+            label: "Touchez pour reprendre l'appel",
+            detail: "Votre conversation en direct est prête.",
+          });
+        }
+      }
+    }, 180);
+  }
+  tryAutoResumeAfterNavigation();
 })();
