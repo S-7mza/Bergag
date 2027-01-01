@@ -1777,14 +1777,41 @@
         if (existing) existing.remove();
 
         const isIos = pwaState.isIos;
+        const ua = navigator.userAgent || '';
+        const isSamsung = /SamsungBrowser/i.test(ua);
+        const isFirefox = /Firefox|FxiOS/i.test(ua);
+        const isOpera = /OPR|Opera/i.test(ua);
+        const isEdge = /EdgA|Edg\//i.test(ua);
+        const browserLabel = isSamsung
+            ? 'Samsung Internet'
+            : isFirefox
+            ? 'Firefox'
+            : isOpera
+            ? 'Opera'
+            : isEdge
+            ? 'Edge'
+            : 'votre navigateur';
+
         const stepsHtml = isIos
             ? `
                 <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>Ouvrez cette page dans <strong>Safari</strong> (iPhone / iPad).</span></li>
                 <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>Appuyez sur le bouton <strong>Partager</strong> (carré avec flèche vers le haut).</span></li>
                 <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>Choisissez <strong>« Sur l'écran d'accueil »</strong> puis validez <strong>Ajouter</strong>.</span></li>
             `
+            : isSamsung
+            ? `
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>Dans <strong>Samsung Internet</strong>, appuyez sur le menu <strong>≡</strong> (en bas à droite) ou sur l'icône <strong>↓ / +</strong> dans la barre d'adresse.</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>Choisissez <strong>« Ajouter la page à »</strong> puis <strong>« Écran d'accueil »</strong> (ou <strong>« Installer »</strong> si proposé).</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>Lancez ensuite <strong>Mostachar</strong> depuis votre écran d'accueil comme une application native.</span></li>
+            `
+            : isFirefox
+            ? `
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>Dans <strong>Firefox</strong>, ouvrez le menu (<strong>⋮</strong>).</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>Appuyez sur <strong>« Installer »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>Lancez ensuite <strong>Mostachar</strong> depuis votre écran d'accueil comme une application native.</span></li>
+            `
             : `
-                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>Dans <strong>Chrome / Edge</strong> (mobile ou PC), ouvrez le menu du navigateur (<strong>⋮</strong> ou icône d'installation dans la barre d'adresse).</span></li>
+                <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">1</span><span>Dans <strong>${browserLabel}</strong> (mobile ou PC), ouvrez le menu du navigateur (<strong>⋮</strong> ou <strong>≡</strong>, ou l'icône d'installation dans la barre d'adresse).</span></li>
                 <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">2</span><span>Sélectionnez <strong>« Installer l'application Mostachar »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.</span></li>
                 <li class="flex items-start gap-2.5"><span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">3</span><span>Lancez ensuite Mostachar comme une application native, avec alertes BDC &amp; AO ≥ 70%.</span></li>
             `;

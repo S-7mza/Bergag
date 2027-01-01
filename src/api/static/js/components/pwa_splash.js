@@ -27,11 +27,29 @@
     try {
       const qs = new URLSearchParams(location.search || "");
       if (qs.get("splash") === "1") return true;
+      if (window.__BERGAG_PWA_SPLASH_DONE__) return false;
+
+      // Only run in a real installed standalone PWA — never in a normal browser tab.
       const isStandalone =
         (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
-        window.navigator.standalone === true ||
-        qs.get("source") === "pwa";
+        window.navigator.standalone === true;
       if (!isStandalone) return false;
+
+      // Never show when moving between pages inside the app.
+      if (document.referrer && document.referrer.startsWith(location.origin)) {
+        sessionStorage.setItem(SEEN_KEY, "1");
+        return false;
+      }
+
+      // Skip back/forward and manual reloads — cold-start launch only.
+      try {
+        const nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+        if (nav && (nav.type === "back_forward" || nav.type === "reload")) {
+          sessionStorage.setItem(SEEN_KEY, "1");
+          return false;
+        }
+      } catch (_) {}
+
       if (sessionStorage.getItem(SEEN_KEY) === "1") return false;
       return true;
     } catch (_) {
@@ -231,6 +249,7 @@
 
   function mountSplash() {
     if (!shouldShowSplash()) return;
+    window.__BERGAG_PWA_SPLASH_DONE__ = true;
     try { sessionStorage.setItem(SEEN_KEY, "1"); } catch (_) {}
     injectStyles();
 
