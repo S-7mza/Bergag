@@ -240,7 +240,8 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
 )
 
 
-# Lean default tool set sent to Gemini Live for low latency & full BDC/AO/Radar/Documents coverage.
+# Lean default tool set sent to Gemini Live for low latency & high tool-pick accuracy (<= 15).
+# Context-scoped screens add specialized tools via `select_live_tools_for_context()`.
 LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "get_offer_summary",
     "get_line_items",
@@ -248,31 +249,15 @@ LIVE_VOICE_CORE_TOOLS: Tuple[str, ...] = (
     "get_dossier_data",
     "find_similar_offers_and_awards",
     "query_radar_data",
+    "search_and_filter_offers",
     "search_law",
     "calc",
     "compute_reference_price",
-    "check_art91_buyer_headroom",
-    "check_tender_document_readiness",
-    "query_jal_competitive_intel",
-    "get_available_deliverables",
-    "propose_quote_update",
-    "open_offer_action",
-    "set_voice_preference",
-    "open_search_result",
-    "get_session_summary",
-    "copy_conversation",
     "navigate_to_page",
-    "search_and_filter_offers",
-    "query_company_documents",
-    "get_documents_readiness_summary",
-    "get_document_renewal_guide",
-    "watch_entity",
+    "open_search_result",
+    "set_voice_preference",
+    "get_session_summary",
     "set_reminder",
-    "cancel_reminder",
-    "list_dossier_reminders",
-    "list_notification_watches",
-    "propose_notification_watch",
-    "update_notification_preferences",
 )
 
 

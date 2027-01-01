@@ -461,12 +461,13 @@ def test_live_voice_taza434071_batches_1_to_4():
     assert resolve_requested_voice("femme") == "Kore"
     assert resolve_requested_voice("Puck") == "Puck"
 
-    # Batch 1: VAD tuning balances snappy turn-taking without cutting Darija speakers off
+    # Batch 1: VAD tuning follows Gemini Live best practices (1200ms silence + LOW sensitivities)
     srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
     assert "AutomaticActivityDetection" in srv
     assert "silence_duration_ms" in srv
-    assert "750" in srv
-    assert "END_SENSITIVITY_LOW" not in srv
+    assert "1200" in srv
+    assert "END_SENSITIVITY_LOW" in srv
+    assert "START_SENSITIVITY_LOW" in srv
     assert "import hashlib" in Path("src/engine/agent/tools.py").read_text(encoding="utf-8")
 
     # Batch 2 & 4: New live tools registered, strictly safe, no tenant_id exposed

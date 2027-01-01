@@ -42,12 +42,45 @@ def test_live_voice_post_greeting_and_mic_reliability_guards():
     assert 'pcm_to_send = b"\\x00" * len(pcm)' in code
     assert "stalled_turn" in code
     assert "STALL_MIN_SPEECH_CHUNKS" in code
-    assert "STALL_TIMEOUT_SECONDS" in code
+    assert "STALL_SILENCE_RESET_SECONDS" in code
+    assert "STALL_TIMEOUT_SECONDS = 18.0" in code
+    # P0 Gemini Live best practices
+    assert "START_SENSITIVITY_LOW" in code
+    assert "END_SENSITIVITY_LOW" in code
+    assert "ContextWindowCompressionConfig" in code
+    assert "SessionResumptionConfig" in code
+    assert "session_resumption_update" in code
+    assert "explicit_vad_signal" not in code
+    assert "manual_vad_mode" in code
+    # P1 binary PCM WebSocket transport
+    assert "websocket.send_bytes(pcm_bytes)" in code
+    assert 'ws_ev.get("bytes")' in code
+    # P2 ephemeral token endpoint
+    assert '@router.post("/api/agent/live/token")' in code
+    assert "auth_tokens.create" in code
 
     js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
     assert "setupMicPipelinePromise" in js
     assert "node.connect(silentGain);" in js
     assert "if (liveGreetingPending && !playingNow)" in js
     assert "scheduleZeroChunkWatchdog" in js
-    assert 'type: "end_turn"' in js
     assert "Math.tanh(" in js
+    # P0 reconnect + AudioWorklet jitter ring buffer + no auto end_turn collision
+    assert "bergag-pcm-playback" in js
+    assert "prebufferSamples" in js
+    assert "liveMicStreamReady = true;\n          await setupMicPipeline();" in js
+    assert "const myGen = ++wsGen;" in js
+    assert 'type: "end_turn"' not in js
+    assert "resetUserUtteranceTracking" in js
+    # P1 binary PCM client
+    assert 'sock.binaryType = "arraybuffer";' in js
+    assert "floatTo16BitPCMBuffer" in js
+    # P2 hybrid cascaded PTT fallback
+    assert "startPttFallback" in js
+    assert "/api/agent/dictate" in js
+    assert "speechSynthesis" in js
+
+    compose = Path("docker-compose.yml").read_text(encoding="utf-8")
+    assert "ws-voice:" in compose
+    assert "container_name: mp_ws" in compose
+    assert "--port 8001" in compose

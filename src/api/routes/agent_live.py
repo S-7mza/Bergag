@@ -17,7 +17,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 import uuid
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sqlalchemy import desc, select
 
 from src.api.auth import _resolve_user_by_email, verify_session_token
@@ -149,6 +149,75 @@ async def warmup_live_voice() -> Dict[str, Any]:
         "warmed_tools": warmed_tools,
         "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 1),
     }
+
+
+@router.post("/api/agent/live/token")
+async def mint_live_ephemeral_token(
+    request: Request,
+) -> Dict[str, Any]:
+    """Mint a single-use short-lived Gemini Live ephemeral token (P2 direct 1-hop transport).
+
+    Never exposes the server GEMINI_API_KEY. Validates session auth, feature flag, and daily budget.
+    """
+    from google import genai
+
+    auth_header = request.headers.get("authorization") or ""
+    cookie_token = request.cookies.get("bergag_session") or ""
+    raw_token = (
+        auth_header.replace("Bearer ", "").strip()
+        if auth_header.startswith("Bearer ")
+        else cookie_token.strip()
+    )
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Authentification requise.")
+    payload = verify_session_token(raw_token)
+    if not payload or payload.get("typ") == "file" or not payload.get("email"):
+        raise HTTPException(status_code=401, detail="Session invalide.")
+    user_email = str(payload["email"]).strip().lower()
+    async with async_session_factory() as session:
+        user = await _resolve_user_by_email(user_email, session, token_payload=payload)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Utilisateur introuvable.")
+        tenant_id = user.tenant_id if isinstance(user.tenant_id, uuid.UUID) else uuid.UUID(str(user.tenant_id))
+        is_super = bool(getattr(user, "is_platform_admin", False))
+        cfg = await load_ai_runtime_config(session)
+        if not is_live_voice_enabled(cfg, tenant_id=str(tenant_id), is_platform_admin=is_super):
+            raise HTTPException(status_code=403, detail="Le mode vocal Live n'est pas activé pour ce compte.")
+        api_key = (settings.gemini_api_key or "").strip()
+        if not api_key:
+            raise HTTPException(status_code=503, detail="Clé API IA non configurée.")
+        budget = await check_agent_daily_budget(
+            session,
+            tenant_id=tenant_id,
+            daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+            is_platform_admin=is_super,
+        )
+        if not budget.get("allowed", True):
+            raise HTTPException(status_code=429, detail="Quota quotidien atteint.")
+
+    live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
+    try:
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1alpha"})
+        auth_tok = client.auth_tokens.create(config={"uses": 1})
+        tok_name = getattr(auth_tok, "name", None)
+        if not tok_name:
+            raise RuntimeError("empty_auth_token")
+        return {
+            "ok": True,
+            "token": str(tok_name),
+            "model": live_model,
+            "uses": 1,
+            "transport": "ephemeral_direct_ws",
+            "fallback": "ws_proxy",
+            "note": "Server-side DB tools remain proxied via /ws/agent/live; use token for direct low-latency audio or WebRTC gateway.",
+        }
+    except Exception as exc:
+        logger.warning("[LiveVoice] ephemeral token mint failed: %s: %s", type(exc).__name__, str(exc)[:180])
+        return {
+            "ok": False,
+            "fallback": "ws_proxy",
+            "error": "Ephemeral token unavailable; use /ws/agent/live proxy.",
+        }
 
 
 async def _get_or_create_live_thread(
@@ -673,8 +742,12 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
     live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
     live_voice = normalize_live_voice_name(qp.get("voice") or cfg.get("agent_live_voice"))
+    resume_handle = (qp.get("resume_handle") or "").strip()[:2048] or None
+    use_binary_out = str(qp.get("bin") or "").strip() == "1"
+    manual_vad_mode = str(qp.get("manual_vad") or "").strip() == "1"
     voice_switched = str(qp.get("voice_switched") or "").strip() == "1"
-    should_greet = str(qp.get("greet") or "").strip() == "1"
+    # Never replay opening greeting when resuming an existing Gemini Live session handle.
+    should_greet = (str(qp.get("greet") or "").strip() == "1") and not resume_handle
     voice_switch_lang = str(qp.get("lang") or "").strip().lower()[:8]
     page_ctx = str(qp.get("page_ctx") or "").strip()[:512]
     from src.engine.agent.radar_context import (
@@ -801,23 +874,47 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     }
     if hasattr(types, "ThinkingConfig"):
         live_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-    # Tune VAD: fast onset + enough silence room so Darija/French sentences aren't clipped mid-thought.
+    # Tune VAD to industry best practices for bilingual Darija/FR:
+    # - 1200ms silence prevents cutting off mid-thought pauses (750ms was too aggressive).
+    # - 300ms prefix padding protects initial consonants.
+    # - START_SENSITIVITY_LOW + END_SENSITIVITY_LOW minimize cough/noise false triggers and premature cutoffs.
     if hasattr(types, "RealtimeInputConfig") and hasattr(types, "AutomaticActivityDetection"):
         try:
-            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 750)
+            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 1200)
             silence_ms = max(500, min(3000, silence_ms))
             aad_kwargs: Dict[str, Any] = {
+                "disabled": False,
                 "silence_duration_ms": silence_ms,
-                "prefix_padding_ms": 200,
+                "prefix_padding_ms": 300,
             }
-            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_HIGH"):
-                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_HIGH
+            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_LOW"):
+                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_LOW
+            if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_LOW"):
+                aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_LOW
             aad = types.AutomaticActivityDetection(**aad_kwargs)
             live_kwargs["realtime_input_config"] = types.RealtimeInputConfig(
                 automatic_activity_detection=aad
             )
         except Exception as vad_exc:
             logger.warning("[LiveVoice] VAD config skipped: %s: %s", type(vad_exc).__name__, str(vad_exc)[:120])
+    # Context window compression prevents audio token bloat (~15 min hard cap) and keeps turns responsive.
+    if hasattr(types, "ContextWindowCompressionConfig") and hasattr(types, "SlidingWindow"):
+        try:
+            live_kwargs["context_window_compression"] = types.ContextWindowCompressionConfig(
+                sliding_window=types.SlidingWindow()
+            )
+        except Exception as cwc_exc:
+            logger.warning("[LiveVoice] compression config skipped: %s", type(cwc_exc).__name__)
+    # Session resumption enables seamless reconnect across GoAway/network blips with full context intact.
+    if hasattr(types, "SessionResumptionConfig"):
+        try:
+            live_kwargs["session_resumption"] = (
+                types.SessionResumptionConfig(handle=resume_handle)
+                if resume_handle
+                else types.SessionResumptionConfig()
+            )
+        except Exception as sr_exc:
+            logger.warning("[LiveVoice] session resumption skipped: %s", type(sr_exc).__name__)
     live_config = types.LiveConnectConfig(**live_kwargs)
 
     started_at = time.monotonic()
@@ -850,10 +947,14 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     last_gemini_event_at = started_at
     post_greet_speech_chunks = 0
     post_greet_speech_started_at = 0.0
+    post_greet_last_speech_at = 0.0
     post_greet_in_tr_baseline = 0
-    STALL_SPEECH_RMS = 0.015
-    STALL_MIN_SPEECH_CHUNKS = 25
-    STALL_TIMEOUT_SECONDS = 8.0
+    stalled_warned = False
+    STALL_SPEECH_RMS = 0.025
+    STALL_MIN_SPEECH_CHUNKS = 50
+    STALL_SILENCE_RESET_SECONDS = 2.5
+    STALL_WARN_SECONDS = 12.0
+    STALL_TIMEOUT_SECONDS = 18.0
     active_proposal_id: Optional[str] = None
     active_proposal_hash: Optional[str] = None
     unclear_confirm_attempts = 0
@@ -1004,6 +1105,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 "max_seconds": LIVE_MAX_SESSION_SECONDS,
                 "idle_seconds": LIVE_IDLE_TIMEOUT_SECONDS,
                 "greeting_expected": greeting_expected,
+                "resumed": bool(resume_handle),
+                "binary_audio": use_binary_out,
                 "timings_ms": handshake_timings,
             })
 
@@ -1054,12 +1157,72 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             async def _pump_client_to_gemini() -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
                 nonlocal diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms, diag_greet_gated
-                nonlocal greeting_in_flight, post_greet_speech_chunks, post_greet_speech_started_at, post_greet_in_tr_baseline
+                nonlocal greeting_in_flight, post_greet_speech_chunks, post_greet_speech_started_at, post_greet_last_speech_at, post_greet_in_tr_baseline, stalled_warned
                 nonlocal page_ctx, radar_context
+
+                async def _handle_pcm_in(pcm: bytes) -> None:
+                    nonlocal turn_audio_in_bytes, total_audio_in_bytes, diag_chunks_in
+                    nonlocal diag_silent_in, diag_last_rms, diag_win_max_rms, diag_greet_gated
+                    nonlocal greeting_in_flight, post_greet_speech_chunks, post_greet_speech_started_at, post_greet_last_speech_at, post_greet_in_tr_baseline, stalled_warned
+                    if not pcm:
+                        return
+                    turn_audio_in_bytes += len(pcm)
+                    total_audio_in_bytes += len(pcm)
+                    diag_chunks_in += 1
+                    chunk_rms = _quick_pcm16_rms(pcm)
+                    diag_last_rms = chunk_rms
+                    if chunk_rms > diag_win_max_rms:
+                        diag_win_max_rms = chunk_rms
+                    if chunk_rms < 0.0005:
+                        diag_silent_in += 1
+                    now_audio = time.monotonic()
+                    if greeting_in_flight and (now_audio - greeting_started_at) >= GREETING_GATE_MAX_SECONDS:
+                        greeting_in_flight = False
+                    pcm_to_send = pcm
+                    if greeting_in_flight:
+                        if chunk_rms >= 0.0005:
+                            diag_greet_gated += 1
+                        pcm_to_send = b"\x00" * len(pcm)
+                    elif chunk_rms >= STALL_SPEECH_RMS:
+                        if post_greet_speech_chunks == 0:
+                            post_greet_speech_started_at = now_audio
+                            post_greet_in_tr_baseline = diag_in_tr
+                            stalled_warned = False
+                        post_greet_speech_chunks += 1
+                        post_greet_last_speech_at = now_audio
+                    elif (
+                        post_greet_speech_chunks > 0
+                        and post_greet_speech_chunks < STALL_MIN_SPEECH_CHUNKS
+                        and (now_audio - post_greet_last_speech_at) >= STALL_SILENCE_RESET_SECONDS
+                    ):
+                        # Reset isolated noise bumps/coughs so cumulative spikes never trigger false stalls.
+                        post_greet_speech_chunks = 0
+                        post_greet_speech_started_at = 0.0
+                        stalled_warned = False
+                    if diag_chunks_in in (1, 25) or (diag_chunks_in % 250 == 0):
+                        logger.info(
+                            "[LiveVoice][diag] portal=%s chunks_in=%d silent_in=%d gated=%d bin=%s last_rms=%.4f max_rms=%.4f bytes_in=%d in_tr=%d out_audio=%d turns=%d",
+                            portal_id, diag_chunks_in, diag_silent_in, diag_greet_gated, use_binary_out, diag_last_rms, diag_win_max_rms, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
+                        )
+                        diag_win_max_rms = 0.0
+                    await live_session.send_realtime_input(
+                        audio=types.Blob(data=pcm_to_send, mime_type="audio/pcm;rate=16000")
+                    )
+
                 try:
                     while not closed.is_set():
-                        raw = await websocket.receive_text()
+                        ws_ev = await websocket.receive()
+                        if ws_ev.get("type") == "websocket.disconnect":
+                            closed.set()
+                            return
                         last_activity = time.monotonic()
+                        raw_bytes = ws_ev.get("bytes")
+                        if raw_bytes is not None:
+                            await _handle_pcm_in(raw_bytes)
+                            continue
+                        raw = ws_ev.get("text")
+                        if not raw:
+                            continue
                         msg = json.loads(raw)
                         mtype = msg.get("type")
                         if mtype == "close":
@@ -1077,40 +1240,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                     logger.debug("[LiveVoice] mark_spoken skipped: %s", type(sp_exc).__name__)
                             continue
                         if mtype == "audio" and msg.get("data"):
-                            pcm = base64.b64decode(msg["data"])
-                            turn_audio_in_bytes += len(pcm)
-                            total_audio_in_bytes += len(pcm)
-                            diag_chunks_in += 1
-                            chunk_rms = _quick_pcm16_rms(pcm)
-                            diag_last_rms = chunk_rms
-                            if chunk_rms > diag_win_max_rms:
-                                diag_win_max_rms = chunk_rms
-                            if chunk_rms < 0.0005:
-                                diag_silent_in += 1
-                            now_audio = time.monotonic()
-                            if greeting_in_flight and (now_audio - greeting_started_at) >= GREETING_GATE_MAX_SECONDS:
-                                greeting_in_flight = False
-                            pcm_to_send = pcm
-                            if greeting_in_flight:
-                                # Keep Gemini's realtime stream alive with digital silence during opening greeting
-                                # so early room noise / speech never collides with send_client_content(greet_hint).
-                                if chunk_rms >= 0.0005:
-                                    diag_greet_gated += 1
-                                pcm_to_send = b"\x00" * len(pcm)
-                            elif chunk_rms >= STALL_SPEECH_RMS:
-                                if post_greet_speech_chunks == 0:
-                                    post_greet_speech_started_at = now_audio
-                                    post_greet_in_tr_baseline = diag_in_tr
-                                post_greet_speech_chunks += 1
-                            if diag_chunks_in in (1, 25) or (diag_chunks_in % 250 == 0):
-                                logger.info(
-                                    "[LiveVoice][diag] portal=%s chunks_in=%d silent_in=%d gated=%d last_rms=%.4f max_rms=%.4f bytes_in=%d in_tr=%d out_audio=%d turns=%d",
-                                    portal_id, diag_chunks_in, diag_silent_in, diag_greet_gated, diag_last_rms, diag_win_max_rms, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
-                                )
-                                diag_win_max_rms = 0.0
-                            await live_session.send_realtime_input(
-                                audio=types.Blob(data=pcm_to_send, mime_type="audio/pcm;rate=16000")
-                            )
+                            await _handle_pcm_in(base64.b64decode(msg["data"]))
                         elif mtype == "text" and msg.get("text"):
                             txt = str(msg["text"])[:1000]
                             user_buf = normalize_transcript_chunk(user_buf, txt)
@@ -1119,9 +1249,13 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 turn_complete=True,
                             )
                         elif mtype == "end_turn":
-                            logger.info("[LiveVoice][diag] client end_turn portal=%s turn_bytes=%d", portal_id, turn_audio_in_bytes)
-                            if turn_audio_in_bytes > 0:
+                            # Only forward manual audio_stream_end when client explicitly runs in manual_vad mode.
+                            # Mixing manual end_turn with server auto-VAD cuts off active turns prematurely.
+                            if manual_vad_mode and turn_audio_in_bytes > 0:
+                                logger.info("[LiveVoice][diag] manual end_turn portal=%s turn_bytes=%d", portal_id, turn_audio_in_bytes)
                                 await live_session.send_realtime_input(audio_stream_end=True)
+                            else:
+                                logger.debug("[LiveVoice][diag] ignored auto-VAD end_turn portal=%s turn_bytes=%d", portal_id, turn_audio_in_bytes)
                         elif mtype == "page_context" and msg.get("page_ctx"):
                             new_pctx = str(msg["page_ctx"]).strip()[:512]
                             if new_pctx and new_pctx != page_ctx:
@@ -1177,7 +1311,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 nonlocal last_activity, user_buf, corrected_user_text, correction_reason, asst_buf
                 nonlocal turn_audio_out_bytes, total_audio_out_bytes
                 nonlocal diag_in_tr, diag_out_audio, diag_turns, turn_out_audio
-                nonlocal greeting_in_flight, last_gemini_event_at, post_greet_speech_chunks, post_greet_speech_started_at
+                nonlocal greeting_in_flight, last_gemini_event_at, post_greet_speech_chunks, post_greet_speech_started_at, stalled_warned
                 nonlocal active_proposal_id, active_proposal_hash, unclear_confirm_attempts
                 try:
                     # NOTE: In google-genai, `live_session.receive()` ends after each turn_complete.
@@ -1190,6 +1324,19 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 return
                             last_activity = time.monotonic()
 
+                            sru = getattr(resp, "session_resumption_update", None)
+                            if sru is not None:
+                                new_handle = getattr(sru, "new_handle", None)
+                                resumable = bool(getattr(sru, "resumable", False))
+                                if new_handle:
+                                    try:
+                                        await websocket.send_json({
+                                            "type": "session_handle",
+                                            "handle": str(new_handle),
+                                            "resumable": resumable,
+                                        })
+                                    except Exception:
+                                        pass
                             go_away = getattr(resp, "go_away", None)
                             if go_away is not None:
                                 time_left = str(getattr(go_away, "time_left", "") or "")[:32] or None
@@ -1208,6 +1355,17 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             vad_sig = getattr(resp, "voice_activity_detection_signal", None) or getattr(resp, "voice_activity", None)
                             if vad_sig is not None:
                                 logger.info("[LiveVoice][diag] vad portal=%s sig=%s", portal_id, str(vad_sig)[:120])
+                                sig_str = str(getattr(vad_sig, "vad_signal_type", None) or getattr(vad_sig, "voice_activity_type", None) or vad_sig).upper()
+                                if "START" in sig_str:
+                                    try:
+                                        await websocket.send_json({"type": "vad", "state": "start"})
+                                    except Exception:
+                                        pass
+                                elif "END" in sig_str:
+                                    try:
+                                        await websocket.send_json({"type": "vad", "state": "end"})
+                                    except Exception:
+                                        pass
                             tc_cancel = getattr(resp, "tool_call_cancellation", None)
                             if tc_cancel is not None:
                                 for cid in (getattr(tc_cancel, "ids", None) or []):
@@ -1302,10 +1460,10 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             raw_audio = inline.data
                                             if isinstance(raw_audio, str):
                                                 pcm_bytes = base64.b64decode(raw_audio)
-                                                b64 = raw_audio
+                                                b64 = raw_audio if not use_binary_out else ""
                                             else:
                                                 pcm_bytes = bytes(raw_audio)
-                                                b64 = base64.b64encode(pcm_bytes).decode("ascii")
+                                                b64 = "" if use_binary_out else base64.b64encode(pcm_bytes).decode("ascii")
                                             turn_audio_out_bytes += len(pcm_bytes)
                                             total_audio_out_bytes += len(pcm_bytes)
                                             diag_out_audio += 1
@@ -1313,7 +1471,11 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             last_gemini_event_at = time.monotonic()
                                             post_greet_speech_chunks = 0
                                             post_greet_speech_started_at = 0.0
-                                            await websocket.send_json({"type": "audio", "data": b64})
+                                            stalled_warned = False
+                                            if use_binary_out:
+                                                await websocket.send_bytes(pcm_bytes)
+                                            else:
+                                                await websocket.send_json({"type": "audio", "data": b64})
                                 if getattr(sc, "turn_complete", False):
                                     diag_turns += 1
                                     greeting_in_flight = False
@@ -1572,6 +1734,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     closed.set()
 
             async def _watchdog() -> None:
+                nonlocal stalled_warned
                 while not closed.is_set():
                     await asyncio.sleep(2)
                     now_m = time.monotonic()
@@ -1580,24 +1743,31 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                         and post_greet_speech_chunks >= STALL_MIN_SPEECH_CHUNKS
                         and post_greet_speech_started_at > 0.0
                         and diag_in_tr == post_greet_in_tr_baseline
-                        and (now_m - post_greet_speech_started_at) >= STALL_TIMEOUT_SECONDS
                         and last_gemini_event_at < post_greet_speech_started_at
                     ):
-                        logger.warning(
-                            "[LiveVoice][diag] stalled_turn portal=%s turns=%d speech_chunks=%d in_tr=%d last_rms=%.4f — forcing reconnect",
-                            portal_id, diag_turns, post_greet_speech_chunks, diag_in_tr, diag_last_rms,
-                        )
-                        try:
-                            await websocket.send_json({
-                                "type": "error",
-                                "code": "STREAM_ERROR",
-                                "recoverable": True,
-                                "message": "La session vocale n'a plus reçu de réponse — reconnexion automatique…",
-                            })
-                        except Exception:
-                            pass
-                        closed.set()
-                        return
+                        dead_for = now_m - post_greet_speech_started_at
+                        if dead_for >= STALL_WARN_SECONDS and not stalled_warned:
+                            stalled_warned = True
+                            logger.warning(
+                                "[LiveVoice][diag] stalled_turn_warn portal=%s turns=%d speech_chunks=%d in_tr=%d dead_for=%.1fs last_rms=%.4f",
+                                portal_id, diag_turns, post_greet_speech_chunks, diag_in_tr, dead_for, diag_last_rms,
+                            )
+                        if dead_for >= STALL_TIMEOUT_SECONDS:
+                            logger.warning(
+                                "[LiveVoice][diag] stalled_turn portal=%s turns=%d speech_chunks=%d in_tr=%d dead_for=%.1fs last_rms=%.4f — forcing reconnect",
+                                portal_id, diag_turns, post_greet_speech_chunks, diag_in_tr, dead_for, diag_last_rms,
+                            )
+                            try:
+                                await websocket.send_json({
+                                    "type": "error",
+                                    "code": "STREAM_ERROR",
+                                    "recoverable": True,
+                                    "message": "La session vocale n'a plus reçu de réponse — reconnexion automatique…",
+                                })
+                            except Exception:
+                                pass
+                            closed.set()
+                            return
                     if (now_m - started_at) >= LIVE_MAX_SESSION_SECONDS:
                         try:
                             await websocket.send_json({

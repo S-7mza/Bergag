@@ -84,7 +84,8 @@ services:
       -k uvicorn.workers.UvicornWorker
       --bind 0.0.0.0:8000
       --workers ${WEB_WORKERS:-4}
-      --timeout 90
+      --timeout 120
+      --keep-alive 75
       --graceful-timeout 30
       --access-logfile -"
     healthcheck:
@@ -93,6 +94,43 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  # 3b. Dedicated Live Voice WebSocket Pool (isolated from slow analytics HTTP workers)
+  ws-voice:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: mp_ws
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-hamza}:${POSTGRES_PASSWORD:-rootpassword}@db:5432/${POSTGRES_DB:-marchespublics}
+      - REDIS_URL=redis://redis:6379/0
+      - ENABLE_IN_WEB_BACKGROUND_TASKS=false
+    volumes:
+      - .:/app
+    ports:
+      - "8001:8001"
+    command: >
+      exec uvicorn src.api.main:app
+      --host 0.0.0.0
+      --port 8001
+      --workers ${WS_WORKERS:-2}
+      --ws-ping-interval 25
+      --ws-ping-timeout 30
+      --timeout-keep-alive 75
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   # 4. Autonomous Ingestion, Playwright DCE, OCR & Alert Worker Daemon
   ingestion-worker:
