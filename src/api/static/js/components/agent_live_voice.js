@@ -231,7 +231,44 @@
     }
   }
 
+  let stageMascotInst = null;
+
+  function syncStageMascot(state) {
+    const host = document.getElementById("ms-voice-stage-mascot");
+    const micIcon = document.getElementById("ms-voice-stage-icon-mic");
+    if (!host) return;
+    if (isActive && window.MostacharMascot && typeof window.MostacharMascot.mount === "function") {
+      if (!stageMascotInst) {
+        try {
+          stageMascotInst = window.MostacharMascot.mount(host, {
+            state: state || "is-listening",
+            size: 40,
+          });
+        } catch (_) {
+          stageMascotInst = null;
+        }
+      }
+      if (stageMascotInst) {
+        host.classList.remove("hidden");
+        if (micIcon) micIcon.classList.add("hidden");
+        try {
+          if (typeof stageMascotInst.setState === "function") {
+            stageMascotInst.setState(state || "is-idle");
+          }
+        } catch (_) {}
+        return;
+      }
+    }
+    if (!isActive && stageMascotInst) {
+      try { if (typeof stageMascotInst.destroy === "function") stageMascotInst.destroy(); } catch (_) {}
+      stageMascotInst = null;
+      host.classList.add("hidden");
+      if (micIcon) micIcon.classList.remove("hidden");
+    }
+  }
+
   function setAvatarState(state) {
+    syncStageMascot(state);
     const targets = ["ms-header-avatar", "ms-mobile-bar-avatar", "ms-desktop-launcher-avatar"]
       .map((id) => document.getElementById(id))
       .filter(Boolean);

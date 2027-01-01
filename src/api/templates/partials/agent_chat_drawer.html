@@ -252,6 +252,7 @@
           <span class="ms-voice-orb-ring"></span>
           <span class="ms-voice-orb-pulse"></span>
           <span class="ms-voice-orb-core">
+            <div id="ms-voice-stage-mascot" class="hidden w-full h-full rounded-full overflow-hidden"></div>
             <svg id="ms-voice-stage-icon-mic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
               <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -341,14 +342,11 @@
           <div class="inline-flex items-center gap-1.5 min-w-0">
             <select id="bergag-agent-voice-select"
                     aria-label="Choisir la voix"
-                    title="Voix Mostachar (F = Femme, H = Homme)"
+                    title="Voix Mostachar (Homme) / Mostachara (Femme)"
                     class="px-1.5 py-0.5 rounded-lg text-[10.5px] font-medium border outline-none"
                     style="background: var(--chat-surface); border-color: var(--chat-border); color: var(--chat-text);">
-              <option value="Kore">Kore (F)</option>
-              <option value="Aoede">Aoede (F)</option>
-              <option value="Puck">Puck (H)</option>
-              <option value="Charon">Charon (H)</option>
-              <option value="Fenrir">Fenrir (H)</option>
+              <option value="Charon">Mostachar</option>
+              <option value="Kore">Mostachara</option>
             </select>
             <button type="button" id="bergag-agent-voice-output"
                     class="hidden px-2 py-0.5 rounded-lg text-[10.5px] font-medium border transition-colors"
@@ -489,4 +487,4 @@
 <script src="/static/js/components/mostachar_mascot.js?v=20261230e" defer></script>
 <script src="/static/js/components/agent_voice_readiness.js?v=20261226d" defer></script>
 <script src="/static/js/components/agent_chat.js?v=20270101f" defer></script>
-<script src="/static/js/components/agent_live_voice.js?v=20270101f" defer></script>
+<script src="/static/js/components/agent_live_voice.js?v=20270101j" defer></script>

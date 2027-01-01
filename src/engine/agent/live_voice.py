@@ -32,34 +32,31 @@ LIVE_VOICE_DEFAULT_MODEL = "gemini-4-live"
 LIVE_VOICE_LEGACY_ALIASES: Dict[str, str] = {
     "gemini-2.5-flash-native-audio-preview": "gemini-2.5-flash-native-audio-preview-12-2025",
 }
-LIVE_VOICE_DEFAULT_VOICE = "Kore"
+LIVE_VOICE_DEFAULT_VOICE = "Charon"
 LIVE_VOICE_VOICES: Tuple[Dict[str, str], ...] = (
-    {"id": "Kore", "label": "Kore (F)"},
-    {"id": "Aoede", "label": "Aoede (F)"},
-    {"id": "Puck", "label": "Puck (H)"},
-    {"id": "Charon", "label": "Charon (H)"},
-    {"id": "Fenrir", "label": "Fenrir (H)"},
+    {"id": "Charon", "label": "Mostachar"},
+    {"id": "Kore", "label": "Mostachara"},
 )
-_LIVE_VOICE_IDS = {v["id"] for v in LIVE_VOICE_VOICES}
+_LIVE_VOICE_IDS = {"Charon", "Kore", "Aoede", "Puck", "Fenrir"}
 LIVE_MAX_SESSION_SECONDS = 600
 LIVE_IDLE_TIMEOUT_SECONDS = 120
 
 
 def normalize_live_voice_name(raw_voice: Optional[str]) -> str:
-    """Validate requested Gemini Live prebuilt voice name."""
+    """Validate requested Gemini Live prebuilt voice name (keeps legacy IDs valid)."""
     v = str(raw_voice or "").strip()
     return v if v in _LIVE_VOICE_IDS else LIVE_VOICE_DEFAULT_VOICE
 
 
 def resolve_requested_voice(raw: Optional[str]) -> str:
-    """Map natural-language voice requests (e.g. 'male'/'راجل'/'homme' or 'female'/'بنت') to a valid voice ID."""
+    """Map natural-language voice requests ('Mostachar'/'male'/'راجل' or 'Mostachara'/'female'/'بنت') to a valid voice ID."""
     txt = str(raw or "").strip().lower()
-    if txt in {v["id"].lower() for v in LIVE_VOICE_VOICES}:
-        return next(v["id"] for v in LIVE_VOICE_VOICES if v["id"].lower() == txt)
-    if any(k in txt for k in ("male", "homme", "man", "راجل", "رجالي", "رجل", "دكر", "mâle")):
-        return "Charon"
-    if any(k in txt for k in ("female", "femme", "woman", "بنت", "مرا", "نسائي", "أنثى")):
+    if txt in {v.lower() for v in _LIVE_VOICE_IDS}:
+        return next(v for v in _LIVE_VOICE_IDS if v.lower() == txt)
+    if any(k in txt for k in ("mostachara", "moustachara", "مستشارة", "female", "femme", "woman", "بنت", "مرا", "نسائي", "أنثى")):
         return "Kore"
+    if any(k in txt for k in ("mostachar", "moustachar", "مستشار", "male", "homme", "man", "راجل", "رجالي", "رجل", "دكر", "mâle")):
+        return "Charon"
     return normalize_live_voice_name(raw)
 
 
