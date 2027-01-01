@@ -872,23 +872,24 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             )
         ),
     }
-    if hasattr(types, "ThinkingConfig"):
+    # Only Gemini 2.5 Live models accept thinking_budget=0; Gemini 3.x/4.x Live fail with 1007.
+    if hasattr(types, "ThinkingConfig") and live_model.startswith("gemini-2.5"):
         live_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-    # Tune VAD to industry best practices for bilingual Darija/FR:
-    # - 1200ms silence prevents cutting off mid-thought pauses (750ms was too aggressive).
+    # Tune VAD for bilingual Darija/FR:
+    # - 900ms silence balances snappy turn-taking with natural mid-thought pauses.
     # - 300ms prefix padding protects initial consonants.
-    # - START_SENSITIVITY_LOW + END_SENSITIVITY_LOW minimize cough/noise false triggers and premature cutoffs.
+    # - START_SENSITIVITY_HIGH catches soft Darija openings; END_SENSITIVITY_LOW avoids premature cutoffs.
     if hasattr(types, "RealtimeInputConfig") and hasattr(types, "AutomaticActivityDetection"):
         try:
-            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 1200)
+            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 900)
             silence_ms = max(500, min(3000, silence_ms))
             aad_kwargs: Dict[str, Any] = {
                 "disabled": False,
                 "silence_duration_ms": silence_ms,
                 "prefix_padding_ms": 300,
             }
-            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_LOW"):
-                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_LOW
+            if hasattr(types, "StartSensitivity") and hasattr(types.StartSensitivity, "START_SENSITIVITY_HIGH"):
+                aad_kwargs["start_of_speech_sensitivity"] = types.StartSensitivity.START_SENSITIVITY_HIGH
             if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_LOW"):
                 aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_LOW
             aad = types.AutomaticActivityDetection(**aad_kwargs)
@@ -951,10 +952,10 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     post_greet_in_tr_baseline = 0
     stalled_warned = False
     STALL_SPEECH_RMS = 0.025
-    STALL_MIN_SPEECH_CHUNKS = 50
+    STALL_MIN_SPEECH_CHUNKS = 75
     STALL_SILENCE_RESET_SECONDS = 2.5
-    STALL_WARN_SECONDS = 12.0
-    STALL_TIMEOUT_SECONDS = 18.0
+    STALL_WARN_SECONDS = 18.0
+    STALL_TIMEOUT_SECONDS = 30.0
     active_proposal_id: Optional[str] = None
     active_proposal_hash: Optional[str] = None
     unclear_confirm_attempts = 0
@@ -1718,7 +1719,16 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             await asyncio.sleep(0.05)
                 except Exception as exc:
                     err_s = f"{type(exc).__name__}: {str(exc)[:220]}"
-                    logger.warning("[LiveVoice] gemini->client ended portal=%s turns=%d: %s", portal_id, diag_turns, err_s)
+                    logger.warning("[LiveVoice] gemini->client ended portal=%s model=%s turns=%d: %s", portal_id, live_model, diag_turns, err_s)
+                    if resume_handle and ("1008" in err_s or "Requested entity was not found" in err_s):
+                        try:
+                            await websocket.send_json({
+                                "type": "session_handle",
+                                "handle": "",
+                                "resumable": False,
+                            })
+                        except Exception:
+                            pass
                     try:
                         payload: Dict[str, Any] = {
                             "type": "error",
@@ -1749,13 +1759,13 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                         if dead_for >= STALL_WARN_SECONDS and not stalled_warned:
                             stalled_warned = True
                             logger.warning(
-                                "[LiveVoice][diag] stalled_turn_warn portal=%s turns=%d speech_chunks=%d in_tr=%d dead_for=%.1fs last_rms=%.4f",
-                                portal_id, diag_turns, post_greet_speech_chunks, diag_in_tr, dead_for, diag_last_rms,
+                                "[LiveVoice][diag] stalled_turn_warn portal=%s model=%s turns=%d speech_chunks=%d in_tr=%d dead_for=%.1fs last_rms=%.4f",
+                                portal_id, live_model, diag_turns, post_greet_speech_chunks, diag_in_tr, dead_for, diag_last_rms,
                             )
                         if dead_for >= STALL_TIMEOUT_SECONDS:
                             logger.warning(
-                                "[LiveVoice][diag] stalled_turn portal=%s turns=%d speech_chunks=%d in_tr=%d dead_for=%.1fs last_rms=%.4f — forcing reconnect",
-                                portal_id, diag_turns, post_greet_speech_chunks, diag_in_tr, dead_for, diag_last_rms,
+                                "[LiveVoice][diag] stalled_turn portal=%s model=%s turns=%d speech_chunks=%d in_tr=%d dead_for=%.1fs last_rms=%.4f — forcing reconnect",
+                                portal_id, live_model, diag_turns, post_greet_speech_chunks, diag_in_tr, dead_for, diag_last_rms,
                             )
                             try:
                                 await websocket.send_json({

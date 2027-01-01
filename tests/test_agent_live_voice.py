@@ -164,8 +164,10 @@ def test_live_voice_slice35_ui_audio_and_global_base_include():
 
     js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
     assert "echoCancellation: true" in js
-    assert "noiseSuppression: true" in js
-    assert "autoGainControl: true" in js
+    assert "noiseSuppression: false" in js
+    assert "autoGainControl: false" in js
+    assert "noiseSuppression: true" not in js
+    assert "autoGainControl: true" not in js
     assert "AudioWorkletNode" in js
     assert "createAnalyser" in js
     assert "is-speaking" in js
@@ -189,6 +191,7 @@ async def test_live_voice_ws_auth_matches_resolve_user_signature_and_config_merg
     from src.engine.ai_runner import merge_runtime_config
 
     assert normalize_live_voice_model("gemini-2.5-flash-native-audio-preview") == "gemini-2.5-flash-native-audio-preview-12-2025"
+    assert normalize_live_voice_model(None) == "gemini-4-live"
     assert normalize_live_voice_model(None) == LIVE_VOICE_DEFAULT_MODEL
     assert normalize_live_voice_model("custom-live-model") == "custom-live-model"
 
@@ -461,13 +464,14 @@ def test_live_voice_taza434071_batches_1_to_4():
     assert resolve_requested_voice("femme") == "Kore"
     assert resolve_requested_voice("Puck") == "Puck"
 
-    # Batch 1: VAD tuning follows Gemini Live best practices (1200ms silence + LOW sensitivities)
+    # Batch 1: VAD tuning follows Gemini Live best practices (900ms silence + HIGH start / LOW end)
     srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
     assert "AutomaticActivityDetection" in srv
     assert "silence_duration_ms" in srv
-    assert "1200" in srv
+    assert "900" in srv
     assert "END_SENSITIVITY_LOW" in srv
-    assert "START_SENSITIVITY_LOW" in srv
+    assert "START_SENSITIVITY_HIGH" in srv
+    assert 'live_model.startswith("gemini-2.5")' in srv
     assert "import hashlib" in Path("src/engine/agent/tools.py").read_text(encoding="utf-8")
 
     # Batch 2 & 4: New live tools registered, strictly safe, no tenant_id exposed

@@ -1,6 +1,6 @@
 /* Mostachar Mostachar AI — Gemini Live Audio Client (Slice 3.5)
  *
- * - Echo-cancelled mono capture (`echoCancellation`, `noiseSuppression`, `autoGainControl`).
+ * - Echo-cancelled mono capture (`echoCancellation: true`, `noiseSuppression: false`, `autoGainControl: false`).
  * - AudioWorklet off-main-thread capture with muted-gain ScriptProcessor fallback.
  * - Real-time AnalyserNode waveform bars (mic & speaker) + Mostachar avatar state sync.
  * - Mute mic toggle, live session timer (00:00 / 10:00), normalized transcript spacing.
@@ -74,6 +74,7 @@
   let dspNodes = [];
   const ECHO_TAIL_COOLDOWN_MS = 220;
   const ECHO_BARGE_IN_RMS = 0.018;
+  const ECHO_TAIL_BARGE_IN_RMS = 0.010;
   const GATE_HANGOVER_MS = 900;
   const LOCAL_THINKING_DELAY_MS = 1600;
   const THINKING_FALLBACK_MS = 6000;
@@ -935,6 +936,9 @@
                 this.playing = true;
                 this.fadeInLeft = this.fadeInLen;
                 this.port.postMessage({ type: "state", playing: true, level: 0 });
+              } else if (!this.playing && this.count === 0) {
+                this.drain = false;
+                this.port.postMessage({ type: "state", playing: false, level: 0 });
               }
               return;
             }
@@ -974,9 +978,12 @@
               // Smooth exponential decay avoids hard step clicks on Wi-Fi underruns
               this.lastOut *= 0.92;
               out[i] = this.lastOut;
-              if (this.drain && Math.abs(this.lastOut) < 0.0005 && this.count === 0) {
+              if (this.drain && Math.abs(this.lastOut) < 0.0005 && this.count < 2) {
                 this.playing = false;
                 this.drain = false;
+                this.count = 0;
+                this.rd = this.wr;
+                this.frac = 0;
                 this.lastOut = 0;
                 this.port.postMessage({ type: "state", playing: false, level: 0 });
               }
@@ -1205,7 +1212,8 @@
       return;
     }
     if (playingNow || (nowMs - lastSpeakingEndMs) < ECHO_TAIL_COOLDOWN_MS) {
-      if (rms < ECHO_BARGE_IN_RMS) {
+      const bargeThreshold = playingNow ? ECHO_BARGE_IN_RMS : ECHO_TAIL_BARGE_IN_RMS;
+      if (rms < bargeThreshold) {
         // Send cached digital silence instead of dropping frames so playback echo never triggers self-replies.
         const silFrame = binaryAudioOut
           ? getSilentPcmBuffer(float32Arr.length, sampleRate, 16000)
@@ -1631,8 +1639,8 @@
           micStream = await navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
+              noiseSuppression: false,
+              autoGainControl: false,
               channelCount: 1,
             },
           });
@@ -1739,7 +1747,7 @@
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
         const mime = (VR && typeof VR.pickSupportedAudioMimeType === "function")
           ? VR.pickSupportedAudioMimeType((m) => MediaRecorder.isTypeSupported(m))
           : "";
@@ -1897,9 +1905,14 @@
       }
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg.type === "session_handle" && msg.handle) {
-        resumeHandle = String(msg.handle);
-        resumableSession = Boolean(msg.resumable !== false);
+      if (msg.type === "session_handle") {
+        if (msg.handle) {
+          resumeHandle = String(msg.handle);
+          resumableSession = Boolean(msg.resumable !== false);
+        } else {
+          resumeHandle = null;
+          resumableSession = false;
+        }
         return;
       }
       if (msg.type === "vad") {
@@ -2149,8 +2162,8 @@
           micStream = await navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
+              noiseSuppression: false,
+              autoGainControl: false,
               channelCount: 1,
             },
           });
@@ -2231,8 +2244,8 @@
 
     const baseAudioConstraints = {
       echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
+      noiseSuppression: false,
+      autoGainControl: false,
       channelCount: 1,
     };
 

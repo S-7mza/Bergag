@@ -43,9 +43,11 @@ def test_live_voice_post_greeting_and_mic_reliability_guards():
     assert "stalled_turn" in code
     assert "STALL_MIN_SPEECH_CHUNKS" in code
     assert "STALL_SILENCE_RESET_SECONDS" in code
-    assert "STALL_TIMEOUT_SECONDS = 18.0" in code
+    assert "STALL_TIMEOUT_SECONDS = 30.0" in code
+    # ThinkingConfig budget=0 is restricted to gemini-2.5* (3.x/4.x reject with 1007)
+    assert 'live_model.startswith("gemini-2.5")' in code
     # P0 Gemini Live best practices
-    assert "START_SENSITIVITY_LOW" in code
+    assert "START_SENSITIVITY_HIGH" in code
     assert "END_SENSITIVITY_LOW" in code
     assert "ContextWindowCompressionConfig" in code
     assert "SessionResumptionConfig" in code

@@ -26,9 +26,9 @@ from src.engine.agent.tools import (
 
 logger = logging.getLogger(__name__)
 
-LIVE_VOICE_DEFAULT_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+LIVE_VOICE_DEFAULT_MODEL = "gemini-4-live"
 LIVE_VOICE_LEGACY_ALIASES: Dict[str, str] = {
-    "gemini-2.5-flash-native-audio-preview": LIVE_VOICE_DEFAULT_MODEL,
+    "gemini-2.5-flash-native-audio-preview": "gemini-2.5-flash-native-audio-preview-12-2025",
 }
 LIVE_VOICE_DEFAULT_VOICE = "Kore"
 LIVE_VOICE_VOICES: Tuple[Dict[str, str], ...] = (

@@ -89,9 +89,9 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "live_voice_enabled": False,
     "live_voice_admin_enabled": False,
     "live_voice_enabled_tenants": [],
-    "agent_live_model": "gemini-2.5-flash-native-audio-preview-12-2025",
+    "agent_live_model": "gemini-4-live",
     "live_voice_default_voice": "Kore",
-    "live_voice_silence_ms": 1400,
+    "live_voice_silence_ms": 900,
     "live_voice_voices": [
         {"id": "Kore", "label": "Kore (F)", "gender": "female"},
         {"id": "Aoede", "label": "Aoede (F)", "gender": "female"},
