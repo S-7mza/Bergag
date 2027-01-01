@@ -2,7 +2,7 @@
  * Mostachar Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v36';
+const SW_CACHE_VERSION = 'bergag-pwa-v37';
 const RADAR_DATA_CACHE = 'bergag-radar-data-v2';
 const RADAR_SOFT_TTL_MS = 20 * 60 * 1000;
 const RADAR_MAX_CACHE_ENTRIES = 12;
