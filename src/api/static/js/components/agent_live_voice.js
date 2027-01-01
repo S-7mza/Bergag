@@ -170,15 +170,44 @@
     if (voiceStatus) voiceStatus.textContent = text;
   }
 
+  const MOSTACHARA_BUST = "/static/img/mascot/mostachara-bust-160.webp?v=20270101k";
+  const MOSTACHARA_MED = "/static/img/mascot/mostachara-med-384.webp?v=20270101k";
+
+  function isMostacharaVoice() {
+    const v = String((voiceSelect && voiceSelect.value) || "").trim();
+    return v === "Kore" || v === "Aoede";
+  }
+
+  function personaLabel() {
+    return isMostacharaVoice() ? "Mostachara" : "Mostachar";
+  }
+
+  function syncPersonaVisuals() {
+    const female = isMostacharaVoice();
+    const hdr = document.getElementById("bergag-agent-header");
+    if (hdr) {
+      const titleEl = hdr.querySelector("div.font-bold.tracking-tight");
+      if (titleEl && (titleEl.textContent === "MOSTACHAR AI" || titleEl.textContent === "MOSTACHARA AI")) {
+        titleEl.textContent = female ? "MOSTACHARA AI" : "MOSTACHAR AI";
+      }
+      const img = hdr.querySelector("#ms-header-avatar img");
+      if (img) {
+        if (!img.dataset.maleSrc) img.dataset.maleSrc = img.getAttribute("src") || "";
+        img.setAttribute("src", female ? MOSTACHARA_BUST : img.dataset.maleSrc);
+      }
+    }
+  }
+
   function setVoicePhase(phase, customLabel) {
     currentPhase = phase || "listening";
+    const who = personaLabel();
     const LABELS = {
       connecting: "Connexion vocale…",
-      greeting: "Mostachar vous salue…",
+      greeting: `${who} vous salue…`,
       listening: "À vous de parler…",
       user_speaking: "Vous parlez…",
       thinking: "Réflexion / recherche…",
-      agent_speaking: "Mostachar répond…",
+      agent_speaking: `${who} répond…`,
       muted: "Micro coupé",
     };
     setVoiceStatus(customLabel || LABELS[currentPhase] || "Écoute…");
@@ -232,36 +261,58 @@
   }
 
   let stageMascotInst = null;
+  let stageMascotMode = "";
 
   function syncStageMascot(state) {
     const host = document.getElementById("ms-voice-stage-mascot");
     const micIcon = document.getElementById("ms-voice-stage-icon-mic");
+    syncPersonaVisuals();
     if (!host) return;
-    if (isActive && window.MostacharMascot && typeof window.MostacharMascot.mount === "function") {
-      if (!stageMascotInst) {
-        try {
-          stageMascotInst = window.MostacharMascot.mount(host, {
-            state: state || "is-listening",
-            size: 40,
-          });
-        } catch (_) {
-          stageMascotInst = null;
-        }
+    if (isActive) {
+      const female = isMostacharaVoice();
+      const targetMode = female ? "female" : "male";
+      if (stageMascotMode !== targetMode) {
+        try { if (stageMascotInst && typeof stageMascotInst.destroy === "function") stageMascotInst.destroy(); } catch (_) {}
+        stageMascotInst = null;
+        host.innerHTML = "";
+        stageMascotMode = targetMode;
       }
-      if (stageMascotInst) {
+      if (female) {
+        if (!host.querySelector("img")) {
+          host.innerHTML = `<img src="${MOSTACHARA_MED}" alt="Mostachara" class="w-full h-full object-cover rounded-full" />`;
+        }
         host.classList.remove("hidden");
         if (micIcon) micIcon.classList.add("hidden");
-        try {
-          if (typeof stageMascotInst.setState === "function") {
-            stageMascotInst.setState(state || "is-idle");
-          }
-        } catch (_) {}
         return;
       }
+      if (window.MostacharMascot && typeof window.MostacharMascot.mount === "function") {
+        if (!stageMascotInst) {
+          try {
+            stageMascotInst = window.MostacharMascot.mount(host, {
+              state: state || "is-listening",
+              size: 40,
+            });
+          } catch (_) {
+            stageMascotInst = null;
+          }
+        }
+        if (stageMascotInst) {
+          host.classList.remove("hidden");
+          if (micIcon) micIcon.classList.add("hidden");
+          try {
+            if (typeof stageMascotInst.setState === "function") {
+              stageMascotInst.setState(state || "is-idle");
+            }
+          } catch (_) {}
+          return;
+        }
+      }
     }
-    if (!isActive && stageMascotInst) {
-      try { if (typeof stageMascotInst.destroy === "function") stageMascotInst.destroy(); } catch (_) {}
+    if (!isActive && (stageMascotInst || stageMascotMode)) {
+      try { if (stageMascotInst && typeof stageMascotInst.destroy === "function") stageMascotInst.destroy(); } catch (_) {}
       stageMascotInst = null;
+      stageMascotMode = "";
+      host.innerHTML = "";
       host.classList.add("hidden");
       if (micIcon) micIcon.classList.remove("hidden");
     }
@@ -2489,12 +2540,14 @@
   copyAllBtn?.addEventListener("click", () => { copyConversation(); });
   voiceSelect?.addEventListener("change", async () => {
     try { localStorage.setItem(VOICE_STORAGE_KEY, voiceSelect.value); } catch {}
+    syncPersonaVisuals();
     if (isActive) {
       await stopSession();
       pendingVoiceSwitch = true;
       await startSession();
     }
   });
+  syncPersonaVisuals();
   document.addEventListener("visibilitychange", () => {
     if (!isActive || userStopped) return;
     if (!document.hidden) {
