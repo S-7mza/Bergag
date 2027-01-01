@@ -842,7 +842,18 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     diag_in_tr = 0
     diag_out_audio = 0
     diag_turns = 0
+    diag_greet_gated = 0
     turn_out_audio = 0
+    greeting_in_flight = False
+    greeting_started_at = 0.0
+    GREETING_GATE_MAX_SECONDS = 10.0
+    last_gemini_event_at = started_at
+    post_greet_speech_chunks = 0
+    post_greet_speech_started_at = 0.0
+    post_greet_in_tr_baseline = 0
+    STALL_SPEECH_RMS = 0.015
+    STALL_MIN_SPEECH_CHUNKS = 25
+    STALL_TIMEOUT_SECONDS = 8.0
     active_proposal_id: Optional[str] = None
     active_proposal_hash: Optional[str] = None
     unclear_confirm_attempts = 0
@@ -1007,11 +1018,14 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     + ". Do NOT call any tool and do NOT summarize the active offer.]"
                 )
                 try:
+                    greeting_in_flight = True
+                    greeting_started_at = time.monotonic()
                     await live_session.send_client_content(
                         turns={"role": "user", "parts": [{"text": confirm_hint}]},
                         turn_complete=True,
                     )
                 except Exception as exc:
+                    greeting_in_flight = False
                     logger.debug("[LiveVoice] voice-switch greeting failed: %s", type(exc).__name__)
             elif should_greet:
                 try:
@@ -1026,17 +1040,21 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     radar_context=radar_context,
                 )
                 try:
+                    greeting_in_flight = True
+                    greeting_started_at = time.monotonic()
                     await websocket.send_json({"type": "phase", "phase": "greeting"})
                     await live_session.send_client_content(
                         turns={"role": "user", "parts": [{"text": greet_hint}]},
                         turn_complete=True,
                     )
                 except Exception as exc:
+                    greeting_in_flight = False
                     logger.debug("[LiveVoice] opening greeting failed: %s", type(exc).__name__)
 
             async def _pump_client_to_gemini() -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
-                nonlocal diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms
+                nonlocal diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms, diag_greet_gated
+                nonlocal greeting_in_flight, post_greet_speech_chunks, post_greet_speech_started_at, post_greet_in_tr_baseline
                 nonlocal page_ctx, radar_context
                 try:
                     while not closed.is_set():
@@ -1069,14 +1087,29 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 diag_win_max_rms = chunk_rms
                             if chunk_rms < 0.0005:
                                 diag_silent_in += 1
+                            now_audio = time.monotonic()
+                            if greeting_in_flight and (now_audio - greeting_started_at) >= GREETING_GATE_MAX_SECONDS:
+                                greeting_in_flight = False
+                            pcm_to_send = pcm
+                            if greeting_in_flight:
+                                # Keep Gemini's realtime stream alive with digital silence during opening greeting
+                                # so early room noise / speech never collides with send_client_content(greet_hint).
+                                if chunk_rms >= 0.0005:
+                                    diag_greet_gated += 1
+                                pcm_to_send = b"\x00" * len(pcm)
+                            elif chunk_rms >= STALL_SPEECH_RMS:
+                                if post_greet_speech_chunks == 0:
+                                    post_greet_speech_started_at = now_audio
+                                    post_greet_in_tr_baseline = diag_in_tr
+                                post_greet_speech_chunks += 1
                             if diag_chunks_in in (1, 25) or (diag_chunks_in % 250 == 0):
                                 logger.info(
-                                    "[LiveVoice][diag] portal=%s chunks_in=%d silent_in=%d last_rms=%.4f max_rms=%.4f bytes_in=%d in_tr=%d out_audio=%d turns=%d",
-                                    portal_id, diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
+                                    "[LiveVoice][diag] portal=%s chunks_in=%d silent_in=%d gated=%d last_rms=%.4f max_rms=%.4f bytes_in=%d in_tr=%d out_audio=%d turns=%d",
+                                    portal_id, diag_chunks_in, diag_silent_in, diag_greet_gated, diag_last_rms, diag_win_max_rms, total_audio_in_bytes, diag_in_tr, diag_out_audio, diag_turns,
                                 )
                                 diag_win_max_rms = 0.0
                             await live_session.send_realtime_input(
-                                audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
+                                audio=types.Blob(data=pcm_to_send, mime_type="audio/pcm;rate=16000")
                             )
                         elif mtype == "text" and msg.get("text"):
                             txt = str(msg["text"])[:1000]
@@ -1144,6 +1177,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 nonlocal last_activity, user_buf, corrected_user_text, correction_reason, asst_buf
                 nonlocal turn_audio_out_bytes, total_audio_out_bytes
                 nonlocal diag_in_tr, diag_out_audio, diag_turns, turn_out_audio
+                nonlocal greeting_in_flight, last_gemini_event_at, post_greet_speech_chunks, post_greet_speech_started_at
                 nonlocal active_proposal_id, active_proposal_hash, unclear_confirm_attempts
                 try:
                     # NOTE: In google-genai, `live_session.receive()` ends after each turn_complete.
@@ -1184,11 +1218,18 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                             sc = getattr(resp, "server_content", None)
                             if sc is not None:
                                 if getattr(sc, "interrupted", False):
+                                    greeting_in_flight = False
+                                    last_gemini_event_at = time.monotonic()
+                                    post_greet_speech_chunks = 0
+                                    post_greet_speech_started_at = 0.0
                                     _flush_turn_async(interrupted=True, notify_client=True)
                                     await websocket.send_json({"type": "interrupted"})
                                 in_tr = getattr(sc, "input_transcription", None)
                                 if in_tr and getattr(in_tr, "text", None):
                                     diag_in_tr += 1
+                                    last_gemini_event_at = time.monotonic()
+                                    post_greet_speech_chunks = 0
+                                    post_greet_speech_started_at = 0.0
                                     chunk = strip_asr_noise_tokens(str(in_tr.text))
                                     if chunk.strip():
                                         user_buf = normalize_transcript_chunk(user_buf, chunk)
@@ -1239,6 +1280,9 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                                 logger.warning("[LiveVoice] voice confirm check failed: %s: %s", type(conf_exc).__name__, str(conf_exc)[:180])
                                 out_tr = getattr(sc, "output_transcription", None)
                                 if out_tr and getattr(out_tr, "text", None):
+                                    last_gemini_event_at = time.monotonic()
+                                    post_greet_speech_chunks = 0
+                                    post_greet_speech_started_at = 0.0
                                     chunk = str(out_tr.text)
                                     asst_buf = normalize_transcript_chunk(asst_buf, chunk)
                                     await websocket.send_json({
@@ -1266,9 +1310,16 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             total_audio_out_bytes += len(pcm_bytes)
                                             diag_out_audio += 1
                                             turn_out_audio += 1
+                                            last_gemini_event_at = time.monotonic()
+                                            post_greet_speech_chunks = 0
+                                            post_greet_speech_started_at = 0.0
                                             await websocket.send_json({"type": "audio", "data": b64})
                                 if getattr(sc, "turn_complete", False):
                                     diag_turns += 1
+                                    greeting_in_flight = False
+                                    last_gemini_event_at = time.monotonic()
+                                    post_greet_speech_chunks = 0
+                                    post_greet_speech_started_at = 0.0
                                     if turn_out_audio == 0 and diag_turns <= 3:
                                         logger.info(
                                             "[LiveVoice][diag] turn_complete portal=%s turn=%d out_audio=0 in_tr=%d asst_chars=%d",
@@ -1295,6 +1346,9 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
                             tc = getattr(resp, "tool_call", None)
                             if tc and getattr(tc, "function_calls", None):
+                                last_gemini_event_at = time.monotonic()
+                                post_greet_speech_chunks = 0
+                                post_greet_speech_started_at = 0.0
                                 _batch_fcs = list(tc.function_calls)
 
                                 async def _run_one_fc(fc: Any) -> Optional[Any]:
@@ -1519,8 +1573,31 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
 
             async def _watchdog() -> None:
                 while not closed.is_set():
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(2)
                     now_m = time.monotonic()
+                    if (
+                        not greeting_in_flight
+                        and post_greet_speech_chunks >= STALL_MIN_SPEECH_CHUNKS
+                        and post_greet_speech_started_at > 0.0
+                        and diag_in_tr == post_greet_in_tr_baseline
+                        and (now_m - post_greet_speech_started_at) >= STALL_TIMEOUT_SECONDS
+                        and last_gemini_event_at < post_greet_speech_started_at
+                    ):
+                        logger.warning(
+                            "[LiveVoice][diag] stalled_turn portal=%s turns=%d speech_chunks=%d in_tr=%d last_rms=%.4f — forcing reconnect",
+                            portal_id, diag_turns, post_greet_speech_chunks, diag_in_tr, diag_last_rms,
+                        )
+                        try:
+                            await websocket.send_json({
+                                "type": "error",
+                                "code": "STREAM_ERROR",
+                                "recoverable": True,
+                                "message": "La session vocale n'a plus reçu de réponse — reconnexion automatique…",
+                            })
+                        except Exception:
+                            pass
+                        closed.set()
+                        return
                     if (now_m - started_at) >= LIVE_MAX_SESSION_SECONDS:
                         try:
                             await websocket.send_json({
