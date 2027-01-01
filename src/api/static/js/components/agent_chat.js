@@ -37,6 +37,7 @@
   let currentAnalysisCta = null;
   let msReadyTimer = null;
   const lotSelect = document.getElementById("bergag-agent-lot-select");
+  const profileSelect = document.getElementById("bergag-agent-profile-select");
   const profileBtn = document.getElementById("bergag-agent-profile-btn");
   const profileLabel = document.getElementById("bergag-agent-profile-label");
   const sourcesToggle = document.getElementById("bergag-agent-sources-toggle");
@@ -2383,12 +2384,15 @@
   let cachedAgentProfiles = [];
 
   function syncProfileBadgeFromApp(overrideSlug = "") {
-    if (!profileBtn || !profileLabel) return;
+    if (!profileBtn && !profileSelect) return;
     const meta = getPageContextMeta();
     if (meta.kind === "documents" || meta.kind === "settings") {
-      profileLabel.textContent = "Entreprise (multi-secteurs)";
-      profileBtn.title = "Le Coffre Documents couvre tous les secteurs de votre entité juridique.";
-      profileBtn.classList.remove("hidden");
+      if (profileSelect) profileSelect.classList.add("hidden");
+      if (profileBtn && profileLabel) {
+        profileLabel.textContent = "Entreprise (multi-secteurs)";
+        profileBtn.title = "Le Coffre Documents couvre tous les secteurs de votre entité juridique.";
+        profileBtn.classList.remove("hidden");
+      }
       return;
     }
     const appSlug = (
@@ -2400,13 +2404,49 @@
       activeProfileSlug = appSlug;
     }
     const cur = cachedAgentProfiles.find((p) => p.slug === activeProfileSlug) || cachedAgentProfiles[0] || null;
+    if (cur && (!activeProfileSlug || !cachedAgentProfiles.some((p) => p.slug === activeProfileSlug))) {
+      activeProfileSlug = cur.slug;
+    }
     const display = cur ? (cur.name || cur.slug) : activeProfileSlug;
-    if (display) {
+
+    if (profileSelect && cachedAgentProfiles.length > 1) {
+      const existingValues = Array.from(profileSelect.options).map((o) => o.value).join("\n");
+      const nextValues = cachedAgentProfiles.map((p) => p.slug).join("\n");
+      if (existingValues !== nextValues) {
+        profileSelect.innerHTML = cachedAgentProfiles
+          .map((p) => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name || p.slug)}</option>`)
+          .join("");
+      }
+      if (activeProfileSlug) {
+        profileSelect.value = activeProfileSlug;
+      }
+      profileSelect.title = `Secteur actif : ${display} (cliquer pour changer)`;
+      profileSelect.classList.remove("hidden");
+      if (profileBtn) profileBtn.classList.add("hidden");
+      return;
+    }
+
+    if (profileSelect) profileSelect.classList.add("hidden");
+    if (display && profileBtn && profileLabel) {
       profileLabel.textContent = `Secteur : ${display}`;
       profileBtn.title = `Synchronisé avec le secteur actif de l'application (${display}).`;
       profileBtn.classList.remove("hidden");
     }
   }
+
+  profileSelect?.addEventListener("change", () => {
+    const nextSlug = String(profileSelect.value || "").trim();
+    if (!nextSlug || nextSlug === "all") return;
+    activeProfileSlug = nextSlug;
+    const cur = cachedAgentProfiles.find((p) => p.slug === nextSlug);
+    const display = cur ? (cur.name || cur.slug) : nextSlug;
+    profileSelect.title = `Secteur actif : ${display} (cliquer pour changer)`;
+    if (window.BergagAPI && typeof window.BergagAPI.setActiveProfile === "function") {
+      window.BergagAPI.setActiveProfile(nextSlug);
+    } else {
+      window.dispatchEvent(new CustomEvent("bergag:profile-changed", { detail: { profile_slug: nextSlug } }));
+    }
+  });
 
   window.addEventListener("bergag:profile-changed", (e) => {
     const nextSlug = String((e && e.detail && e.detail.profile_slug) || "").trim();
@@ -2431,9 +2471,17 @@
     if (ctx.ocr_pending) {
       startOcrPendingPoll();
     }
-    if (ctx.active_profile_name && profileLabel && profileBtn) {
-      profileLabel.textContent = `Secteur : ${ctx.active_profile_name}`;
-      profileBtn.title = `Synchronisé avec le secteur actif (${ctx.active_profile_name}).`;
+    if (ctx.active_profile_slug || ctx.active_profile_name) {
+      if (profileSelect && !profileSelect.classList.contains("hidden") && ctx.active_profile_slug) {
+        if (Array.from(profileSelect.options).some((o) => o.value === ctx.active_profile_slug)) {
+          profileSelect.value = ctx.active_profile_slug;
+        }
+        const disp = ctx.active_profile_name || ctx.active_profile_slug;
+        profileSelect.title = `Secteur actif : ${disp} (cliquer pour changer)`;
+      } else if (ctx.active_profile_name && profileLabel && profileBtn) {
+        profileLabel.textContent = `Secteur : ${ctx.active_profile_name}`;
+        profileBtn.title = `Synchronisé avec le secteur actif (${ctx.active_profile_name}).`;
+      }
     }
   }
 
@@ -2874,7 +2922,7 @@
       contextLoaded = true;
       const profiles = data.profiles || [];
       cachedAgentProfiles = profiles;
-      if (profiles.length && profileBtn && profileLabel) {
+      if (profiles.length && (profileSelect || (profileBtn && profileLabel))) {
         // Single Source of Truth: mirror the app's active sector (fallback to user's default_profile)
         const appSlug = (window.BergagAPI && typeof window.BergagAPI.getActiveProfile === "function"
           ? window.BergagAPI.getActiveProfile("")
@@ -3394,6 +3442,20 @@
 
   async function applyUiAction(action) {
     if (!action || typeof action !== "object") return;
+    if (action.type === "switch_sector" && action.profile_slug) {
+      const nextSlug = String(action.profile_slug).trim();
+      if (nextSlug && nextSlug !== "all") {
+        activeProfileSlug = nextSlug;
+        if (window.BergagAPI && typeof window.BergagAPI.setActiveProfile === "function") {
+          window.BergagAPI.setActiveProfile(nextSlug);
+        } else {
+          window.dispatchEvent(new CustomEvent("bergag:profile-changed", { detail: { profile_slug: nextSlug } }));
+        }
+        syncProfileBadgeFromApp(nextSlug);
+        showActionNotice(`Secteur activé : ${action.profile_name || nextSlug}`, "info");
+      }
+      return;
+    }
     if (action.type === "start_analysis") {
       if (!action.run_endpoint) {
         showActionNotice("Impossible de lancer l'analyse : point d'entrée manquant pour cette offre.", "error");

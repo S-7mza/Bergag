@@ -4687,6 +4687,31 @@ def _register_unified_tools() -> None:
         tool_get_document_renewal_guide,
     )
 
+    from src.engine.agent.workspace_tools import (
+        GetPipelineOverviewArgs,
+        GetRecentActivityArgs,
+        SwitchSectorProfileArgs,
+        tool_get_pipeline_overview,
+        tool_get_recent_activity,
+        tool_switch_sector_profile,
+    )
+
+    TOOL_REGISTRY["switch_sector_profile"] = (
+        SwitchSectorProfileArgs,
+        "Switch the active company sector profile (e.g. 'btp', 'informatique', 'medical') immediately across the chat, Live Voice, and app UI.",
+        tool_switch_sector_profile,
+    )
+    TOOL_REGISTRY["get_pipeline_overview"] = (
+        GetPipelineOverviewArgs,
+        "List the company's active CRM pipeline dossiers (Mes Dossiers) with stage counts, urgent deadlines, bid amounts, and links.",
+        tool_get_pipeline_overview,
+    )
+    TOOL_REGISTRY["get_recent_activity"] = (
+        GetRecentActivityArgs,
+        "Recall recently opened or worked BDC/AO tenders from the cross-device workspace trail (e.g. 'what did I inspect yesterday?').",
+        tool_get_recent_activity,
+    )
+
 
 _register_unified_tools()
 

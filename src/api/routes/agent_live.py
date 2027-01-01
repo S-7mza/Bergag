@@ -794,12 +794,15 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         except ValueError:
             lot_num = None
 
-    allowed_profiles = list(getattr(user, "allowed_profiles", None) or [])
+    from src.engine.agent.profile_context import resolve_active_profile_slug
+    allowed_profiles = list(getattr(user, "allowed_profiles", None) or ["*"])
     requested_profile = (qp.get("profile") or "").strip() or None
-    active_profile = (
-        requested_profile
-        if requested_profile and (not allowed_profiles or requested_profile in allowed_profiles)
-        else (getattr(user, "default_profile", None) or (allowed_profiles[0] if allowed_profiles else None))
+    if requested_profile and requested_profile.lower() == "all":
+        requested_profile = None
+    active_profile = resolve_active_profile_slug(
+        user_default_profile=getattr(user, "default_profile", None),
+        allowed_profiles=allowed_profiles,
+        requested_slug=requested_profile,
     )
 
     live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
@@ -1249,7 +1252,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 nonlocal last_activity, user_buf, turn_audio_in_bytes, total_audio_in_bytes
                 nonlocal diag_chunks_in, diag_silent_in, diag_last_rms, diag_win_max_rms, diag_greet_gated
                 nonlocal greeting_in_flight, post_greet_speech_chunks, post_greet_speech_started_at, post_greet_last_speech_at, post_greet_in_tr_baseline, stalled_warned
-                nonlocal page_ctx, radar_context
+                nonlocal page_ctx, radar_context, active_profile
 
                 async def _handle_pcm_in(pcm: bytes) -> None:
                     nonlocal turn_audio_in_bytes, total_audio_in_bytes, diag_chunks_in
@@ -1392,6 +1395,61 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                 t_ctx = asyncio.create_task(_push_live_context_update(expected_ctx, radar_context, ctx_note))
                                 bg_tasks.add(t_ctx)
                                 t_ctx.add_done_callback(bg_tasks.discard)
+                        elif mtype == "profile_change" and msg.get("profile_slug"):
+                            req_prof = str(msg["profile_slug"]).strip()[:128]
+                            if req_prof and req_prof.lower() != "all":
+                                resolved_prof = resolve_active_profile_slug(
+                                    user_default_profile=getattr(user, "default_profile", None),
+                                    allowed_profiles=allowed_profiles,
+                                    requested_slug=req_prof,
+                                )
+                                if resolved_prof and resolved_prof != active_profile:
+                                    active_profile = resolved_prof
+                                    expected_prof = active_profile
+
+                                    async def _push_live_profile_update(target_prof: str) -> None:
+                                        if thread_id is not None:
+                                            try:
+                                                async with tenant_db_session(tenant_id=tenant_id, is_platform_admin=is_super) as sess:
+                                                    t_row = (
+                                                        await sess.execute(
+                                                            select(AgentThread).where(
+                                                                AgentThread.id == thread_id,
+                                                                AgentThread.tenant_id == tenant_id,
+                                                            )
+                                                        )
+                                                    ).scalar_one_or_none()
+                                                    if t_row is not None:
+                                                        t_row.active_profile_slug = target_prof
+                                                        await sess.commit()
+                                            except Exception as exc:
+                                                logger.debug("[LiveVoice] thread profile update skipped: %s", type(exc).__name__)
+                                        card = await _preload_profile_card_voice(
+                                            tenant_id=tenant_id,
+                                            user=user,
+                                            active_profile_slug=target_prof,
+                                            is_platform_admin=is_super,
+                                        )
+                                        if closed.is_set() or active_profile != target_prof:
+                                            return
+                                        from src.engine.agent.profile_context import format_profile_card_for_prompt
+                                        prof_note = (
+                                            format_profile_card_for_prompt(card)
+                                            if isinstance(card, dict)
+                                            else f"Active sector profile: {target_prof}"
+                                        )
+                                        logger.info("[LiveVoice] live profile_change updated portal=%s profile=%s", portal_id, target_prof)
+                                        try:
+                                            await live_session.send_client_content(
+                                                turns={"role": "user", "parts": [{"text": f"[SYSTEM EVENT: Active sector profile changed by user. Apply this new sector on the next user question.\n{prof_note}\nDo NOT speak yet.]"}]},
+                                                turn_complete=False,
+                                            )
+                                        except Exception:
+                                            pass
+
+                                    t_prof = asyncio.create_task(_push_live_profile_update(expected_prof))
+                                    bg_tasks.add(t_prof)
+                                    t_prof.add_done_callback(bg_tasks.discard)
                 except WebSocketDisconnect:
                     closed.set()
                 except Exception as exc:

@@ -13,7 +13,7 @@ function sharedRadarView(token, initialState, pinRequired) {
         loading: true,
         reloading: false,
         loaded: false,
-        theme: 'dark',
+        theme: 'light',
         shareMeta: null,
         effectiveFilters: { source_type: 'all', year: null, nature: 'all' },
         profile: null,
@@ -72,22 +72,41 @@ function sharedRadarView(token, initialState, pinRequired) {
             return 'Ce lien de partage est invalide ou n’existe plus.';
         },
 
-        toggleTheme() {
-            this.theme = this.theme === 'dark' ? 'light' : 'dark';
-            this._applyTheme();
-        },
         _applyTheme() {
+            this.theme = 'light';
             try {
                 const html = document.documentElement;
-                if (this.theme === 'light') {
-                    html.classList.remove('dark', 'bg-[#0a0c10]', 'text-slate-100');
-                    html.classList.add('light', 'bg-slate-100', 'text-slate-900');
-                } else {
-                    html.classList.remove('light', 'bg-slate-100', 'text-slate-900');
-                    html.classList.add('dark', 'bg-[#0a0c10]', 'text-slate-100');
-                }
-                localStorage.setItem('bergag_share_theme', this.theme);
+                html.classList.remove('dark', 'bg-[#0a0c10]', 'text-slate-100');
+                html.classList.add('light', 'bg-slate-100', 'text-slate-900');
             } catch (e) {}
+        },
+
+        insightIconId(icon) {
+            const map = {
+                '🎯': '#i-target',
+                '📉': '#i-trending-down',
+                '📈': '#i-trending-up',
+                '🏛️': '#i-landmark',
+                '🏛': '#i-landmark',
+                '🔀': '#i-sliders',
+                '📊': '#i-bar-chart',
+                '⚡': '#i-zap',
+                '⚖️': '#i-scale',
+                '⚖': '#i-scale',
+                '🔒': '#i-lock',
+                '🚨': '#i-alert-triangle',
+                '⚠️': '#i-alert-triangle',
+                '⚠': '#i-alert-triangle',
+                '💳': '#i-coins',
+                '📅': '#i-calendar',
+                '📦': '#i-package',
+                '🏷️': '#i-tag',
+                '🏷': '#i-tag',
+                '⏰': '#i-clock',
+                '🔑': '#i-key',
+                '📄': '#i-file-text',
+            };
+            return map[String(icon || '').trim()] || '#i-target';
         },
 
         companyInitials(name) {
@@ -322,10 +341,6 @@ function sharedRadarView(token, initialState, pinRequired) {
         },
 
         async init() {
-            try {
-                const saved = localStorage.getItem('bergag_share_theme') || localStorage.getItem('bergag_theme') || 'dark';
-                if (saved === 'light' || saved === 'dark') this.theme = saved;
-            } catch (e) {}
             this._applyTheme();
 
             if (this.shareState !== 'ok' || this.needsPin) {

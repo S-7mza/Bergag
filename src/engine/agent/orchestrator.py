@@ -1209,6 +1209,9 @@ async def run_agent_turn(
         tool_names.append("navigate_to_page")
     if "search_and_filter_offers" not in tool_names:
         tool_names.append("search_and_filter_offers")
+    for _wt in ("switch_sector_profile", "get_pipeline_overview", "get_recent_activity"):
+        if _wt not in tool_names:
+            tool_names.append(_wt)
     if thread.portal_id is not None and "start_offer_analysis" not in tool_names:
         tool_names.append("start_offer_analysis")
     if thread.portal_id is not None and "update_quote_pricing" not in tool_names:

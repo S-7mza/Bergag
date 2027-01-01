@@ -623,6 +623,9 @@ LIVE_VOICE_ALLOWED_TOOLS: Tuple[str, ...] = (
     "list_notification_watches",
     "propose_notification_watch",
     "update_notification_preferences",
+    "switch_sector_profile",
+    "get_pipeline_overview",
+    "get_recent_activity",
 )
 
 
@@ -668,6 +671,9 @@ def select_live_tools_for_context(
         "watch_entity",
         "set_reminder",
         "list_dossier_reminders",
+        "switch_sector_profile",
+        "get_pipeline_overview",
+        "get_recent_activity",
     ]
     pk = str((radar_context or {}).get("page_kind") or "").lower()
     pctx_low = str(page_ctx or "").lower()
@@ -686,6 +692,21 @@ def select_live_tools_for_context(
             "run_validator_review",
             "propose_quote_update",
             "open_offer_action",
+            "build_requirements_matrix",
+            "detect_dce_conflicts",
+            "suggest_decision",
+            "pre_submission_audit",
+            "check_ceiling",
+            "price_whatif",
+            "draft_clarification_request",
+        ]
+    elif "/pipeline" in pctx_low:
+        extras = [
+            "get_pipeline_overview",
+            "pre_submission_audit",
+            "check_tender_document_readiness",
+            "compute_reference_price",
+            "cancel_reminder",
         ]
     elif pk in ("radar_buyer", "radar_competitor", "radar_home") or "/radar" in pctx_low:
         extras = [

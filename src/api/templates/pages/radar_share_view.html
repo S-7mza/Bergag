@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" class="dark min-h-full bg-[#0a0c10] text-slate-100">
+<html lang="fr" class="light min-h-full bg-slate-100 text-slate-900">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -26,20 +26,12 @@
         };
     </script>
     {% endif %}
-    <script>
-        try {
-            var _st = localStorage.getItem('bergag_share_theme') || localStorage.getItem('bergag_theme') || 'dark';
-            if (_st === 'light') {
-                document.documentElement.classList.remove('dark', 'bg-[#0a0c10]', 'text-slate-100');
-                document.documentElement.classList.add('light', 'bg-slate-100', 'text-slate-900');
-            }
-        } catch (e) {}
-    </script>
-    <script src="/static/js/pages/radar_share.js?v=20261216a"></script>
+    <script src="/static/js/pages/radar_share.js?v=20261231a"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <link rel="stylesheet" href="/static/css/app.css?v=20261214a">
 </head>
-<body class="min-h-full bg-[#0a0c10] text-slate-100 font-sans antialiased">
+<body class="min-h-full bg-slate-100 text-slate-900 font-sans antialiased">
+{% include "partials/_icon_sprite.html" %}
 <div x-data="sharedRadarView('{{ token }}', '{{ share_state }}', {{ 'true' if pin_required else 'false' }})"
      class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 pb-16 space-y-4">
 
@@ -57,10 +49,6 @@
             </div>
         </div>
         <div class="flex items-center gap-2">
-            <button type="button" @click="toggleTheme()"
-                    aria-label="Basculer thème clair ou sombre"
-                    class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-semibold text-slate-200 transition-colors"
-                    x-text="theme ==='dark'?'Clair':'Sombre'"></button>
             <template x-if="loaded && !blockedReason && !needsPin && canExportPdf">
                 <a :href="pdfUrl"
                    class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors">
@@ -191,9 +179,10 @@
                                  'bg-rose-950/20 border-rose-500/35 text-rose-200': ins.tone === 'rose',
                                  'bg-amber-950/20 border-amber-500/35 text-amber-200': ins.tone === 'amber',
                                  'bg-emerald-950/20 border-emerald-500/35 text-emerald-200': ins.tone === 'emerald',
+                                 'bg-cyan-950/20 border-cyan-500/35 text-cyan-200': ins.tone === 'cyan',
                                  'bg-indigo-950/20 border-indigo-500/35 text-indigo-200': !ins.tone || ins.tone === 'indigo'
                              }">
-                            <span class="text-sm shrink-0" x-text="ins.icon"></span>
+                            <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="insightIconId(ins.icon)"></use></svg>
                             <div class="min-w-0">
                                 <div class="font-bold leading-snug" x-text="ins.title"></div>
                                 <div class="text-[11px] opacity-85 leading-snug mt-0.5" x-text="ins.detail"></div>
@@ -522,7 +511,7 @@
                                         <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
                                             <span class="px-1.5 py-[1px] rounded bg-indigo-500/20 text-indigo-300 uppercase" x-text="at.source_type"></span>
                                             <span x-text="at.reference"></span>
-                                            <span x-show="at.deadline_at" class="text-amber-300" x-text="'⏰ ' + at.deadline_at"></span>
+                                            <span x-show="at.deadline_at" class="text-amber-300 inline-flex items-center gap-1"><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"></use></svg><span x-text="at.deadline_at"></span></span>
                                         </div>
                                         <div class="font-semibold text-slate-100 truncate mt-0.5" x-text="at.title"></div>
                                     </div>
@@ -579,15 +568,15 @@
                             </button>
                         </div>
                         <button type="button" x-show="sectorFilter !== 'all'" @click="sectorFilter = 'all'"
-                                class="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-semibold" x-text="sectorFilter + ' ✕'"></button>
+                                class="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-semibold inline-flex items-center gap-1"><span x-text="sectorFilter"></span><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg></button>
                         <button type="button" x-show="monthFilter" @click="monthFilter = null"
-                                class="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-semibold" x-text="monthShortLabel(monthFilter) + ' ✕'"></button>
+                                class="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-semibold inline-flex items-center gap-1"><span x-text="monthShortLabel(monthFilter)"></span><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg></button>
                         <button type="button" x-show="amountBandFilter" @click="amountBandFilter = null"
-                                class="px-2 py-1 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-semibold" x-text="amountBandFilter + ' ✕'"></button>
+                                class="px-2 py-1 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-semibold inline-flex items-center gap-1"><span x-text="amountBandFilter"></span><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg></button>
                         <button type="button" x-show="devisBandFilter" @click="devisBandFilter = null"
-                                class="px-2 py-1 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 font-semibold" x-text="devisBandLabel(devisBandFilter) + ' ✕'"></button>
+                                class="px-2 py-1 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 font-semibold inline-flex items-center gap-1"><span x-text="devisBandLabel(devisBandFilter)"></span><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg></button>
                         <button type="button" x-show="discountBandFilter" @click="discountBandFilter = null"
-                                class="px-2 py-1 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-semibold" x-text="discountBandLabel(discountBandFilter) + ' ✕'"></button>
+                                class="px-2 py-1 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-semibold inline-flex items-center gap-1"><span x-text="discountBandLabel(discountBandFilter)"></span><svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"></use></svg></button>
                     </div>
                 </div>
 

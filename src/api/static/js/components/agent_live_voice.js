@@ -1884,17 +1884,43 @@
     await cleanupMediaAndWs({ resetSession: true, closePlayback: true });
   }
 
+  let lastSentProfileSlug = "";
+
+  function getActiveProfileSlug() {
+    const profSel = document.getElementById("bergag-agent-profile-select");
+    const selVal = profSel && profSel.value ? String(profSel.value).trim() : "";
+    if (selVal && selVal !== "all") return selVal;
+    const apiVal = (window.BergagAPI && typeof window.BergagAPI.getActiveProfile === "function")
+      ? String(window.BergagAPI.getActiveProfile("") || "").trim()
+      : "";
+    if (apiVal && apiVal !== "all") return apiVal;
+    return "";
+  }
+
+  function sendProfileChangeToWs(nextSlug) {
+    const slug = String(nextSlug || "").trim();
+    if (!slug || slug === "all" || slug === lastSentProfileSlug) return;
+    lastSentProfileSlug = slug;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ type: "profile_change", profile_slug: slug }));
+    } catch (_) {}
+  }
+
   function buildWsUrl() {
     const portalId = root.dataset.portalId || "";
     const lotSel = document.getElementById("bergag-agent-lot-select");
-    const profSel = document.getElementById("bergag-agent-profile-select");
     const params = new URLSearchParams();
     let pinnedPid = null;
     try { pinnedPid = sessionStorage.getItem("bergag_agent_pinned_portal_id"); } catch (_) {}
     const effPortalId = portalId || pinnedPid;
     if (effPortalId) params.set("portal_id", effPortalId);
     if (lotSel && lotSel.value) params.set("lot_num", lotSel.value);
-    if (profSel && profSel.value) params.set("profile", profSel.value);
+    const activeProf = getActiveProfileSlug();
+    if (activeProf) {
+      params.set("profile", activeProf);
+      lastSentProfileSlug = activeProf;
+    }
     if (activeThreadId) params.set("thread_id", activeThreadId);
     if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
     params.set("bin", "1");
@@ -2477,6 +2503,11 @@
       ws.send(JSON.stringify({ type: "page_context", page_ctx: decoded.slice(0, 500) }));
     } catch (_) {}
   });
+  window.addEventListener("bergag:profile-changed", (e) => {
+    const nextSlug = String((e && e.detail && e.detail.profile_slug) || "").trim();
+    if (!nextSlug || nextSlug === "all") return;
+    sendProfileChangeToWs(nextSlug);
+  });
   window.BergagAgentCopyConversation = copyConversation;
   window.BergagLiveVoice = {
     start: startSession,
@@ -2486,6 +2517,7 @@
     toggleMute,
     minimizeToDock,
     restoreFromDock,
+    setProfile: sendProfileChangeToWs,
     persistForNavigation: persistLiveCallForNavigation,
     isCallActive: () => isActive,
     isCallMuted: () => isMuted,
