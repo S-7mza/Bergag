@@ -42,6 +42,7 @@ from src.engine.agent.live_voice import (
     normalize_live_voice_model,
     normalize_live_voice_name,
     normalize_transcript_chunk,
+    resolve_greeting_profile,
     resolve_requested_voice,
     strip_asr_noise_tokens,
 )
@@ -621,11 +622,22 @@ async def _load_recent_thread_context(
     tenant_id: uuid.UUID,
     thread_id: Optional[uuid.UUID],
     is_platform_admin: bool,
+    user_id: Optional[uuid.UUID] = None,
     limit: int = 6,
-) -> Optional[str]:
-    """Load the last N messages from `AgentThread` so Voice remembers prior Text/Voice turns."""
+) -> tuple[Optional[str], Dict[str, Any]]:
+    """Load recent `AgentMessage` context + lightweight greeting metadata from the same DB session."""
+    meta: Dict[str, Any] = {
+        "msg_count": 0,
+        "has_prior_threads": False,
+        "last_msg_at": None,
+        "last_status": None,
+        "last_lang": "",
+        "last_excerpt": "",
+        "last_topic_hint": None,
+        "had_recent_error": False,
+    }
     if thread_id is None:
-        return None
+        return None, meta
     try:
         async with tenant_db_session(tenant_id=tenant_id, is_platform_admin=is_platform_admin) as sess:
             rows = (
@@ -635,7 +647,7 @@ async def _load_recent_thread_context(
                         .where(
                             AgentMessage.thread_id == thread_id,
                             AgentMessage.tenant_id == tenant_id,
-                            AgentMessage.status.in_(("done", "cancelled")),
+                            AgentMessage.status.in_(("done", "cancelled", "error")),
                         )
                         .order_by(desc(AgentMessage.created_at))
                         .limit(limit)
@@ -643,20 +655,70 @@ async def _load_recent_thread_context(
                     timeout=1.5,
                 )
             ).scalars().all()
+            thread_row = await asyncio.wait_for(
+                sess.scalar(
+                    select(AgentThread).where(
+                        AgentThread.id == thread_id,
+                        AgentThread.tenant_id == tenant_id,
+                    )
+                ),
+                timeout=0.8,
+            )
+            if user_id is not None:
+                other_tid = await asyncio.wait_for(
+                    sess.scalar(
+                        select(AgentThread.id)
+                        .where(
+                            AgentThread.tenant_id == tenant_id,
+                            AgentThread.user_id == user_id,
+                            AgentThread.id != thread_id,
+                            AgentThread.deleted_at.is_(None),
+                        )
+                        .limit(1)
+                    ),
+                    timeout=0.8,
+                )
+                meta["has_prior_threads"] = other_tid is not None
+        if thread_row is not None:
+            rolling = " ".join(str(getattr(thread_row, "rolling_summary", "") or "").split())
+            title = " ".join(str(getattr(thread_row, "title", "") or "").split())
+            if rolling:
+                meta["last_topic_hint"] = rolling[:90]
+            elif title and title.lower() not in ("nouvelle conversation", "new conversation", "session vocale"):
+                meta["last_topic_hint"] = title[:70]
         if not rows:
-            return None
+            return None, meta
+        # Track newest message timestamp/status even if it was cancelled or errored.
+        newest = rows[0]
+        newest_at = getattr(newest, "created_at", None)
+        if newest_at is not None:
+            meta["last_msg_at"] = newest_at.isoformat()
+        meta["last_status"] = str(getattr(newest, "status", "") or "").lower()
+        meta["had_recent_error"] = meta["last_status"] == "error"
+
         lines: List[str] = []
+        user_texts: List[str] = []
         for r in reversed(rows):
             txt = " ".join(str(r.content or "").split())
             if not txt or txt.startswith("[Session vocale]"):
                 continue
+            if getattr(r, "status", "") == "error":
+                continue
             role_lbl = "USER" if r.role == "user" else "ASSISTANT"
             lines.append(f"{role_lbl}: {txt[:220]}")
+            if r.role == "user":
+                user_texts.append(txt[:220])
+        meta["msg_count"] = len(lines)
+        if user_texts:
+            meta["last_excerpt"] = " ".join(user_texts[-3:])[:400]
+            meta["last_lang"] = detect_live_turn_language(" ".join(user_texts[-3:]), fallback="fr")
+            if not meta["last_topic_hint"]:
+                meta["last_topic_hint"] = user_texts[-1][:64]
         if not lines:
-            return None
-        return "\n".join(lines)[:1500]
+            return None, meta
+        return "\n".join(lines)[:1500], meta
     except Exception:
-        return None
+        return None, meta
 
 
 @router.websocket("/ws/agent/live")
@@ -779,7 +841,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         radar_preload_snap,
         offer_preload_snap,
         profile_card_snap,
-        recent_history_snap,
+        recent_history_res,
     ) = await asyncio.gather(
         _preload_radar_voice_snapshot(
             radar_context=radar_context,
@@ -812,9 +874,19 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             tenant_id=tenant_id,
             thread_id=thread_id,
             is_platform_admin=is_super,
+            user_id=user_id,
             limit=6,
         ),
     )
+    recent_history_snap, recent_history_meta = recent_history_res if isinstance(recent_history_res, tuple) else (None, {})
+    offer_meta_for_greeting: Optional[Dict[str, Any]] = None
+    if offer_preload_snap:
+        try:
+            _parsed_offer = json.loads(offer_preload_snap)
+            if isinstance(_parsed_offer, dict) and isinstance(_parsed_offer.get("offer"), dict):
+                offer_meta_for_greeting = _parsed_offer["offer"]
+        except Exception:
+            offer_meta_for_greeting = None
     system_prompt = build_live_voice_system_prompt(
         portal_id=portal_id,
         lot_num=lot_num,
@@ -1091,9 +1163,31 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                 "total_to_ready_ms": round((t_genai_ready - t_ws_start) * 1000.0, 1),
             }
             greeting_expected = bool(voice_switched or should_greet)
+            greeting_profile_obj: Optional[Dict[str, Any]] = None
+            if should_greet and not voice_switched:
+                try:
+                    from zoneinfo import ZoneInfo
+                    now_casa = datetime.now(ZoneInfo("Africa/Casablanca"))
+                except Exception:
+                    now_casa = datetime.now(timezone.utc)
+                greeting_profile_obj = resolve_greeting_profile(
+                    portal_id=portal_id,
+                    full_name=getattr(user, "full_name", None),
+                    lang_hint=voice_switch_lang,
+                    radar_context=radar_context,
+                    offer_snapshot=offer_meta_for_greeting,
+                    history_meta=recent_history_meta,
+                    now_casa=now_casa,
+                    variant_seed=thread_id,
+                )
             logger.info(
-                "[LiveVoice] session_ready model=%s voice=%s greet=%s timings=%s",
-                live_model, live_voice, greeting_expected, handshake_timings,
+                "[LiveVoice] session_ready model=%s voice=%s greet=%s style=%s lang=%s timings=%s",
+                live_model,
+                live_voice,
+                greeting_expected,
+                (greeting_profile_obj or {}).get("style_id") or ("voice_switch" if voice_switched else "none"),
+                (greeting_profile_obj or {}).get("lang") or "",
+                handshake_timings,
             )
             await websocket.send_json({
                 "type": "session_ready",
@@ -1116,8 +1210,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             if voice_switched:
                 confirm_hint = (
                     f"[SYSTEM EVENT: The user just switched the voice to '{live_voice}'. "
-                    "Respond immediately in ONE short natural sentence confirming the voice change "
-                    "and ask how you can help. Use the same language as the conversation "
+                    "Respond immediately in ONE short respectful sentence (French vouvoiement « vous » or polite Moroccan Darija) "
+                    "confirming the voice change and asking how you may continue. Use the same language as the conversation "
                     + (f"({voice_switch_lang})" if voice_switch_lang else "(French or Darija if spoken earlier)")
                     + ". Do NOT call any tool and do NOT summarize the active offer.]"
                 )
@@ -1132,16 +1226,12 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                     greeting_in_flight = False
                     logger.debug("[LiveVoice] voice-switch greeting failed: %s", type(exc).__name__)
             elif should_greet:
-                try:
-                    from zoneinfo import ZoneInfo
-                    hour_casa = datetime.now(ZoneInfo("Africa/Casablanca")).hour
-                except Exception:
-                    hour_casa = datetime.now(timezone.utc).hour
                 greet_hint = build_opening_greeting_prompt(
                     portal_id=portal_id,
-                    hour_casa=hour_casa,
+                    hour_casa=(greeting_profile_obj or {}).get("hour_casa", 12),
                     lang_hint=voice_switch_lang,
                     radar_context=radar_context,
+                    greeting_profile=greeting_profile_obj,
                 )
                 try:
                     greeting_in_flight = True

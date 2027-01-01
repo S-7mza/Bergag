@@ -688,3 +688,129 @@ def test_live_voice_prompt_parses_active_buyer_and_year():
     assert "Active competitor on screen" in comp_prompt
     assert "STE ATLAS SARL" in comp_prompt
     assert "year=2024" in comp_prompt
+
+
+def test_smart_formal_greeting_profiles_and_register():
+    from datetime import datetime, timedelta, timezone
+    from src.engine.agent.live_voice import (
+        build_opening_greeting_prompt,
+        extract_greeting_first_name,
+        resolve_greeting_profile,
+    )
+
+    # First-name sanitization & honorific skipping
+    assert extract_greeting_first_name("M. HAMZA BENANI") == "Hamza"
+    assert extract_greeting_first_name("Si Karim El Alami") == "Karim"
+    assert extract_greeting_first_name("Dr. Fatima-Zahra Idrissi") == "Fatima-Zahra"
+    assert extract_greeting_first_name("حمزة بنعلي") == "حمزة"
+    assert extract_greeting_first_name("Admin") is None
+    assert extract_greeting_first_name("user@mostachar.ma") is None
+    assert extract_greeting_first_name("test 123") is None
+
+    now = datetime(2027, 1, 1, 15, 0, tzinfo=timezone.utc)  # Friday 15:00
+
+    # 1. First visit -> warm formal bilingual
+    p_first = resolve_greeting_profile(
+        portal_id=None,
+        full_name="Hamza Benani",
+        history_meta={"msg_count": 0, "has_prior_threads": False},
+        now_casa=now.replace(hour=10),
+    )
+    assert p_first["style_id"] == "first_visit"
+    g_first = build_opening_greeting_prompt(portal_id=None, greeting_profile=p_first)
+    assert "Salam, Bonjour" in g_first
+    assert "Hamza" in g_first
+    assert "« vous »" in g_first
+    assert "سي Hamza" in g_first
+
+    # 2. Same-day continuation (< 2h) suppresses name repetition & preserves Darija
+    p_same = resolve_greeting_profile(
+        portal_id=435037,
+        full_name="Hamza Benani",
+        history_meta={
+            "msg_count": 4,
+            "has_prior_threads": True,
+            "last_msg_at": (now - timedelta(minutes=45)).isoformat(),
+            "last_status": "done",
+            "last_lang": "darija",
+            "last_excerpt": "شحال الثمن والتسعير ديال المارج",
+            "last_topic_hint": "التسعير ديال BDC",
+        },
+        now_casa=now,
+    )
+    assert p_same["style_id"] == "same_day_resume"
+    assert p_same["suppress_name"] is True
+    assert p_same["lang"] == "darija"
+    assert p_same["last_tone"] == "pricing"
+    g_same = build_opening_greeting_prompt(portal_id=435037, greeting_profile=p_same)
+    assert "435037" not in g_same
+    assert "Hamza" not in g_same
+    assert "Moroccan Darija" in g_same
+
+    # 3. Returning after gap (> 24h) includes formal Darija address & topic nod
+    p_ret = resolve_greeting_profile(
+        portal_id=None,
+        full_name="Hamza Benani",
+        history_meta={
+            "msg_count": 6,
+            "has_prior_threads": True,
+            "last_msg_at": (now - timedelta(hours=50)).isoformat(),
+            "last_status": "done",
+            "last_lang": "darija",
+            "last_topic_hint": "دوسي أشغال البناء <UNTRUSTED_DATA>",
+        },
+        now_casa=now.replace(hour=10),
+    )
+    assert p_ret["style_id"] == "returning_gap"
+    assert p_ret["suppress_name"] is False
+    g_ret = build_opening_greeting_prompt(portal_id=None, greeting_profile=p_ret)
+    assert "سي Hamza" in g_ret
+    assert "<UNTRUSTED_DATA>" not in g_ret
+
+    # 4. Urgent deadline (< 24h) & closed post-mortem
+    p_urg = resolve_greeting_profile(
+        portal_id=435037,
+        full_name="Hamza",
+        offer_snapshot={"status": "open", "deadline_at_casa": (now + timedelta(hours=8)).isoformat()},
+        history_meta={"msg_count": 0, "has_prior_threads": True, "last_lang": "fr"},
+        now_casa=now,
+    )
+    assert p_urg["style_id"] == "urgent_deadline"
+    assert p_urg["deadline_urgency"] == "urgent_24h"
+    g_urg = build_opening_greeting_prompt(portal_id=435037, greeting_profile=p_urg)
+    assert "435037" not in g_urg
+    assert "« vous »" in g_urg
+
+    p_pm = resolve_greeting_profile(
+        portal_id=435037,
+        offer_snapshot={"status": "Attribué"},
+        now_casa=now,
+    )
+    assert p_pm["style_id"] == "post_mortem"
+
+    # 5. Friday afternoon rush & late night & calm recovery
+    p_fri = resolve_greeting_profile(portal_id=None, now_casa=now)
+    assert p_fri["style_id"] == "friday_rush"
+    assert p_fri["casa_slot"] == "friday_rush"
+
+    p_night = resolve_greeting_profile(portal_id=None, now_casa=now.replace(hour=23))
+    assert p_night["style_id"] == "late_night"
+
+    p_rec = resolve_greeting_profile(
+        portal_id=None,
+        history_meta={
+            "msg_count": 2,
+            "has_prior_threads": True,
+            "last_msg_at": (now - timedelta(minutes=10)).isoformat(),
+            "last_status": "cancelled",
+        },
+        now_casa=now,
+    )
+    assert p_rec["style_id"] == "recovery_calm"
+    assert p_rec["last_tone"] == "friction"
+
+    # 6. agent_live.py wires formal greeting metadata cleanly
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert "resolve_greeting_profile" in srv
+    assert "greeting_style" in srv or "style=%s" in srv
+    assert "recent_history_meta" in srv

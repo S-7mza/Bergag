@@ -12,6 +12,8 @@ Security & cost invariants:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import hashlib
 import inspect
 import logging
 import re
@@ -142,40 +144,424 @@ def normalize_transcript_chunk(existing: str, chunk: str) -> str:
     return left + right
 
 
+_GREETING_SKIP_NAMES = frozenset({
+    "admin", "administrateur", "administrator", "test", "tester", "user",
+    "utilisateur", "demo", "support", "contact", "info", "bergag", "mostachar",
+    "guest", "invite", "invité", "client", "owner", "root", "superadmin",
+    "manager", "direction", "equipe", "équipe", "service",
+})
+_GREETING_HONORIFICS = frozenset({
+    "m", "m.", "mr", "mr.", "mme", "mme.", "mlle", "mlle.", "dr", "dr.",
+    "pr", "pr.", "si", "sidi", "lalla", "لالة", "سي", "سيدي", "الأستاذ", "استاذ",
+})
+_CLOSED_OFFER_STATUSES = frozenset({
+    "closed", "cloture", "clôturé", "cloturee", "clôturée", "attribue", "attribué",
+    "attribuee", "attribuée", "annule", "annulé", "annulee", "annulée",
+    "retire", "retiré", "retiree", "retirée", "infructueux", "infructueuse", "archive", "archivé",
+})
+_PRICING_TONE_WORDS = (
+    "annexe a", "bpde", "bordereau", "marge", "prix", "chiffrage", "caution",
+    "estimation", "tva", "ttc", "ht", "devis", "تسعير", "ثمن", "هامش", "كوسيون",
+)
+_EXPLORE_TONE_WORDS = (
+    "cherch", "filtr", "liste", "dernier", "nouve", "secteur", "bdc", "ao",
+    "نقلب", "لايحة", "لائحة", "جديد", "قطاع", "عروض",
+)
+
+
+def extract_greeting_first_name(full_name: Optional[str]) -> Optional[str]:
+    """Extract a clean first name for spoken greetings, skipping honorifics and placeholders."""
+    raw = str(full_name or "").strip()
+    if not raw or "@" in raw:
+        return None
+    parts = [p.strip(" ,;:/|()[]{}\"'") for p in re.split(r"[\s,]+", raw) if p.strip()]
+    idx = 0
+    while idx < len(parts) and parts[idx].lower() in _GREETING_HONORIFICS:
+        idx += 1
+    if idx >= len(parts):
+        return None
+    tok = parts[idx]
+    if len(tok) < 2 or len(tok) > 28 or any(ch.isdigit() for ch in tok):
+        return None
+    if tok.lower() in _GREETING_SKIP_NAMES:
+        return None
+    has_ar = any("\u0600" <= ch <= "\u06FF" for ch in tok)
+    if has_ar:
+        return tok
+    return "-".join(seg.capitalize() for seg in tok.split("-") if seg)
+
+
+def _to_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _parse_hours_until_deadline(raw_deadline: Any, now_casa: datetime) -> Optional[float]:
+    if not raw_deadline:
+        return None
+    s = str(raw_deadline).strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except Exception:
+        m = re.match(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", s)
+        if not m:
+            return None
+        hhmm = m.group(2) or "12:00"
+        try:
+            dt = datetime.fromisoformat(f"{m.group(1)}T{hhmm}:00")
+        except Exception:
+            return None
+    if dt.tzinfo is None and now_casa.tzinfo is not None:
+        dt = dt.replace(tzinfo=now_casa.tzinfo)
+    try:
+        return (dt.astimezone(timezone.utc) - now_casa.astimezone(timezone.utc)).total_seconds() / 3600.0
+    except Exception:
+        return None
+
+
+def _sanitize_topic_hint(raw: Optional[str], max_len: int = 48) -> Optional[str]:
+    clean = " ".join(str(raw or "").split())
+    if not clean:
+        return None
+    clean = _escape_untrusted_for_live(clean)
+    if len(clean) > max_len:
+        clean = clean[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+    return clean or None
+
+
+def resolve_greeting_profile(
+    *,
+    portal_id: Optional[int],
+    hour_casa: int = 12,
+    minute_casa: int = 0,
+    weekday_casa: Optional[int] = None,
+    full_name: Optional[str] = None,
+    lang_hint: str = "",
+    radar_context: Optional[Dict[str, Any]] = None,
+    offer_snapshot: Optional[Dict[str, Any]] = None,
+    history_meta: Optional[Dict[str, Any]] = None,
+    now_casa: Optional[datetime] = None,
+    variant_seed: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Compute a contextual, respectful greeting profile from user, thread, tender, and Casablanca clock."""
+    if now_casa is not None:
+        eff_hour = int(now_casa.hour)
+        eff_min = int(now_casa.minute)
+        eff_weekday = int(now_casa.weekday())
+        now_utc = _to_utc(now_casa)
+    else:
+        eff_hour = max(0, min(23, int(hour_casa)))
+        eff_min = max(0, min(59, int(minute_casa)))
+        eff_weekday = int(weekday_casa) if weekday_casa is not None else 0
+        now_utc = None
+
+    hm = history_meta if isinstance(history_meta, dict) else {}
+    offer = offer_snapshot if isinstance(offer_snapshot, dict) else {}
+    rc = radar_context if isinstance(radar_context, dict) else {}
+
+    # Language priority: explicit switch hint -> inferred from last user turns -> "" (bilingual formal welcome)
+    raw_lang = str(lang_hint or hm.get("last_lang") or "").strip().lower()
+    if raw_lang in ("darija", "ar", "ar-ma"):
+        lang = "darija"
+    elif raw_lang.startswith("en"):
+        lang = "en"
+    elif raw_lang.startswith("fr"):
+        lang = "fr"
+    else:
+        lang = ""
+
+    # Time delta from the last message on the active thread
+    hours_since_last: Optional[float] = None
+    raw_last_at = hm.get("last_msg_at")
+    if isinstance(raw_last_at, str) and raw_last_at.strip():
+        try:
+            raw_last_at = datetime.fromisoformat(raw_last_at.replace("Z", "+00:00"))
+        except Exception:
+            raw_last_at = None
+    if isinstance(raw_last_at, datetime) and now_utc is not None:
+        last_utc = _to_utc(raw_last_at)
+        if last_utc is not None:
+            hours_since_last = max(0.0, (now_utc - last_utc).total_seconds() / 3600.0)
+
+    first_name = extract_greeting_first_name(full_name)
+    # Don't repeat the user's name back-to-back within 2 hours on the same thread.
+    suppress_name = bool(hours_since_last is not None and hours_since_last < 2.0)
+
+    # Offer urgency check from preloaded snapshot (no DB call)
+    deadline_urgency: Optional[str] = None
+    status_low = str(offer.get("status") or "").strip().lower()
+    if status_low and any(k in status_low for k in _CLOSED_OFFER_STATUSES):
+        deadline_urgency = "closed"
+    elif now_casa is not None:
+        hrs_left = _parse_hours_until_deadline(offer.get("deadline_at_casa"), now_casa)
+        if hrs_left is not None:
+            if hrs_left < 0:
+                deadline_urgency = "closed"
+            elif hrs_left <= 24.0:
+                deadline_urgency = "urgent_24h"
+            elif hrs_left <= 72.0:
+                deadline_urgency = "soon_72h"
+
+    # Casablanca work rhythm slot
+    t_float = eff_hour + (eff_min / 60.0)
+    if weekday_casa is not None or now_casa is not None:
+        if eff_weekday in (5, 6):
+            casa_slot = "weekend"
+        elif eff_weekday == 4 and 13.5 <= t_float < 18.0:
+            casa_slot = "friday_rush"
+        elif eff_hour >= 22 or eff_hour < 5:
+            casa_slot = "late_night"
+        elif 5 <= eff_hour < 12:
+            casa_slot = "morning"
+        elif 12 <= eff_hour < 18:
+            casa_slot = "afternoon"
+        else:
+            casa_slot = "evening"
+    else:
+        if eff_hour >= 22 or eff_hour < 5:
+            casa_slot = "late_night"
+        elif 5 <= eff_hour < 12:
+            casa_slot = "morning"
+        elif 12 <= eff_hour < 18:
+            casa_slot = "afternoon"
+        else:
+            casa_slot = "evening"
+
+    # Conversation tone from last thread messages
+    last_status = str(hm.get("last_status") or "").strip().lower()
+    last_excerpt_low = str(hm.get("last_excerpt") or "").lower()
+    if last_status == "cancelled" or hm.get("had_recent_error"):
+        last_tone = "friction"
+    elif any(k in last_excerpt_low for k in _PRICING_TONE_WORDS):
+        last_tone = "pricing"
+    elif any(k in last_excerpt_low for k in _EXPLORE_TONE_WORDS):
+        last_tone = "exploration"
+    else:
+        last_tone = "neutral"
+
+    has_messages = bool(hm.get("msg_count", 0) > 0)
+    has_prior_threads = bool(hm.get("has_prior_threads", False))
+    rc_entity = rc.get("entity_name")
+    rc_kind = rc.get("page_kind")
+    rc_year = rc.get("year")
+
+    # Select highest-signal situational style
+    if last_tone == "friction" and (hours_since_last is None or hours_since_last < 12.0):
+        style_id = "recovery_calm"
+    elif portal_id is not None and deadline_urgency == "urgent_24h":
+        style_id = "urgent_deadline"
+    elif portal_id is not None and deadline_urgency == "closed":
+        style_id = "post_mortem"
+    elif rc_entity and rc_kind in ("radar_buyer", "radar_competitor"):
+        style_id = "radar_focus"
+    elif hours_since_last is not None and hours_since_last < 3.0 and has_messages:
+        style_id = "same_day_resume"
+    elif hours_since_last is not None and hours_since_last >= 24.0 and has_messages:
+        style_id = "returning_gap"
+    elif casa_slot == "friday_rush":
+        style_id = "friday_rush"
+    elif casa_slot == "late_night":
+        style_id = "late_night"
+    elif hm and not has_messages and not has_prior_threads:
+        style_id = "first_visit"
+    else:
+        style_id = "standard_contextual"
+
+    seed_raw = f"{variant_seed or ''}:{style_id}:{eff_weekday}:{eff_hour}"
+    variant_idx = int(hashlib.sha256(seed_raw.encode("utf-8")).hexdigest()[:8], 16) % 3
+
+    return {
+        "style_id": style_id,
+        "lang": lang,
+        "first_name": first_name,
+        "suppress_name": suppress_name,
+        "hour_casa": eff_hour,
+        "casa_slot": casa_slot,
+        "hours_since_last": round(hours_since_last, 2) if hours_since_last is not None else None,
+        "last_tone": last_tone,
+        "deadline_urgency": deadline_urgency,
+        "deadline_at_casa": str(offer.get("deadline_at_casa") or "")[:32] or None,
+        "topic_hint": _sanitize_topic_hint(hm.get("last_topic_hint")),
+        "rc_entity": _sanitize_topic_hint(rc_entity, 60) if rc_entity else None,
+        "rc_kind": rc_kind,
+        "rc_year": rc_year,
+        "portal_id_present": portal_id is not None,
+        "variant_idx": variant_idx,
+    }
+
+
+_STYLE_OPENING_CUES: Dict[str, Tuple[str, str, str]] = {
+    "first_visit": (
+        "Warm, composed welcome inviting the user to speak Darija, Arabic, French, or English and pick a starting point.",
+        "Polite, reassuring welcome briefly stating you can assist on BDC, AO, pricing, or Radar in their preferred language.",
+        "Courteous executive welcome inviting them to state their first priority right away.",
+    ),
+    "same_day_resume": (
+        "Seamless continuation (do NOT re-introduce yourself): acknowledge their quick return and offer to pick up the active thread.",
+        "Natural follow-up without re-greeting from scratch; ask calmly whether to continue the previous point.",
+        "Concise collegial check-in ready to continue right where you left off.",
+    ),
+    "returning_gap": (
+        "Warm respectful welcome back acknowledging the previous topic briefly, asking whether to resume it or open a new dossier.",
+        "Courteous return greeting inviting them to continue the earlier subject or explore new tenders.",
+        "Composed welcome back offering to revisit the prior analysis or move on to a new priority.",
+    ),
+    "urgent_deadline": (
+        "Crisp executive urgency: flag that this dossier closes within 24 hours and offer to check blocking points immediately.",
+        "Focused, calm alert: mention the closing window is very short and offer a fast final checklist review.",
+        "Direct priority opening: remind them the deadline is imminent and propose tackling critical points first.",
+    ),
+    "post_mortem": (
+        "Calm, analytical opening noting the tender is already closed/awarded and offering a post-mortem or competitor/price gap review.",
+        "Composed review tone: point out the consultation is concluded and ask if they wish to debrief the outcome or award price.",
+        "Measured analytical opener offering to dissect the final result and market benchmark.",
+    ),
+    "radar_focus": (
+        "Sharp advisor tone focused on the Radar entity on screen: offer to examine awarding patterns, top winners, or recent contracts.",
+        "Executive briefing opener centered on the displayed entity: ask whether to review volume/budget trends or recurring competitors.",
+        "Concise strategist opener centered on this entity, inviting them to choose the angle of analysis.",
+    ),
+    "friday_rush": (
+        "Warm Moroccan Friday rhythm (slightly formal): wish them a good Friday and offer to secure priority BDCs before the weekend.",
+        "Composed, energetic Friday afternoon opener inviting them to lock in any pending consultation before end of day.",
+        "Polite end-of-week opener offering to clear urgent items ahead of the weekend.",
+    ),
+    "late_night": (
+        "Quiet, respectful evening/night demeanor: acknowledge the late hour subtly and offer to go straight to the essential point.",
+        "Calm, considerate tone suited to late-night preparation; concise and direct.",
+        "Understated, supportive opener focused strictly on efficiency.",
+    ),
+    "recovery_calm": (
+        "Ultra-short, calm, reassuring opener: confirm you are right there listening and ready to proceed cleanly.",
+        "Brief composed apology-free readiness cue: let them know you are listening and ready when they are.",
+        "Minimal steady opener signaling full readiness with zero extra fluff.",
+    ),
+    "standard_contextual": (
+        "Warm, composed advisory opening tailored to the active screen and time of day.",
+        "Respectful, executive opening inviting them to state how you may assist.",
+        "Polite, concise opener focused on Moroccan public procurement priorities today.",
+    ),
+}
+
+
 def build_opening_greeting_prompt(
     *,
     portal_id: Optional[int],
     hour_casa: int = 12,
     lang_hint: str = "",
     radar_context: Optional[Dict[str, Any]] = None,
+    greeting_profile: Optional[Dict[str, Any]] = None,
+    full_name: Optional[str] = None,
+    offer_snapshot: Optional[Dict[str, Any]] = None,
+    history_meta: Optional[Dict[str, Any]] = None,
+    now_casa: Optional[datetime] = None,
+    variant_seed: Optional[Any] = None,
 ) -> str:
-    """Build a concise opening-greeting directive using Casablanca time of day."""
-    salutation = "Bonjour" if 5 <= int(hour_casa) < 18 else "Bonsoir"
-    rc_entity = (radar_context or {}).get("entity_name") if isinstance(radar_context, dict) else None
-    rc_kind = (radar_context or {}).get("page_kind") if isinstance(radar_context, dict) else None
-    rc_year = (radar_context or {}).get("year") if isinstance(radar_context, dict) else None
+    """Build a concise, slightly formal Moroccan opening-greeting directive."""
+    prof = (
+        greeting_profile
+        if isinstance(greeting_profile, dict) and greeting_profile.get("style_id")
+        else resolve_greeting_profile(
+            portal_id=portal_id,
+            hour_casa=hour_casa,
+            full_name=full_name,
+            lang_hint=lang_hint,
+            radar_context=radar_context,
+            offer_snapshot=offer_snapshot,
+            history_meta=history_meta,
+            now_casa=now_casa,
+            variant_seed=variant_seed,
+        )
+    )
+    eff_hour = int(prof.get("hour_casa", hour_casa))
+    salutation = "Bonjour" if 5 <= eff_hour < 18 else "Bonsoir"
+    style_id = str(prof.get("style_id") or "standard_contextual")
+    lang = str(prof.get("lang") or "")
+    first_name = prof.get("first_name")
+    suppress_name = bool(prof.get("suppress_name"))
+    last_tone = str(prof.get("last_tone") or "neutral")
+    topic_hint = prof.get("topic_hint")
+    rc_entity = prof.get("rc_entity")
+    rc_kind = prof.get("rc_kind")
+    rc_year = prof.get("rc_year")
+    variant_idx = int(prof.get("variant_idx") or 0) % 3
+
+    cues = _STYLE_OPENING_CUES.get(style_id, _STYLE_OPENING_CUES["standard_contextual"])
+    style_cue = cues[variant_idx]
+
+    # Context clause (never leak numeric portal_id)
     if rc_entity and rc_kind == "radar_buyer":
         yr_note = f" (année {rc_year})" if rc_year else ""
-        offer_clause = (
-            f"Ask briefly how you can help analyze buyer « {rc_entity} »{yr_note}"
-            + (" alongside the pinned offer." if portal_id is not None else ".")
+        context_clause = (
+            f"Reference buyer « {rc_entity} »{yr_note}"
+            + (" alongside the active tender." if portal_id is not None else ".")
         )
     elif rc_entity and rc_kind == "radar_competitor":
         yr_note = f" (année {rc_year})" if rc_year else ""
-        offer_clause = f"Ask briefly how you can help analyze competitor « {rc_entity} »{yr_note}."
+        context_clause = f"Reference competitor « {rc_entity} »{yr_note}."
+    elif style_id == "urgent_deadline" and prof.get("deadline_at_casa"):
+        context_clause = f"This active tender closes soon ({prof['deadline_at_casa']}); do NOT read portal_id aloud."
+    elif style_id in ("returning_gap", "same_day_resume") and topic_hint:
+        context_clause = f"Optional brief nod to prior topic « {topic_hint} » (paraphrase naturally, do NOT quote verbatim)."
     elif portal_id is not None:
-        offer_clause = "Ask briefly how you can help with this active tender (do NOT read the numeric portal_id aloud and do NOT summarize the offer yet)."
+        context_clause = "Focus on the active tender on screen (do NOT read numeric portal_id aloud and do NOT summarize the whole offer yet)."
     else:
-        offer_clause = "Ask briefly how you can help with Moroccan public procurement today."
-    lang_clause = (
-        f"Preferred register: {lang_hint}."
-        if lang_hint
-        else "Use a warm natural bilingual opening like 'Salam, " + salutation + " !' so the user knows they can speak Darija, Arabic, French, or English."
-    )
+        context_clause = "General Moroccan public procurement session."
+
+    # Tone carryover nuance from last conversation
+    tone_note = {
+        "pricing": "Carry a crisp, structured financial-advisor tone (zero small talk).",
+        "exploration": "Carry a light, proactive advisor tone.",
+        "friction": "Carry a calm, patient, reassuring tone.",
+    }.get(last_tone, "")
+
+    # Slightly more formal Moroccan register + name discipline
+    if first_name and not suppress_name:
+        if lang == "darija":
+            name_rule = (
+                f"Address the user respectfully as « سي {first_name} » "
+                f"(or « لالة {first_name} » if clearly feminine; otherwise polite neutral {first_name}), "
+                "using respectful Moroccan Darija (e.g. « تفضل », « واش نراجعو », « كيف نقدر نعاونكم »)."
+            )
+        elif lang == "en":
+            name_rule = f"Address the user politely by first name ({first_name}) in a composed executive tone."
+        else:
+            name_rule = (
+                f"Use polite French vouvoiement (« vous » — NEVER « tu ») and address the user warmly as {first_name} "
+                f"(e.g. '{salutation} {first_name}' or 'Rebonjour {first_name}'); if speaking Darija, use respectful « سي {first_name} » "
+                "(or « لالة {first_name} » if clearly feminine)."
+            )
+    else:
+        if lang == "darija":
+            name_rule = "Use respectful Moroccan Darija without repeating a name (polite phrasing: « تفضل », « واش نكملو »)."
+        elif lang == "en":
+            name_rule = "Use polite, executive English without repeating a name."
+        else:
+            name_rule = "Use polite French vouvoiement (« vous » — NEVER « tu ») without repeating a name."
+
+    if lang == "darija":
+        lang_clause = "Language: Moroccan Darija (Arabic script), natural and respectful — no French filler sentence."
+    elif lang == "fr":
+        lang_clause = f"Language: natural formal French starting politely with '{salutation}' (or 'Rebonjour' if returning today; 'Bon vendredi' on Friday afternoon)."
+    elif lang == "en":
+        lang_clause = "Language: concise polite English."
+    else:
+        lang_clause = (
+            f"Language: warm formal bilingual opener starting with 'Salam, {salutation} !' "
+            "so the user knows they can speak Darija, Arabic, French, or English."
+        )
+
+    extras = " ".join(x for x in (style_cue, context_clause, tone_note, name_rule, lang_clause) if x)
     return (
-        f"[SYSTEM EVENT: Voice session just started (local time {int(hour_casa):02d}h in Morocco). "
-        f"Greet the user immediately in ONE short warm sentence starting with 'Salam' and '{salutation}' (or 'Hello'). "
-        f"{offer_clause} {lang_clause} Do NOT call any tool.]"
+        f"[SYSTEM EVENT: Voice session started (Morocco {eff_hour:02d}h, slot={prof.get('casa_slot')}, style={style_id}). "
+        f"Speak IMMEDIATELY in ONE crisp, respectful sentence (7–15 words max, ~2–3.5 seconds). "
+        f"{extras} "
+        "Avoid generic filler like 'Comment puis-je vous aider aujourd'hui ?'. Do NOT call any tool.]"
     )
 
 
