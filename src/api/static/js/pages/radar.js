@@ -1,6 +1,13 @@
 /**
  * Page controller for /radar (Buyer Art. 91 Spend Velocity & Competitor Intelligence).
  */
+function defaultRadarFiscalYear() {
+    const y = new Date().getFullYear();
+    // 2027 has just begun — default Acheteurs & Concurrents to full fiscal year 2026
+    // while keeping 2027 selectable in period and dossier year chips.
+    return y === 2027 ? 2026 : y;
+}
+
 function radarPage() {
     return {
         loadingRadar: false,
@@ -127,7 +134,7 @@ function radarPage() {
             keyword: '',
             buyer: '',
             nature: 'all',
-            period: `year_${new Date().getFullYear()}`,
+            period: `year_${defaultRadarFiscalYear()}`,
             buyerAlert: 'all',
             sourceType: 'bdc',
             sortBy: 'amount',
@@ -145,7 +152,7 @@ function radarPage() {
         selectedCompetitor: null,
         dossierOpen: false,
         competitorDossierLoading: false,
-        competitorYear: new Date().getFullYear(),
+        competitorYear: defaultRadarFiscalYear(),
         competitorAutoFallback: null,
         competitorSourceFilter: 'all',
         competitorNatureScope: 'all',
@@ -211,8 +218,8 @@ function radarPage() {
         selectedBuyer: null,
         buyerDossierOpen: false,
         buyerDossierLoading: false,
-        buyerDossierYear: new Date().getFullYear(),
-        buyerDashboardYear: new Date().getFullYear(),
+        buyerDossierYear: defaultRadarFiscalYear(),
+        buyerDashboardYear: defaultRadarFiscalYear(),
         buyerSubTab: 'winners',
         buyerOutcomeTab: 'awaiting',
         buyerSectorFilter: 'all',
@@ -505,7 +512,7 @@ function radarPage() {
 
         _buildRadarUrlParams() {
             const params = new URLSearchParams();
-            const curYear = new Date().getFullYear();
+            const curYear = defaultRadarFiscalYear();
             const kw = (this.radarFilters.keyword || this.oppFilters?.q || '').trim();
             if (kw) params.set('q', kw);
             if ((this.radarFilters.winner || '').trim()) params.set('winner', this.radarFilters.winner.trim());
@@ -706,7 +713,7 @@ function radarPage() {
                 this.radarFilters.period = periodRaw;
             } else {
                 this.oppFilters.window = 12;
-                this.radarFilters.period = periodRaw || `year_${new Date().getFullYear()}`;
+                this.radarFilters.period = periodRaw || `year_${defaultRadarFiscalYear()}`;
             }
             const lvlRaw = (params.get('level') || '').trim();
             this.oppFilters.level = ['segment', 'sector', 'category', 'region'].includes(lvlRaw) ? lvlRaw : 'segment';
@@ -740,8 +747,8 @@ function radarPage() {
                 this.mobileTab = 'market';
             }
 
-            // Restore Competitor 360 sub-filters (absent c_year defaults to current year; explicit 0 = all years)
-            const currentCalYear = new Date().getFullYear();
+            // Restore Competitor 360 sub-filters (absent c_year defaults to default fiscal year; explicit 0 = all years)
+            const currentCalYear = defaultRadarFiscalYear();
             const hasCompYear = params.has('c_year');
             const compYearRaw = params.get('c_year');
             let compYearVal = currentCalYear;
@@ -4042,7 +4049,7 @@ function radarPage() {
                 this.competitorYear = yearOverride;
                 if (!opts?.isAutoFallback) this.competitorAutoFallback = null;
             } else if (isDifferentCompany) {
-                this.competitorYear = new Date().getFullYear();
+                this.competitorYear = defaultRadarFiscalYear();
                 this.competitorAutoFallback = null;
             }
             if (natureOverride !== undefined) {
@@ -4248,7 +4255,7 @@ function radarPage() {
             }
             const isDifferentBuyer = (this.selectedBuyer?.buyer_name || '') !== cleanName;
             if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
-            else if (isDifferentBuyer) this.buyerDashboardYear = new Date().getFullYear();
+            else if (isDifferentBuyer) this.buyerDashboardYear = defaultRadarFiscalYear();
             this.selectedBuyer = { buyer_name: cleanName };
             this.syncUrl('push');
             const yr = this.buyerDashboardYear !== null && this.buyerDashboardYear !== undefined ? this.buyerDashboardYear : 0;

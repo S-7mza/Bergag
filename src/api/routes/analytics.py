@@ -1164,11 +1164,12 @@ async def prewarm_radar_analytics_caches(
             return None
 
     from datetime import datetime, timezone
-    cur_year = datetime.now(timezone.utc).year
+    raw_year = datetime.now(timezone.utc).year
+    cur_year = 2026 if raw_year == 2027 else raw_year
     for raw_st in source_types:
         st = "ao" if str(raw_st).lower() == "ao" else "bdc"
         comp_key = f"bergag:radar:e:{radar_epoch}:comp:v6:30:0::::{cur_year}::amount::0:{st}"
-        buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v6::::::0:amount:all:30:{st}"
+        buyers_key = f"bergag:radar:e:{radar_epoch}:buyers:v6:{cur_year}::::::0:amount:all:30:{st}"
         slots = [
             (
                 comp_key,
@@ -1181,7 +1182,7 @@ async def prewarm_radar_analytics_caches(
                 buyers_key,
                 list,
                 21600,
-                lambda s=st: buyer_radar.get_buyer_spending_velocity(alert_filter="all", limit=30, source_type=s),
+                lambda s=st, cy=cur_year: buyer_radar.get_buyer_spending_velocity(year=cy, alert_filter="all", limit=30, source_type=s),
                 None,
             ),
             (
