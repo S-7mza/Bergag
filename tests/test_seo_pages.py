@@ -254,5 +254,12 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
     assert "<loc>https://mostachar.ma/ar/guides/decret-2-22-431-marches-publics</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/dossier-administratif-technique-pieces</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/resultats-marches-publics</loc>" in sm
+    assert "<loc>https://mostachar.ma/guides/barometre-marches-publics-maroc</loc>" in sm
+
+    r_baro = client.get("/guides/barometre-marches-publics-maroc")
+    assert r_baro.status_code == 200
+    assert '"@type": "Dataset"' in r_baro.text or '"Dataset"' in r_baro.text
+    assert "https://mostachar.ma/guides/barometre-marches-publics-maroc" in r_baro.text
+    assert LEGAL_NOTICE in r_baro.text
 
 

@@ -18,6 +18,17 @@
     </p>
 </div>
 
+<section class="rounded-2xl bg-slate-900 text-white p-6 mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+    <div class="space-y-1">
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[11px] font-bold">Données en direct · Étude ouverte</span>
+        <h2 class="text-lg font-extrabold text-white">Baromètre des marchés publics au Maroc (BDC, AO &amp; prix attribués)</h2>
+        <p class="text-xs text-slate-300">Volumes ouverts, villes actives, concurrence moyenne et répartition par secteur — actualisés toutes les 6 heures.</p>
+    </div>
+    <a href="/guides/barometre-marches-publics-maroc" class="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors">
+        Ouvrir le baromètre →
+    </a>
+</section>
+
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-10">
     {% for g in guides %}
     <a href="/guides/{{ g.slug }}" class="group p-6 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 shadow-sm transition-all flex flex-col gap-3">

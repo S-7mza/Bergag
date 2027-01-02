@@ -1,0 +1,170 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<nav aria-label="Fil d'Ariane" class="text-xs text-slate-600 mb-6 flex items-center gap-2">
+    <a href="/" class="hover:underline">Accueil</a>
+    <span>/</span>
+    <a href="/guides" class="hover:underline">Guides</a>
+    <span>/</span>
+    <span class="font-semibold text-slate-900">Baromètre des marchés publics</span>
+</nav>
+
+<article class="space-y-10">
+    <header class="max-w-3xl space-y-4">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+            <span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">Étude ouverte · Données publiques</span>
+            <span class="text-slate-500">Actualisé le {{ stats.updated_at }} · Source : marchespublics.gov.ma</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">
+            Baromètre des marchés publics au Maroc : BDC, AO et prix attribués
+        </h1>
+        <p class="text-base sm:text-lg text-slate-700 leading-relaxed">
+            Aperçu agrégé et anonymisé des consultations ouvertes et des bons de commande attribués au Maroc, calculé à partir des avis publics suivis par Mostachar sur <strong>marchespublics.gov.ma</strong>.
+        </p>
+        <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 font-medium">
+            {{ legal_notice }}. Chiffres agrégés à caractère statistique, susceptibles d'évoluer selon les publications et rectificatifs officiels.
+        </div>
+    </header>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Consultations ouvertes</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-emerald-800 tabular-nums">{{ stats.open_total_fmt }}</div>
+            <div class="text-xs text-slate-600 tabular-nums">{{ stats.open_bdc_fmt }} BDC · {{ stats.open_ao_fmt }} AO</div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Attributions BDC analysées</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{{ stats.awards_count_fmt }}</div>
+            <div class="text-xs text-slate-600">Avis attribués avec montant &gt; 0</div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Montant moyen BDC</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{{ stats.avg_award_fmt }}</div>
+            <div class="text-xs text-slate-600">En dirhams TTC (indicatif)</div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Concurrence moyenne BDC</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{{ stats.avg_devis_fmt }}</div>
+            <div class="text-xs text-slate-600">Devis reçus par avis (si publié)</div>
+        </div>
+    </section>
+
+    <!-- Open share BDC vs AO visual bar -->
+    {% if stats.has_live_data and stats.open_total > 0 %}
+    <section class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xl font-extrabold text-slate-900">Répartition actuelle : Bons de commande (BDC) vs. Appels d'offres (AO)</h2>
+            <span class="text-xs font-bold text-slate-600 tabular-nums">{{ stats.bdc_share_pct }} % BDC · {{ stats.ao_share_pct }} % AO</span>
+        </div>
+        <div class="w-full h-5 rounded-full overflow-hidden flex bg-slate-100 border border-slate-200" role="img" aria-label="Répartition BDC {{ stats.bdc_share_pct }} pour cent et AO {{ stats.ao_share_pct }} pour cent">
+            <div class="h-full bg-emerald-500" style="width: {{ stats.bdc_share_pct }}%;"></div>
+            <div class="h-full bg-cyan-600" style="width: {{ stats.ao_share_pct }}%;"></div>
+        </div>
+        <div class="flex flex-wrap gap-5 text-xs text-slate-700 font-semibold">
+            <span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-emerald-500"></span>Bons de commande (Art. 91) : {{ stats.open_bdc_fmt }}</span>
+            <span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-cyan-600"></span>Appels d'offres (AO) : {{ stats.open_ao_fmt }}</span>
+        </div>
+        <p class="text-xs text-slate-600">Volume cumulé des attributions BDC indexées : <strong class="text-slate-900 tabular-nums">{{ stats.total_award_volume_fmt }}</strong>. Les montants historiques constituent un repère statistique avant toute soumission.</p>
+    </section>
+    {% endif %}
+
+    <!-- Top Cities + Top Sectors -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+            <h2 class="text-xl font-extrabold text-slate-900">Villes les plus actives (offres ouvertes)</h2>
+            {% if stats.top_cities %}
+            <div class="space-y-3">
+                {% for c in stats.top_cities %}
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between text-xs font-bold">
+                        <span class="text-slate-800">{{ c.city }}</span>
+                        <span class="text-slate-600 tabular-nums">{{ c.count }}</span>
+                    </div>
+                    <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full bg-emerald-500" style="width: {{ c.pct }}%;"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-sm text-slate-600">Les données par ville s'actualisent automatiquement depuis le portail officiel.</p>
+            {% endif %}
+        </div>
+
+        <div class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+            <h2 class="text-xl font-extrabold text-slate-900">Activité ouverte par secteur suivi</h2>
+            {% if stats.top_sectors %}
+            <div class="space-y-3">
+                {% for s in stats.top_sectors %}
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between text-xs font-bold gap-2">
+                        <a href="/secteurs/{{ s.slug }}" class="text-emerald-800 hover:underline truncate">{{ s.name }}</a>
+                        <span class="text-slate-600 tabular-nums shrink-0">{{ s.count }} ({{ s.bdc }} BDC · {{ s.ao }} AO)</span>
+                    </div>
+                    <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full bg-cyan-600" style="width: {{ s.pct }}%;"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-sm text-slate-600">Consultez directement les pages par secteur pour explorer les opportunités.</p>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- Methodology & Limitations -->
+    <section class="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
+        <h2 class="text-xl font-extrabold text-slate-900">Méthodologie, sources et limites</h2>
+        <ul class="list-disc ps-5 space-y-1.5 text-sm text-slate-700 leading-relaxed">
+            <li><strong>Source unique publique :</strong> données agrégées à partir des avis publics publiés sur le Portail Marocain des Marchés Publics (<code>marchespublics.gov.ma</code>). Aucune donnée privée d'entreprise cliente n'est exposée.</li>
+            <li><strong>Périmètre :</strong> les consultations comptabilisées correspondent aux avis actuellement ouverts/actifs dans l'index Mostachar ; les attributions BDC couvrent les enregistrements historiques attribués dont le montant TTC publié est strictement positif.</li>
+            <li><strong>Classification sectorielle :</strong> calculée par mots-clés représentatifs par secteur ; un même avis transversal peut apparaître dans plusieurs familles de métiers.</li>
+            <li><strong>Actualisation :</strong> indicateurs recalculés et mis en cache automatiquement toutes les 6 heures.</li>
+        </ul>
+    </section>
+
+    <!-- Press / Citation Box (Backlink Magnet) -->
+    <section class="rounded-2xl bg-slate-900 text-slate-100 p-6 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-lg font-extrabold text-white">Citer ce baromètre (presse, LinkedIn, études)</h2>
+            <button type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('baro-cite').textContent.trim()).then(() => { this.textContent='Copié ✓'; setTimeout(() => { this.textContent='Copier la citation'; }, 2000); })"
+                    class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors">
+                Copier la citation
+            </button>
+        </div>
+        <p id="baro-cite" class="text-xs sm:text-sm text-slate-300 bg-slate-800/80 border border-slate-700 rounded-xl p-3.5 font-mono leading-relaxed">
+            Source : Baromètre des marchés publics au Maroc — Mostachar (https://mostachar.ma/guides/barometre-marches-publics-maroc), données publiques marchespublics.gov.ma.
+        </p>
+    </section>
+
+    <!-- FAQ -->
+    {% if faqs %}
+    <section class="space-y-3 max-w-3xl">
+        <h2 class="text-2xl font-extrabold text-slate-900">Questions fréquentes</h2>
+        {% for f in faqs %}
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1.5">
+            <h3 class="text-sm font-bold text-slate-900">{{ f.q }}</h3>
+            <p class="text-sm text-slate-600 leading-relaxed">{{ f.a }}</p>
+        </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    <!-- CTA -->
+    <section class="rounded-2xl bg-white border-2 border-emerald-500/40 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div class="space-y-1">
+            <h2 class="text-lg font-extrabold text-slate-900">Explorez les prix attribués de votre secteur en détail</h2>
+            <p class="text-sm text-slate-600">Radar Acheteurs, Radar Concurrents, alertes BDC/AO quotidiennes et analyse IA de vos dossiers — 30 jours gratuits.</p>
+        </div>
+        <div class="flex flex-wrap gap-2 shrink-0">
+            <a href="/inscription" class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm transition-colors">
+                Essai gratuit 30 jours →
+            </a>
+            <a href="/decouvrir" class="px-4 py-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-sm transition-colors">
+                Voir un exemple
+            </a>
+        </div>
+    </section>
+</article>
+{% endblock %}

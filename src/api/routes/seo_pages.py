@@ -1294,6 +1294,7 @@ def get_sitemap_entries() -> List[Dict[str, Any]]:
         {"loc": f"{CANONICAL_BASE}/ar/inscription", "alternates": [("fr-MA", f"{CANONICAL_BASE}/inscription"), ("ar-MA", f"{CANONICAL_BASE}/ar/inscription"), ("x-default", f"{CANONICAL_BASE}/inscription")]},
         {"loc": f"{CANONICAL_BASE}/secteurs"},
         {"loc": f"{CANONICAL_BASE}/guides"},
+        {"loc": f"{CANONICAL_BASE}/guides/barometre-marches-publics-maroc", "lastmod": "2027-01-02"},
         {"loc": f"{CANONICAL_BASE}/conditions"},
         {"loc": f"{CANONICAL_BASE}/confidentialite"},
     ]
@@ -1440,6 +1441,214 @@ async def seo_guides_index(request: Request):
     )
     ctx["guides"] = SEO_GUIDES
     return templates.TemplateResponse(request, "pages/seo/guides_index.html", ctx)
+
+
+_BAROMETER_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_BAROMETER_TTL_SECONDS = 6 * 3600
+
+
+def _fmt_int_fr(val: int) -> str:
+    return f"{int(val):,}".replace(",", " ")
+
+
+def _fmt_mad_fr(val: float) -> str:
+    if val >= 1_000_000_000:
+        return f"{val / 1_000_000_000:.2f} Md DH".replace(".", ",")
+    if val >= 1_000_000:
+        return f"{val / 1_000_000:.1f} M DH".replace(".", ",")
+    return f"{_fmt_int_fr(round(val))} DH"
+
+
+async def _get_barometer_stats(session: AsyncSession) -> Dict[str, Any]:
+    """Return cached anonymized public procurement stats across Tender + Award (never exposes tenant data)."""
+    now = time.monotonic()
+    cached = _BAROMETER_CACHE.get("main")
+    if cached and (now - cached[0]) < _BAROMETER_TTL_SECONDS:
+        return cached[1]
+
+    result: Dict[str, Any] = {
+        "has_live_data": False,
+        "updated_at": "2027-01-02",
+        "open_total": 0,
+        "open_bdc": 0,
+        "open_ao": 0,
+        "open_total_fmt": "—",
+        "open_bdc_fmt": "0",
+        "open_ao_fmt": "0",
+        "bdc_share_pct": 50,
+        "ao_share_pct": 50,
+        "awards_count": 0,
+        "awards_count_fmt": "—",
+        "avg_award_fmt": "—",
+        "total_award_volume_fmt": "—",
+        "avg_devis_fmt": "—",
+        "top_cities": [],
+        "top_sectors": [],
+    }
+    try:
+        from src.models.tender import Award, Tender
+
+        # 1. Open consultations split (BDC vs AO)
+        open_filter = Tender.status.in_(("active", "open"))
+        open_rows = (
+            await session.execute(
+                select(Tender.source_type, func.count(Tender.portal_id), func.max(Tender.published_at))
+                .where(open_filter)
+                .group_by(Tender.source_type)
+            )
+        ).all()
+        latest_pub = None
+        for src_type, cnt, max_pub in open_rows:
+            if src_type == "bdc":
+                result["open_bdc"] = int(cnt or 0)
+            elif src_type == "ao":
+                result["open_ao"] = int(cnt or 0)
+            if max_pub and (latest_pub is None or max_pub > latest_pub):
+                latest_pub = max_pub
+        total_open = result["open_bdc"] + result["open_ao"]
+        result["open_total"] = total_open
+        if total_open > 0:
+            result["open_total_fmt"] = _fmt_int_fr(total_open)
+            result["open_bdc_fmt"] = _fmt_int_fr(result["open_bdc"])
+            result["open_ao_fmt"] = _fmt_int_fr(result["open_ao"])
+            bdc_pct = int(round((result["open_bdc"] / total_open) * 100))
+            result["bdc_share_pct"] = bdc_pct
+            result["ao_share_pct"] = max(0, 100 - bdc_pct)
+        if latest_pub:
+            result["updated_at"] = latest_pub.strftime("%d/%m/%Y")
+
+        # 2. Historical BDC awarded stats (strictly positive amounts, attributed only)
+        award_row = (
+            await session.execute(
+                select(
+                    func.count(Award.id),
+                    func.avg(Award.amount_ttc),
+                    func.sum(Award.amount_ttc),
+                    func.avg(Award.devis_received_count),
+                ).where(
+                    Award.amount_ttc > 0,
+                    Award.status.ilike("%attribu%"),
+                )
+            )
+        ).one()
+        aw_cnt = int(award_row[0] or 0)
+        if aw_cnt > 0:
+            result["awards_count"] = aw_cnt
+            result["awards_count_fmt"] = _fmt_int_fr(aw_cnt)
+            result["avg_award_fmt"] = _fmt_mad_fr(float(award_row[1] or 0))
+            result["total_award_volume_fmt"] = _fmt_mad_fr(float(award_row[2] or 0))
+            if award_row[3] is not None:
+                result["avg_devis_fmt"] = f"{float(award_row[3]):.1f} devis".replace(".", ",")
+
+        # 3. Top 8 cities by open tenders
+        city_rows = (
+            await session.execute(
+                select(Tender.normalized_city, func.count(Tender.portal_id).label("cnt"))
+                .where(open_filter, Tender.normalized_city.is_not(None), Tender.normalized_city != "")
+                .group_by(Tender.normalized_city)
+                .order_by(func.count(Tender.portal_id).desc())
+                .limit(8)
+            )
+        ).all()
+        if city_rows:
+            max_city = int(city_rows[0][1] or 1)
+            result["top_cities"] = [
+                {
+                    "city": str(c).strip().title(),
+                    "count": _fmt_int_fr(int(cnt)),
+                    "pct": max(6, int(round((int(cnt) / max_city) * 100))),
+                }
+                for c, cnt in city_rows
+                if c
+            ]
+
+        # 4. Sector open counts (reuse _get_sector_live_stats cache safely)
+        sector_items = []
+        for s in SEO_SECTORS:
+            st = await _get_sector_live_stats(s, session)
+            tot = int(st.get("open_count") or 0)
+            if tot > 0:
+                sector_items.append({
+                    "slug": s["slug"],
+                    "name": s["short_label"],
+                    "count_num": tot,
+                    "count": _fmt_int_fr(tot),
+                    "bdc": _fmt_int_fr(int(st.get("bdc_count") or 0)),
+                    "ao": _fmt_int_fr(int(st.get("ao_count") or 0)),
+                })
+        sector_items.sort(key=lambda x: x["count_num"], reverse=True)
+        if sector_items:
+            max_sec = sector_items[0]["count_num"] or 1
+            for it in sector_items:
+                it["pct"] = max(6, int(round((it["count_num"] / max_sec) * 100)))
+            result["top_sectors"] = sector_items
+
+        result["has_live_data"] = total_open > 0 or aw_cnt > 0
+        _BAROMETER_CACHE["main"] = (now, result)
+    except Exception as exc:
+        logger.debug("Barometer live stats unavailable: %s", exc)
+    return result
+
+
+@router.get("/guides/barometre-marches-publics-maroc", response_class=HTMLResponse)
+async def seo_barometer_page(request: Request, session: AsyncSession = Depends(get_db_session)):
+    canonical = f"{CANONICAL_BASE}/guides/barometre-marches-publics-maroc"
+    title = "Baromètre Marchés Publics Maroc : BDC, AO & Prix | Mostachar"
+    description = (
+        "Données agrégées et actualisées des marchés publics au Maroc (marchespublics.gov.ma) : "
+        "consultations BDC/AO ouvertes, montants attribués, concurrence et villes actives."
+    )
+    stats = await _get_barometer_stats(session)
+    faqs = [
+        {
+            "q": "D'où proviennent les chiffres du baromètre Mostachar ?",
+            "a": "Toutes les statistiques sont agrégées à partir des avis publics et résultats d'attribution publiés sur le portail officiel marchespublics.gov.ma. Aucune donnée privée d'entreprise n'est utilisée.",
+        },
+        {
+            "q": "À quelle fréquence le baromètre est-il mis à jour ?",
+            "a": "Les indicateurs sont recalculés automatiquement depuis l'index Mostachar et mis en cache pendant 6 heures afin d'assurer un affichage rapide et fiable.",
+        },
+        {
+            "q": "Puis-je citer ces chiffres dans un article ou une présentation ?",
+            "a": "Oui, avec la mention « Source : Baromètre des marchés publics au Maroc — Mostachar (mostachar.ma), données publiques marchespublics.gov.ma ».",
+        },
+        {
+            "q": "Ces chiffres constituent-ils un conseil juridique ou financier ?",
+            "a": "Non. Indicatif — ne constitue pas un avis juridique. Les moyennes historiques sont fournies à titre de repère statistique.",
+        },
+    ]
+    schemas = [
+        _breadcrumb_schema([
+            ("Accueil", f"{CANONICAL_BASE}/"),
+            ("Guides", f"{CANONICAL_BASE}/guides"),
+            ("Baromètre", canonical),
+        ]),
+        {
+            "@context": "https://schema.org",
+            "@type": "Dataset",
+            "name": "Baromètre des marchés publics au Maroc (BDC, AO & Prix attribués)",
+            "description": description,
+            "url": canonical,
+            "inLanguage": "fr-MA",
+            "isAccessibleForFree": True,
+            "creator": {"@type": "Organization", "name": "Mostachar (NexenFlow)", "url": f"{CANONICAL_BASE}/"},
+            "spatialCoverage": {"@type": "Country", "name": "Morocco"},
+        },
+        _faq_schema(faqs),
+    ]
+    ctx = _base_ctx(
+        title=title,
+        description=description,
+        canonical_url=canonical,
+        html_lang="fr",
+        html_dir="ltr",
+        og_locale="fr_MA",
+        hreflangs=[("fr-MA", canonical)],
+        schemas=schemas,
+        active_section="guides",
+    )
+    ctx.update({"stats": stats, "faqs": faqs})
+    return templates.TemplateResponse(request, "pages/seo/barometer.html", ctx)
 
 
 @router.get("/guides/{slug}", response_class=HTMLResponse)
