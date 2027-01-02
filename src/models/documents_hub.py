@@ -205,6 +205,7 @@ class DocFolder(Base, TimestampMixin):
     sector_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    dossier_meta: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
     archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

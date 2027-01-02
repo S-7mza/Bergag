@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional
+import io
+import json
+import re
+from typing import Any, Dict, List, Optional, Set
 import uuid
+import zipfile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -53,7 +57,7 @@ from src.models.documents_hub import (
     DocFolder,
     DocFolderLink,
 )
-from src.models.tender import Tender
+from src.models.tender import Buyer, Tender
 from src.services.vault_storage import VaultSecurityError, VaultStorageService
 
 router = APIRouter(prefix="/api/documents", tags=["Company Documents Hub"])
@@ -67,6 +71,13 @@ def _parse_uuid(val: str, label: str = "id") -> uuid.UUID:
         return uuid.UUID(str(val))
     except Exception:
         raise HTTPException(status_code=400, detail=f"Identifiant {label} invalide.")
+
+
+def _tenant_uuid(user: User) -> uuid.UUID:
+    raw = getattr(user, "tenant_id", None)
+    if isinstance(raw, uuid.UUID):
+        return raw
+    return uuid.UUID(str(raw))
 
 
 def _parse_date_opt(val: Optional[str]) -> Optional[date]:
@@ -153,7 +164,97 @@ def _serialize_entity(e: CompanyEntity, *, include_financial_pii: bool = True) -
     }
 
 
-def _serialize_folder(f: DocFolder, doc_count: int = 0) -> Dict[str, Any]:
+_DOSSIER_PREFIXES = ("tender_prep:", "historical_dossier:")
+_ENV_SUFFIX_RE = re.compile(r":(env[123])$")
+_VALID_DOSSIER_OUTCOMES = frozenset({"in_progress", "submitted", "won", "lost", "cancelled", "archived"})
+_ZIP_ENV_DIRS = {
+    "env1": "Env_1_Administratif",
+    "env2": "Env_2_Technique",
+    "env3": "Env_3_Financier",
+}
+_ZIP_ENV_DIRS_2ENV = {
+    "env1": "Env_1_Admin_Technique",
+    "env2": "Env_2_Financier",
+}
+
+
+def _is_dossier_taxonomy(tax_code: Optional[str]) -> bool:
+    code = str(tax_code or "")
+    return code.startswith(_DOSSIER_PREFIXES)
+
+
+def _dossier_envelope_key(tax_code: Optional[str]) -> Optional[str]:
+    code = str(tax_code or "")
+    if not _is_dossier_taxonomy(code):
+        return None
+    m = _ENV_SUFFIX_RE.search(code)
+    return m.group(1) if m else None
+
+
+def _is_dossier_root(f: DocFolder) -> bool:
+    return _is_dossier_taxonomy(f.taxonomy_code) and _dossier_envelope_key(f.taxonomy_code) is None
+
+
+def _infer_dossier_kind(f: DocFolder, *, has_children: bool = False) -> Optional[str]:
+    if not _is_dossier_taxonomy(f.taxonomy_code):
+        return None
+    meta = f.dossier_meta if isinstance(f.dossier_meta, dict) else {}
+    k = str(meta.get("kind") or "").lower().strip()
+    if k in ("ao", "bdc"):
+        return k
+    name_up = (f.display_name or "").strip().upper()
+    if name_up.startswith("BDC"):
+        return "bdc"
+    if name_up.startswith("AO"):
+        return "ao"
+    return "ao" if has_children else None
+
+
+def _extract_portal_id_from_folder(f: DocFolder) -> Optional[int]:
+    meta = f.dossier_meta if isinstance(f.dossier_meta, dict) else {}
+    raw_pid = meta.get("portal_id")
+    if raw_pid is not None and str(raw_pid).strip().isdigit():
+        return int(raw_pid)
+    code = str(f.taxonomy_code or "")
+    if code.startswith("tender_prep:"):
+        tail = code.split(":", 2)[1] if ":" in code else ""
+        if tail.isdigit():
+            return int(tail)
+    return None
+
+
+def _build_dossier_display_name(meta: Dict[str, Any], fallback_name: Optional[str] = None) -> str:
+    prefix = "AO" if str(meta.get("kind") or "ao").lower() == "ao" else "BDC"
+    ref = " ".join(str(meta.get("reference") or "").split())[:40]
+    buyer = " ".join(str(meta.get("buyer_name") or "").split())[:70]
+    year = meta.get("year")
+    clean_fallback = " ".join(str(fallback_name or "").split())[:120]
+    if clean_fallback:
+        return clean_fallback[:175]
+    if ref and buyer:
+        return f"{prefix} {ref} — {buyer}"[:175]
+    if ref:
+        return f"{prefix} {ref}" + (f" ({year})" if year else "")
+    if buyer:
+        return f"{prefix} — {buyer}" + (f" ({year})" if year else "")
+    return f"{prefix} ({year or 'Archive'})"
+
+
+def _safe_zip_name(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "document").strip()).strip("_")
+    return cleaned[:90] or "document"
+
+
+def _serialize_folder(
+    f: DocFolder,
+    doc_count: int = 0,
+    *,
+    reusable_count: Optional[int] = None,
+    tender_specific_count: int = 0,
+    has_children: bool = False,
+) -> Dict[str, Any]:
+    eff_reusable = doc_count if reusable_count is None else reusable_count
+    meta = dict(f.dossier_meta) if isinstance(f.dossier_meta, dict) else None
     return {
         "id": str(f.id),
         "parent_id": str(f.parent_id) if f.parent_id else None,
@@ -164,6 +265,13 @@ def _serialize_folder(f: DocFolder, doc_count: int = 0) -> Dict[str, Any]:
         "sort_order": f.sort_order,
         "is_system": f.is_system,
         "archived_at": f.archived_at.isoformat() if f.archived_at else None,
+        "dossier_meta": meta,
+        "is_dossier_folder": _is_dossier_taxonomy(f.taxonomy_code),
+        "is_dossier_root": _is_dossier_root(f),
+        "envelope_key": _dossier_envelope_key(f.taxonomy_code),
+        "dossier_kind": _infer_dossier_kind(f, has_children=has_children),
+        "reusable_count": eff_reusable,
+        "tender_specific_count": tender_specific_count,
         "document_count": doc_count,
     }
 
@@ -319,7 +427,41 @@ class DocumentUpdatePayload(BaseModel):
     sensitivity_level: Optional[str] = None
     notes: Optional[str] = None
     folder_ids: Optional[List[str]] = None
+    is_tender_specific: Optional[bool] = None
     clear_needs_review: bool = False
+
+
+class DossierCreatePayload(BaseModel):
+    kind: str = Field(..., min_length=2, max_length=8)
+    reference: str = Field(default="", max_length=120)
+    buyer_name: str = Field(default="", max_length=200)
+    display_name: str = Field(default="", max_length=180)
+    year: Optional[int] = Field(default=None, ge=1990, le=2100)
+    outcome: str = Field(default="won", max_length=40)
+    submission_date: Optional[str] = None
+    award_amount_mad: Optional[float] = Field(default=None, ge=0)
+    is_historical: bool = True
+    portal_id: Optional[int] = None
+    envelope_mode: str = Field(default="3_env", max_length=16)
+    notes: str = Field(default="", max_length=1500)
+    sector_code: Optional[str] = Field(default=None, max_length=64)
+
+
+class DossierUpdatePayload(BaseModel):
+    kind: Optional[str] = Field(default=None, min_length=2, max_length=8)
+    reference: Optional[str] = Field(default=None, max_length=120)
+    buyer_name: Optional[str] = Field(default=None, max_length=200)
+    display_name: Optional[str] = Field(default=None, max_length=180)
+    year: Optional[int] = Field(default=None, ge=1990, le=2100)
+    outcome: Optional[str] = Field(default=None, max_length=40)
+    submission_date: Optional[str] = None
+    award_amount_mad: Optional[float] = Field(default=None, ge=0)
+    is_historical: Optional[bool] = None
+    portal_id: Optional[int] = None
+    envelope_mode: Optional[str] = Field(default=None, max_length=16)
+    notes: Optional[str] = Field(default=None, max_length=1500)
+    sector_code: Optional[str] = Field(default=None, max_length=64)
+    archived: Optional[bool] = None
 
 
 class EntityPayload(BaseModel):
@@ -378,9 +520,9 @@ async def get_readiness_dashboard(
         existing_rule = (await session.execute(select(ComplianceRule.id).limit(1))).scalar_one_or_none()
         if existing_rule is None:
             await seed_compliance_rules(session)
-    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
-    await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
-    data = await compute_company_readiness(session, current_user.tenant_id)
+    entity = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
+    await ensure_tenant_folders(session, _tenant_uuid(current_user), list(entity.sectors or []))
+    data = await compute_company_readiness(session, _tenant_uuid(current_user))
     await session.commit()
     return {"success": True, **data}
 
@@ -418,25 +560,599 @@ async def list_folders(
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
-    await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
-    stmt = select(DocFolder).where(DocFolder.tenant_id == current_user.tenant_id)
+    entity = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
+    await ensure_tenant_folders(session, _tenant_uuid(current_user), list(entity.sectors or []))
+    stmt = select(DocFolder).where(DocFolder.tenant_id == _tenant_uuid(current_user))
     if not include_archived:
         stmt = stmt.where(DocFolder.archived_at.is_(None))
     folders = (await session.execute(stmt.order_by(DocFolder.sort_order, DocFolder.display_name))).scalars().all()
     links = (
         await session.execute(
-            select(DocFolderLink).where(DocFolderLink.tenant_id == current_user.tenant_id)
+            select(DocFolderLink).where(DocFolderLink.tenant_id == _tenant_uuid(current_user))
         )
     ).scalars().all()
-    counts: Dict[uuid.UUID, int] = {}
+    active_docs = (
+        await session.execute(
+            select(CompanyDocument.id, CompanyDocument.is_tender_specific).where(
+                CompanyDocument.tenant_id == _tenant_uuid(current_user),
+                CompanyDocument.archived_at.is_(None),
+            )
+        )
+    ).all()
+    doc_tender_flag: Dict[uuid.UUID, bool] = {row[0]: bool(row[1]) for row in active_docs}
+
+    children_by_parent: Dict[uuid.UUID, List[uuid.UUID]] = {}
+    for f in folders:
+        if f.parent_id:
+            children_by_parent.setdefault(f.parent_id, []).append(f.id)
+
+    docs_by_folder: Dict[uuid.UUID, Set[uuid.UUID]] = {}
     for lk in links:
-        counts[lk.folder_id] = counts.get(lk.folder_id, 0) + 1
+        if lk.document_id in doc_tender_flag:
+            docs_by_folder.setdefault(lk.folder_id, set()).add(lk.document_id)
+
+    serialized_folders: List[Dict[str, Any]] = []
+    for f in folders:
+        child_ids = children_by_parent.get(f.id, [])
+        doc_ids: Set[uuid.UUID] = set(docs_by_folder.get(f.id, set()))
+        # Roll up child envelope docs onto root dossier folders so counts reflect all pieces in the dossier
+        if _is_dossier_root(f) and child_ids:
+            for cid in child_ids:
+                doc_ids.update(docs_by_folder.get(cid, set()))
+        t_spec_cnt = sum(1 for did in doc_ids if doc_tender_flag.get(did))
+        reus_cnt = len(doc_ids) - t_spec_cnt
+        serialized_folders.append(
+            _serialize_folder(
+                f,
+                len(doc_ids),
+                reusable_count=reus_cnt,
+                tender_specific_count=t_spec_cnt,
+                has_children=bool(child_ids),
+            )
+        )
     await session.commit()
     return {
         "success": True,
-        "folders": [_serialize_folder(f, counts.get(f.id, 0)) for f in folders],
+        "folders": serialized_folders,
     }
+
+
+@router.get("/dossiers")
+async def list_dossiers(
+    kind: str = Query(default="all"),
+    lifecycle: str = Query(default="all"),
+    year: Optional[int] = Query(default=None),
+    outcome: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """List live (`tender_prep:*`) and historical (`historical_dossier:*`) AO/BDC dossiers."""
+    stmt = select(DocFolder).where(DocFolder.tenant_id == _tenant_uuid(current_user))
+    if not include_archived:
+        stmt = stmt.where(DocFolder.archived_at.is_(None))
+    all_folders = (
+        await session.execute(stmt.order_by(DocFolder.updated_at.desc(), DocFolder.display_name))
+    ).scalars().all()
+
+    dossier_folders = [f for f in all_folders if _is_dossier_taxonomy(f.taxonomy_code)]
+    roots = [f for f in dossier_folders if _is_dossier_root(f)]
+    children_by_parent: Dict[uuid.UUID, List[DocFolder]] = {}
+    for f in dossier_folders:
+        if f.parent_id and not _is_dossier_root(f):
+            children_by_parent.setdefault(f.parent_id, []).append(f)
+
+    # Load linked active docs & metadata for counts and search
+    links = (
+        await session.execute(
+            select(DocFolderLink).where(DocFolderLink.tenant_id == _tenant_uuid(current_user))
+        )
+    ).scalars().all()
+    active_docs = (
+        await session.execute(
+            select(
+                CompanyDocument.id,
+                CompanyDocument.is_tender_specific,
+                CompanyDocument.metadata_json,
+                CompanyDocument.sensitivity_level,
+            ).where(
+                CompanyDocument.tenant_id == _tenant_uuid(current_user),
+                CompanyDocument.archived_at.is_(None),
+            )
+        )
+    ).all()
+    doc_info: Dict[uuid.UUID, Dict[str, Any]] = {
+        row[0]: {
+            "is_tender_specific": bool(row[1]),
+            "is_signed_final": bool((row[2] or {}).get("is_signed_final")),
+            "sensitivity_level": row[3],
+        }
+        for row in active_docs
+    }
+    docs_by_folder: Dict[uuid.UUID, Set[uuid.UUID]] = {}
+    for lk in links:
+        if lk.document_id in doc_info:
+            docs_by_folder.setdefault(lk.folder_id, set()).add(lk.document_id)
+
+    # Enrich live `tender_prep:*` dossiers with Tender & Buyer info when available
+    portal_ids = sorted({pid for pid in (_extract_portal_id_from_folder(r) for r in roots) if pid})
+    tenders_by_pid: Dict[int, Dict[str, Any]] = {}
+    if portal_ids:
+        t_rows = (
+            await session.execute(
+                select(
+                    Tender.portal_id,
+                    Tender.reference,
+                    Tender.title,
+                    Tender.source_type,
+                    Tender.deadline_at,
+                    Buyer.official_name,
+                )
+                .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+                .where(Tender.portal_id.in_(portal_ids))
+            )
+        ).all()
+        for pid, ref, t_title, s_type, dl, buyer_nm in t_rows:
+            tenders_by_pid[int(pid)] = {
+                "reference": ref or "",
+                "title": t_title or "",
+                "source_type": (s_type or "ao").lower(),
+                "deadline_at": dl.isoformat() if dl else None,
+                "year": dl.year if dl else None,
+                "buyer_name": buyer_nm or "",
+            }
+
+    kind_filter = (kind or "all").strip().lower()
+    life_filter = (lifecycle or "all").strip().lower()
+    outcome_filter = (outcome or "").strip().lower()
+    q_filter = (q or "").strip().lower()
+
+    dossiers_out: List[Dict[str, Any]] = []
+    for r in roots:
+        meta = dict(r.dossier_meta) if isinstance(r.dossier_meta, dict) else {}
+        child_list = sorted(
+            children_by_parent.get(r.id, []),
+            key=lambda c: (c.sort_order, _dossier_envelope_key(c.taxonomy_code) or "", c.display_name),
+        )
+        pid = _extract_portal_id_from_folder(r)
+        t_info = tenders_by_pid.get(pid) if pid else None
+
+        eff_kind = (
+            meta.get("kind")
+            or (t_info["source_type"] if t_info else None)
+            or _infer_dossier_kind(r, has_children=bool(child_list))
+            or "ao"
+        ).lower()
+        eff_is_hist = bool(
+            meta["is_historical"]
+            if "is_historical" in meta
+            else str(r.taxonomy_code or "").startswith("historical_dossier:")
+        )
+        eff_ref = str(meta.get("reference") or (t_info["reference"] if t_info else "") or "").strip()
+        eff_buyer = str(meta.get("buyer_name") or (t_info["buyer_name"] if t_info else "") or "").strip()
+        eff_year = meta.get("year") or (t_info["year"] if t_info else None) or (r.created_at.year if r.created_at else None)
+        eff_outcome = str(meta.get("outcome") or ("archived" if eff_is_hist else "in_progress")).lower()
+        eff_env_mode = str(meta.get("envelope_mode") or ("2_env" if len(child_list) == 2 else "3_env"))
+
+        if kind_filter in ("ao", "bdc") and eff_kind != kind_filter:
+            continue
+        if life_filter == "historical" and not eff_is_hist:
+            continue
+        if life_filter == "active" and eff_is_hist:
+            continue
+        if year is not None and eff_year != year:
+            continue
+        if outcome_filter and outcome_filter != "all" and eff_outcome != outcome_filter:
+            continue
+        if q_filter:
+            haystack = " ".join([
+                r.display_name or "",
+                eff_ref,
+                eff_buyer,
+                str(meta.get("notes") or ""),
+                str(t_info["title"] if t_info else ""),
+            ]).lower()
+            if q_filter not in haystack:
+                continue
+
+        all_doc_ids: Set[uuid.UUID] = set(docs_by_folder.get(r.id, set()))
+        envelopes_out: List[Dict[str, Any]] = []
+        for ch in child_list:
+            c_docs = docs_by_folder.get(ch.id, set())
+            all_doc_ids.update(c_docs)
+            c_tspec = sum(1 for did in c_docs if doc_info[did]["is_tender_specific"])
+            envelopes_out.append({
+                "id": str(ch.id),
+                "envelope_key": _dossier_envelope_key(ch.taxonomy_code),
+                "display_name": ch.display_name,
+                "document_count": len(c_docs),
+                "tender_specific_count": c_tspec,
+                "reusable_count": len(c_docs) - c_tspec,
+            })
+
+        tspec_cnt = sum(1 for did in all_doc_ids if doc_info[did]["is_tender_specific"])
+        signed_cnt = sum(1 for did in all_doc_ids if doc_info[did]["is_signed_final"])
+        reus_cnt = len(all_doc_ids) - tspec_cnt
+
+        dossiers_out.append({
+            "id": str(r.id),
+            "taxonomy_code": r.taxonomy_code,
+            "display_name": r.display_name,
+            "kind": eff_kind,
+            "is_historical": eff_is_hist,
+            "reference": eff_ref,
+            "buyer_name": eff_buyer,
+            "year": int(eff_year) if eff_year else None,
+            "outcome": eff_outcome,
+            "submission_date": meta.get("submission_date") or (t_info["deadline_at"][:10] if t_info and t_info["deadline_at"] else None),
+            "award_amount_mad": meta.get("award_amount_mad"),
+            "portal_id": pid,
+            "envelope_mode": eff_env_mode,
+            "sector_code": r.sector_code,
+            "notes": str(meta.get("notes") or ""),
+            "archived_at": r.archived_at.isoformat() if r.archived_at else None,
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            "total_docs": len(all_doc_ids),
+            "reusable_count": reus_cnt,
+            "tender_specific_count": tspec_cnt,
+            "signed_final_count": signed_cnt,
+            "envelopes": envelopes_out,
+            "dossier_meta": meta or None,
+        })
+
+    available_years = sorted({d["year"] for d in dossiers_out if d.get("year")}, reverse=True)
+    return {
+        "success": True,
+        "dossiers": dossiers_out,
+        "years": available_years,
+    }
+
+
+@router.post("/dossiers")
+async def create_dossier(
+    payload: DossierCreatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Create a standalone (off-platform/historical or manual) AO or BDC dossier folder."""
+    from src.engine.compliance.prep_folder_service import _ENV_LABELS, _ENV_LABELS_2ENV
+
+    kind = payload.kind.strip().lower()
+    if kind not in ("ao", "bdc"):
+        raise HTTPException(status_code=400, detail="Type de dossier invalide (ao ou bdc).")
+    outcome = (payload.outcome or "won").strip().lower()
+    if outcome not in _VALID_DOSSIER_OUTCOMES:
+        raise HTTPException(status_code=400, detail=f"Statut invalide : {outcome}")
+    env_mode = "2_env" if str(payload.envelope_mode or "").strip().lower() == "2_env" else "3_env"
+    sub_date = _parse_date_opt(payload.submission_date) if payload.submission_date else None
+    eff_year = payload.year or (sub_date.year if sub_date else date.today().year)
+
+    meta: Dict[str, Any] = {
+        "kind": kind,
+        "is_historical": bool(payload.is_historical),
+        "reference": payload.reference.strip()[:120],
+        "buyer_name": payload.buyer_name.strip()[:200],
+        "year": int(eff_year),
+        "outcome": outcome,
+        "submission_date": sub_date.isoformat() if sub_date else None,
+        "award_amount_mad": float(payload.award_amount_mad) if payload.award_amount_mad is not None else None,
+        "portal_id": int(payload.portal_id) if payload.portal_id else None,
+        "envelope_mode": env_mode,
+        "notes": payload.notes.strip()[:1500],
+    }
+    display_name = _build_dossier_display_name(meta, fallback_name=payload.display_name)
+    tax_code = f"historical_dossier:{uuid.uuid4().hex[:8]}"
+
+    root = DocFolder(
+        tenant_id=_tenant_uuid(current_user),
+        taxonomy_code=tax_code,
+        display_name=display_name,
+        description=f"{'AO' if kind == 'ao' else 'BDC'} {'historique' if meta['is_historical'] else 'en cours'} — {meta['buyer_name'] or meta['reference'] or 'Dossier'}".strip()[:400],
+        sector_code=payload.sector_code or None,
+        sort_order=200 if kind == "ao" else 210,
+        is_system=False,
+        dossier_meta=meta,
+    )
+    session.add(root)
+    await session.flush()
+
+    envelopes_out: List[Dict[str, Any]] = []
+    if kind == "ao":
+        labels = _ENV_LABELS_2ENV if env_mode == "2_env" else _ENV_LABELS
+        for idx, (env_key, env_label) in enumerate(labels.items(), start=1):
+            ch = DocFolder(
+                tenant_id=_tenant_uuid(current_user),
+                parent_id=root.id,
+                taxonomy_code=f"{tax_code}:{env_key}",
+                display_name=env_label,
+                description=f"Enveloppe {env_key} — {display_name}"[:400],
+                sector_code=payload.sector_code or None,
+                sort_order=idx * 10,
+                is_system=False,
+            )
+            session.add(ch)
+            await session.flush()
+            envelopes_out.append({
+                "id": str(ch.id),
+                "envelope_key": env_key,
+                "display_name": ch.display_name,
+                "document_count": 0,
+                "tender_specific_count": 0,
+                "reusable_count": 0,
+            })
+
+    await record_doc_audit(
+        session,
+        tenant_id=_tenant_uuid(current_user),
+        actor_email=current_user.email,
+        action="folder_created",
+        target_type="doc_folder",
+        target_id=str(root.id),
+        after_json={"display_name": root.display_name, "taxonomy_code": tax_code, "kind": kind, "is_historical": meta["is_historical"]},
+    )
+    await session.commit()
+    return {
+        "success": True,
+        "dossier": {
+            "id": str(root.id),
+            "taxonomy_code": root.taxonomy_code,
+            "display_name": root.display_name,
+            "kind": kind,
+            "is_historical": meta["is_historical"],
+            "reference": meta["reference"],
+            "buyer_name": meta["buyer_name"],
+            "year": meta["year"],
+            "outcome": meta["outcome"],
+            "submission_date": meta["submission_date"],
+            "award_amount_mad": meta["award_amount_mad"],
+            "portal_id": meta["portal_id"],
+            "envelope_mode": env_mode,
+            "sector_code": root.sector_code,
+            "notes": meta["notes"],
+            "total_docs": 0,
+            "reusable_count": 0,
+            "tender_specific_count": 0,
+            "signed_final_count": 0,
+            "envelopes": envelopes_out,
+            "dossier_meta": meta,
+        },
+        "folder": _serialize_folder(root, 0, has_children=bool(envelopes_out)),
+    }
+
+
+@router.patch("/dossiers/{folder_id}")
+async def update_dossier(
+    folder_id: str,
+    payload: DossierUpdatePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Update metadata (buyer, ref, outcome, amount, notes, display name) on an AO/BDC dossier."""
+    fid = _parse_uuid(folder_id, "folder_id")
+    root = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.id == fid,
+                DocFolder.tenant_id == _tenant_uuid(current_user),
+            )
+        )
+    ).scalar_one_or_none()
+    if not root or not _is_dossier_root(root):
+        raise HTTPException(status_code=404, detail="Dossier AO/BDC introuvable.")
+
+    before = {"display_name": root.display_name, "dossier_meta": dict(root.dossier_meta or {})}
+    meta = dict(root.dossier_meta or {})
+    if payload.kind is not None:
+        k = payload.kind.strip().lower()
+        if k not in ("ao", "bdc"):
+            raise HTTPException(status_code=400, detail="Type invalide (ao ou bdc).")
+        meta["kind"] = k
+    elif "kind" not in meta:
+        meta["kind"] = _infer_dossier_kind(root) or "ao"
+    if payload.reference is not None:
+        meta["reference"] = payload.reference.strip()[:120]
+    if payload.buyer_name is not None:
+        meta["buyer_name"] = payload.buyer_name.strip()[:200]
+    if payload.year is not None:
+        meta["year"] = int(payload.year)
+    if payload.outcome is not None:
+        oc = payload.outcome.strip().lower()
+        if oc not in _VALID_DOSSIER_OUTCOMES:
+            raise HTTPException(status_code=400, detail=f"Statut invalide : {oc}")
+        meta["outcome"] = oc
+    if payload.submission_date is not None:
+        meta["submission_date"] = _parse_date_opt(payload.submission_date).isoformat() if payload.submission_date else None
+    if payload.award_amount_mad is not None:
+        meta["award_amount_mad"] = float(payload.award_amount_mad)
+    if payload.is_historical is not None:
+        meta["is_historical"] = bool(payload.is_historical)
+    if payload.portal_id is not None:
+        meta["portal_id"] = int(payload.portal_id) if payload.portal_id else None
+    if payload.envelope_mode is not None:
+        meta["envelope_mode"] = "2_env" if payload.envelope_mode.strip().lower() == "2_env" else "3_env"
+    if payload.notes is not None:
+        meta["notes"] = payload.notes.strip()[:1500]
+
+    root.dossier_meta = meta
+    if payload.display_name is not None and payload.display_name.strip():
+        root.display_name = payload.display_name.strip()[:180]
+    else:
+        root.display_name = _build_dossier_display_name(meta, fallback_name=None)
+    if payload.sector_code is not None:
+        root.sector_code = payload.sector_code or None
+    if payload.archived is not None:
+        root.archived_at = datetime.now(timezone.utc) if payload.archived else None
+
+    await record_doc_audit(
+        session,
+        tenant_id=_tenant_uuid(current_user),
+        actor_email=current_user.email,
+        action="folder_updated",
+        target_type="doc_folder",
+        target_id=str(root.id),
+        before_json=before,
+        after_json={"display_name": root.display_name, "dossier_meta": meta},
+    )
+    await session.commit()
+    return {"success": True, "folder": _serialize_folder(root, 0)}
+
+
+@router.get("/folders/{folder_id}/pack-zip")
+async def export_dossier_folder_pack_zip(
+    folder_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Response:
+    """Export any AO/BDC dossier folder (or envelope) as a structured ZIP honoring RBAC sensitivity."""
+    fid = _parse_uuid(folder_id, "folder_id")
+    folder = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.id == fid,
+                DocFolder.tenant_id == _tenant_uuid(current_user),
+                DocFolder.archived_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not folder:
+        raise HTTPException(status_code=404, detail="Dossier introuvable.")
+
+    child_folders = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.tenant_id == _tenant_uuid(current_user),
+                DocFolder.parent_id == folder.id,
+                DocFolder.archived_at.is_(None),
+            ).order_by(DocFolder.sort_order, DocFolder.display_name)
+        )
+    ).scalars().all()
+
+    meta = folder.dossier_meta if isinstance(folder.dossier_meta, dict) else {}
+    env_mode = str(meta.get("envelope_mode") or ("2_env" if len(child_folders) == 2 else "3_env"))
+    dir_map = _ZIP_ENV_DIRS_2ENV if env_mode == "2_env" else _ZIP_ENV_DIRS
+
+    folder_prefixes: Dict[uuid.UUID, str] = {}
+    if _dossier_envelope_key(folder.taxonomy_code):
+        folder_prefixes[folder.id] = ""
+    else:
+        folder_prefixes[folder.id] = ""
+        for ch in child_folders:
+            ek = _dossier_envelope_key(ch.taxonomy_code)
+            folder_prefixes[ch.id] = dir_map.get(ek, _safe_zip_name(ch.display_name)) if ek else _safe_zip_name(ch.display_name)
+
+    target_folder_ids = list(folder_prefixes.keys())
+    links = (
+        await session.execute(
+            select(DocFolderLink).where(
+                DocFolderLink.tenant_id == _tenant_uuid(current_user),
+                DocFolderLink.folder_id.in_(target_folder_ids),
+            )
+        )
+    ).scalars().all()
+    if not links:
+        raise HTTPException(status_code=404, detail="Ce dossier ne contient aucun document exportable.")
+
+    doc_ids = sorted({lk.document_id for lk in links})
+    docs = (
+        await session.execute(
+            select(CompanyDocument).where(
+                CompanyDocument.tenant_id == _tenant_uuid(current_user),
+                CompanyDocument.archived_at.is_(None),
+                CompanyDocument.id.in_(doc_ids),
+            )
+        )
+    ).scalars().all()
+    docs_by_id = {d.id: d for d in docs}
+
+    ver_ids = [d.current_version_id for d in docs if d.current_version_id]
+    versions: Dict[uuid.UUID, CompanyDocumentVersion] = {}
+    if ver_ids:
+        vrows = (
+            await session.execute(
+                select(CompanyDocumentVersion).where(
+                    CompanyDocumentVersion.tenant_id == _tenant_uuid(current_user),
+                    CompanyDocumentVersion.id.in_(ver_ids),
+                )
+            )
+        ).scalars().all()
+        versions = {v.id: v for v in vrows}
+
+    allowed_sens = allowed_sensitivities_for_user(current_user)
+    buf = io.BytesIO()
+    manifest_files: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    restricted_count = 0
+    used_paths: Set[str] = set()
+    placed_doc_folder: Set[tuple] = set()
+
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for lk in links:
+            d = docs_by_id.get(lk.document_id)
+            if not d:
+                continue
+            key = (d.id, lk.folder_id)
+            if key in placed_doc_folder:
+                continue
+            placed_doc_folder.add(key)
+            if normalize_sensitivity(d.sensitivity_level) not in allowed_sens:
+                restricted_count += 1
+                continue
+            ver = versions.get(d.current_version_id) if d.current_version_id else None
+            if not ver or not ver.storage_rel_path:
+                warnings.append(f"Fichier manquant pour « {d.title} ».")
+                continue
+            try:
+                raw_bytes = _storage.read_bytes(_tenant_uuid(current_user), ver.storage_rel_path)
+            except Exception:
+                warnings.append(f"Lecture impossible pour « {d.title} » ({ver.file_name}).")
+                continue
+
+            prefix_dir = folder_prefixes.get(lk.folder_id, "")
+            fname = _safe_zip_name(ver.file_name or d.title)
+            arc_path = f"{prefix_dir}/{fname}" if prefix_dir else fname
+            if arc_path in used_paths:
+                stem, dot, ext = fname.rpartition(".")
+                idx = 2
+                while True:
+                    cand = f"{stem}_{idx}.{ext}" if dot else f"{fname}_{idx}"
+                    arc_cand = f"{prefix_dir}/{cand}" if prefix_dir else cand
+                    if arc_cand not in used_paths:
+                        arc_path = arc_cand
+                        break
+                    idx += 1
+            used_paths.add(arc_path)
+            zf.writestr(arc_path, raw_bytes)
+            manifest_files.append({
+                "path": arc_path,
+                "document_id": str(d.id),
+                "title": d.title,
+                "document_type_code": d.document_type_code,
+                "is_tender_specific": bool(d.is_tender_specific),
+                "is_signed_final": bool((d.metadata_json or {}).get("is_signed_final")),
+                "version": ver.version_number,
+                "sha256": ver.sha256,
+            })
+
+        manifest = {
+            "dossier": folder.display_name,
+            "folder_id": str(folder.id),
+            "taxonomy_code": folder.taxonomy_code,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "exported_by": current_user.email,
+            "files_count": len(manifest_files),
+            "restricted_omitted_count": restricted_count,
+            "warnings": warnings,
+            "files": manifest_files,
+        }
+        zf.writestr("00_manifeste.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    zip_slug = _safe_zip_name(meta.get("reference") or folder.display_name)[:60]
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="dossier_{zip_slug}.zip"'},
+    )
 
 
 @router.post("/folders")
@@ -447,7 +1163,7 @@ async def create_folder(
 ) -> Dict[str, Any]:
     parent_uuid = _parse_uuid(payload.parent_id, "parent_id") if payload.parent_id else None
     f = DocFolder(
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         parent_id=parent_uuid,
         taxonomy_code=None,  # custom folder
         display_name=payload.display_name.strip(),
@@ -459,7 +1175,7 @@ async def create_folder(
     await session.flush()
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action="folder_created",
         target_type="doc_folder",
@@ -481,7 +1197,7 @@ async def update_folder(
     fid = _parse_uuid(folder_id, "folder_id")
     f = (
         await session.execute(
-            select(DocFolder).where(DocFolder.id == fid, DocFolder.tenant_id == current_user.tenant_id)
+            select(DocFolder).where(DocFolder.id == fid, DocFolder.tenant_id == _tenant_uuid(current_user))
         )
     ).scalar_one_or_none()
     if not f:
@@ -500,7 +1216,7 @@ async def update_folder(
         f.archived_at = datetime.now(timezone.utc) if payload.archived else None
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action="folder_updated",
         target_type="doc_folder",
@@ -528,7 +1244,7 @@ async def delete_folder(
     fid = _parse_uuid(folder_id, "folder_id")
     f = (
         await session.execute(
-            select(DocFolder).where(DocFolder.id == fid, DocFolder.tenant_id == current_user.tenant_id)
+            select(DocFolder).where(DocFolder.id == fid, DocFolder.tenant_id == _tenant_uuid(current_user))
         )
     ).scalar_one_or_none()
     if not f:
@@ -538,7 +1254,7 @@ async def delete_folder(
         await session.execute(
             select(DocFolderLink).where(
                 DocFolderLink.folder_id == fid,
-                DocFolderLink.tenant_id == current_user.tenant_id,
+                DocFolderLink.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalars().all()
@@ -546,7 +1262,7 @@ async def delete_folder(
         await session.execute(
             select(DocFolder).where(
                 DocFolder.parent_id == fid,
-                DocFolder.tenant_id == current_user.tenant_id,
+                DocFolder.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalars().all()
@@ -563,7 +1279,7 @@ async def delete_folder(
 
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action=f"folder_{mode}",
         target_type="doc_folder",
@@ -584,12 +1300,36 @@ async def list_documents(
     entity_id: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
     include_tender_specific: bool = Query(default=False),
+    doc_scope: Optional[str] = Query(default=None),
     portal_id: Optional[int] = Query(default=None),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    all_tenant_folders = (
+        await session.execute(
+            select(DocFolder).where(DocFolder.tenant_id == _tenant_uuid(current_user))
+        )
+    ).scalars().all()
+    folders_by_id: Dict[uuid.UUID, DocFolder] = {f.id: f for f in all_tenant_folders}
+
+    selected_folder: Optional[DocFolder] = None
+    target_folder_ids: Optional[Set[str]] = None
+    is_selected_dossier = False
+    if folder_id:
+        fid_uuid = _parse_uuid(folder_id, "folder_id")
+        selected_folder = folders_by_id.get(fid_uuid)
+        target_folder_ids = {str(fid_uuid)}
+        if selected_folder and _is_dossier_taxonomy(selected_folder.taxonomy_code):
+            is_selected_dossier = True
+            # When clicking a root AO dossier, include docs stored inside its child envelopes
+            if _is_dossier_root(selected_folder):
+                for f in all_tenant_folders:
+                    if f.parent_id == selected_folder.id:
+                        target_folder_ids.add(str(f.id))
+
+    eff_scope = (doc_scope or "").strip().lower()
     stmt = select(CompanyDocument).where(
-        CompanyDocument.tenant_id == current_user.tenant_id,
+        CompanyDocument.tenant_id == _tenant_uuid(current_user),
         CompanyDocument.archived_at.is_(None),
     )
     if portal_id is not None:
@@ -597,8 +1337,15 @@ async def list_documents(
             CompanyDocument.is_tender_specific.is_(True),
             CompanyDocument.source_portal_id == int(portal_id),
         )
-    elif not include_tender_specific:
+    elif eff_scope == "dossier":
+        stmt = stmt.where(CompanyDocument.is_tender_specific.is_(True))
+    elif eff_scope == "permanent":
         stmt = stmt.where(CompanyDocument.is_tender_specific.is_(False))
+    elif eff_scope == "all" or include_tender_specific or is_selected_dossier:
+        pass  # Show both reusable vault docs and AO/BDC-specific files
+    else:
+        stmt = stmt.where(CompanyDocument.is_tender_specific.is_(False))
+
     if sector_code:
         stmt = stmt.where(CompanyDocument.sector_code == sector_code)
     if document_type_code:
@@ -609,26 +1356,55 @@ async def list_documents(
 
     links = (
         await session.execute(
-            select(DocFolderLink).where(DocFolderLink.tenant_id == current_user.tenant_id)
+            select(DocFolderLink).where(DocFolderLink.tenant_id == _tenant_uuid(current_user))
         )
     ).scalars().all()
     folders_by_doc: Dict[uuid.UUID, List[str]] = {}
     for lk in links:
         folders_by_doc.setdefault(lk.document_id, []).append(str(lk.folder_id))
 
-    if folder_id:
-        fid_str = str(_parse_uuid(folder_id, "folder_id"))
-        docs = [d for d in docs if fid_str in folders_by_doc.get(d.id, [])]
+    if target_folder_ids is not None:
+        docs = [d for d in docs if target_folder_ids.intersection(folders_by_doc.get(d.id, []))]
 
     if q:
         ql = q.lower().strip()
-        docs = [
-            d for d in docs
-            if ql in (d.title or "").lower()
-            or ql in (d.document_type_code or "").lower()
-            or ql in (d.issuing_authority or "").lower()
-            or ql in (d.certificate_number or "").lower()
-        ]
+        def _matches_query(d: CompanyDocument) -> bool:
+            if (
+                ql in (d.title or "").lower()
+                or ql in (d.document_type_code or "").lower()
+                or ql in (d.issuing_authority or "").lower()
+                or ql in (d.certificate_number or "").lower()
+                or ql in (d.notes or "").lower()
+                or ql in (d.activity_covered or "").lower()
+            ):
+                return True
+            meta_j = d.metadata_json or {}
+            if ql in str(meta_j.get("source_reference") or "").lower():
+                return True
+            for fid_s in folders_by_doc.get(d.id, []):
+                try:
+                    fld_obj = folders_by_id.get(uuid.UUID(fid_s))
+                except Exception:
+                    fld_obj = None
+                if not fld_obj:
+                    continue
+                if ql in (fld_obj.display_name or "").lower():
+                    return True
+                dmeta = fld_obj.dossier_meta if isinstance(fld_obj.dossier_meta, dict) else {}
+                if ql in str(dmeta.get("reference") or "").lower() or ql in str(dmeta.get("buyer_name") or "").lower():
+                    return True
+                if fld_obj.parent_id and fld_obj.parent_id in folders_by_id:
+                    par = folders_by_id[fld_obj.parent_id]
+                    pmeta = par.dossier_meta if isinstance(par.dossier_meta, dict) else {}
+                    if (
+                        ql in (par.display_name or "").lower()
+                        or ql in str(pmeta.get("reference") or "").lower()
+                        or ql in str(pmeta.get("buyer_name") or "").lower()
+                    ):
+                        return True
+            return False
+
+        docs = [d for d in docs if _matches_query(d)]
 
     # RBAC sensitivity filter (with non-silent restricted summary)
     visible_docs: List[CompanyDocument] = []
@@ -647,7 +1423,7 @@ async def list_documents(
         vrows = (
             await session.execute(
                 select(CompanyDocumentVersion).where(
-                    CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                    CompanyDocumentVersion.tenant_id == _tenant_uuid(current_user),
                     CompanyDocumentVersion.id.in_(ver_ids),
                 )
             )
@@ -688,13 +1464,14 @@ async def upload_document(
     certificate_number: Optional[str] = Form(default=None),
     is_tender_specific: bool = Form(default=False),
     source_portal_id: Optional[int] = Form(default=None),
+    dossier_folder_id: Optional[str] = Form(default=None),
     is_signed_final: bool = Form(default=False),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     raw = await file.read()
     try:
-        stored = _storage.store(current_user.tenant_id, file.filename or "document.pdf", raw, file.content_type)
+        stored = _storage.store(_tenant_uuid(current_user), file.filename or "document.pdf", raw, file.content_type)
     except VaultSecurityError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -702,7 +1479,7 @@ async def upload_document(
     dup = (
         await session.execute(
             select(CompanyDocumentVersion).where(
-                CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                CompanyDocumentVersion.tenant_id == _tenant_uuid(current_user),
                 CompanyDocumentVersion.sha256 == stored["sha256"],
             ).limit(1)
         )
@@ -718,7 +1495,7 @@ async def upload_document(
             await session.execute(
                 select(CompanyDocument).where(
                     CompanyDocument.id == did,
-                    CompanyDocument.tenant_id == current_user.tenant_id,
+                    CompanyDocument.tenant_id == _tenant_uuid(current_user),
                 )
             )
         ).scalar_one_or_none()
@@ -735,7 +1512,7 @@ async def upload_document(
             pv.is_current = False
         next_num = max((pv.version_number for pv in prev_versions), default=0) + 1
         ver = CompanyDocumentVersion(
-            tenant_id=current_user.tenant_id,
+            tenant_id=_tenant_uuid(current_user),
             document_id=doc.id,
             version_number=next_num,
             supersedes_version_id=doc.current_version_id,
@@ -765,7 +1542,7 @@ async def upload_document(
             doc.expiry_date = _parse_date_opt(ai_meta["expiry_date"])
         await record_doc_audit(
             session,
-            tenant_id=current_user.tenant_id,
+            tenant_id=_tenant_uuid(current_user),
             actor_email=current_user.email,
             action="document_version_uploaded",
             target_type="company_document",
@@ -786,7 +1563,7 @@ async def upload_document(
                 t_row_link = (await session.execute(select(Tender).where(Tender.portal_id == int(eff_pid)).limit(1))).scalar_one_or_none()
                 await link_document_to_tender_folder(
                     session,
-                    tenant_id=current_user.tenant_id,
+                    tenant_id=_tenant_uuid(current_user),
                     portal_id=int(eff_pid),
                     document_id=doc.id,
                     document_type_code=doc.document_type_code,
@@ -814,13 +1591,13 @@ async def upload_document(
         eid = _parse_uuid(entity_id, "entity_id")
         entity = (
             await session.execute(
-                select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == current_user.tenant_id)
+                select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == _tenant_uuid(current_user))
             )
         ).scalar_one_or_none()
         if not entity:
             raise HTTPException(status_code=404, detail="Entité juridique introuvable.")
     else:
-        entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+        entity = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
 
     resolved_type = (document_type_code or ai_meta.get("document_type_code") or "other").strip()
     meta = DOC_TYPE_META.get(resolved_type) or {}
@@ -853,7 +1630,7 @@ async def upload_document(
         doc_meta_json["amount_mad"] = float(amount_mad)
 
     doc = CompanyDocument(
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         entity_id=entity.id,
         document_type_code=resolved_type,
         title=resolved_title,
@@ -883,7 +1660,7 @@ async def upload_document(
     await session.flush()
 
     ver = CompanyDocumentVersion(
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         document_id=doc.id,
         version_number=1,
         file_name=stored["file_name"],
@@ -901,17 +1678,62 @@ async def upload_document(
     await session.flush()
     doc.current_version_id = ver.id
 
-    # Link to explicit folder or auto-suggested taxonomy folder (single file, no copy)
-    await ensure_tenant_folders(session, current_user.tenant_id, list(entity.sectors or []))
+    # Link to explicit folder, AO/BDC dossier folder (with envelope routing), or auto-suggested taxonomy folder
+    await ensure_tenant_folders(session, _tenant_uuid(current_user), list(entity.sectors or []))
     target_folder_id: Optional[uuid.UUID] = None
-    if folder_id:
+    dossier_root_for_meta: Optional[DocFolder] = None
+    explicit_dossier_uuid = _parse_uuid(dossier_folder_id, "dossier_folder_id") if dossier_folder_id else None
+    if explicit_dossier_uuid:
+        d_fld = (
+            await session.execute(
+                select(DocFolder).where(
+                    DocFolder.id == explicit_dossier_uuid,
+                    DocFolder.tenant_id == _tenant_uuid(current_user),
+                    DocFolder.archived_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if not d_fld:
+            raise HTTPException(status_code=404, detail="Dossier AO/BDC cible introuvable.")
+        if _dossier_envelope_key(d_fld.taxonomy_code):
+            target_folder_id = d_fld.id
+            if d_fld.parent_id:
+                dossier_root_for_meta = (
+                    await session.execute(
+                        select(DocFolder).where(
+                            DocFolder.id == d_fld.parent_id,
+                            DocFolder.tenant_id == _tenant_uuid(current_user),
+                        )
+                    )
+                ).scalar_one_or_none()
+        else:
+            dossier_root_for_meta = d_fld
+            children = (
+                await session.execute(
+                    select(DocFolder).where(
+                        DocFolder.tenant_id == _tenant_uuid(current_user),
+                        DocFolder.parent_id == d_fld.id,
+                        DocFolder.archived_at.is_(None),
+                    )
+                )
+            ).scalars().all()
+            if children:
+                from src.engine.compliance.prep_folder_service import resolve_envelope_key
+                d_meta = d_fld.dossier_meta if isinstance(d_fld.dossier_meta, dict) else {}
+                env_mode = str(d_meta.get("envelope_mode") or ("2_env" if len(children) == 2 else "3_env"))
+                env_key = resolve_envelope_key(resolved_type, envelope_mode=env_mode)
+                matched_child = next((c for c in children if _dossier_envelope_key(c.taxonomy_code) == env_key), None)
+                target_folder_id = matched_child.id if matched_child else d_fld.id
+            else:
+                target_folder_id = d_fld.id
+    elif folder_id:
         target_folder_id = _parse_uuid(folder_id, "folder_id")
     else:
         tax_code = get_folder_code_for_doc_type(resolved_type)
         fld = (
             await session.execute(
                 select(DocFolder).where(
-                    DocFolder.tenant_id == current_user.tenant_id,
+                    DocFolder.tenant_id == _tenant_uuid(current_user),
                     DocFolder.taxonomy_code == tax_code,
                 ).limit(1)
             )
@@ -919,18 +1741,32 @@ async def upload_document(
         if fld:
             target_folder_id = fld.id
 
+    if dossier_root_for_meta:
+        _dm = dict(dossier_root_for_meta.dossier_meta or {})
+        _nm_d = dict(doc.metadata_json or {})
+        _nm_d["dossier_folder_id"] = str(dossier_root_for_meta.id)
+        if _dm.get("reference"):
+            _nm_d["source_reference"] = str(_dm["reference"])
+        elif dossier_root_for_meta.display_name:
+            _nm_d["source_reference"] = dossier_root_for_meta.display_name[:80]
+        doc.metadata_json = _nm_d
+        if not doc.source_portal_id:
+            _inherited_pid = _extract_portal_id_from_folder(dossier_root_for_meta)
+            if _inherited_pid:
+                doc.source_portal_id = _inherited_pid
+
     linked_ids: List[str] = []
     if target_folder_id:
-        session.add(DocFolderLink(tenant_id=current_user.tenant_id, folder_id=target_folder_id, document_id=doc.id))
+        session.add(DocFolderLink(tenant_id=_tenant_uuid(current_user), folder_id=target_folder_id, document_id=doc.id))
         linked_ids.append(str(target_folder_id))
     # Auto-link every tender-scoped upload into the AO/BDC's dedicated preparation folder (+ envelope subfolder)
-    if source_portal_id:
+    if source_portal_id and not explicit_dossier_uuid:
         try:
             from src.engine.compliance.prep_folder_service import link_document_to_tender_folder
             t_row_new = (await session.execute(select(Tender).where(Tender.portal_id == int(source_portal_id)).limit(1))).scalar_one_or_none()
             _, env_fld = await link_document_to_tender_folder(
                 session,
-                tenant_id=current_user.tenant_id,
+                tenant_id=_tenant_uuid(current_user),
                 portal_id=int(source_portal_id),
                 document_id=doc.id,
                 document_type_code=resolved_type,
@@ -952,7 +1788,7 @@ async def upload_document(
 
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action="document_uploaded",
         target_type="company_document",
@@ -985,7 +1821,7 @@ async def update_document_metadata(
         await session.execute(
             select(CompanyDocument).where(
                 CompanyDocument.id == did,
-                CompanyDocument.tenant_id == current_user.tenant_id,
+                CompanyDocument.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalar_one_or_none()
@@ -1017,6 +1853,35 @@ async def update_document_metadata(
         doc.metadata_json = m
     if payload.clear_needs_review:
         doc.needs_review_reason = None
+    if payload.is_tender_specific is not None and bool(payload.is_tender_specific) != bool(doc.is_tender_specific):
+        doc.is_tender_specific = bool(payload.is_tender_specific)
+        if not doc.is_tender_specific:
+            _pm = dict(doc.metadata_json or {})
+            _pm["promoted_from_tender_at"] = datetime.now(timezone.utc).isoformat()
+            _pm["promoted_by"] = current_user.email
+            doc.metadata_json = _pm
+            tax_code = get_folder_code_for_doc_type(doc.document_type_code)
+            if tax_code == "tender_working_docs":
+                tax_code = "technical_references"
+            perm_fld = (
+                await session.execute(
+                    select(DocFolder).where(
+                        DocFolder.tenant_id == _tenant_uuid(current_user),
+                        DocFolder.taxonomy_code == tax_code,
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if perm_fld:
+                existing_lk = (
+                    await session.execute(
+                        select(DocFolderLink).where(
+                            DocFolderLink.folder_id == perm_fld.id,
+                            DocFolderLink.document_id == doc.id,
+                        ).limit(1)
+                    )
+                ).scalar_one_or_none()
+                if not existing_lk:
+                    session.add(DocFolderLink(tenant_id=_tenant_uuid(current_user), folder_id=perm_fld.id, document_id=doc.id))
     if payload.verification_status is not None:
         if payload.verification_status == "confirmed" and not _can_verify_document(current_user, doc.sensitivity_level):
             raise HTTPException(status_code=403, detail="Permission de validation requise pour confirmer ce document.")
@@ -1033,11 +1898,11 @@ async def update_document_metadata(
         for lk in old_links:
             await session.delete(lk)
         for fid_str in dict.fromkeys(payload.folder_ids):
-            session.add(DocFolderLink(tenant_id=current_user.tenant_id, folder_id=_parse_uuid(fid_str, "folder_id"), document_id=doc.id))
+            session.add(DocFolderLink(tenant_id=_tenant_uuid(current_user), folder_id=_parse_uuid(fid_str, "folder_id"), document_id=doc.id))
 
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action="document_updated",
         target_type="company_document",
@@ -1066,7 +1931,7 @@ async def archive_document(
     did = _parse_uuid(document_id, "document_id")
     doc = (
         await session.execute(
-            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == current_user.tenant_id)
+            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == _tenant_uuid(current_user))
         )
     ).scalar_one_or_none()
     if not doc:
@@ -1076,7 +1941,7 @@ async def archive_document(
     doc.archived_at = datetime.now(timezone.utc)
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action="document_archived",
         target_type="company_document",
@@ -1096,7 +1961,7 @@ async def list_document_versions(
     did = _parse_uuid(document_id, "document_id")
     doc = (
         await session.execute(
-            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == current_user.tenant_id)
+            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == _tenant_uuid(current_user))
         )
     ).scalar_one_or_none()
     if not doc:
@@ -1106,7 +1971,7 @@ async def list_document_versions(
     versions = (
         await session.execute(
             select(CompanyDocumentVersion)
-            .where(CompanyDocumentVersion.document_id == doc.id, CompanyDocumentVersion.tenant_id == current_user.tenant_id)
+            .where(CompanyDocumentVersion.document_id == doc.id, CompanyDocumentVersion.tenant_id == _tenant_uuid(current_user))
             .order_by(CompanyDocumentVersion.version_number.desc())
         )
     ).scalars().all()
@@ -1140,7 +2005,7 @@ async def download_document(
     did = _parse_uuid(document_id, "document_id")
     doc = (
         await session.execute(
-            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == current_user.tenant_id)
+            select(CompanyDocument).where(CompanyDocument.id == did, CompanyDocument.tenant_id == _tenant_uuid(current_user))
         )
     ).scalar_one_or_none()
     if not doc:
@@ -1155,14 +2020,14 @@ async def download_document(
             select(CompanyDocumentVersion).where(
                 CompanyDocumentVersion.id == vid,
                 CompanyDocumentVersion.document_id == doc.id,
-                CompanyDocumentVersion.tenant_id == current_user.tenant_id,
+                CompanyDocumentVersion.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalar_one_or_none()
     if not ver:
         raise HTTPException(status_code=404, detail="Version introuvable.")
     try:
-        blob = _storage.read_bytes(current_user.tenant_id, ver.storage_rel_path)
+        blob = _storage.read_bytes(_tenant_uuid(current_user), ver.storage_rel_path)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Fichier absent du stockage.")
     return Response(
@@ -1179,18 +2044,18 @@ async def list_entities(
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    primary = await ensure_primary_company_entity(session, current_user.tenant_id)
+    primary = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
     entities = (
         await session.execute(
             select(CompanyEntity)
-            .where(CompanyEntity.tenant_id == current_user.tenant_id, CompanyEntity.is_active.is_(True))
+            .where(CompanyEntity.tenant_id == _tenant_uuid(current_user), CompanyEntity.is_active.is_(True))
             .order_by(CompanyEntity.is_primary.desc(), CompanyEntity.legal_name)
         )
     ).scalars().all()
-    sites = (await session.execute(select(CompanySite).where(CompanySite.tenant_id == current_user.tenant_id))).scalars().all()
-    personnel = (await session.execute(select(CompanyPersonnel).where(CompanyPersonnel.tenant_id == current_user.tenant_id))).scalars().all()
-    assets = (await session.execute(select(CompanyAsset).where(CompanyAsset.tenant_id == current_user.tenant_id))).scalars().all()
-    products = (await session.execute(select(CompanyProduct).where(CompanyProduct.tenant_id == current_user.tenant_id))).scalars().all()
+    sites = (await session.execute(select(CompanySite).where(CompanySite.tenant_id == _tenant_uuid(current_user)))).scalars().all()
+    personnel = (await session.execute(select(CompanyPersonnel).where(CompanyPersonnel.tenant_id == _tenant_uuid(current_user)))).scalars().all()
+    assets = (await session.execute(select(CompanyAsset).where(CompanyAsset.tenant_id == _tenant_uuid(current_user)))).scalars().all()
+    products = (await session.execute(select(CompanyProduct).where(CompanyProduct.tenant_id == _tenant_uuid(current_user)))).scalars().all()
     await session.commit()
     include_fin_pii = _can_access_sensitivity(current_user, "financial_legal")
     return {
@@ -1212,7 +2077,7 @@ async def create_entity(
 ) -> Dict[str, Any]:
     sectors = normalize_sector_codes(payload.sectors)
     ent = CompanyEntity(
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         entity_role=payload.entity_role,
         legal_name=payload.legal_name,
         legal_form=payload.legal_form,
@@ -1237,7 +2102,7 @@ async def create_entity(
     )
     session.add(ent)
     await session.flush()
-    await ensure_tenant_folders(session, current_user.tenant_id, sectors)
+    await ensure_tenant_folders(session, _tenant_uuid(current_user), sectors)
     await session.commit()
     await session.refresh(ent)
     return {"success": True, "entity": _serialize_entity(ent)}
@@ -1253,7 +2118,7 @@ async def update_entity(
     eid = _parse_uuid(entity_id, "entity_id")
     ent = (
         await session.execute(
-            select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == current_user.tenant_id)
+            select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == _tenant_uuid(current_user))
         )
     ).scalar_one_or_none()
     if not ent:
@@ -1284,7 +2149,7 @@ async def update_entity(
         after_vals["sectors"] = new_sectors
         ent.sectors = new_sectors
         changed.append("sectors")
-        await ensure_tenant_folders(session, current_user.tenant_id, new_sectors)
+        await ensure_tenant_folders(session, _tenant_uuid(current_user), new_sectors)
 
     old_activities = sorted({str(a).strip() for a in (ent.activities or []) if str(a).strip()})
     new_activities = sorted({str(a).strip() for a in (payload.activities or []) if str(a).strip()})
@@ -1300,7 +2165,7 @@ async def update_entity(
         docs = (
             await session.execute(
                 select(CompanyDocument).where(
-                    CompanyDocument.tenant_id == current_user.tenant_id,
+                    CompanyDocument.tenant_id == _tenant_uuid(current_user),
                     CompanyDocument.entity_id == ent.id,
                     CompanyDocument.archived_at.is_(None),
                 )
@@ -1316,7 +2181,7 @@ async def update_entity(
 
         await record_doc_audit(
             session,
-            tenant_id=current_user.tenant_id,
+            tenant_id=_tenant_uuid(current_user),
             actor_email=current_user.email,
             action="entity_updated",
             target_type="company_entity",
@@ -1336,16 +2201,16 @@ async def create_scoped_object(
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
-    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    entity = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
     eid = _parse_uuid(payload.entity_id, "entity_id") if payload.entity_id else entity.id
     if scope_kind == "sites":
-        obj = CompanySite(tenant_id=current_user.tenant_id, entity_id=eid, site_name=payload.name, site_type=payload.kind or "branch", city=str(payload.extra.get("city") or ""))
+        obj = CompanySite(tenant_id=_tenant_uuid(current_user), entity_id=eid, site_name=payload.name, site_type=payload.kind or "branch", city=str(payload.extra.get("city") or ""))
     elif scope_kind == "personnel":
-        obj = CompanyPersonnel(tenant_id=current_user.tenant_id, entity_id=eid, full_name=payload.name, person_category=payload.kind or "general", cin_or_ref=payload.identifier, role_title=str(payload.extra.get("role_title") or ""))
+        obj = CompanyPersonnel(tenant_id=_tenant_uuid(current_user), entity_id=eid, full_name=payload.name, person_category=payload.kind or "general", cin_or_ref=payload.identifier, role_title=str(payload.extra.get("role_title") or ""))
     elif scope_kind == "assets":
-        obj = CompanyAsset(tenant_id=current_user.tenant_id, entity_id=eid, name=payload.name, asset_type=payload.kind or "vehicle", identifier=payload.identifier, brand_model=str(payload.extra.get("brand_model") or ""))
+        obj = CompanyAsset(tenant_id=_tenant_uuid(current_user), entity_id=eid, name=payload.name, asset_type=payload.kind or "vehicle", identifier=payload.identifier, brand_model=str(payload.extra.get("brand_model") or ""))
     elif scope_kind == "products":
-        obj = CompanyProduct(tenant_id=current_user.tenant_id, entity_id=eid, product_name=payload.name, product_category=payload.kind or "other", registration_number=payload.identifier, manufacturer=str(payload.extra.get("manufacturer") or ""))
+        obj = CompanyProduct(tenant_id=_tenant_uuid(current_user), entity_id=eid, product_name=payload.name, product_category=payload.kind or "other", registration_number=payload.identifier, manufacturer=str(payload.extra.get("manufacturer") or ""))
     else:
         raise HTTPException(status_code=400, detail="Type d'objet invalide (sites|personnel|assets|products).")
     session.add(obj)
@@ -1376,7 +2241,7 @@ async def get_or_create_tender_folder(
             await session.execute(
                 select(AiAnalysisRun.result_json)
                 .where(
-                    AiAnalysisRun.tenant_id == current_user.tenant_id,
+                    AiAnalysisRun.tenant_id == _tenant_uuid(current_user),
                     AiAnalysisRun.portal_id == int(portal_id),
                     AiAnalysisRun.status == "ok",
                     AiAnalysisRun.schema_version == "3.0",
@@ -1393,7 +2258,7 @@ async def get_or_create_tender_folder(
         envelopes_summary = None
     summary = await get_tender_prep_folder_summary(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         portal_id=int(portal_id),
         source_type=str(getattr(tender, "source_type", "ao") or "ao"),
         reference=getattr(tender, "reference", None),
@@ -1436,7 +2301,7 @@ async def get_tender_compliance_matrix(
         chunks = (
             await session.execute(
                 select(DceChunk.text)
-                .where(DceChunk.tenant_id == current_user.tenant_id, DceChunk.portal_id == portal_id)
+                .where(DceChunk.tenant_id == _tenant_uuid(current_user), DceChunk.portal_id == portal_id)
                 .limit(20)
             )
         ).scalars().all()
@@ -1456,7 +2321,7 @@ async def get_tender_compliance_matrix(
 
     result = await match_tender_against_hub(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         portal_id=portal_id,
         source_type=tender.source_type or "bdc",
         title=tender.title or "",
@@ -1504,7 +2369,7 @@ async def export_ao_admin_pack_zip(
 
     dce_parts: List[str] = []
     try:
-        chunks = (await session.execute(select(DceChunk.text).where(DceChunk.tenant_id == current_user.tenant_id, DceChunk.portal_id == portal_id).limit(20))).scalars().all()
+        chunks = (await session.execute(select(DceChunk.text).where(DceChunk.tenant_id == _tenant_uuid(current_user), DceChunk.portal_id == portal_id).limit(20))).scalars().all()
         dce_parts.extend(c for c in chunks if c)
     except Exception:
         pass
@@ -1520,7 +2385,7 @@ async def export_ao_admin_pack_zip(
     try:
         pack = await build_ao_admin_pack_zip(
             session,
-            tenant_id=current_user.tenant_id,
+            tenant_id=_tenant_uuid(current_user),
             portal_id=portal_id,
             source_type=tender.source_type or "bdc",
             title=tender.title or "",
@@ -1553,7 +2418,7 @@ async def list_acquisition_requests(
     rows = (
         await session.execute(
             select(DocAcquisitionRequest)
-            .where(DocAcquisitionRequest.tenant_id == current_user.tenant_id)
+            .where(DocAcquisitionRequest.tenant_id == _tenant_uuid(current_user))
             .order_by(DocAcquisitionRequest.updated_at.desc())
         )
     ).scalars().all()
@@ -1566,12 +2431,12 @@ async def create_request_endpoint(
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
-    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    entity = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
     if payload.entity_id:
         eid = _parse_uuid(payload.entity_id, "entity_id")
         ent = (
             await session.execute(
-                select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == current_user.tenant_id)
+                select(CompanyEntity).where(CompanyEntity.id == eid, CompanyEntity.tenant_id == _tenant_uuid(current_user))
             )
         ).scalar_one_or_none()
         if ent:
@@ -1579,7 +2444,7 @@ async def create_request_endpoint(
     did = _parse_uuid(payload.document_id, "document_id") if payload.document_id else None
     req = await create_acquisition_request(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         entity=entity,
         document_type_code=payload.document_type_code,
         actor_email=current_user.email,
@@ -1609,7 +2474,7 @@ async def update_request_endpoint(
         await session.execute(
             select(DocAcquisitionRequest).where(
                 DocAcquisitionRequest.id == rid,
-                DocAcquisitionRequest.tenant_id == current_user.tenant_id,
+                DocAcquisitionRequest.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalar_one_or_none()
@@ -1643,7 +2508,7 @@ async def delete_request_endpoint(
         await session.execute(
             select(DocAcquisitionRequest).where(
                 DocAcquisitionRequest.id == rid,
-                DocAcquisitionRequest.tenant_id == current_user.tenant_id,
+                DocAcquisitionRequest.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalar_one_or_none()
@@ -1657,7 +2522,7 @@ async def delete_request_endpoint(
     await session.delete(req)
     await record_doc_audit(
         session,
-        tenant_id=current_user.tenant_id,
+        tenant_id=_tenant_uuid(current_user),
         actor_email=current_user.email,
         action="acquisition_request_deleted",
         target_type="doc_acquisition_request",
@@ -1679,13 +2544,13 @@ async def download_request_draft_docx(
         await session.execute(
             select(DocAcquisitionRequest).where(
                 DocAcquisitionRequest.id == rid,
-                DocAcquisitionRequest.tenant_id == current_user.tenant_id,
+                DocAcquisitionRequest.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalar_one_or_none()
     if not req:
         raise HTTPException(status_code=404, detail="Demande introuvable.")
-    entity = await ensure_primary_company_entity(session, current_user.tenant_id)
+    entity = await ensure_primary_company_entity(session, _tenant_uuid(current_user))
     members: List[CompanyEntity] = []
     personnel: List[CompanyPersonnel] = []
     if req.document_type_code == "convention_groupement":
@@ -1693,7 +2558,7 @@ async def download_request_draft_docx(
             (
                 await session.execute(
                     select(CompanyEntity).where(
-                        CompanyEntity.tenant_id == current_user.tenant_id,
+                        CompanyEntity.tenant_id == _tenant_uuid(current_user),
                         CompanyEntity.is_active.is_(True),
                     )
                 )
@@ -1704,7 +2569,7 @@ async def download_request_draft_docx(
             (
                 await session.execute(
                     select(CompanyPersonnel).where(
-                        CompanyPersonnel.tenant_id == current_user.tenant_id,
+                        CompanyPersonnel.tenant_id == _tenant_uuid(current_user),
                         CompanyPersonnel.is_active.is_(True),
                     )
                 )
@@ -1735,7 +2600,7 @@ async def document_notifications_status(
     from src.models.tenant import Tenant
 
     tenant = (
-        await session.execute(select(Tenant).where(Tenant.id == current_user.tenant_id))
+        await session.execute(select(Tenant).where(Tenant.id == _tenant_uuid(current_user)))
     ).scalar_one_or_none()
     if not tenant:
         raise HTTPException(status_code=404, detail="Espace introuvable.")
@@ -1761,7 +2626,7 @@ async def send_test_document_digest(
     from src.models.tenant import Tenant
 
     tenant = (
-        await session.execute(select(Tenant).where(Tenant.id == current_user.tenant_id))
+        await session.execute(select(Tenant).where(Tenant.id == _tenant_uuid(current_user)))
     ).scalar_one_or_none()
     if not tenant:
         raise HTTPException(status_code=404, detail="Espace introuvable.")
@@ -1789,7 +2654,7 @@ async def list_dossier_reminders(
     """Lists scheduled (or all) Agent dossier reminders for the current tenant."""
     from src.models.agent import DossierReminder
 
-    stmt = select(DossierReminder).where(DossierReminder.tenant_id == current_user.tenant_id)
+    stmt = select(DossierReminder).where(DossierReminder.tenant_id == _tenant_uuid(current_user))
     if portal_id is not None:
         stmt = stmt.where(DossierReminder.portal_id == portal_id)
     if status and status != "all":
@@ -1828,7 +2693,7 @@ async def cancel_dossier_reminder(
         await session.execute(
             select(DossierReminder).where(
                 DossierReminder.id == rid,
-                DossierReminder.tenant_id == current_user.tenant_id,
+                DossierReminder.tenant_id == _tenant_uuid(current_user),
             )
         )
     ).scalar_one_or_none()
@@ -1850,7 +2715,7 @@ async def list_audit_logs(
     logs = (
         await session.execute(
             select(DocAuditLog)
-            .where(DocAuditLog.tenant_id == current_user.tenant_id)
+            .where(DocAuditLog.tenant_id == _tenant_uuid(current_user))
             .order_by(DocAuditLog.created_at.desc())
             .limit(limit)
         )

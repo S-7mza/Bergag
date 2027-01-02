@@ -49,8 +49,29 @@ _ENV_LABELS_2ENV: Dict[str, str] = {
     "env2": "Env. 2 · Financier (AE & BPDE)",
 }
 
-_ENV3_CODES = frozenset({"bpde", "devis_bdc", "devis", "acte_engagement", "financial_offer", "bordereau_prix"})
-_ENV2_CODES = frozenset({"technical_offer", "memoire_technique", "tech_methodologie", "tech_planning", "tech_cvs", "tech_references", "tech_certifs", "cps_specs"})
+_ENV3_CODES = frozenset({
+    "bpde",
+    "devis_bdc",
+    "devis",
+    "acte_engagement",
+    "financial_offer",
+    "bordereau_prix",
+    "offre_financiere_signee",
+    "decompte_facture",
+})
+_ENV2_CODES = frozenset({
+    "technical_offer",
+    "memoire_technique",
+    "memoire_technique_depose",
+    "tech_methodologie",
+    "tech_planning",
+    "tech_cvs",
+    "tech_references",
+    "tech_certifs",
+    "cps_specs",
+    "pv_reception_provisoire",
+    "pv_reception_definitive",
+})
 
 # Permanent reusable company docs auto-linked into every AO/BDC folder when present
 _AUTO_LINK_VAULT_CODES = frozenset({

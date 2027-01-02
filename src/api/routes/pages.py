@@ -256,7 +256,7 @@ async def pricing_page(
     return templates.TemplateResponse(request, "pages/pricing.html", _page_ctx(ssr_user, active_nav="pricing"))
 
 
-_VALID_DOCUMENTS_TABS = {"readiness", "vault", "requests", "entities", "audit"}
+_VALID_DOCUMENTS_TABS = {"readiness", "dossiers", "vault", "requests", "entities", "audit"}
 
 
 @router.get("/documents", response_class=HTMLResponse)
