@@ -130,14 +130,130 @@ def test_dossiers_tab_wired_in_pages_and_template():
     html = Path("src/api/templates/pages/documents_hub.html").read_text(encoding="utf-8")
     js = Path("src/api/static/js/documents_hub.js").read_text(encoding="utf-8")
     assert "activeTab === 'dossiers'" in html
-    assert "documents_hub.js?v=20270102a" in html
-    assert "1. Coffre permanent" in html
-    assert "2. Dossiers AO &amp; BDC" in html
-    assert "dossier_folder_id" in html
+    assert "documents_hub.js?v=" in html
+    assert "downloadDossierZip" in html
+    assert "activeDossierWorkspace" in html
+    assert "triageQueue" in html
+    assert "setUploadDestination('permanent')" in html
+    assert "setUploadDestination('dossier')" in html
     assert "Promouvoir en référence réutilisable" in html
-    assert "openDossierModal" in js
+    assert "openDossierWorkspace" in js
+    assert "confirmTriageUpload" in js
     assert "promoteDocToReusable" in js
     assert "docDisplayStatusLabel" in js
+
+
+@pytest.mark.asyncio
+async def test_live_hub_sync_usage_counts_and_dossier_checklist(hub_env, tmp_path):
+    session, tenant, entity = hub_env
+    admin = _api_user(tenant.id, role="admin", email="admin@test.ma")
+    storage = VaultStorageService(base_dir=tmp_path)
+
+    # Create 2 active live tender_prep dossiers (1 AO with 3 envs + 1 flat BDC) + 1 historical archive
+    ao_root = DocFolder(
+        tenant_id=tenant.id,
+        taxonomy_code="tender_prep:9001",
+        display_name="AO 90/2026 — Audit SI",
+        sort_order=100,
+    )
+    bdc_root = DocFolder(
+        tenant_id=tenant.id,
+        taxonomy_code="tender_prep:9002",
+        display_name="BDC 12/2026 — Licences",
+        sort_order=110,
+    )
+    hist_root = DocFolder(
+        tenant_id=tenant.id,
+        taxonomy_code="historical_dossier:abcd1234",
+        display_name="AO 10/2024 — Archive",
+        dossier_meta={"kind": "ao", "is_historical": True, "outcome": "won", "year": 2024},
+        sort_order=200,
+    )
+    session.add_all([ao_root, bdc_root, hist_root])
+    await session.flush()
+    ao_env1 = DocFolder(
+        tenant_id=tenant.id,
+        parent_id=ao_root.id,
+        taxonomy_code="tender_prep:9001:env1",
+        display_name="Env. 1 · Administratif",
+        sort_order=10,
+    )
+    session.add(ao_env1)
+    # Also add an archived permanent doc (must NOT be linked or counted)
+    archived_dgi = CompanyDocument(
+        tenant_id=tenant.id,
+        entity_id=entity.id,
+        document_type_code="attestation_fiscale",
+        title="Ancienne DGI archivée",
+        is_tender_specific=False,
+        verification_status="confirmed",
+        archived_at=date.today(),
+    )
+    session.add(archived_dgi)
+    await session.commit()
+
+    # Upload CNSS once into Coffre permanent (AFTER dossiers already existed!)
+    fake_ocr = AsyncMock(return_value=("cnss", {"extraction_method": "stub", "confidence": 0.95}))
+    with patch.object(hub_routes, "_storage", storage), patch.object(hub_routes, "extract_document_metadata", fake_ocr):
+        up = await hub_routes.upload_document(
+            file=UploadFile(filename="cnss_2026.pdf", file=io.BytesIO(b"%PDF-1.4 cnss")),
+            document_type_code="attestation_cnss",
+            title="Attestation CNSS 2026",
+            entity_id=None,
+            folder_id=None,
+            replace_document_id=None,
+            sector_code="general",
+            scope_type="",
+            site_id=None,
+            person_id=None,
+            asset_id=None,
+            product_id=None,
+            activity_covered=None,
+            amount_mad=None,
+            allow_ai_ocr=False,
+            issue_date="2026-12-01",
+            expiry_date=None,
+            issuing_authority="CNSS",
+            certificate_number="CNSS-1",
+            is_tender_specific=False,
+            source_portal_id=None,
+            dossier_folder_id=None,
+            is_signed_final=False,
+            session=session,
+            current_user=admin,
+        )
+    assert up["synced_active_dossiers_count"] == 2
+    cnss_id = up["document"]["id"]
+
+    # Confirm permanent list displays `used_in_active_dossiers_count == 2`
+    items_res = await hub_routes.list_documents(
+        folder_id=None, sector_code=None, document_type_code=None, entity_id=None, q=None,
+        include_tender_specific=False, doc_scope="permanent", portal_id=None, session=session, current_user=admin,
+    )
+    assert items_res["active_dossier_count"] == 2
+    cnss_row = next(d for d in items_res["documents"] if d["id"] == cnss_id)
+    assert cnss_row["used_in_active_dossiers_count"] == 2
+
+    # Confirm historical archive was NOT polluted
+    ds_res = await hub_routes.list_dossiers(
+        kind="all", lifecycle="all", year=None, outcome=None, q=None, include_archived=False, session=session, current_user=admin,
+    )
+    assert ds_res["active_dossier_count"] == 2
+    by_id = {d["id"]: d for d in ds_res["dossiers"]}
+    assert by_id[str(ao_root.id)]["starter_vault_ready"] == 1
+    assert by_id[str(ao_root.id)]["starter_vault_total"] == 7
+    assert by_id[str(bdc_root.id)]["starter_vault_ready"] == 1
+    assert by_id[str(hist_root.id)]["starter_vault_ready"] == 0
+
+    # Confirm guided checklist separates permanent Vault vs AO specific deliverables
+    chk = await hub_routes.get_dossier_checklist(str(ao_root.id), session=session, current_user=admin)
+    perm_map = {p["document_type_code"]: p for p in chk["permanent_injected"]}
+    assert len([p for p in chk["permanent_injected"] if p["is_core"]]) == 7
+    assert perm_map["attestation_cnss"]["is_linked"] is True
+    assert perm_map["attestation_fiscale"]["state"] == "missing"
+    spec_codes = {s["document_type_code"] for s in chk["specific_deliverables"]}
+    assert {"cps_rc_signed", "cautionnement_provisoire", "technical_offer", "acte_engagement", "bpde"}.issubset(spec_codes)
+
 
 
 @pytest.mark.asyncio

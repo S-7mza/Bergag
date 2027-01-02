@@ -31,8 +31,15 @@ window.documentsHubApp = function (initialTab = "readiness") {
     folders: [],
     dossiers: [],
     dossierYears: [],
+    activeDossierCount: 0,
     dossierFilters: { kind: "all", lifecycle: "all", year: "", outcome: "all", q: "" },
+    activeDossierWorkspace: null,
+    workspaceDocs: [],
+    workspaceEnvelopeId: null,
     docScopeFilter: "permanent",
+    showAllQueues: false,
+    triageQueue: { files: [], destination: "permanent", dossier_folder_id: "" },
+    returnToUploadAfterDossier: false,
     documents: [],
     requests: [],
     requestViewFilter: "active",
@@ -45,7 +52,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
     criticalProcFilter: "all",
     criticalCollapsed: {},
     uploadModalOpen: false,
-    uploadForm: { file: null, title: "", document_type_code: "", scope_type: "", sector_code: "", certificate_number: "", issue_date: "", expiry_date: "", issuing_authority: "", activity_covered: "", amount_mad: "", dossier_folder_id: "", is_tender_specific: false, is_signed_final: false, allow_ai_ocr: true, replace_document_id: "" },
+    uploadForm: { file: null, destination: "permanent", title: "", document_type_code: "", scope_type: "", sector_code: "", certificate_number: "", issue_date: "", expiry_date: "", issuing_authority: "", activity_covered: "", amount_mad: "", dossier_folder_id: "", is_tender_specific: false, is_signed_final: false, allow_ai_ocr: true, replace_document_id: "" },
     selectedDoc: null,
     docVersions: [],
     editDocForm: {},
@@ -56,11 +63,11 @@ window.documentsHubApp = function (initialTab = "readiness") {
 
     visibleTabs() {
       const base = [
-        { id: "readiness", label: "Tableau de préparation" },
+        { id: "readiness", label: "Conformité" },
+        { id: "vault", label: "Coffre permanent" },
         { id: "dossiers", label: "Dossiers AO / BDC" },
-        { id: "vault", label: "Coffre & Dossiers" },
-        { id: "requests", label: "Demandes & Renouvellements" },
-        { id: "entities", label: "Entités & Périmètre" },
+        { id: "requests", label: "Démarches" },
+        { id: "entities", label: "Entreprise" },
       ];
       if (this.$store?.app?.currentUser?.role === "admin") {
         base.push({ id: "audit", label: "Journal d'audit" });
@@ -91,11 +98,15 @@ window.documentsHubApp = function (initialTab = "readiness") {
       } else if (tab === "requests" && this.requestViewFilter && this.requestViewFilter !== "active") {
         params.set("status", this.requestViewFilter);
       } else if (tab === "dossiers") {
-        if (this.dossierFilters.kind && this.dossierFilters.kind !== "all") params.set("kind", this.dossierFilters.kind);
-        if (this.dossierFilters.lifecycle && this.dossierFilters.lifecycle !== "all") params.set("lifecycle", this.dossierFilters.lifecycle);
-        if (this.dossierFilters.year) params.set("year", String(this.dossierFilters.year));
-        if (this.dossierFilters.outcome && this.dossierFilters.outcome !== "all") params.set("outcome", this.dossierFilters.outcome);
-        if ((this.dossierFilters.q || "").trim()) params.set("q", this.dossierFilters.q.trim());
+        if (this.activeDossierWorkspace?.dossier?.id) {
+          params.set("dossier", this.activeDossierWorkspace.dossier.id);
+        } else {
+          if (this.dossierFilters.kind && this.dossierFilters.kind !== "all") params.set("kind", this.dossierFilters.kind);
+          if (this.dossierFilters.lifecycle && this.dossierFilters.lifecycle !== "all") params.set("lifecycle", this.dossierFilters.lifecycle);
+          if (this.dossierFilters.year) params.set("year", String(this.dossierFilters.year));
+          if (this.dossierFilters.outcome && this.dossierFilters.outcome !== "all") params.set("outcome", this.dossierFilters.outcome);
+          if ((this.dossierFilters.q || "").trim()) params.set("q", this.dossierFilters.q.trim());
+        }
       } else if (tab === "vault") {
         const folderToken = this._folderUrlToken(this.selectedFolderId);
         if (folderToken) params.set("folder", folderToken);
@@ -315,16 +326,23 @@ window.documentsHubApp = function (initialTab = "readiness") {
     async applyDeepLinkParams(params) {
       if (!params) return;
       const folderCode = (params.get("folder") || "").trim();
+      const dossierParam = (params.get("dossier") || "").trim();
       const docType = (params.get("doc") || "").trim();
       const action = (params.get("action") || "").trim();
-      if (folderCode && this.folders.length) {
+      if (dossierParam) {
+        await this.openDossierWorkspace(dossierParam);
+      } else if (folderCode && this.folders.length) {
         const matchFolder = this.folders.find(
           (f) => f.id === folderCode || f.taxonomy_code === folderCode || (f.display_name || "").toLowerCase() === folderCode.toLowerCase()
         );
         if (matchFolder) {
-          this.selectedFolderId = matchFolder.id;
-          this.activeTab = "vault";
-          await this.loadDocuments();
+          if (matchFolder.is_dossier_folder) {
+            await this.openDossierWorkspace(matchFolder.is_dossier_root ? matchFolder.id : matchFolder.parent_id, matchFolder.is_dossier_root ? null : matchFolder.id);
+          } else {
+            this.selectedFolderId = matchFolder.id;
+            this.activeTab = "vault";
+            await this.loadDocuments();
+          }
         }
       }
       if (action === "upload" || action === "renew") {
@@ -371,6 +389,9 @@ window.documentsHubApp = function (initialTab = "readiness") {
         await this.loadCatalog();
         await this.loadReadiness();
         await Promise.all([this.loadFolders(), this.loadDossiers(), this.loadDocuments(), this.loadRequests(), this.loadEntities()]);
+        if (this.activeDossierWorkspace?.dossier?.id) {
+          await this.openDossierWorkspace(this.activeDossierWorkspace.dossier.id, this.workspaceEnvelopeId);
+        }
       } catch (e) {
         this.notify(e.message || "Erreur lors du chargement du coffre.", "error");
       } finally {
@@ -399,6 +420,68 @@ window.documentsHubApp = function (initialTab = "readiness") {
       const res = await this._fetchJson(`/api/documents/dossiers?${params.toString()}`);
       this.dossiers = res.dossiers || [];
       this.dossierYears = res.years || [];
+      if (typeof res.active_dossier_count === "number") this.activeDossierCount = res.active_dossier_count;
+    },
+    async openDossierWorkspace(dossierId, envelopeId = null) {
+      if (!dossierId) return;
+      try {
+        const ws = await this._fetchJson(`/api/documents/dossiers/${dossierId}/checklist`);
+        this.activeDossierWorkspace = ws;
+        this.workspaceEnvelopeId = envelopeId || null;
+        this.activeTab = "dossiers";
+        await this.loadWorkspaceDocs();
+        this.syncUrl({ replace: true });
+      } catch (e) {
+        this.notify(e.message || "Impossible d'ouvrir ce dossier.", "error");
+      }
+    },
+    async loadWorkspaceDocs() {
+      if (!this.activeDossierWorkspace?.dossier?.id) {
+        this.workspaceDocs = [];
+        return;
+      }
+      const targetId = this.workspaceEnvelopeId || this.activeDossierWorkspace.dossier.id;
+      const data = await this._fetchJson(`/api/documents/items?folder_id=${encodeURIComponent(targetId)}&doc_scope=all`);
+      this.workspaceDocs = data.documents || [];
+    },
+    async switchWorkspaceEnvelope(envId) {
+      this.workspaceEnvelopeId = envId || null;
+      await this.loadWorkspaceDocs();
+    },
+    closeDossierWorkspace() {
+      this.activeDossierWorkspace = null;
+      this.workspaceDocs = [];
+      this.workspaceEnvelopeId = null;
+      this.syncUrl({ replace: true });
+      this.loadDossiers();
+    },
+    checklistStateLabel(st) {
+      return ({
+        ready: "Prête · Auto-liée",
+        pending_review: "À valider",
+        expiring: "Expire bientôt",
+        expired: "Expirée",
+        missing: "Manquante",
+        restricted: "Confidentiel",
+      })[st] || st;
+    },
+    checklistStateBadgeClass(st) {
+      if (st === "ready") return "hub-badge hub-badge--ok";
+      if (st === "expired" || st === "missing") return "hub-badge hub-badge--danger";
+      if (st === "pending_review" || st === "restricted") return "hub-badge hub-badge--info";
+      return "hub-badge hub-badge--warn";
+    },
+    setUploadDestination(dest) {
+      this.uploadForm.destination = dest === "dossier" ? "dossier" : "permanent";
+      this.uploadForm.is_tender_specific = this.uploadForm.destination === "dossier";
+      if (this.uploadForm.destination === "permanent") {
+        this.uploadForm.dossier_folder_id = "";
+      }
+    },
+    openInlineNewDossierFromUpload() {
+      this.returnToUploadAfterDossier = true;
+      this.uploadModalOpen = false;
+      this.openDossierModal(null);
     },
     isFolderDossier(fid) {
       if (!fid) return false;
@@ -449,6 +532,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
       if (this.searchQuery) params.set("q", this.searchQuery);
       const data = await this._fetchJson(`/api/documents/items?${params.toString()}`);
       this.documents = data.documents || [];
+      if (typeof data.active_dossier_count === "number") this.activeDossierCount = data.active_dossier_count;
       this.restrictedHiddenCount = Number(data.restricted_hidden_count || 0);
       this.restrictedBySensitivity = data.restricted_by_sensitivity || {};
     },
@@ -479,36 +563,83 @@ window.documentsHubApp = function (initialTab = "readiness") {
     async handleBulkFiles(fileList) {
       const files = Array.from(fileList || []);
       if (!files.length) return;
+      // If dropped directly inside an open Dossier Workspace, upload straight into that dossier
+      if (this.activeTab === "dossiers" && this.activeDossierWorkspace?.dossier?.id) {
+        const targetId = this.workspaceEnvelopeId || this.activeDossierWorkspace.dossier.id;
+        this.uploading = true;
+        let ok = 0, fail = 0;
+        for (const f of files) {
+          try {
+            const fd = new FormData();
+            fd.append("file", f);
+            fd.append("allow_ai_ocr", "true");
+            fd.append("dossier_folder_id", targetId);
+            fd.append("is_tender_specific", "true");
+            await this._fetchJson("/api/documents/upload", { method: "POST", body: fd });
+            ok++;
+          } catch { fail++; }
+        }
+        this.uploading = false;
+        await this.refreshAll();
+        this.notify(`${ok} fichier(s) ajouté(s) au dossier${fail ? `, ${fail} refusé(s)` : ""}.`);
+        return;
+      }
+      // On Conformité / Vault: stage files and ask user explicitly (Permanent vs AO/BDC) before saving!
+      this.triageQueue = {
+        files,
+        destination: this.isFolderDossier(this.selectedFolderId) ? "dossier" : "permanent",
+        dossier_folder_id: this.isFolderDossier(this.selectedFolderId) ? this.selectedFolderId : "",
+      };
+    },
+    cancelTriageQueue() {
+      this.triageQueue = { files: [], destination: "permanent", dossier_folder_id: "" };
+    },
+    async confirmTriageUpload() {
+      const q = this.triageQueue;
+      if (!q.files || !q.files.length) return;
+      if (q.destination === "dossier" && !q.dossier_folder_id) {
+        return this.notify("Choisissez un dossier AO / BDC cible ou basculez vers Coffre permanent.", "error");
+      }
       this.uploading = true;
-      const inDossier = this.isFolderDossier(this.selectedFolderId);
-      let ok = 0, fail = 0;
-      for (const f of files) {
+      let ok = 0, fail = 0, maxSynced = 0;
+      for (const f of q.files) {
         try {
           const fd = new FormData();
           fd.append("file", f);
           fd.append("allow_ai_ocr", "true");
-          if (this.selectedFolderId) {
-            if (inDossier) {
-              fd.append("dossier_folder_id", this.selectedFolderId);
-              fd.append("is_tender_specific", "true");
-            } else {
-              fd.append("folder_id", this.selectedFolderId);
-            }
+          if (q.destination === "dossier") {
+            fd.append("dossier_folder_id", q.dossier_folder_id);
+            fd.append("is_tender_specific", "true");
+          } else if (this.selectedFolderId && !this.isFolderDossier(this.selectedFolderId)) {
+            fd.append("folder_id", this.selectedFolderId);
           }
-          await this._fetchJson("/api/documents/upload", { method: "POST", body: fd });
+          const res = await this._fetchJson("/api/documents/upload", { method: "POST", body: fd });
+          if (Number(res.synced_active_dossiers_count || 0) > maxSynced) {
+            maxSynced = Number(res.synced_active_dossiers_count || 0);
+          }
           ok++;
         } catch { fail++; }
       }
+      const dest = q.destination;
+      const targetDossierId = q.dossier_folder_id;
+      this.triageQueue = { files: [], destination: "permanent", dossier_folder_id: "" };
       this.uploading = false;
       await this.refreshAll();
-      if (this.activeTab !== "dossiers") this.activeTab = "vault";
-      this.notify(`${ok} fichier(s) importé(s)${fail ? `, ${fail} refusé(s)` : ""} — vérifiez les dates détectées.`);
+      if (dest === "dossier" && targetDossierId) {
+        await this.openDossierWorkspace(targetDossierId);
+        this.notify(`${ok} fichier(s) classé(s) dans ce dossier AO/BDC${fail ? `, ${fail} refusé(s)` : ""}.`);
+      } else {
+        this.activeTab = "vault";
+        const syncMsg = maxSynced > 0 ? ` · lié(s) automatiquement à ${maxSynced} dossier(s) actif(s)` : "";
+        this.notify(`${ok} pièce(s) ajoutée(s) au Coffre permanent${syncMsg}${fail ? `, ${fail} refusé(s)` : ""}.`);
+      }
     },
 
     openUploadModal(presetDocType = "", replaceDocId = "", dossierId = "") {
       const autoDossier = dossierId || (!replaceDocId && this.isFolderDossier(this.selectedFolderId) ? this.selectedFolderId : "");
       this.uploadForm = {
         file: null,
+        destination: autoDossier ? "dossier" : "permanent",
         title: "",
         document_type_code: presetDocType,
         scope_type: "",
@@ -541,6 +672,9 @@ window.documentsHubApp = function (initialTab = "readiness") {
 
     async submitUpload() {
       if (!this.uploadForm.file) return this.notify("Sélectionnez un fichier.", "error");
+      if (!this.uploadForm.replace_document_id && this.uploadForm.destination === "dossier" && !this.uploadForm.dossier_folder_id) {
+        return this.notify("Sélectionnez un dossier AO / BDC cible (ou cliquez + Créer).", "error");
+      }
       this.uploading = true;
       try {
         const fd = new FormData();
@@ -549,14 +683,18 @@ window.documentsHubApp = function (initialTab = "readiness") {
         for (const k of ["title", "document_type_code", "scope_type", "sector_code", "certificate_number", "issue_date", "expiry_date", "issuing_authority", "activity_covered", "amount_mad", "dossier_folder_id", "replace_document_id"]) {
           if (this.uploadForm[k] !== "" && this.uploadForm[k] != null) fd.append(k, this.uploadForm[k]);
         }
-        if (this.uploadForm.is_tender_specific) fd.append("is_tender_specific", "true");
+        if (this.uploadForm.destination === "dossier" || this.uploadForm.is_tender_specific) {
+          fd.append("is_tender_specific", "true");
+        }
         if (this.uploadForm.is_signed_final) fd.append("is_signed_final", "true");
-        if (this.selectedFolderId && !this.uploadForm.replace_document_id && !this.uploadForm.dossier_folder_id) {
+        if (this.selectedFolderId && !this.uploadForm.replace_document_id && !this.uploadForm.dossier_folder_id && this.uploadForm.destination === "permanent" && !this.isFolderDossier(this.selectedFolderId)) {
           fd.append("folder_id", this.selectedFolderId);
         }
         const data = await this._fetchJson("/api/documents/upload", { method: "POST", body: fd });
         this.uploadModalOpen = false;
-        this.notify(data.duplicate_detected ? "Enregistré (doublon SHA-256 détecté)." : "Document enregistré — vérifiez les métadonnées.");
+        const syncedN = Number(data.synced_active_dossiers_count || 0);
+        const syncNote = syncedN > 0 ? ` · lié automatiquement à ${syncedN} dossier(s) AO/BDC actif(s)` : "";
+        this.notify((data.duplicate_detected ? "Enregistré (doublon SHA-256 détecté)" : "Document enregistré") + syncNote + ".");
         await this.refreshAll();
         if (data.document) await this.openDocDetail(data.document);
       } catch (e) {
@@ -671,6 +809,7 @@ window.documentsHubApp = function (initialTab = "readiness") {
         notes: (m.notes || "").trim(),
       };
       try {
+        let createdDossierId = "";
         if (m.id) {
           await this._fetchJson(`/api/documents/dossiers/${m.id}`, {
             method: "PATCH",
@@ -679,24 +818,54 @@ window.documentsHubApp = function (initialTab = "readiness") {
           });
           this.notify("Dossier mis à jour.");
         } else {
-          await this._fetchJson("/api/documents/dossiers", {
+          const created = await this._fetchJson("/api/documents/dossiers", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           });
+          createdDossierId = created?.dossier?.id || "";
           this.notify("Dossier AO / BDC créé.");
         }
         this.dossierModal.open = false;
         await Promise.all([this.loadFolders(), this.loadDossiers()]);
+        if (this.returnToUploadAfterDossier && createdDossierId) {
+          this.returnToUploadAfterDossier = false;
+          this.uploadForm.destination = "dossier";
+          this.uploadForm.is_tender_specific = true;
+          this.uploadForm.dossier_folder_id = createdDossierId;
+          this.uploadModalOpen = true;
+        }
       } catch (e) {
         this.notify(e.message, "error");
       }
     },
-    async openDossierInVault(dossierId) {
-      this.selectedFolderId = dossierId;
-      this.docScopeFilter = "all";
-      await this.navigateTab("vault", { replace: true });
-      await this.loadDocuments();
+    async downloadDossierZip(folderId, fallbackName = "dossier") {
+      if (!folderId) return;
+      try {
+        const res = await fetch(`/api/documents/folders/${folderId}/pack-zip`, { credentials: "same-origin" });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.detail || `Impossible d'exporter le ZIP (HTTP ${res.status}).`);
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get("Content-Disposition") || "";
+        const m = disp.match(/filename="?([^"]+)"?/i);
+        const filename = m ? m[1] : `${String(fallbackName).replace(/[^a-zA-Z0-9._-]+/g, "_")}.zip`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        this.notify("Archive ZIP générée et téléchargée.");
+      } catch (e) {
+        this.notify(e.message || "Aucun document exportable dans ce dossier.", "error");
+      }
+    },
+    async openDossierInVault(dossierId, envelopeId = null) {
+      await this.openDossierWorkspace(dossierId, envelopeId);
     },
 
     async openDocDetail(doc) {

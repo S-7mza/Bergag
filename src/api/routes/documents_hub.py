@@ -656,6 +656,7 @@ async def list_dossiers(
                 CompanyDocument.is_tender_specific,
                 CompanyDocument.metadata_json,
                 CompanyDocument.sensitivity_level,
+                CompanyDocument.document_type_code,
             ).where(
                 CompanyDocument.tenant_id == _tenant_uuid(current_user),
                 CompanyDocument.archived_at.is_(None),
@@ -667,6 +668,7 @@ async def list_dossiers(
             "is_tender_specific": bool(row[1]),
             "is_signed_final": bool((row[2] or {}).get("is_signed_final")),
             "sensitivity_level": row[3],
+            "document_type_code": str(row[4] or ""),
         }
         for row in active_docs
     }
@@ -703,6 +705,13 @@ async def list_dossiers(
                 "buyer_name": buyer_nm or "",
             }
 
+    from src.engine.compliance.prep_folder_service import STARTER_VAULT_CODES
+
+    active_dossier_count = sum(
+        1 for rr in roots
+        if str(rr.taxonomy_code or "").startswith("tender_prep:")
+        and not bool((rr.dossier_meta or {}).get("is_historical"))
+    )
     kind_filter = (kind or "all").strip().lower()
     life_filter = (lifecycle or "all").strip().lower()
     outcome_filter = (outcome or "").strip().lower()
@@ -774,6 +783,11 @@ async def list_dossiers(
         tspec_cnt = sum(1 for did in all_doc_ids if doc_info[did]["is_tender_specific"])
         signed_cnt = sum(1 for did in all_doc_ids if doc_info[did]["is_signed_final"])
         reus_cnt = len(all_doc_ids) - tspec_cnt
+        starter_codes_linked = {
+            doc_info[did]["document_type_code"]
+            for did in all_doc_ids
+            if (not doc_info[did]["is_tender_specific"]) and doc_info[did]["document_type_code"] in STARTER_VAULT_CODES
+        }
 
         dossiers_out.append({
             "id": str(r.id),
@@ -797,6 +811,8 @@ async def list_dossiers(
             "reusable_count": reus_cnt,
             "tender_specific_count": tspec_cnt,
             "signed_final_count": signed_cnt,
+            "starter_vault_ready": len(starter_codes_linked),
+            "starter_vault_total": len(STARTER_VAULT_CODES),
             "envelopes": envelopes_out,
             "dossier_meta": meta or None,
         })
@@ -804,6 +820,7 @@ async def list_dossiers(
     available_years = sorted({d["year"] for d in dossiers_out if d.get("year")}, reverse=True)
     return {
         "success": True,
+        "active_dossier_count": active_dossier_count,
         "dossiers": dossiers_out,
         "years": available_years,
     }
@@ -996,6 +1013,241 @@ async def update_dossier(
     )
     await session.commit()
     return {"success": True, "folder": _serialize_folder(root, 0)}
+
+
+def _expected_deliverables_for_dossier(kind: str, is_historical: bool, envelope_mode: str) -> List[tuple]:
+    """Return expected tender-specific `(doc_type_code, label, envelope_key)` slots for a dossier."""
+    from src.engine.compliance.prep_folder_service import resolve_envelope_key
+
+    if kind == "bdc":
+        if is_historical:
+            rows = [
+                ("bon_commande_signe", "Bon de commande (BC) signé / notifié"),
+                ("devis_bdc", "Devis chiffré BDC (Art. 91)"),
+                ("pv_reception_provisoire", "PV de réception provisoire"),
+                ("decompte_facture", "Facture / décompte"),
+            ]
+        else:
+            rows = [
+                ("devis_bdc", "Devis chiffré BDC (Art. 91)"),
+                ("cps_rc_signed", "CPS / cahier des charges signé"),
+                ("technical_offer", "Fiche technique / offre"),
+            ]
+        return [(code, label, "flat") for code, label in rows]
+
+    if is_historical:
+        rows = [
+            ("marche_signe", "Marché signé / approuvé"),
+            ("ordre_service", "Ordre de service (OS)"),
+            ("cautionnement_definitif", "Cautionnement définitif"),
+            ("memoire_technique_depose", "Mémoire technique déposé"),
+            ("pv_reception_provisoire", "PV de réception provisoire"),
+            ("pv_reception_definitive", "PV de réception définitive"),
+            ("offre_financiere_signee", "Offre financière signée"),
+            ("decompte_facture", "Décompte / facture / attachement"),
+        ]
+    else:
+        rows = [
+            ("cps_rc_signed", "CPS & RC paraphés et signés"),
+            ("cautionnement_provisoire", "Cautionnement provisoire (Art. 24)"),
+            ("technical_offer", "Mémoire / offre technique"),
+            ("acte_engagement", "Acte d'engagement signé"),
+            ("bpde", "BPDE chiffré"),
+        ]
+    return [(code, label, resolve_envelope_key(code, envelope_mode=envelope_mode)) for code, label in rows]
+
+
+@router.get("/dossiers/{folder_id}/checklist")
+async def get_dossier_checklist(
+    folder_id: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return guided 2-zone checklist (auto-injected Vault assets + tender-specific deliverables) for any dossier."""
+    from src.engine.compliance.prep_folder_service import STARTER_VAULT_DEFS, STARTER_VAULT_CODES
+    from src.engine.compliance.taxonomy import get_label_for_doc_type
+
+    fid = _parse_uuid(folder_id, "folder_id")
+    tid = _tenant_uuid(current_user)
+    root = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.id == fid,
+                DocFolder.tenant_id == tid,
+                DocFolder.archived_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not root or not _is_dossier_taxonomy(root.taxonomy_code):
+        raise HTTPException(status_code=404, detail="Dossier AO/BDC introuvable.")
+    if not _is_dossier_root(root) and root.parent_id:
+        par = (
+            await session.execute(
+                select(DocFolder).where(DocFolder.id == root.parent_id, DocFolder.tenant_id == tid)
+            )
+        ).scalar_one_or_none()
+        if par:
+            root = par
+
+    children = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.tenant_id == tid,
+                DocFolder.parent_id == root.id,
+                DocFolder.archived_at.is_(None),
+            ).order_by(DocFolder.sort_order, DocFolder.display_name)
+        )
+    ).scalars().all()
+    meta = dict(root.dossier_meta) if isinstance(root.dossier_meta, dict) else {}
+    kind = str(meta.get("kind") or _infer_dossier_kind(root, has_children=bool(children)) or "ao").lower()
+    is_hist = bool(
+        meta["is_historical"]
+        if "is_historical" in meta
+        else str(root.taxonomy_code or "").startswith("historical_dossier:")
+    )
+    env_mode = str(meta.get("envelope_mode") or ("2_env" if len(children) == 2 else "3_env"))
+
+    folder_ids = [root.id] + [c.id for c in children]
+    links = (
+        await session.execute(
+            select(DocFolderLink).where(DocFolderLink.tenant_id == tid, DocFolderLink.folder_id.in_(folder_ids))
+        )
+    ).scalars().all()
+    linked_doc_ids = {lk.document_id for lk in links}
+
+    # Fetch tenant's active permanent docs (for starter Vault status even if not yet linked) + all docs linked to this dossier
+    all_relevant_docs = (
+        await session.execute(
+            select(CompanyDocument).where(
+                CompanyDocument.tenant_id == tid,
+                CompanyDocument.archived_at.is_(None),
+                (CompanyDocument.is_tender_specific.is_(False)) | (CompanyDocument.id.in_(list(linked_doc_ids) or [uuid.UUID(int=0)])),
+            ).order_by(CompanyDocument.updated_at.desc())
+        )
+    ).scalars().all()
+
+    allowed_sens = allowed_sensitivities_for_user(current_user)
+    best_perm_by_code: Dict[str, CompanyDocument] = {}
+    dossier_docs_by_code: Dict[str, CompanyDocument] = {}
+    linked_perm_extra: List[CompanyDocument] = []
+    restricted_hidden_count = 0
+    for d in all_relevant_docs:
+        if (not d.is_tender_specific) and d.document_type_code not in best_perm_by_code:
+            best_perm_by_code[d.document_type_code] = d
+        if d.id in linked_doc_ids:
+            if not _can_access_sensitivity(current_user, d.sensitivity_level):
+                restricted_hidden_count += 1
+                continue
+            if d.document_type_code not in dossier_docs_by_code:
+                dossier_docs_by_code[d.document_type_code] = d
+            if (not d.is_tender_specific) and d.document_type_code not in STARTER_VAULT_CODES:
+                linked_perm_extra.append(d)
+
+    def _doc_state(d: Optional[CompanyDocument]) -> str:
+        if d is None:
+            return "missing"
+        ev = evaluate_document_validity(
+            verification_status=d.verification_status,
+            validity_rule_type=d.validity_rule_type,
+            issue_date=d.issue_date,
+            expiry_date=d.expiry_date,
+            next_review_date=d.next_review_date,
+            max_age_days=365 if d.document_type_code in ("attestation_fiscale", "attestation_cnss", "auto_entrepreneur_reg") else None,
+            estimated_lead_time_days=d.estimated_lead_time_days,
+            needs_review_reason=d.needs_review_reason,
+            is_tender_specific=d.is_tender_specific,
+        )
+        if ev.status == "compliant":
+            return "ready"
+        if ev.status == "awaiting_verification":
+            return "pending_review"
+        if ev.status == "expiring_before_required_stage":
+            return "expiring"
+        if ev.status in ("expired", "max_age_exceeded"):
+            return "expired"
+        return "pending_review"
+
+    permanent_injected: List[Dict[str, Any]] = []
+    for code, label in STARTER_VAULT_DEFS:
+        doc_obj = best_perm_by_code.get(code)
+        restricted = bool(doc_obj and not _can_access_sensitivity(current_user, doc_obj.sensitivity_level))
+        permanent_injected.append({
+            "document_type_code": code,
+            "label": label,
+            "state": _doc_state(doc_obj) if not restricted else "restricted",
+            "document_id": str(doc_obj.id) if (doc_obj and not restricted) else None,
+            "title": doc_obj.title if (doc_obj and not restricted) else None,
+            "is_linked": bool(doc_obj and doc_obj.id in linked_doc_ids),
+            "is_core": True,
+        })
+    for ed in linked_perm_extra:
+        permanent_injected.append({
+            "document_type_code": ed.document_type_code,
+            "label": get_label_for_doc_type(ed.document_type_code) or ed.title,
+            "state": _doc_state(ed),
+            "document_id": str(ed.id),
+            "title": ed.title,
+            "is_linked": True,
+            "is_core": False,
+        })
+
+    specific_deliverables: List[Dict[str, Any]] = []
+    for code, label, env_k in _expected_deliverables_for_dossier(kind, is_hist, env_mode):
+        hit = dossier_docs_by_code.get(code)
+        if hit and hit.is_tender_specific:
+            present = True
+            hit_id = str(hit.id)
+            hit_title = hit.title
+            hit_signed = bool((hit.metadata_json or {}).get("is_signed_final"))
+        elif hit and not hit.is_tender_specific and code in ("pv_reception_provisoire", "pv_reception_definitive", "technical_reference"):
+            present = True
+            hit_id = str(hit.id)
+            hit_title = hit.title
+            hit_signed = bool((hit.metadata_json or {}).get("is_signed_final"))
+        else:
+            present = False
+            hit_id = None
+            hit_title = None
+            hit_signed = False
+        specific_deliverables.append({
+            "document_type_code": code,
+            "label": label,
+            "envelope_key": env_k,
+            "present": present,
+            "document_id": hit_id,
+            "title": hit_title,
+            "is_signed_final": hit_signed,
+        })
+
+    return {
+        "success": True,
+        "dossier": {
+            "id": str(root.id),
+            "display_name": root.display_name,
+            "kind": kind,
+            "is_historical": is_hist,
+            "reference": str(meta.get("reference") or ""),
+            "buyer_name": str(meta.get("buyer_name") or ""),
+            "year": meta.get("year"),
+            "outcome": str(meta.get("outcome") or ("archived" if is_hist else "in_progress")),
+            "envelope_mode": env_mode,
+            "award_amount_mad": meta.get("award_amount_mad"),
+            "portal_id": _extract_portal_id_from_folder(root),
+            "document_count": len(linked_doc_ids),
+        },
+        "envelopes": [
+            {
+                "id": str(ch.id),
+                "envelope_key": _dossier_envelope_key(ch.taxonomy_code),
+                "display_name": ch.display_name,
+                "document_count": sum(1 for lk in links if lk.folder_id == ch.id),
+            }
+            for ch in children
+        ],
+        "permanent_injected": permanent_injected,
+        "specific_deliverables": specific_deliverables,
+        "restricted_hidden_count": restricted_hidden_count,
+    }
 
 
 @router.get("/folders/{folder_id}/pack-zip")
@@ -1430,14 +1682,43 @@ async def list_documents(
         ).scalars().all()
         versions = {v.id: v for v in vrows}
 
+    # Compute how many active (non-historical) `tender_prep:*` root dossiers link each doc
+    active_root_ids: Set[uuid.UUID] = set()
+    root_for_folder: Dict[uuid.UUID, uuid.UUID] = {}
+    for f_obj in all_tenant_folders:
+        if f_obj.archived_at is not None:
+            continue
+        code = str(f_obj.taxonomy_code or "")
+        if code.startswith("tender_prep:") and _is_dossier_root(f_obj):
+            if not bool((f_obj.dossier_meta or {}).get("is_historical")):
+                active_root_ids.add(f_obj.id)
+                root_for_folder[f_obj.id] = f_obj.id
+    for f_obj in all_tenant_folders:
+        if f_obj.archived_at is None and f_obj.parent_id in active_root_ids:
+            root_for_folder[f_obj.id] = f_obj.parent_id
+
+    used_roots_by_doc: Dict[uuid.UUID, Set[uuid.UUID]] = {}
+    for lk in links:
+        r_id = root_for_folder.get(lk.folder_id)
+        if r_id is not None:
+            used_roots_by_doc.setdefault(lk.document_id, set()).add(r_id)
+
+    serialized_docs: List[Dict[str, Any]] = []
+    for d in docs:
+        item = _serialize_document(
+            d,
+            folders_by_doc.get(d.id, []),
+            versions.get(d.current_version_id) if d.current_version_id else None,
+        )
+        item["used_in_active_dossiers_count"] = len(used_roots_by_doc.get(d.id, set()))
+        serialized_docs.append(item)
+
     return {
         "success": True,
+        "active_dossier_count": len(active_root_ids),
         "restricted_hidden_count": sum(restricted_by_sensitivity.values()),
         "restricted_by_sensitivity": restricted_by_sensitivity,
-        "documents": [
-            _serialize_document(d, folders_by_doc.get(d.id, []), versions.get(d.current_version_id) if d.current_version_id else None)
-            for d in docs
-        ],
+        "documents": serialized_docs,
     }
 
 
@@ -1573,6 +1854,18 @@ async def upload_document(
                 )
             except Exception:
                 pass
+        synced_active_dossiers_count = 0
+        if not doc.is_tender_specific:
+            try:
+                from src.engine.compliance.prep_folder_service import sync_permanent_doc_to_active_dossiers
+                synced_active_dossiers_count = await sync_permanent_doc_to_active_dossiers(
+                    session,
+                    tenant_id=_tenant_uuid(current_user),
+                    document_id=doc.id,
+                    document_type_code=doc.document_type_code,
+                )
+            except Exception:
+                pass
         links = (
             await session.execute(select(DocFolderLink).where(DocFolderLink.document_id == doc.id))
         ).scalars().all()
@@ -1582,6 +1875,7 @@ async def upload_document(
         return {
             "success": True,
             "duplicate_detected": dup_detected,
+            "synced_active_dossiers_count": synced_active_dossiers_count,
             "document": doc_payload,
             "ai_extraction": ai_meta,
         }
@@ -1786,6 +2080,18 @@ async def upload_document(
         doc.metadata_json = _nm
         doc.verification_status = "confirmed"
 
+    synced_active_dossiers_count = 0
+    if not doc.is_tender_specific:
+        try:
+            from src.engine.compliance.prep_folder_service import sync_permanent_doc_to_active_dossiers
+            synced_active_dossiers_count = await sync_permanent_doc_to_active_dossiers(
+                session,
+                tenant_id=_tenant_uuid(current_user),
+                document_id=doc.id,
+                document_type_code=resolved_type,
+            )
+        except Exception:
+            pass
     await record_doc_audit(
         session,
         tenant_id=_tenant_uuid(current_user),
@@ -1804,6 +2110,7 @@ async def upload_document(
         "success": True,
         "duplicate_detected": dup_detected,
         "duplicate_document_id": dup_doc_id,
+        "synced_active_dossiers_count": synced_active_dossiers_count,
         "document": doc_payload,
         "ai_extraction": ai_meta,
     }
@@ -1890,6 +2197,17 @@ async def update_document_metadata(
             doc.last_verified_at = datetime.now(timezone.utc)
             doc.verified_by = current_user.email
             doc.needs_review_reason = None
+    if not doc.is_tender_specific and (payload.is_tender_specific is False or payload.verification_status == "confirmed"):
+        try:
+            from src.engine.compliance.prep_folder_service import sync_permanent_doc_to_active_dossiers
+            await sync_permanent_doc_to_active_dossiers(
+                session,
+                tenant_id=_tenant_uuid(current_user),
+                document_id=doc.id,
+                document_type_code=doc.document_type_code,
+            )
+        except Exception:
+            pass
 
     if payload.folder_ids is not None:
         old_links = (

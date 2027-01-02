@@ -73,23 +73,54 @@ _ENV2_CODES = frozenset({
     "pv_reception_definitive",
 })
 
-# Permanent reusable company docs auto-linked into every AO/BDC folder when present
+# Canonical 7-item starter Vault checklist codes (shared by readiness + live dossier checklists)
+STARTER_VAULT_DEFS: Tuple[Tuple[str, str], ...] = (
+    ("statuts_societe", "Statuts enregistrés de la société"),
+    ("procuration_pouvoirs", "PV de nomination / Procuration"),
+    ("rc_modele_9", "Registre de Commerce (Modèle 9)"),
+    ("attestation_fiscale", "Attestation de régularité fiscale"),
+    ("attestation_cnss", "Attestation CNSS"),
+    ("rib", "RIB bancaire cacheté"),
+    ("esign_certificate_meta", "Certificat signature électronique"),
+)
+STARTER_VAULT_CODES = frozenset(code for code, _ in STARTER_VAULT_DEFS)
+
+# Permanent reusable company docs auto-linked into every active AO/BDC folder
 _AUTO_LINK_VAULT_CODES = frozenset({
     "cnss_attestation",
+    "attestation_cnss",
     "cnss",
     "tax_clearance",
+    "attestation_fiscale",
     "dgi",
     "fiscal_attestation",
     "rc_model9",
+    "rc_modele_9",
     "modele_9",
     "rc",
     "statuts",
+    "statuts_societe",
+    "procuration_pouvoirs",
     "rib",
     "electronic_signature",
+    "esign_certificate_meta",
     "barid_esign",
     "assurance_rc",
+    "assurance_rc_pro",
+    "assurance_accidents_travail",
     "patente",
+    "taxe_professionnelle",
 })
+
+
+def is_auto_link_permanent_code(doc_type_code: Optional[str]) -> bool:
+    code_low = str(doc_type_code or "").strip().lower()
+    if not code_low:
+        return False
+    return code_low in _AUTO_LINK_VAULT_CODES or any(
+        tok in code_low
+        for tok in ("cnss", "dgi", "fiscal", "modele", "rc_model", "rib", "statut", "procuration", "esign", "signature", "patente", "taxe_prof")
+    )
 
 
 def detect_envelope_mode(envelopes_summary: Optional[str]) -> str:
@@ -332,6 +363,7 @@ async def ensure_tender_prep_folder(
                 await session.execute(
                     select(CompanyDocument).where(
                         CompanyDocument.tenant_id == tenant_id,
+                        CompanyDocument.archived_at.is_(None),
                         CompanyDocument.is_tender_specific == False,  # noqa: E712
                     ).order_by(desc(CompanyDocument.updated_at)).limit(80)
                 )
@@ -341,7 +373,7 @@ async def ensure_tender_prep_folder(
                 code_low = str(vd.document_type_code or "").lower()
                 if code_low in seen_codes:
                     continue
-                if code_low in _AUTO_LINK_VAULT_CODES or any(tok in code_low for tok in ("cnss", "dgi", "fiscal", "modele", "rc", "rib", "statut", "esign", "signature")):
+                if is_auto_link_permanent_code(code_low):
                     await _ensure_link(session, tenant_id=tenant_id, folder_id=v_target.id, document_id=vd.id)
                     seen_codes.add(code_low)
 
@@ -352,6 +384,63 @@ async def ensure_tender_prep_folder(
         "is_ao": is_ao,
         "envelope_mode": env_mode,
     }
+
+
+async def sync_permanent_doc_to_active_dossiers(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    document_id: uuid.UUID,
+    document_type_code: Optional[str],
+) -> int:
+    """Propagate a reusable permanent company doc into every active (non-historical) `tender_prep:*` dossier."""
+    if not is_auto_link_permanent_code(document_type_code):
+        return 0
+    all_prep = (
+        await session.execute(
+            select(DocFolder).where(
+                DocFolder.tenant_id == tenant_id,
+                DocFolder.archived_at.is_(None),
+                DocFolder.taxonomy_code.like("tender_prep:%"),
+            )
+        )
+    ).scalars().all()
+    if not all_prep:
+        return 0
+
+    roots: List[DocFolder] = []
+    children_by_parent: Dict[uuid.UUID, List[DocFolder]] = {}
+    for f in all_prep:
+        code = str(f.taxonomy_code or "")
+        if code.endswith((":env1", ":env2", ":env3")):
+            if f.parent_id:
+                children_by_parent.setdefault(f.parent_id, []).append(f)
+        else:
+            meta = f.dossier_meta if isinstance(f.dossier_meta, dict) else {}
+            if meta.get("is_historical"):
+                continue
+            roots.append(f)
+
+    linked = 0
+    for root in roots:
+        env_children = children_by_parent.get(root.id, [])
+        env1 = next((c for c in env_children if str(c.taxonomy_code or "").endswith(":env1")), None)
+        target = env1 if env1 is not None else root
+        existed = (
+            await session.execute(
+                select(DocFolderLink.id).where(
+                    DocFolderLink.tenant_id == tenant_id,
+                    DocFolderLink.folder_id == target.id,
+                    DocFolderLink.document_id == document_id,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if existed is None:
+            session.add(DocFolderLink(tenant_id=tenant_id, folder_id=target.id, document_id=document_id))
+            linked += 1
+    if linked:
+        await session.flush()
+    return linked
 
 
 async def link_document_to_tender_folder(

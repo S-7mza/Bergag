@@ -143,17 +143,59 @@
             </div>
         </div>
 
-        <!-- Quick Drag & Drop Bulk Upload Banner when vault is empty or low -->
+        <!-- Quick Drag & Drop Bulk Upload Banner with Explicit Triage Confirmation -->
         <div x-show="$store.app?.currentUser?.role !== 'viewer'"
              @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="handleBulkDrop($event)"
-             class="rounded-2xl p-5 text-center transition-colors hub-dropzone"
+             class="rounded-2xl p-5 text-center transition-colors hub-dropzone space-y-2"
              :class="dragOver ? 'hub-dropzone--over' : ''">
-            <p class="text-sm font-medium text-slate-200">Glissez-déposez un ou plusieurs documents ici (CNSS, DGI, Modèle 9, BTP, ONSSA, assurances...)</p>
-            <p class="text-xs text-slate-500 mt-1">PDF, DOCX, XLSX, PNG, JPG · OCR IA activé pour les scans · Aucune date d'expiration n'est inventée.</p>
-            <label class="mt-3 inline-block px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold cursor-pointer">
-                Choisir plusieurs fichiers
-                <input type="file" multiple class="hidden" @change="handleBulkFiles($event.target.files)">
+            <p class="text-sm font-medium text-slate-200">Déposez un ou plusieurs fichiers — vous choisirez leur destination juste avant l'import</p>
+            <p class="text-xs text-slate-500">PDF, DOCX, XLSX, PNG, JPG · OCR IA activé · Aucune date d'expiration n'est inventée.</p>
+            <label class="mt-2 inline-block px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold cursor-pointer">
+                Choisir des fichiers
+                <input type="file" multiple class="hidden" @change="handleBulkFiles($event.target.files); $event.target.value = ''">
             </label>
+        </div>
+
+        <!-- Staging Triage Strip (never silently misfiles an old quote into Permanent Vault!) -->
+        <div x-show="triageQueue.files && triageQueue.files.length > 0" x-cloak
+             class="rounded-2xl bg-slate-900 border border-emerald-500/40 p-4 space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-bold text-white" x-text="triageQueue.files.length + ' fichier(s) prêt(s) — où les classer ?'"></div>
+                <button type="button" @click="cancelTriageQueue()" class="text-slate-400 hover:text-white">Annuler</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+                <template x-for="(tf, tidx) in triageQueue.files" :key="tidx">
+                    <span class="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300" x-text="tf.name"></span>
+                </template>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button type="button" @click="triageQueue.destination = 'permanent'; triageQueue.dossier_folder_id = ''"
+                        class="text-left p-3 rounded-xl border transition-colors"
+                        :class="triageQueue.destination === 'permanent' ? 'bg-emerald-500/10 border-emerald-500/50 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'">
+                    <div class="font-bold">Coffre permanent (Multi-AO)</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">CNSS, DGI, Modèle 9, RIB, Statuts, Références — réutilisé automatiquement dans tous vos AO/BDC.</div>
+                </button>
+                <button type="button" @click="triageQueue.destination = 'dossier'"
+                        class="text-left p-3 rounded-xl border transition-colors"
+                        :class="triageQueue.destination === 'dossier' ? 'bg-indigo-500/10 border-indigo-500/50 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'">
+                    <div class="font-bold">Dossier AO / BDC précis</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">Devis, BPDE, acte d'engagement, mémoire, BC signé, PV — rattaché à un seul marché.</div>
+                </button>
+            </div>
+            <div x-show="triageQueue.destination === 'dossier'" class="flex flex-wrap items-center gap-2">
+                <select x-model="triageQueue.dossier_folder_id" class="flex-1 min-w-[220px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-200">
+                    <option value="">Choisir un dossier AO / BDC...</option>
+                    <template x-for="df in dossierRootFolders()" :key="df.id">
+                        <option :value="df.id" x-text="'[' + (df.dossier_kind || 'ao').toUpperCase() + '] ' + df.display_name"></option>
+                    </template>
+                </select>
+                <button type="button" @click="openDossierModal(null)" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold">+ Nouveau dossier</button>
+            </div>
+            <div class="flex justify-end">
+                <button type="button" @click="confirmTriageUpload()" :disabled="uploading"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold disabled:opacity-50"
+                        x-text="uploading ? 'Import en cours...' : 'Confirmer l\'import (' + triageQueue.files.length + ')'"></button>
+            </div>
         </div>
 
         <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -178,8 +220,8 @@
                 <div class="text-2xl font-bold text-rose-300 mt-1 tabular-nums" x-text="readiness.counts?.missing_baseline ?? 0"></div>
             </div>
             <div class="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
-                <div class="text-[11px] uppercase tracking-wider text-cyan-400">Demandes en cours</div>
-                <div class="text-2xl font-bold text-cyan-300 mt-1 tabular-nums" x-text="readiness.counts?.pending_requests ?? 0"></div>
+                <div class="text-[11px] uppercase tracking-wider text-cyan-400">Dossiers actifs</div>
+                <div class="text-2xl font-bold text-cyan-300 mt-1 tabular-nums" x-text="activeDossierCount"></div>
             </div>
         </div>
 
@@ -201,8 +243,15 @@
             </div>
         </div>
 
+        <!-- Calm Empty-Vault Toggle for the 5 Priority Queues -->
+        <div x-show="(readiness.counts?.total_documents ?? 0) === 0" class="flex items-center justify-center">
+            <button type="button" @click="showAllQueues = !showAllQueues"
+                    class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors"
+                    x-text="showAllQueues ? 'Masquer le détail des 5 files de conformité' : 'Voir le détail des 5 files de conformité (' + ((readiness.queues?.critical || []).length) + ' pièces attendues)'"></button>
+        </div>
+
         <!-- 5 Priority Queues -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div x-show="(readiness.counts?.total_documents ?? 0) > 0 || showAllQueues" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <template x-for="q in priorityQueueDefs" :key="q.key">
                 <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden"
                      :class="q.key === 'critical' ? 'lg:col-span-2' : ''">
@@ -345,13 +394,171 @@
         </div>
     </div>
 
-    <!-- ==================== TAB 2: DOSSIERS AO / BDC ==================== -->
+    <!-- ==================== TAB 2: DOSSIERS AO / BDC (List + Guided Workspace) ==================== -->
     <div x-show="activeTab === 'dossiers'" x-cloak class="space-y-4">
+        <!-- Guided Dossier Workspace (stays inside Dossiers AO / BDC!) -->
+        <template x-if="activeDossierWorkspace">
+            <div class="space-y-4">
+                <div class="rounded-2xl bg-slate-900/85 border border-slate-700/80 p-4 space-y-3">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div class="space-y-1 min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button type="button" @click="closeDossierWorkspace()"
+                                        class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Tous les dossiers</button>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                                      :class="activeDossierWorkspace.dossier.kind === 'bdc' ? 'hub-badge hub-badge--ok' : 'hub-badge hub-badge--info'"
+                                      x-text="(activeDossierWorkspace.dossier.kind || 'ao').toUpperCase()"></span>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-medium"
+                                      :class="activeDossierWorkspace.dossier.is_historical ? 'hub-badge hub-badge--warn' : 'bg-slate-800 text-slate-300 border border-slate-700'"
+                                      x-text="activeDossierWorkspace.dossier.is_historical ? 'Historique' : 'En cours'"></span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium"
+                                      :class="dossierOutcomeBadgeClass(activeDossierWorkspace.dossier.outcome)"
+                                      x-text="dossierOutcomeLabel(activeDossierWorkspace.dossier.outcome)"></span>
+                            </div>
+                            <h2 class="text-base font-bold text-white leading-snug" x-text="activeDossierWorkspace.dossier.display_name"></h2>
+                            <div class="text-xs text-slate-400 flex flex-wrap gap-2.5">
+                                <span x-show="activeDossierWorkspace.dossier.reference" x-text="'Réf. : ' + activeDossierWorkspace.dossier.reference"></span>
+                                <span x-show="activeDossierWorkspace.dossier.buyer_name" x-text="activeDossierWorkspace.dossier.buyer_name"></span>
+                                <span x-show="activeDossierWorkspace.dossier.year" x-text="activeDossierWorkspace.dossier.year"></span>
+                                <span x-show="activeDossierWorkspace.dossier.award_amount_mad" class="font-mono text-slate-200" x-text="formatMad(activeDossierWorkspace.dossier.award_amount_mad)"></span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2 flex-wrap text-xs">
+                            <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
+                                    @click="openUploadForDossier(workspaceEnvelopeId || activeDossierWorkspace.dossier.id)"
+                                    class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold">+ Ajouter une pièce AO/BDC</button>
+                            <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
+                                    :disabled="(activeDossierWorkspace.dossier.document_count || 0) === 0"
+                                    :title="(activeDossierWorkspace.dossier.document_count || 0) === 0 ? 'Ajoutez au moins un fichier pour exporter le ZIP' : 'Télécharger le ZIP par enveloppes'"
+                                    @click="downloadDossierZip(activeDossierWorkspace.dossier.id, activeDossierWorkspace.dossier.reference || activeDossierWorkspace.dossier.display_name)"
+                                    class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed">Exporter ZIP</button>
+                        </div>
+                    </div>
+                    <div x-show="(activeDossierWorkspace.envelopes || []).length" class="flex flex-wrap gap-1.5 text-[11px]">
+                        <button type="button" @click="switchWorkspaceEnvelope(null)"
+                                class="px-2.5 py-1 rounded-lg border hub-pill"
+                                :class="!workspaceEnvelopeId ? 'hub-pill--active' : ''"
+                                x-text="'Tout le dossier (' + (activeDossierWorkspace.dossier.document_count || 0) + ')'"></button>
+                        <template x-for="env in activeDossierWorkspace.envelopes" :key="env.id">
+                            <button type="button" @click="switchWorkspaceEnvelope(env.id)"
+                                    class="px-2.5 py-1 rounded-lg border hub-pill"
+                                    :class="workspaceEnvelopeId === env.id ? 'hub-pill--active' : ''"
+                                    x-text="env.display_name + ' (' + env.document_count + ')'"></button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Zone A + Zone B: Clear Presales Checklist -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div class="rounded-2xl bg-slate-900/75 border border-slate-800 p-4 space-y-3">
+                        <div>
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400">1. Pièces permanentes (Coffre Multi-AO)</h3>
+                            <p class="text-[11px] text-slate-400 mt-0.5">Téléversées une seule fois dans le Coffre permanent : elles se lient automatiquement à tous vos dossiers actifs.</p>
+                        </div>
+                        <div class="space-y-1.5 text-xs">
+                            <template x-for="item in (activeDossierWorkspace.permanent_injected || [])" :key="item.document_type_code">
+                                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800/80">
+                                    <div class="min-w-0">
+                                        <div class="font-medium text-slate-100 truncate" x-text="item.label"></div>
+                                        <div x-show="item.is_linked" class="text-[10px] text-emerald-400">Liée automatiquement</div>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] whitespace-nowrap"
+                                              :class="checklistStateBadgeClass(item.state)"
+                                              x-text="checklistStateLabel(item.state)"></span>
+                                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer' && (item.state === 'missing' || item.state === 'expired')"
+                                                @click="openUploadModal(item.document_type_code, item.document_id || '', '')"
+                                                class="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-semibold">
+                                            Coffre
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl bg-slate-900/75 border border-slate-800 p-4 space-y-3">
+                        <div>
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-300">2. Livrables spécifiques à ce marché</h3>
+                            <p class="text-[11px] text-slate-400 mt-0.5">Propres à ce dossier uniquement — ne modifient jamais le score de conformité global.</p>
+                        </div>
+                        <div class="space-y-1.5 text-xs">
+                            <template x-for="slot in (activeDossierWorkspace.specific_deliverables || [])" :key="slot.document_type_code">
+                                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800/80">
+                                    <div class="min-w-0">
+                                        <div class="font-medium text-slate-100 truncate" x-text="slot.label"></div>
+                                        <div class="text-[10px] text-slate-500"
+                                             x-text="slot.envelope_key === 'flat' ? 'Dossier BDC' : slot.envelope_key.toUpperCase().replace('ENV', 'Enveloppe ')"></div>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <span x-show="slot.present" class="px-2 py-0.5 rounded-full text-[10px] hub-badge hub-badge--ok"
+                                              x-text="slot.is_signed_final ? 'Signée' : 'Déposée'"></span>
+                                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer' && !slot.present"
+                                                @click="openUploadForDossier(activeDossierWorkspace.dossier.id, slot.document_type_code)"
+                                                class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold">
+                                            + Déposer
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Zone C: Files Stored in This Dossier + Dropzone -->
+                <div x-show="$store.app?.currentUser?.role !== 'viewer'"
+                     @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false" @drop.prevent="handleBulkDrop($event)"
+                     class="rounded-2xl p-3.5 text-center text-xs transition-colors hub-dropzone"
+                     :class="dragOver ? 'hub-dropzone--over' : ''">
+                    <span class="text-slate-300">Glissez-déposez vos pièces spécifiques à ce marché ici (elles seront rangées dans ce dossier).</span>
+                </div>
+                <div class="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                        <thead class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                            <tr>
+                                <th class="px-4 py-2.5">Fichier</th>
+                                <th class="px-3 py-2.5">Origine</th>
+                                <th class="px-3 py-2.5">Statut</th>
+                                <th class="px-3 py-2.5 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-800/80">
+                            <template x-if="!workspaceDocs.length">
+                                <tr><td colspan="4" class="px-4 py-6 text-center text-slate-400">Aucun fichier encore rattaché à cette vue. Utilisez les boutons ci-dessus pour compléter le Coffre permanent ou déposer les livrables de ce marché.</td></tr>
+                            </template>
+                            <template x-for="d in workspaceDocs" :key="d.id">
+                                <tr class="hover:bg-white/[0.02]">
+                                    <td class="px-4 py-2.5">
+                                        <div class="font-semibold text-white" x-text="d.title"></div>
+                                        <div class="text-[11px] text-slate-500" x-text="docTypeLabel(d.document_type_code) + (d.current_version ? ' · ' + d.current_version.file_name : '')"></div>
+                                    </td>
+                                    <td class="px-3 py-2.5">
+                                        <span class="px-2 py-0.5 rounded-full text-[10px]"
+                                              :class="d.is_tender_specific ? 'hub-badge hub-badge--info' : 'hub-badge hub-badge--ok'"
+                                              x-text="d.is_tender_specific ? 'Spécifique marché' : 'Coffre permanent'"></span>
+                                    </td>
+                                    <td class="px-3 py-2.5">
+                                        <span class="px-2 py-0.5 rounded-full text-[10px]" :class="docDisplayStatusBadgeClass(d)" x-text="docDisplayStatusLabel(d)"></span>
+                                    </td>
+                                    <td class="px-3 py-2.5 text-right whitespace-nowrap space-x-1.5">
+                                        <button type="button" @click="openDocDetail(d)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">Gérer</button>
+                                        <a :href="'/api/documents/items/' + d.id + '/download'" target="_blank" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 inline-block">Voir</a>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </template>
+
+        <!-- Dossiers List View -->
+        <div x-show="!activeDossierWorkspace" class="space-y-4">
         <div class="rounded-2xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div>
-                    <h2 class="text-base font-bold text-white">Dossiers AO &amp; BDC (En cours &amp; Historiques)</h2>
-                    <p class="text-xs text-slate-400 mt-0.5">Archivez vos anciens marchés (signés, PV, décomptes, mémoires) par AO/BDC hors plateforme sans polluer vos attestations permanentes.</p>
+                    <h2 class="text-base font-bold text-white">Dossiers AO &amp; BDC (En cours &amp; Archives)</h2>
+                    <p class="text-xs text-slate-400 mt-0.5">Chaque dossier combine automatiquement vos pièces permanentes du Coffre + les livrables propres à ce marché (devis, BPDE, AE, BC signé, PV).</p>
                 </div>
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openDossierModal(null)"
                         class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs inline-flex items-center gap-1.5 self-start lg:self-auto shrink-0 transition-colors">
@@ -411,7 +618,7 @@
             </div>
         </template>
 
-        <div x-show="dossiers.length" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        <div x-show="dossiers.length" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <template x-for="ds in dossiers" :key="ds.id">
                 <div class="rounded-2xl bg-slate-900/75 border border-slate-800 p-4 flex flex-col justify-between gap-3">
                     <div class="space-y-2">
@@ -434,15 +641,16 @@
                             <p x-show="ds.buyer_name || ds.reference" class="text-xs text-slate-400 mt-0.5 truncate"
                                x-text="[ds.reference ? 'Réf. ' + ds.reference : '', ds.buyer_name || ''].filter(Boolean).join(' · ')"></p>
                         </div>
-                        <div class="flex items-center gap-3 text-[11px] text-slate-300 flex-wrap">
-                            <span x-text="ds.total_docs + ' pièce(s)'"></span>
-                            <span x-show="ds.tender_specific_count > 0" class="text-slate-400" x-text="ds.tender_specific_count + ' spécifique(s)'"></span>
-                            <span x-show="ds.signed_final_count > 0" class="text-emerald-400" x-text="ds.signed_final_count + ' signée(s)'"></span>
+                        <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+                            <span class="px-2 py-0.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 font-medium"
+                                  x-text="(ds.starter_vault_ready ?? 0) + '/' + (ds.starter_vault_total ?? 7) + ' Coffre auto'"></span>
+                            <span class="px-2 py-0.5 rounded-lg border border-slate-700 bg-slate-950 text-slate-300 font-medium"
+                                  x-text="(ds.tender_specific_count || 0) + ' pièce(s) marché'"></span>
                             <span x-show="ds.award_amount_mad" class="font-mono font-semibold text-white ml-auto" x-text="formatMad(ds.award_amount_mad)"></span>
                         </div>
                         <div x-show="ds.envelopes && ds.envelopes.length" class="flex flex-wrap gap-1.5 pt-1">
                             <template x-for="env in ds.envelopes" :key="env.id">
-                                <button type="button" @click="openDossierInVault(env.id)"
+                                <button type="button" @click="openDossierWorkspace(ds.id, env.id)"
                                         class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 hover:border-emerald-500/40 text-[10px] text-slate-300 inline-flex items-center gap-1">
                                     <span x-text="(env.envelope_key || 'env').toUpperCase().replace('ENV', 'Env ')"></span>
                                     <span class="font-mono text-slate-400" x-text="'(' + env.document_count + ')'"></span>
@@ -451,15 +659,17 @@
                         </div>
                     </div>
                     <div class="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-800/80 text-[11px]">
-                        <button type="button" @click="openDossierInVault(ds.id)"
+                        <button type="button" @click="openDossierWorkspace(ds.id)"
                                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold">Ouvrir</button>
                         <div class="flex items-center gap-1.5">
                             <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
                                     @click="openUploadForDossier(ds.id)"
                                     class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-semibold">+ Fichier</button>
-                            <a x-show="ds.total_docs > 0 && $store.app?.currentUser?.role !== 'viewer'"
-                               :href="'/api/documents/folders/' + ds.id + '/pack-zip'"
-                               class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 inline-block">ZIP</a>
+                            <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
+                                    :disabled="(ds.total_docs || 0) === 0"
+                                    :title="(ds.total_docs || 0) === 0 ? 'Aucune pièce exportable pour l\'instant' : 'Télécharger le ZIP par enveloppes'"
+                                    @click="downloadDossierZip(ds.id, ds.reference || ds.display_name)"
+                                    class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed">ZIP</button>
                             <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
                                     @click="openDossierModal(ds)"
                                     class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Modifier</button>
@@ -468,82 +678,49 @@
                 </div>
             </template>
         </div>
+        </div>
     </div>
 
-    <!-- ==================== TAB 3: VAULT & FOLDERS ==================== -->
+    <!-- ==================== TAB 3: COFFRE PERMANENT (1x -> N AO/BDC) ==================== -->
     <div x-show="activeTab === 'vault'" class="hub-vault-layout">
         <aside class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3 space-y-2 h-fit">
             <div class="flex items-center justify-between px-1.5 pb-1 border-b border-slate-800">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Navigation</span>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Coffre permanent</span>
                 <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openFolderModal(null)" class="text-xs text-emerald-400 hover:text-emerald-300 font-semibold">+ Dossier</button>
             </div>
             <button type="button" @click="selectFolder(null)"
                     class="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition-colors hub-folder-item"
                     :class="!selectedFolderId ? 'hub-folder-item--active' : ''">
-                <span>Tous les documents</span>
+                <span>Toutes les pièces permanentes</span>
                 <span class="font-mono opacity-75" x-text="documents.length"></span>
             </button>
-            <div class="space-y-2 overflow-y-auto hub-folder-list">
-                <div>
-                    <div class="px-1.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">1. Coffre permanent</div>
-                    <div class="space-y-0.5">
-                        <template x-for="f in permanentFolders()" :key="f.id">
-                            <div class="flex items-center gap-1">
-                                <button type="button" @click="selectFolder(f.id)"
-                                        class="flex-1 text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between min-w-0 transition-colors hub-folder-item"
-                                        :class="[selectedFolderId === f.id ? 'hub-folder-item--active' : '', f.parent_id ? 'hub-folder-item--child' : 'font-medium']">
-                                    <span class="truncate" x-text="f.display_name"></span>
-                                    <span class="font-mono text-[10px] opacity-70 ml-2 shrink-0" x-text="f.document_count"></span>
-                                </button>
-                                <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openFolderModal(f)" title="Renommer"
-                                        class="p-1 text-slate-500 hover:text-slate-200 shrink-0">
-                                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                                </button>
-                                <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="deleteFolder(f)" title="Supprimer le dossier"
-                                        aria-label="Supprimer le dossier"
-                                        class="p-1 text-slate-500 hover:text-rose-400 shrink-0">
-                                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0l1 14h8l1-14"/></svg>
-                                </button>
-                            </div>
-                        </template>
+            <div class="space-y-0.5 overflow-y-auto hub-folder-list">
+                <template x-for="f in permanentFolders()" :key="f.id">
+                    <div class="flex items-center gap-1">
+                        <button type="button" @click="selectFolder(f.id)"
+                                class="flex-1 text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between min-w-0 transition-colors hub-folder-item"
+                                :class="[selectedFolderId === f.id ? 'hub-folder-item--active' : '', f.parent_id ? 'hub-folder-item--child' : 'font-medium']">
+                            <span class="truncate" x-text="f.display_name"></span>
+                            <span class="font-mono text-[10px] opacity-70 ml-2 shrink-0" x-text="f.document_count"></span>
+                        </button>
+                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openFolderModal(f)" title="Renommer"
+                                class="p-1 text-slate-500 hover:text-slate-200 shrink-0">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        </button>
+                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="deleteFolder(f)" title="Supprimer le dossier"
+                                aria-label="Supprimer le dossier"
+                                class="p-1 text-slate-500 hover:text-rose-400 shrink-0">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0l1 14h8l1-14"/></svg>
+                        </button>
                     </div>
-                </div>
-                <div class="border-t border-slate-800/80 pt-2">
-                    <div class="flex items-center justify-between px-1.5 pb-1">
-                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">2. Dossiers AO &amp; BDC</span>
-                        <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'" @click="openDossierModal(null)" class="text-[10px] text-emerald-400 hover:text-emerald-300 font-semibold">+ AO/BDC</button>
-                    </div>
-                    <template x-if="!dossierRootFolders().length">
-                        <div class="px-2 py-1.5 text-[11px] text-slate-500">Aucun dossier AO/BDC.</div>
-                    </template>
-                    <div class="space-y-0.5">
-                        <template x-for="df in dossierRootFolders()" :key="df.id">
-                            <div class="space-y-0.5">
-                                <div class="flex items-center gap-1">
-                                    <button type="button" @click="selectFolder(df.id)"
-                                            class="flex-1 text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between gap-1.5 min-w-0 transition-colors hub-folder-item font-medium"
-                                            :class="selectedFolderId === df.id ? 'hub-folder-item--active' : ''">
-                                        <span class="flex items-center gap-1.5 min-w-0">
-                                            <span class="px-1 py-0.5 rounded text-[9px] font-bold uppercase shrink-0"
-                                                  :class="df.dossier_kind === 'bdc' ? 'hub-badge hub-badge--ok' : 'hub-badge hub-badge--info'"
-                                                  x-text="(df.dossier_kind || 'ao').toUpperCase()"></span>
-                                            <span class="truncate" x-text="df.display_name"></span>
-                                        </span>
-                                        <span class="font-mono text-[10px] opacity-70 shrink-0" x-text="df.document_count"></span>
-                                    </button>
-                                </div>
-                                <template x-for="ch in dossierChildFolders(df.id)" :key="ch.id">
-                                    <button type="button" @click="selectFolder(ch.id)"
-                                            class="w-full text-left px-2.5 py-1 rounded-lg text-[11px] flex items-center justify-between min-w-0 transition-colors hub-folder-item hub-folder-item--child"
-                                            :class="selectedFolderId === ch.id ? 'hub-folder-item--active' : ''">
-                                        <span class="truncate" x-text="ch.display_name"></span>
-                                        <span class="font-mono text-[10px] opacity-70 ml-2 shrink-0" x-text="ch.document_count"></span>
-                                    </button>
-                                </template>
-                            </div>
-                        </template>
-                    </div>
-                </div>
+                </template>
+            </div>
+            <div class="pt-2 border-t border-slate-800/80">
+                <button type="button" @click="navigateTab('dossiers')"
+                        class="w-full text-left px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs transition-colors flex items-center justify-between gap-2">
+                    <span class="font-semibold text-slate-200">Dossiers AO / BDC</span>
+                    <span class="text-[11px] font-semibold text-emerald-400" x-text="activeDossierCount + ' actif(s) →'"></span>
+                </button>
             </div>
         </aside>
 
@@ -574,9 +751,12 @@
                             <button type="button" x-show="$store.app?.currentUser?.role !== 'viewer'"
                                     @click="openUploadForDossier(selectedFolderId)"
                                     class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold">+ Ajouter un fichier</button>
-                            <a x-show="$store.app?.currentUser?.role !== 'viewer'"
-                               :href="'/api/documents/folders/' + selectedDossierRoot().id + '/pack-zip'"
-                               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 inline-block">Exporter ZIP</a>
+                            <button type="button"
+                                    x-show="$store.app?.currentUser?.role !== 'viewer'"
+                                    :disabled="(selectedDossierRoot().document_count || 0) === 0"
+                                    :title="(selectedDossierRoot().document_count || 0) === 0 ? 'Ajoutez au moins un fichier pour exporter le ZIP' : 'Télécharger le dossier structuré par enveloppes'"
+                                    @click="downloadDossierZip(selectedDossierRoot().id, selectedDossierRoot().display_name)"
+                                    class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed">Exporter ZIP</button>
                             <button type="button" @click="navigateTab('dossiers')"
                                     class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Retour aux dossiers</button>
                         </div>
@@ -659,7 +839,12 @@
                             <tr class="hover:bg-white/[0.02]">
                                 <td class="px-4 py-3">
                                     <div class="font-semibold text-white" x-text="d.title"></div>
-                                    <div class="text-[11px] text-slate-500" x-text="(d.issuing_authority || 'Émetteur non précisé') + (d.current_version ? ' · v' + d.current_version.version_number : '') + (d.activity_covered ? ' · ' + d.activity_covered : '')"></div>
+                                    <div class="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+                                        <span x-text="(d.issuing_authority || 'Émetteur non précisé') + (d.current_version ? ' · v' + d.current_version.version_number : '') + (d.activity_covered ? ' · ' + d.activity_covered : '')"></span>
+                                        <span x-show="!d.is_tender_specific && (d.used_in_active_dossiers_count || 0) > 0"
+                                              class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-medium"
+                                              x-text="'Lié à ' + d.used_in_active_dossiers_count + ' AO/BDC actif(s)'"></span>
+                                    </div>
                                 </td>
                                 <td class="px-3 py-3 text-slate-300">
                                     <div x-text="docTypeLabel(d.document_type_code)"></div>
@@ -922,6 +1107,46 @@
                 <button type="button" @click="uploadModalOpen = false" class="text-slate-400 hover:text-white text-sm">✕</button>
             </div>
                 <div class="space-y-3 text-xs">
+                    <!-- Step 1: Guided 2-Card Destination Selector -->
+                    <div x-show="!uploadForm.replace_document_id" class="space-y-2">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">1. Où classer cette pièce ?</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <button type="button" @click="setUploadDestination('permanent')"
+                                    class="text-left p-3 rounded-xl border transition-colors"
+                                    :class="uploadForm.destination === 'permanent' ? 'bg-emerald-500/10 border-emerald-500/50 text-white' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'">
+                                <div class="font-bold flex items-center justify-between gap-1">
+                                    <span>Coffre permanent</span>
+                                    <span x-show="uploadForm.destination === 'permanent'" class="text-[10px] text-emerald-400">✓ Multi-AO</span>
+                                </div>
+                                <div class="text-[11px] text-slate-400 mt-1">CNSS, DGI, Modèle 9, RIB, Statuts, Références — téléversée une fois, réutilisée partout.</div>
+                            </button>
+                            <button type="button" @click="setUploadDestination('dossier')"
+                                    class="text-left p-3 rounded-xl border transition-colors"
+                                    :class="uploadForm.destination === 'dossier' ? 'bg-indigo-500/10 border-indigo-500/50 text-white' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'">
+                                <div class="font-bold flex items-center justify-between gap-1">
+                                    <span>Dossier AO / BDC précis</span>
+                                    <span x-show="uploadForm.destination === 'dossier'" class="text-[10px] text-indigo-300">✓ 1 marché</span>
+                                </div>
+                                <div class="text-[11px] text-slate-400 mt-1">Devis, BPDE, acte d'engagement, mémoire, BC signé, PV, décompte.</div>
+                            </button>
+                        </div>
+                        <div x-show="uploadForm.destination === 'permanent' && activeDossierCount > 0"
+                             class="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300"
+                             x-text="'✓ Si éligible (CNSS, DGI, Modèle 9, RIB, Statuts...), elle sera liée automatiquement à vos ' + activeDossierCount + ' dossier(s) AO / BDC actif(s).'"></div>
+                        <div x-show="uploadForm.destination === 'dossier'" class="flex items-center gap-2">
+                            <select x-model="uploadForm.dossier_folder_id"
+                                    class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-200">
+                                <option value="">Choisir un dossier AO / BDC...</option>
+                                <template x-for="df in dossierRootFolders()" :key="df.id">
+                                    <option :value="df.id" x-text="'[' + (df.dossier_kind || 'ao').toUpperCase() + '] ' + df.display_name"></option>
+                                </template>
+                            </select>
+                            <button type="button" @click="openInlineNewDossierFromUpload()"
+                                    class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold shrink-0">+ Créer</button>
+                        </div>
+                    </div>
+
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 pt-1">2. Fichier &amp; informations</div>
                     <input type="file" @change="uploadForm.file = $event.target.files[0]" class="w-full text-slate-300">
                     <p class="text-[11px] text-slate-500">Formats acceptés : PDF, DOCX, XLSX, PNG, JPG. Clés privées (.p12, .pfx, .key) strictement refusées.</p>
                     <input type="text" x-model="uploadForm.title" placeholder="Titre du document (optionnel — ex. BC signé 14/2025)"
@@ -939,14 +1164,6 @@
                             <option value="vehicle">Véhicule / Engin</option>
                             <option value="product">Produit / Modèle</option>
                             <option value="activity">Activité / Classe</option>
-                        </select>
-                        <select x-model="uploadForm.dossier_folder_id" @change="if (uploadForm.dossier_folder_id) uploadForm.is_tender_specific = true"
-                                x-show="!uploadForm.replace_document_id"
-                                class="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-200">
-                            <option value="">Coffre permanent (aucun dossier AO/BDC)</option>
-                            <template x-for="df in dossierRootFolders()" :key="df.id">
-                                <option :value="df.id" x-text="'[' + (df.dossier_kind || 'ao').toUpperCase() + '] ' + df.display_name"></option>
-                            </template>
                         </select>
                         <div>
                             <label class="text-[10px] text-slate-400">Date d'émission (optionnel)</label>
@@ -972,11 +1189,7 @@
                                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
                     </div>
                     <div class="space-y-1.5 pt-1">
-                        <label x-show="!uploadForm.replace_document_id" class="flex items-center gap-2 text-slate-300">
-                            <input type="checkbox" x-model="uploadForm.is_tender_specific">
-                            <span>Pièce spécifique à un AO / BDC (ne modifie pas le score de conformité)</span>
-                        </label>
-                        <label class="flex items-center gap-2 text-slate-300">
+                        <label x-show="uploadForm.destination === 'dossier'" class="flex items-center gap-2 text-slate-300">
                             <input type="checkbox" x-model="uploadForm.is_signed_final">
                             <span>Version finale signée / archivée</span>
                         </label>
@@ -1211,5 +1424,5 @@
         </div>
     </template>
 </div>
-<script src="/static/js/documents_hub.js?v=20270102a"></script>
+<script src="/static/js/documents_hub.js?v=20270102c"></script>
 {% endblock %}
