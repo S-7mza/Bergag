@@ -227,8 +227,8 @@ def _draw_brand_header(draw: ImageDraw.ImageDraw, badge_right: Optional[str] = N
 
     # Emerald logo tile
     draw.rounded_rectangle([(68, 60), (114, 106)], radius=12, fill=(16, 185, 129, 255))
-    lw, lh = _text_size(draw, "B", font_logo)
-    draw.text((68 + (46 - lw) // 2, 60 + (46 - lh) // 2 - 2), "B", fill=(9, 12, 18, 255), font=font_logo)
+    lw, lh = _text_size(draw, "M", font_logo)
+    draw.text((68 + (46 - lw) // 2, 60 + (46 - lh) // 2 - 2), "M", fill=(9, 12, 18, 255), font=font_logo)
 
     draw.text((130, 61), "MOSTACHAR", fill=(255, 255, 255, 255), font=font_brand)
     draw.text((130, 88), "Veille Marchés Publics Maroc  •  Décret 2-22-431", fill=(148, 163, 184, 255), font=font_sub)
@@ -251,91 +251,126 @@ def _draw_brand_header(draw: ImageDraw.ImageDraw, badge_right: Optional[str] = N
         )
 
 
+def _load_mascot_medallion(size: int) -> Optional[Image.Image]:
+    """Load Mostachar mascot portrait cropped into a crisp circular badge with emerald ring."""
+    candidates = [
+        "src/api/static/img/mascot/mascot-med-384.webp",
+        "src/api/static/icons/icon-512.png",
+    ]
+    raw = None
+    for path in candidates:
+        try:
+            raw = Image.open(path).convert("RGBA")
+            break
+        except Exception:
+            continue
+    if raw is None:
+        return None
+    pad = 10
+    total = size + pad * 2
+    out = Image.new("RGBA", (total, total), (0, 0, 0, 0))
+    od = ImageDraw.Draw(out)
+    # Soft emerald glow ring
+    od.ellipse([(0, 0), (total - 1, total - 1)], fill=(16, 185, 129, 36))
+    od.ellipse([(4, 4), (total - 5, total - 5)], fill=(15, 23, 42, 255), outline=(16, 185, 129, 235), width=4)
+    img = raw.resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse([(0, 0), (size - 1, size - 1)], fill=255)
+    out.paste(img, (pad, pad), mask)
+    return out
+
+
+def generate_square_og_image() -> bytes:
+    """Returns a 600x600 square PNG featuring the Mostachar mascot for compact link previews."""
+    size = 600
+    canvas = Image.new("RGBA", (size, size), (15, 23, 42, 255))
+    draw = ImageDraw.Draw(canvas)
+    # Subtle decorative rings around the mascot (keeping bottom text clear)
+    draw.ellipse([(66, 28), (size - 66, size - 104)], outline=(16, 185, 129, 45), width=2)
+    badge = _load_mascot_medallion(392)
+    if badge is not None:
+        bx = (size - badge.width) // 2
+        by = 56
+        canvas.alpha_composite(badge, (bx, by))
+    draw = ImageDraw.Draw(canvas)
+    font_brand = _load_font(36, bold=True)
+    bw, _ = _text_size(draw, "MOSTACHAR", font_brand)
+    draw.text(((size - bw) // 2, 514), "MOSTACHAR", fill=(248, 250, 252, 255), font=font_brand)
+    buf = io.BytesIO()
+    canvas.convert("RGB").save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
 def _render_dashboard_card(canvas: Image.Image) -> Image.Image:
     draw = ImageDraw.Draw(canvas)
     _draw_brand_header(draw, badge_right="mostachar.ma")
 
-    font_h1 = _load_font(44, bold=True)
-    font_sub = _load_font(21, bold=False)
-    font_feat = _load_font(19, bold=True)
-    font_ui_sm = _load_font(15, bold=True)
-    font_ui_xs = _load_font(14, bold=False)
+    font_h1 = _load_font(46, bold=True)
+    font_feat = _load_font(20, bold=True)
+    font_ui_xs = _load_font(15, bold=False)
 
-    # Left column: Hero pitch
-    draw.text((68, 150), "Intelligence IA des", fill=(255, 255, 255, 255), font=font_h1)
-    draw.text((68, 204), "Marchés Publics", fill=(52, 211, 153, 255), font=font_h1)
-
-    desc_lines = _wrap_text_px(
-        draw,
-        "Détection en temps réel des Bons de Commande & Appels d'Offres, scoring multi-profils et analyse des concurrents.",
-        font_sub,
-        max_width=560,
-        max_lines=3,
+    # Left column: Sector-agnostic value pitch & 6 core pillars
+    _draw_pill(
+        draw, 68, 128, "TOUS SECTEURS • MAROC", _load_font(13, bold=True, mono=True),
+        fill=(6, 78, 59, 255), outline=(16, 185, 129, 220), text_color=(110, 231, 183, 255),
+        pad_x=14, height=28, radius=8,
     )
-    y = 276
-    for line in desc_lines:
-        draw.text((68, y), line, fill=(148, 163, 184, 255), font=font_sub)
-        y += 30
+    draw.text((68, 168), "Gagnez plus de", fill=(255, 255, 255, 255), font=font_h1)
+    draw.text((68, 220), "Marchés Publics", fill=(52, 211, 153, 255), font=font_h1)
 
     features = [
-        "Diagnostic IA 5 Piliers (Web, Logiciel, Data, IA, Cloud)",
-        "Radar Acheteurs & Suivi Plafond 500k MAD TTC",
-        "Radar Concurrents, Lots & Historique d'Attribution",
+        "Alertes BDC & AO ciblées pour votre secteur",
+        "Analyse IA des CPS, RC, BPDE & risques",
+        "Concurrents & prix attribués avant de répondre",
+        "Tableaux de bord 360° de votre marché",
+        "Coffre Documents & dossiers de soumission prêts",
+        "Alertes d'expiration (CNSS, DGI, Modèle 9…)",
     ]
-    fy = 398
+    fy = 292
     for feat in features:
-        draw.ellipse([(68, fy + 3), (88, fy + 23)], fill=(6, 78, 59, 255), outline=(16, 185, 129, 255), width=2)
-        draw.line([(73, fy + 13), (77, fy + 17), (84, fy + 9)], fill=(110, 231, 183, 255), width=2)
-        draw.text((100, fy), feat, fill=(226, 232, 240, 255), font=font_feat)
-        fy += 38
+        draw.ellipse([(68, fy + 3), (90, fy + 25)], fill=(6, 78, 59, 255), outline=(16, 185, 129, 255), width=2)
+        draw.line([(74, fy + 14), (78, fy + 18), (85, fy + 10)], fill=(110, 231, 183, 255), width=2)
+        draw.text((104, fy + 1), feat, fill=(226, 232, 240, 255), font=font_feat)
+        fy += 42
 
-    # Right column: Sleek Mini-UI Preview Card (Stripe/Linear style)
-    mx1, my1, mx2, my2 = 684, 146, 1132, 540
+    # Right column: Mostachar Mascot Spotlight Card
+    mx1, my1, mx2, my2 = 720, 128, 1132, 542
     draw.rounded_rectangle(
         [(mx1, my1), (mx2, my2)],
-        radius=20,
-        fill=(11, 15, 25, 255),
-        outline=(51, 65, 85, 170),
+        radius=24,
+        fill=(11, 15, 25, 245),
+        outline=(16, 185, 129, 120),
         width=2,
     )
-    draw.text((mx1 + 24, my1 + 22), "APERÇU DIAGNOSTIC IA", fill=(129, 140, 248, 255), font=_load_font(14, bold=True, mono=True))
+    badge = _load_mascot_medallion(244)
+    if badge is not None:
+        bx = mx1 + ((mx2 - mx1) - badge.width) // 2
+        canvas.alpha_composite(badge, (bx, my1 + 26))
+        draw = ImageDraw.Draw(canvas)
+
+    f_title = _load_font(28, bold=True)
+    t_txt = "Mostachar AI"
+    tw, _ = _text_size(draw, t_txt, f_title)
+    draw.text((mx1 + ((mx2 - mx1) - tw) // 2, my1 + 306), t_txt, fill=(255, 255, 255, 255), font=f_title)
+
+    f_sub = _load_font(17, bold=False)
+    s_txt = "Votre copilote marchés publics"
+    sw, _ = _text_size(draw, s_txt, f_sub)
+    draw.text((mx1 + ((mx2 - mx1) - sw) // 2, my1 + 342), s_txt, fill=(148, 163, 184, 255), font=f_sub)
+
     _draw_pill(
-        draw, mx2 - 126, my1 + 16, "GO • P1", _load_font(14, bold=True, mono=True),
-        fill=(6, 78, 59, 255), outline=(16, 185, 129, 255), text_color=(110, 231, 183, 255),
-        pad_x=14, height=28, radius=8
+        draw, mx1 + 42, my1 + 372, "BDC & AO", _load_font(13, bold=True, mono=True),
+        fill=(30, 41, 59, 255), outline=(71, 85, 105, 200), text_color=(226, 232, 240, 255),
+        pad_x=14, height=28, radius=8,
+    )
+    _draw_pill(
+        draw, mx1 + 172, my1 + 372, "30 JOURS GRATUITS", _load_font(13, bold=True, mono=True),
+        fill=(6, 78, 59, 255), outline=(16, 185, 129, 220), text_color=(110, 231, 183, 255),
+        pad_x=14, height=28, radius=8,
     )
 
-    # Mini gauge inside preview card
-    mini_gauge = _draw_radial_gauge(92.0, size=132)
-    canvas.alpha_composite(mini_gauge, (mx1 + 24, my1 + 66))
-    draw = ImageDraw.Draw(canvas)
-
-    draw.text((mx1 + 174, my1 + 78), "Portail Web & API", fill=(255, 255, 255, 255), font=_load_font(20, bold=True))
-    draw.text((mx1 + 174, my1 + 108), "Ministère du Numérique", fill=(148, 163, 184, 255), font=font_ui_xs)
-    draw.text((mx1 + 174, my1 + 132), "0% Matériel • Sur Mesure", fill=(52, 211, 153, 255), font=font_ui_xs)
-
-    # 5 pillar mini bars
-    bars = [
-        ("Web & Portails", 0.95, (129, 140, 248, 255)),
-        ("Génie Logiciel", 0.90, (56, 189, 248, 255)),
-        ("Data & BI", 0.45, (52, 211, 153, 255)),
-        ("IA & Automatisation", 0.30, (192, 132, 252, 255)),
-        ("Cloud & DevOps", 0.55, (45, 212, 191, 255)),
-    ]
-    by = my1 + 220
-    for label, ratio, col in bars:
-        draw.text((mx1 + 24, by), label, fill=(203, 213, 225, 255), font=font_ui_sm)
-        pct_txt = f"{int(ratio * 100)}%"
-        pw, _ = _text_size(draw, pct_txt, font_ui_sm)
-        draw.text((mx2 - 24 - pw, by), pct_txt, fill=(255, 255, 255, 255), font=font_ui_sm)
-        bar_x1, bar_x2 = mx1 + 206, mx2 - 74
-        draw.rounded_rectangle([(bar_x1, by + 5), (bar_x2, by + 13)], radius=4, fill=(30, 41, 59, 255))
-        fill_w = max(8, int((bar_x2 - bar_x1) * ratio))
-        draw.rounded_rectangle([(bar_x1, by + 5), (bar_x1 + fill_w, by + 13)], radius=4, fill=col)
-        by += 32
-
     # Footer
-    draw.text((68, 560), "marchéspublics.gov.ma  •  Surveillance & Scoring Automatisé", fill=(100, 116, 139, 255), font=font_ui_xs)
+    draw.text((68, 566), "marchespublics.gov.ma  •  Veille, Analyse IA & Coffre Documents", fill=(148, 163, 184, 255), font=font_ui_xs)
     return canvas
 
 

@@ -22,7 +22,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.og_preview import generate_og_image, render_og_meta_tags
+from src.api.og_preview import generate_og_image, generate_square_og_image, render_og_meta_tags
 from src.database.session import get_db_session
 from src.models.tender import Tender
 
@@ -585,6 +585,17 @@ async def get_service_worker():
 async def get_default_og_image():
     """Returns a 1200x630 PNG preview image for the main Mostachar dashboard."""
     png_bytes = generate_og_image()
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/og-image-square.png", include_in_schema=False)
+async def get_square_og_image():
+    """Returns a 600x600 square PNG featuring the Mostachar mascot for compact link previews."""
+    png_bytes = generate_square_og_image()
     return Response(
         content=png_bytes,
         media_type="image/png",
