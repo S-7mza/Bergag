@@ -78,3 +78,48 @@ def test_analyst_allowed_bid_features_but_excluded_from_admin_ops(client):
     with patch("src.api.routes.analytics.CompetitorRadar.get_top_competitors", new=AsyncMock(return_value=[])):
         res_comp = client.get("/api/analytics/competitors", headers=hdrs)
         assert res_comp.status_code == 200
+
+
+def test_tenant_admin_cannot_access_global_platform_or_ingestion_endpoints(client):
+    from src.api.auth import User, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="ten-adm-1",
+        email="owner@other-company.ma",
+        full_name="Tenant Admin",
+        title="Admin Entreprise",
+        role="admin",
+        avatar_color="emerald",
+        permissions=["*"],
+        is_active=True,
+        tenant_id="10fabdc7-2e85-4693-9e91-bb0e3813c4e8",
+        is_platform_admin=False,
+    )
+    try:
+        for method, path, body in (
+            ("GET", "/api/profiles/art91-mappings", None),
+            ("PUT", "/api/profiles/art91-mappings", {"yaml_content": "version: 'x'"}),
+            ("POST", "/api/profiles/art91-mappings/sync", {}),
+            ("GET", "/api/profiles/art91-mappings/requests", None),
+            ("DELETE", "/api/profiles/art91-mappings/requests/abc", None),
+            ("GET", "/api/profiles/art91-mappings/unclassified", None),
+            ("GET", "/api/profiles/art91-mappings/review", None),
+            ("GET", "/api/profiles/sectors/unclassified", None),
+            ("GET", "/api/profiles/sectors/review", None),
+            ("POST", "/api/profiles/sectors/override", {"award_id": "x", "sector_slug": "btp"}),
+            ("POST", "/api/profiles/sectors/sync", {}),
+            ("GET", "/api/admin/ao/high-fit-dce-queue", None),
+            ("POST", "/api/admin/ao/batch-download/start", {}),
+            ("GET", "/api/admin/ao/batch-download/status", None),
+        ):
+            if method == "GET":
+                res = client.get(path)
+            elif method == "PUT":
+                res = client.put(path, json=body)
+            elif method == "DELETE":
+                res = client.delete(path)
+            else:
+                res = client.post(path, json=body)
+            assert res.status_code == 403, f"Expected 403 for tenant admin on {method} {path}, got {res.status_code}"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

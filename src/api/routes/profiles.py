@@ -9,7 +9,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.auth import User, get_current_user, require_role, user_can_access_profile
+from src.api.auth import User, get_current_user, require_platform_admin, require_role, user_can_access_profile
 from src.database.session import get_db_session
 from src.engine.scoring_cascade import ScoringCascadeEngine
 from src.profiles.loader import (
@@ -190,7 +190,7 @@ async def get_available_profiles(
 
 @router.get("/profiles/art91-mappings")
 async def get_art91_mappings_admin(
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Returns official Annexe 4 catalog, authority_scopes, legal_natures, and raw art91_mappings.yaml."""
     from src.engine.art91_mapping import DEFAULT_MAPPINGS_PATH, RUNTIME_MAPPINGS_PATH, load_art91_mappings
@@ -212,7 +212,7 @@ async def get_art91_mappings_admin(
 @router.put("/profiles/art91-mappings")
 async def update_art91_mappings_admin(
     payload: Dict[str, Any],
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Validates and saves art91_mappings.yaml (structured maps or raw YAML) and clears caches."""
     from src.core.redis_bus import invalidate_radar_caches
@@ -335,7 +335,7 @@ async def update_art91_mappings_admin(
 @router.post("/profiles/art91-mappings/sync")
 async def sync_art91_mappings_db_admin(
     force: bool = False,
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Re-applies art91_mappings.yaml + coverage ledger sync on existing DB records without portal scraping."""
     from scripts.sync_art91_from_db import main as sync_art91_main
@@ -413,7 +413,7 @@ def _build_art91_ai_prompt(requests_list: List[Dict[str, Any]], mappings: Dict[s
 
 @router.get("/profiles/art91-mappings/requests")
 async def list_art91_category_requests(
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Lists consolidated category correction requests and returns a ready-to-copy secured AI review prompt."""
     from src.engine.art91_mapping import load_art91_mappings
@@ -468,7 +468,7 @@ async def create_art91_category_request(
     _save_art91_requests(items[:500])
 
     applied_to_db = False
-    if bool(payload.get("apply_to_db")) and str(getattr(user, "role", "")).lower() == "admin" and award_id and requested_category:
+    if bool(payload.get("apply_to_db")) and bool(getattr(user, "is_platform_admin", False)) and award_id and requested_category:
         from sqlalchemy import update
         from src.database.session import async_session_factory
         from src.engine.art91_mapping import ART91_MAPPING_VERSION, load_art91_mappings
@@ -594,7 +594,7 @@ async def rank_art91_contract_candidates(
 @router.delete("/profiles/art91-mappings/requests/{request_id}")
 async def delete_art91_category_request(
     request_id: str,
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     items = _load_art91_requests()
     filtered = [x for x in items if x.get("id") != request_id]
@@ -936,7 +936,7 @@ async def get_art91_unclassified_report(
     scan_limit: int = Query(5000, ge=500, le=20000),
     scope: str = Query("attributed", pattern="^(attributed|closed_avis)$"),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Scans awarded BDCs (`attributed`) or closed/non-active Avis (`closed_avis`) against art91_mappings.yaml."""
     return await _compute_art91_unclassified_report(
@@ -993,7 +993,7 @@ async def stream_art91_unclassified_report(
     scan_limit: int = Query(5000, ge=500, le=20000),
     scope: str = Query("attributed", pattern="^(attributed|closed_avis)$"),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Streams real-time NDJSON progress updates while scanning awarded BDCs or closed Avis."""
     return _stream_ndjson_job(
@@ -1206,7 +1206,7 @@ async def get_art91_review_queue(
     limit: int = Query(100, ge=10, le=500),
     scan_limit: int = Query(3000, ge=200, le=10000),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Surfaces ambiguous (`review`) or multi-nature BDC awards for 1-click manual confirmation."""
     return await _compute_art91_review_queue(session, limit=limit, scan_limit=scan_limit)
@@ -1217,7 +1217,7 @@ async def stream_art91_review_queue(
     limit: int = Query(100, ge=10, le=500),
     scan_limit: int = Query(3000, ge=200, le=10000),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Streams real-time NDJSON progress updates while scanning ambiguous / multi-nature BDC awards."""
     return _stream_ndjson_job(
@@ -1317,7 +1317,7 @@ async def get_sectors_unclassified_report(
     offset: int = Query(0, ge=0),
     scan_limit: int = Query(5000, ge=200, le=20000),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Scans recent Awards and aggregates those falling into `autre` with near-miss diagnostics."""
     import os
@@ -1480,7 +1480,7 @@ async def get_sectors_review_queue(
     limit: int = Query(100, ge=10, le=500),
     scan_limit: int = Query(3000, ge=200, le=10000),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Surfaces non-manual Awards with `review` status or narrow top-2 sector margin for admin confirmation."""
     import os
@@ -1692,7 +1692,7 @@ async def rank_sector_contract_candidates(
 async def override_award_sector(
     payload: Dict[str, Any],
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Manually assigns `Award.sector_slug` with `sector_source='manual'` (protected from re-backfill)."""
     import uuid as _uuid
@@ -1773,7 +1773,7 @@ async def override_award_sector(
 async def sync_sectors_db_admin(
     force: bool = Query(False),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Re-applies YAML sector signal scoring across non-manual DB Awards without overwriting manual edits."""
     from scripts.backfill_award_enrichment import backfill_sector_awards
@@ -1803,7 +1803,7 @@ async def sync_sectors_db_admin(
 async def stream_sync_sectors_db_admin(
     force: bool = Query(False),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """NDJSON stream running `backfill_sector_awards` with real-time progress and Redis cache invalidation."""
     from scripts.backfill_award_enrichment import backfill_sector_awards

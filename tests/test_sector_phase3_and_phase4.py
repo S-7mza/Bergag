@@ -32,6 +32,7 @@ def _admin_user() -> User:
         avatar_color="#6366f1",
         permissions=["*"],
         is_active=True,
+        is_platform_admin=True,
     )
 
 

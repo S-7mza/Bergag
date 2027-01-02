@@ -956,13 +956,20 @@ async def _run_daily_digest_for_tenant(
                 sent_slots_map = dict(t_settings.get("email_digest_slots") or {})
                 sent_log_by_recipient = dict(t_settings.get("email_digest_sent_log") or {})
 
+                from src.alerts.email_dispatcher import is_valid_email
+                from src.models.tenant import DEFAULT_TENANT_ID
+
                 plans = []
                 seen_targets: set[str] = set()
                 selected_set = {em.strip().lower() for em in policy.selected_member_emails}
                 if policy.recipient_mode == "shared_inbox" and policy.shared_inbox_email:
-                    eff_shared = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
-                    plans.append((policy.shared_inbox_email, policy.shared_inbox_email, eff_shared, tenant_obj.company_name))
-                    seen_targets.add(policy.shared_inbox_email)
+                    shared_addr = policy.shared_inbox_email.strip().lower()
+                    if is_valid_email(shared_addr):
+                        eff_shared = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
+                        plans.append((shared_addr, shared_addr, eff_shared, tenant_obj.company_name))
+                        seen_targets.add(shared_addr)
+                    else:
+                        logger.warning(f"[DailyDigest:{tid}] Skipping invalid shared_inbox_email: {shared_addr}")
                 else:
                     for u in tenant_users:
                         acct = (u.email or "").strip().lower()
@@ -976,6 +983,9 @@ async def _run_daily_digest_for_tenant(
                         target_addr = (u_ovr.target_email or notif_map.get(acct) or acct).strip().lower()
                         if not target_addr or target_addr in seen_targets:
                             continue
+                        if not is_valid_email(target_addr):
+                            logger.warning(f"[DailyDigest:{tid}] Skipping invalid recipient '{target_addr}' for account '{acct}'.")
+                            continue
                         seen_targets.add(target_addr)
                         u_fallback = [u.default_profile] if u.default_profile else fallback_pids
                         eff_cfg = resolve_effective_email_config(policy, u_ovr, fallback_profiles=u_fallback)
@@ -984,11 +994,22 @@ async def _run_daily_digest_for_tenant(
                 for cc_addr in policy.cc_emails:
                     cc_clean = cc_addr.strip().lower()
                     if cc_clean and cc_clean not in seen_targets:
+                        if not is_valid_email(cc_clean):
+                            logger.warning(f"[DailyDigest:{tid}] Skipping invalid cc_email: {cc_clean}")
+                            continue
                         seen_targets.add(cc_clean)
                         eff_cc = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
                         plans.append((cc_clean, cc_clean, eff_cc, tenant_obj.company_name))
 
-                if not plans and dispatcher.recipient and dispatcher.recipient != "unconfigured":
+                # Global ALERT_RECIPIENT_EMAIL fallback applies strictly to DEFAULT_TENANT_ID
+                # so no other tenant ever routes digests to (or logs) the platform operator's inbox.
+                if (
+                    tid == DEFAULT_TENANT_ID
+                    and not plans
+                    and dispatcher.recipient
+                    and dispatcher.recipient != "unconfigured"
+                    and is_valid_email(dispatcher.recipient)
+                ):
                     eff_fb = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
                     plans.append(("__default__", dispatcher.recipient, eff_fb, tenant_obj.company_name))
 

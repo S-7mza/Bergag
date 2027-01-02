@@ -31,6 +31,7 @@ def test_admin_art91_mappings_endpoints_and_ui_markers(tmp_path, monkeypatch):
         avatar_color="#6366f1",
         permissions=["*"],
         is_active=True,
+        is_platform_admin=True,
     )
     try:
         client = TestClient(app)
@@ -95,6 +96,7 @@ def test_art91_category_requests_and_detail_signal_matcher(tmp_path, monkeypatch
     app.dependency_overrides[get_current_user] = lambda: User(
         id="adm-2", email="admin@bergag.ma", full_name="Admin", title="Admin",
         role="admin", avatar_color="#6366f1", permissions=["*"], is_active=True,
+        is_platform_admin=True,
     )
     try:
         client = TestClient(app)
@@ -198,6 +200,7 @@ def test_art91_unclassified_stream_progress_error_and_ui_markers():
     app.dependency_overrides[get_current_user] = lambda: User(
         id="adm-3", email="admin@bergag.ma", full_name="Admin", title="Admin",
         role="admin", avatar_color="#6366f1", permissions=["*"], is_active=True,
+        is_platform_admin=True,
     )
     app.dependency_overrides[get_db_session] = lambda: fake_db
     try:

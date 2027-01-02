@@ -2981,7 +2981,7 @@ async def get_ao_high_fit_dce_queue(
     min_score: float = Query(70.0, ge=30.0, le=95.0),
     limit: int = Query(50, ge=1, le=200),
     profile_name: Optional[str] = Query(None, description="Sector profile authorization scope"),
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """
     Returns open Appels d'Offres (AO) scoring >= min_score, along with whether their
@@ -3097,7 +3097,7 @@ async def get_ao_high_fit_dce_queue(
 async def start_high_fit_server_download(
     bg_tasks: BackgroundTasks,
     min_score: float = Query(70.0, ge=30.0, le=95.0),
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Starts server-side download of >= 70% archives into data/attachments/ & scans data/dce_inbox/."""
     from src.engine.batch_manager import batch_manager
@@ -3113,7 +3113,7 @@ async def start_high_fit_server_download(
 
 @ao_router.get("/batch-download/status")
 async def get_high_fit_server_download_status(
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Returns live % progress of server-side >= 70% archive download."""
     from src.engine.batch_manager import batch_manager

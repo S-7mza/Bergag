@@ -97,7 +97,8 @@ async def check_single_dossier_followup(
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """Resolves award price, winner, or cancellation provenance for a single tracked dossier."""
-    items = await pipeline_manager.get_pipeline_items(session=session)
+    with use_tenant_context(user.tenant_id):
+        items = await pipeline_manager.get_pipeline_items(session=session)
     match_item = next((i for i in items if int(i.get("portal_id", 0)) == portal_id), None)
     bid_amt = match_item.get("bid_amount_mad") if match_item else None
     outcome = await DossierFollowupService.resolve_dossier_outcome(
@@ -116,7 +117,8 @@ async def check_all_dossiers_followup(
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """Refreshes follow-up outcomes (awards, prices, cancellations) for all tracked dossiers."""
-    items = await pipeline_manager.get_pipeline_items(session=session)
+    with use_tenant_context(user.tenant_id):
+        items = await pipeline_manager.get_pipeline_items(session=session)
     checked = 0
     resolved = 0
     for it in items:
