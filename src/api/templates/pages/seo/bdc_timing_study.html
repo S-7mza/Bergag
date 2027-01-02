@@ -1,0 +1,205 @@
+{% extends "pages/seo/_seo_layout.html" %}
+{% block body %}
+<nav aria-label="Fil d'Ariane" class="text-xs text-slate-600 mb-6 flex items-center gap-2">
+    <a href="/" class="hover:underline">Accueil</a>
+    <span>/</span>
+    <a href="/guides" class="hover:underline">Guides</a>
+    <span>/</span>
+    <span class="font-semibold text-slate-900">Meilleur moment BDC &amp; vendredi</span>
+</nav>
+
+<article class="space-y-10">
+    <header class="max-w-3xl space-y-4">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+            <span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">Étude exclusive · Données réelles</span>
+            <span class="text-slate-500">Fuseau Africa/Casablanca · Actualisé le {{ stats.updated_at }}</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-tight">
+            Quand consulter les bons de commande (BDC) au Maroc ? L'étude et la vérité sur les BDC du vendredi
+        </h1>
+        <p class="text-base sm:text-lg text-slate-700 leading-relaxed">
+            Basée sur l'analyse statistique des horaires de publication officiels sur <strong>marchespublics.gov.ma</strong>, cette étude identifie les jours et heures les plus actifs — et répond concrètement à la question du <strong>« BDC du vendredi »</strong> : opportunité moins disputée ou piège du week-end ?
+        </p>
+        <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 font-medium">
+            {{ legal_notice }}. Chiffres agrégés strictement à partir d'avis publics officiels (aucune donnée client privée).
+        </div>
+    </header>
+
+    <!-- Facebook Video Card (Zero bloated SDK — keeps Core Web Vitals fast) -->
+    <section class="rounded-2xl bg-slate-900 text-white p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div class="space-y-1.5 max-w-xl">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[11px] font-bold">Vidéo explicative · Facebook</span>
+            <h2 class="text-lg font-extrabold text-white">Voir l'analyse complète en vidéo (dont les BDC du vendredi)</h2>
+            <p class="text-xs text-slate-300 leading-relaxed">Retrouvez notre décryptage vidéo de la distribution horaire des bons de commande et de l'impact du week-end sur les délais de réponse.</p>
+        </div>
+        <a href="{{ video_url }}" target="_blank" rel="noopener noreferrer"
+           class="shrink-0 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors">
+            Regarder la vidéo →
+        </a>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">BDC analysés</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-emerald-800 tabular-nums">{{ stats.total_bdc_fmt }}</div>
+            <div class="text-xs text-slate-600">{{ stats.scope_label }}</div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Jour le plus actif</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-slate-900">{{ stats.peak_day_label }}</div>
+            <div class="text-xs text-slate-600 tabular-nums">{{ stats.peak_day_share }} % des publications</div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Heure de pointe</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{{ stats.peak_hour_label }}</div>
+            <div class="text-xs text-slate-600 tabular-nums">{{ stats.peak_hour_share }} % des publications</div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Part des BDC du vendredi</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-amber-700 tabular-nums">{{ stats.friday_share_pct }} %</div>
+            <div class="text-xs text-slate-600 tabular-nums">{{ stats.friday_count_fmt }} avis publiés vendredi</div>
+        </div>
+    </section>
+
+    <!-- Friday BDC Deep Dive -->
+    <section id="bdc-vendredi" class="rounded-2xl bg-white border-2 border-amber-400/60 p-6 space-y-4">
+        <div class="space-y-1">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold">Focus clé · BDC du vendredi</span>
+            <h2 class="text-2xl font-extrabold text-slate-900">BDC du vendredi : vraie opportunité ou piège du week-end ?</h2>
+        </div>
+        <p class="text-sm sm:text-[15px] text-slate-700 leading-relaxed">
+            Beaucoup d'entreprises arrêtent leur veille le vendredi après-midi. Résultat : un BDC publié le vendredi avec une clôture proche (début de semaine suivante) est souvent vu plus tard par vos concurrents — <strong>à condition</strong> de disposer de vos fournisseurs et de vos pièces (CNSS, DGI, Barid eSign) prêts avant le week-end.
+        </p>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                    <tr class="bg-slate-100 border-b border-slate-300">
+                        <th class="px-3 py-2.5 font-extrabold text-slate-900">Indicateur</th>
+                        <th class="px-3 py-2.5 font-extrabold text-slate-900">Lundi – Jeudi</th>
+                        <th class="px-3 py-2.5 font-extrabold text-amber-900 bg-amber-50">Vendredi</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                    <tr>
+                        <td class="px-3 py-2.5 font-semibold text-slate-800">Volume de publications</td>
+                        <td class="px-3 py-2.5 tabular-nums text-slate-700">{{ stats.weekday_count_fmt }}</td>
+                        <td class="px-3 py-2.5 tabular-nums font-bold text-slate-900 bg-amber-50/50">{{ stats.friday_count_fmt }} ({{ stats.friday_share_pct }} %)</td>
+                    </tr>
+                    <tr>
+                        <td class="px-3 py-2.5 font-semibold text-slate-800">Délai moyen publication → clôture</td>
+                        <td class="px-3 py-2.5 tabular-nums text-slate-700">{{ stats.weekday_avg_win }}</td>
+                        <td class="px-3 py-2.5 tabular-nums font-bold text-slate-900 bg-amber-50/50">{{ stats.friday_avg_win }}</td>
+                    </tr>
+                    <tr>
+                        <td class="px-3 py-2.5 font-semibold text-slate-800">Part des délais courts (≤ 72h)</td>
+                        <td class="px-3 py-2.5 tabular-nums text-slate-700">{{ stats.weekday_short_pct }}</td>
+                        <td class="px-3 py-2.5 tabular-nums font-bold text-slate-900 bg-amber-50/50">{{ stats.friday_short_pct }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="text-xs text-slate-600">
+            <strong>Recommandation terrain :</strong> instaurez un dernier contrôle rapide le <strong>vendredi en fin de journée</strong> (ou activez une alerte automatique) afin d'identifier dès le vendredi les fournisseurs à solliciter le lundi matin dès 8h30.
+        </p>
+    </section>
+
+    <!-- Day of Week + Peak Hours Charts -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+            <h2 class="text-xl font-extrabold text-slate-900">Publications BDC par jour de la semaine</h2>
+            {% if stats.dow_rows %}
+            <div class="space-y-3">
+                {% for d in stats.dow_rows %}
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between text-xs font-bold">
+                        <span class="{{ 'text-amber-800' if d.is_friday else 'text-slate-800' }}">{{ d.label }}{% if d.is_friday %} · Focus{% endif %}</span>
+                        <span class="text-slate-600 tabular-nums">{{ d.count_fmt }} ({{ d.share_pct }} %)</span>
+                    </div>
+                    <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full {{ 'bg-amber-500' if d.is_friday else 'bg-emerald-500' }}" style="width: {{ d.bar_pct }}%;"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-sm text-slate-600">Distribution journalière actualisée automatiquement depuis le portail officiel.</p>
+            {% endif %}
+        </div>
+
+        <div class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+            <h2 class="text-xl font-extrabold text-slate-900">Heures de pointe (heure de Casablanca)</h2>
+            {% if stats.hour_rows %}
+            <div class="space-y-3">
+                {% for h in stats.hour_rows %}
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between text-xs font-bold">
+                        <span class="text-slate-800 tabular-nums">{{ h.label }}</span>
+                        <span class="text-slate-600 tabular-nums">{{ h.count_fmt }} ({{ h.share_pct }} %)</span>
+                    </div>
+                    <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full bg-cyan-600" style="width: {{ h.bar_pct }}%;"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-sm text-slate-600">Distribution horaire actualisée automatiquement depuis le portail officiel.</p>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- Practical Schedule Recommendation -->
+    <section class="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
+        <h2 class="text-xl font-extrabold text-slate-900">La routine de veille idéale (en 3 créneaux / jour)</h2>
+        <ul class="list-disc ps-5 space-y-1.5 text-sm text-slate-700 leading-relaxed">
+            <li><strong>Matin (09h30 – 10h30) :</strong> traiter les BDC publiés la veille au soir et préparer les demandes de devis fournisseurs dans la foulée.</li>
+            <li><strong>Après-midi (15h00 – 16h30) :</strong> capter la vague administrative de l'après-midi avant la fermeture des fournisseurs et banques.</li>
+            <li><strong>Vendredi fin de journée :</strong> repérer les BDC publiés avant le week-end afin d'éviter la course de dernière minute le lundi matin.</li>
+        </ul>
+    </section>
+
+    <!-- Press Citation Box -->
+    <section class="rounded-2xl bg-slate-900 text-slate-100 p-6 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-lg font-extrabold text-white">Citer cette étude</h2>
+            <button type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('timing-cite').textContent.trim()).then(() => { this.textContent='Copié ✓'; setTimeout(() => { this.textContent='Copier la citation'; }, 2000); })"
+                    class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors">
+                Copier la citation
+            </button>
+        </div>
+        <p id="timing-cite" class="text-xs sm:text-sm text-slate-300 bg-slate-800/80 border border-slate-700 rounded-xl p-3.5 font-mono leading-relaxed">
+            Source : Étude « Quand consulter les BDC au Maroc &amp; BDC du vendredi » — Mostachar (https://mostachar.ma/guides/quand-consulter-bons-de-commande-maroc), données publiques marchespublics.gov.ma.
+        </p>
+    </section>
+
+    <!-- FAQ -->
+    {% if faqs %}
+    <section class="space-y-3 max-w-3xl">
+        <h2 class="text-2xl font-extrabold text-slate-900">Questions fréquentes</h2>
+        {% for f in faqs %}
+        <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-1.5">
+            <h3 class="text-sm font-bold text-slate-900">{{ f.q }}</h3>
+            <p class="text-sm text-slate-600 leading-relaxed">{{ f.a }}</p>
+        </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    <!-- Conversion Bridge to gated /radar/timing -->
+    <section class="rounded-2xl bg-white border-2 border-emerald-500/40 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div class="space-y-1">
+            <h2 class="text-lg font-extrabold text-slate-900">Obtenez ces horaires filtrés pour VOTRE secteur</h2>
+            <p class="text-sm text-slate-600">La vue ci-dessus est nationale. Dans Mostachar (<strong>Radar Timing BDC</strong>), filtrez par secteur, montant, ville et recevez vos alertes dès la publication.</p>
+        </div>
+        <div class="flex flex-wrap gap-2 shrink-0">
+            <a href="/inscription" class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm transition-colors">
+                Essai gratuit 30 jours →
+            </a>
+            <a href="/guides/barometre-marches-publics-maroc" class="px-4 py-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-sm transition-colors">
+                Voir le Baromètre
+            </a>
+        </div>
+    </section>
+</article>
+{% endblock %}

@@ -1295,6 +1295,7 @@ def get_sitemap_entries() -> List[Dict[str, Any]]:
         {"loc": f"{CANONICAL_BASE}/secteurs"},
         {"loc": f"{CANONICAL_BASE}/guides"},
         {"loc": f"{CANONICAL_BASE}/guides/barometre-marches-publics-maroc", "lastmod": "2027-01-02"},
+        {"loc": f"{CANONICAL_BASE}/guides/quand-consulter-bons-de-commande-maroc", "lastmod": "2027-01-02"},
         {"loc": f"{CANONICAL_BASE}/conditions"},
         {"loc": f"{CANONICAL_BASE}/confidentialite"},
     ]
@@ -1649,6 +1650,224 @@ async def seo_barometer_page(request: Request, session: AsyncSession = Depends(g
     )
     ctx.update({"stats": stats, "faqs": faqs})
     return templates.TemplateResponse(request, "pages/seo/barometer.html", ctx)
+
+
+_BDC_TIMING_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_BDC_TIMING_FB_VIDEO_URL = "https://www.facebook.com/share/v/14y656WoJ83/"
+_DOW_LABELS_FR = {
+    1: "Lundi",
+    2: "Mardi",
+    3: "Mercredi",
+    4: "Jeudi",
+    5: "Vendredi",
+    6: "Samedi",
+    7: "Dimanche",
+}
+
+
+async def _get_public_bdc_timing_stats(session: AsyncSession) -> Dict[str, Any]:
+    """Return cached national BDC publication timing & Friday BDC audit (zero tenant/private data)."""
+    now = time.monotonic()
+    cached = _BDC_TIMING_CACHE.get("main")
+    if cached and (now - cached[0]) < _BAROMETER_TTL_SECONDS:
+        return cached[1]
+
+    result: Dict[str, Any] = {
+        "has_live_data": False,
+        "updated_at": "2027-01-02",
+        "scope_label": "Avis BDC horodatés",
+        "total_bdc": 0,
+        "total_bdc_fmt": "—",
+        "peak_day_label": "—",
+        "peak_day_share": "—",
+        "peak_hour_label": "—",
+        "peak_hour_share": "—",
+        "friday_count_fmt": "—",
+        "friday_share_pct": "—",
+        "weekday_count_fmt": "—",
+        "weekday_avg_win": "—",
+        "friday_avg_win": "—",
+        "weekday_short_pct": "—",
+        "friday_short_pct": "—",
+        "dow_rows": [],
+        "hour_rows": [],
+    }
+    try:
+        from sqlalchemy import text
+
+        # Prefer verified timestamps; fallback to all BDCs with non-null published_at if sparse.
+        ver_cnt = int(
+            (await session.execute(text(
+                "SELECT COUNT(*) FROM tenders WHERE source_type = 'bdc' AND published_at_verified = true AND published_at IS NOT NULL"
+            ))).scalar() or 0
+        )
+        where_clause = (
+            "source_type = 'bdc' AND published_at_verified = true AND published_at IS NOT NULL"
+            if ver_cnt >= 200
+            else "source_type = 'bdc' AND published_at IS NOT NULL"
+        )
+        result["scope_label"] = "Horodatages vérifiés" if ver_cnt >= 200 else "Avis BDC publiés"
+
+        # 1. Day-of-week distribution in Africa/Casablanca
+        dow_q = await session.execute(text(f"""
+            SELECT EXTRACT(ISODOW FROM (published_at AT TIME ZONE 'Africa/Casablanca'))::int AS iso_dow,
+                   COUNT(*)::int AS cnt,
+                   MAX(published_at) AS max_pub
+            FROM tenders
+            WHERE {where_clause}
+            GROUP BY iso_dow
+            ORDER BY iso_dow ASC
+        """))
+        dow_map: Dict[int, int] = {}
+        latest_pub = None
+        for iso_dow, cnt, max_pub in dow_q.all():
+            dow_map[int(iso_dow)] = int(cnt or 0)
+            if max_pub and (latest_pub is None or max_pub > latest_pub):
+                latest_pub = max_pub
+        total_bdc = sum(dow_map.values())
+        if total_bdc > 0:
+            result["total_bdc"] = total_bdc
+            result["total_bdc_fmt"] = _fmt_int_fr(total_bdc)
+            if latest_pub:
+                result["updated_at"] = latest_pub.strftime("%d/%m/%Y")
+            max_d = max(dow_map.values()) or 1
+            peak_d = max(dow_map, key=lambda k: dow_map[k])
+            result["peak_day_label"] = _DOW_LABELS_FR.get(peak_d, "—")
+            result["peak_day_share"] = f"{(dow_map[peak_d] / total_bdc) * 100:.1f}".replace(".", ",")
+            result["dow_rows"] = [
+                {
+                    "label": _DOW_LABELS_FR[d],
+                    "count_fmt": _fmt_int_fr(dow_map.get(d, 0)),
+                    "share_pct": f"{(dow_map.get(d, 0) / total_bdc) * 100:.1f}".replace(".", ","),
+                    "bar_pct": max(2, int(round((dow_map.get(d, 0) / max_d) * 100))) if dow_map.get(d, 0) else 0,
+                    "is_friday": d == 5,
+                }
+                for d in range(1, 8)
+            ]
+
+            fri_cnt = dow_map.get(5, 0)
+            result["friday_count_fmt"] = _fmt_int_fr(fri_cnt)
+            result["friday_share_pct"] = f"{(fri_cnt / total_bdc) * 100:.1f}".replace(".", ",")
+
+        # 2. Top 8 publication hours in Africa/Casablanca
+        hr_q = await session.execute(text(f"""
+            SELECT EXTRACT(HOUR FROM (published_at AT TIME ZONE 'Africa/Casablanca'))::int AS hr,
+                   COUNT(*)::int AS cnt
+            FROM tenders
+            WHERE {where_clause}
+            GROUP BY hr
+            ORDER BY cnt DESC
+            LIMIT 8
+        """))
+        hr_rows = hr_q.all()
+        if hr_rows and total_bdc > 0:
+            max_h = int(hr_rows[0][1] or 1)
+            result["peak_hour_label"] = f"{int(hr_rows[0][0]):02d}h – {int(hr_rows[0][0]) + 1:02d}h"
+            result["peak_hour_share"] = f"{(int(hr_rows[0][1]) / total_bdc) * 100:.1f}".replace(".", ",")
+            result["hour_rows"] = sorted(
+                [
+                    {
+                        "hr": int(hr),
+                        "label": f"{int(hr):02d}h00 – {int(hr):02d}h59",
+                        "count_fmt": _fmt_int_fr(int(cnt)),
+                        "share_pct": f"{(int(cnt) / total_bdc) * 100:.1f}".replace(".", ","),
+                        "bar_pct": max(5, int(round((int(cnt) / max_h) * 100))),
+                    }
+                    for hr, cnt in hr_rows
+                ],
+                key=lambda x: x["hr"],
+            )
+
+        # 3. Friday vs Mon-Thu window audit (deadline_at - published_at)
+        win_q = await session.execute(text(f"""
+            SELECT CASE WHEN EXTRACT(ISODOW FROM (published_at AT TIME ZONE 'Africa/Casablanca'))::int = 5
+                        THEN 'fri' ELSE 'wk' END AS grp,
+                   COUNT(*)::int AS cnt,
+                   AVG(EXTRACT(EPOCH FROM (deadline_at - published_at)) / 3600.0) AS avg_h,
+                   AVG(CASE WHEN EXTRACT(EPOCH FROM (deadline_at - published_at)) / 3600.0 <= 72 THEN 100.0 ELSE 0.0 END) AS pct_le_72
+            FROM tenders
+            WHERE {where_clause}
+              AND deadline_at IS NOT NULL
+              AND deadline_at > published_at
+              AND EXTRACT(EPOCH FROM (deadline_at - published_at)) / 3600.0 <= 720
+              AND EXTRACT(ISODOW FROM (published_at AT TIME ZONE 'Africa/Casablanca'))::int BETWEEN 1 AND 5
+            GROUP BY grp
+        """))
+        for grp, cnt, avg_h, pct_72 in win_q.all():
+            if grp == "fri":
+                result["friday_avg_win"] = f"{float(avg_h):.0f} h" if avg_h is not None else "—"
+                result["friday_short_pct"] = f"{float(pct_72):.1f} %".replace(".", ",") if pct_72 is not None else "—"
+            else:
+                result["weekday_count_fmt"] = _fmt_int_fr(int(cnt or 0))
+                result["weekday_avg_win"] = f"{float(avg_h):.0f} h" if avg_h is not None else "—"
+                result["weekday_short_pct"] = f"{float(pct_72):.1f} %".replace(".", ",") if pct_72 is not None else "—"
+
+        result["has_live_data"] = total_bdc > 0
+        _BDC_TIMING_CACHE["main"] = (now, result)
+    except Exception as exc:
+        logger.debug("Public BDC timing stats unavailable: %s", exc)
+    return result
+
+
+@router.get("/guides/quand-consulter-bons-de-commande-maroc", response_class=HTMLResponse)
+async def seo_bdc_timing_study(request: Request, session: AsyncSession = Depends(get_db_session)):
+    canonical = f"{CANONICAL_BASE}/guides/quand-consulter-bons-de-commande-maroc"
+    title = "Quand consulter les BDC au Maroc ? Étude & Vendredi | Mostachar"
+    description = (
+        "Meilleurs jours et heures pour consulter les bons de commande (BDC) sur marchespublics.gov.ma, "
+        "et vérité statistique sur les BDC publiés le vendredi."
+    )
+    stats = await _get_public_bdc_timing_stats(session)
+    faqs = [
+        {
+            "q": "Quel est le meilleur moment pour consulter les bons de commande au Maroc ?",
+            "a": "La majorité des BDC étant publiée en semaine pendant les heures de bureau, un contrôle matin (09h30–10h30), après-midi (15h00–16h30) et vendredi fin de journée maximise vos chances de répondre à temps.",
+        },
+        {
+            "q": "Les bons de commande du vendredi sont-ils une bonne opportunité ?",
+            "a": "Oui si votre organisation est prête : beaucoup d'entreprises relâchent leur veille le vendredi après-midi, ce qui vous permet d'anticiper les devis fournisseurs dès le lundi matin à la première heure.",
+        },
+        {
+            "q": "Pourquoi le délai de 48h rend-il la veille horaire critique ?",
+            "a": "Sous l'article 91 du décret n° 2-22-431, un avis d'achat BDC peut être publié avec un délai minimal de 48 heures. Une consultation hebdomadaire fait manquer l'essentiel des opportunités.",
+        },
+        {
+            "q": "Ces horaires s'appliquent-ils à tous les secteurs ?",
+            "a": "Il s'agit d'une distribution nationale agrégée. Chaque secteur et acheteur public possède ses propres habitudes, consultables dans le Radar Timing BDC de Mostachar.",
+        },
+    ]
+    schemas = [
+        _breadcrumb_schema([
+            ("Accueil", f"{CANONICAL_BASE}/"),
+            ("Guides", f"{CANONICAL_BASE}/guides"),
+            ("Meilleur moment BDC", canonical),
+        ]),
+        {
+            "@context": "https://schema.org",
+            "@type": "Dataset",
+            "name": "Étude horaire des bons de commande publics au Maroc & BDC du vendredi",
+            "description": description,
+            "url": canonical,
+            "inLanguage": "fr-MA",
+            "isAccessibleForFree": True,
+            "creator": {"@type": "Organization", "name": "Mostachar (NexenFlow)", "url": f"{CANONICAL_BASE}/"},
+            "spatialCoverage": {"@type": "Country", "name": "Morocco"},
+        },
+        _faq_schema(faqs),
+    ]
+    ctx = _base_ctx(
+        title=title,
+        description=description,
+        canonical_url=canonical,
+        html_lang="fr",
+        html_dir="ltr",
+        og_locale="fr_MA",
+        hreflangs=[("fr-MA", canonical)],
+        schemas=schemas,
+        active_section="guides",
+    )
+    ctx.update({"stats": stats, "faqs": faqs, "video_url": _BDC_TIMING_FB_VIDEO_URL})
+    return templates.TemplateResponse(request, "pages/seo/bdc_timing_study.html", ctx)
 
 
 @router.get("/guides/{slug}", response_class=HTMLResponse)
