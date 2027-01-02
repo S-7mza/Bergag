@@ -209,11 +209,12 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
     assert '"WebApplication"' in r_oab.text
     assert LEGAL_NOTICE in r_oab.text
 
-    # 4 Arabic pillar guides: 3 pair 1:1 with matching FR guides; Award results stays AR-only
+    # 5 Arabic pillar guides: 4 pair 1:1 with matching FR guides; Award results stays AR-only
     for ar_slug in (
         "bons-de-commande-article-91",
         "marchespublics-gov-ma-mode-emploi",
         "decret-2-22-431-marches-publics",
+        "dossier-administratif-technique-pieces",
     ):
         r_ar = client.get(f"/ar/guides/{ar_slug}")
         assert r_ar.status_code == 200
@@ -225,6 +226,10 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
         r_fr = client.get(f"/guides/{ar_slug}")
         assert r_fr.status_code == 200
         assert f'hreflang="ar-MA" href="https://mostachar.ma/ar/guides/{ar_slug}"' in r_fr.text
+
+    # Printable checklists live in both FR and AR
+    r_ar_docs = client.get("/ar/guides/dossier-administratif-technique-pieces")
+    assert 'id="checklist-documents-ar"' in r_ar_docs.text and "window.print()" in r_ar_docs.text
 
     # Upgraded FR guides include reform table (2-26-435) and printable checklist
     r_fr_bdc = client.get("/guides/bons-de-commande-article-91")
@@ -247,6 +252,7 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
     assert "<loc>https://mostachar.ma/ar/guides/bons-de-commande-article-91</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/marchespublics-gov-ma-mode-emploi</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/decret-2-22-431-marches-publics</loc>" in sm
+    assert "<loc>https://mostachar.ma/ar/guides/dossier-administratif-technique-pieces</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/resultats-marches-publics</loc>" in sm
 
 
