@@ -4,6 +4,23 @@
 
 {% block head_scripts %}
 <script src="/static/js/pages/admin_team.js?v=20261229p8"></script>
+<style>
+    .team-chip-all-active {
+        background-color: #f8fafc !important;
+        color: #0f172a !important;
+        border: 1px solid #f8fafc !important;
+        font-weight: 700;
+    }
+    html.light .team-chip-all-active {
+        background-color: #0f172a !important;
+        color: #ffffff !important;
+        border-color: #0f172a !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+    }
+    html.light .team-chip-all-active span {
+        color: #ffffff !important;
+    }
+</style>
 {% endblock %}
 
 {% block admin_content %}
@@ -31,24 +48,27 @@
 
             <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
                 <button type="button" @click="roleFilter = 'all'"
-                        :class="roleFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bg-[#0a0c10] text-slate-300 border border-white/[0.08]'"
-                        class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale">
+                        :class="roleFilter === 'all' ? 'team-chip-all-active' : 'bg-[#0a0c10] text-slate-300 border border-white/[0.08] font-medium'"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 transition-colors tap-scale">
                     Tous (<span x-text="teamUsers.length"></span>)
                 </button>
                 <button type="button" @click="roleFilter = 'admin'"
-                        :class="roleFilter === 'admin' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#0a0c10] text-emerald-300 border border-emerald-500/25'"
-                        class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale">
-                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg> Admins (<span x-text="countByRole('admin')"></span>)
+                        :class="roleFilter === 'admin' ? 'bg-emerald-500 text-slate-950 border border-emerald-500 font-bold' : 'bg-[#0a0c10] text-emerald-300 border border-emerald-500/25 font-medium'"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 transition-colors tap-scale">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg>
+                    <span>Admins (<span x-text="countByRole('admin')"></span>)</span>
                 </button>
                 <button type="button" @click="roleFilter = 'analyst'"
-                        :class="roleFilter === 'analyst' ? 'bg-indigo-500 text-white font-bold' : 'bg-[#0a0c10] text-indigo-300 border border-indigo-500/25'"
-                        class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale">
-                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg> Analystes (<span x-text="countByRole('analyst')"></span>)
+                        :class="roleFilter === 'analyst' ? 'bg-indigo-500 text-white border border-indigo-500 font-bold' : 'bg-[#0a0c10] text-indigo-300 border border-indigo-500/25 font-medium'"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 transition-colors tap-scale">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bar-chart"></use></svg>
+                    <span>Analystes (<span x-text="countByRole('analyst')"></span>)</span>
                 </button>
                 <button type="button" @click="roleFilter = 'viewer'"
-                        :class="roleFilter === 'viewer' ? 'bg-amber-400 text-slate-950 font-bold' : 'bg-[#0a0c10] text-amber-300 border border-amber-500/25'"
-                        class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale">
-                    <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-eye"></use></svg> Observateurs (<span x-text="countByRole('viewer')"></span>)
+                        :class="roleFilter === 'viewer' ? 'bg-amber-400 text-slate-950 border border-amber-400 font-bold' : 'bg-[#0a0c10] text-amber-300 border border-amber-500/25 font-medium'"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 transition-colors tap-scale">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-eye"></use></svg>
+                    <span>Observateurs (<span x-text="countByRole('viewer')"></span>)</span>
                 </button>
             </div>
         </div>
@@ -119,7 +139,8 @@
                     </div>
 
                     <select x-model="u.role" @change="updateUserAccess(u)"
-                            class="bg-[#0a0c10] border border-white/10 text-[11px] font-bold rounded-xl px-2.5 py-1.5 uppercase font-mono focus:border-indigo-500 outline-none shrink-0"
+                            aria-label="Rôle utilisateur"
+                            class="bg-[#0a0c10] border border-white/10 text-[11px] font-bold rounded-xl px-2.5 py-1.5 uppercase font-mono focus:border-indigo-500 outline-none shrink-0 cursor-pointer"
                             :class="{
                                 'text-emerald-400': u.role === 'admin',
                                 'text-indigo-400': u.role === 'analyst',
@@ -132,13 +153,16 @@
                 </div>
 
                 <!-- Sector & Scope Row -->
-                <div class="bg-[#0a0c10] rounded-2xl border border-white/[0.06] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0 overflow-hidden">
-                    <div class="text-[11px] text-slate-400 min-w-0 flex-1">
-                        <span class="font-semibold text-slate-300">Secteur par défaut :</span>
-                        <span class="font-mono text-[10px] text-slate-500 block break-words" x-text="'Accès: ' + ((u.allowed_profiles || ['*']).join(', '))"></span>
+                <div class="bg-[#0a0c10] rounded-2xl border border-white/[0.06] p-3 flex flex-col gap-2 min-w-0">
+                    <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <span class="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Secteur par défaut</span>
+                        <span class="font-mono text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-400 truncate max-w-full"
+                              :title="'Secteurs autorisés : ' + ((u.allowed_profiles || ['*']).join(', '))"
+                              x-text="'Accès : ' + ((u.allowed_profiles || ['*']).includes('*') ? 'Tous (*)' : (u.allowed_profiles || []).join(', '))"></span>
                     </div>
                     <select x-model="u.default_profile" @change="updateUserAccess(u)"
-                            class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#11141b] border border-white/10 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 focus:border-emerald-500 outline-none">
+                            aria-label="Secteur par défaut"
+                            class="w-full min-w-0 bg-[#11141b] border border-white/10 text-slate-200 text-xs rounded-xl px-3 py-2 focus:border-emerald-500 outline-none cursor-pointer">
                         <template x-for="prof in availableProfiles.filter(x => x.id !== 'all')" :key="prof.id">
                             <option :value="prof.id" x-text="prof.profile_name ? (prof.profile_name + ' (' + prof.id + ')') : prof.id"></option>
                         </template>
@@ -146,15 +170,19 @@
                 </div>
 
                 <!-- Multi-Sector Access & Account Actions -->
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex items-stretch gap-2">
                     <button type="button" @click="expandedAccessEmail = (expandedAccessEmail === u.email ? null : u.email)"
-                            class="flex-1 px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] text-[11px] font-semibold text-slate-200 border border-white/[0.06] transition-colors flex items-center justify-between">
-                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sliders"></use></svg> Préparer secteurs &amp; statut</span>
-                        <span x-text="expandedAccessEmail === u.email ? '▲' : '▼'"></span>
+                            class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] text-[11px] font-semibold text-slate-200 border border-white/[0.06] transition-colors flex items-center justify-between gap-2">
+                        <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-sliders"></use></svg>
+                            <span class="truncate">Préparer secteurs &amp; statut</span>
+                        </span>
+                        <span class="text-[10px] text-slate-400 shrink-0" x-text="expandedAccessEmail === u.email ? '▲' : '▼'"></span>
                     </button>
                     <a :href="'/tuner?profile=' + encodeURIComponent(u.default_profile || 'special_ai_hybrid')"
-                       class="px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition-colors">
-                        <svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-brain"></use></svg> Calibrer IA
+                       class="px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-brain"></use></svg>
+                        <span>Calibrer IA</span>
                     </a>
                 </div>
 
@@ -221,9 +249,12 @@
                 <!-- Expandable Permissions Accordion -->
                 <div>
                     <button type="button" @click="expandedUserEmail = (expandedUserEmail === u.email ? null : u.email)"
-                            class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] text-[11px] font-semibold text-slate-300 transition-colors tap-scale">
-                        <span><svg class="w-3.5 h-3.5 inline-block align-[-0.125em] shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-key"></use></svg> <span x-text="(u.permissions || []).length"></span> permissions accordées</span>
-                        <span x-text="expandedUserEmail === u.email ? '▲ Masquer' : '▼ Voir'"></span>
+                            class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-[11px] font-semibold text-slate-300 transition-colors tap-scale">
+                        <span class="inline-flex items-center gap-1.5 min-w-0">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-key"></use></svg>
+                            <span><span x-text="(u.permissions || []).length"></span> permissions accordées</span>
+                        </span>
+                        <span class="text-[10px] text-slate-400 shrink-0" x-text="expandedUserEmail === u.email ? '▲ Masquer' : '▼ Voir'"></span>
                     </button>
 
                     <div x-show="expandedUserEmail === u.email" x-cloak x-transition class="pt-2 flex flex-wrap gap-1.5">
