@@ -140,7 +140,8 @@
     window.__BERGAG_STANDALONE_SIGNUP__ = true;
 </script>
 <script src="/static/js/core/google_auth.js?v=20261230a" defer></script>
-<script src="/static/js/core/landing_signup.js?v=20261230e" defer></script>
+<script src="/static/js/core/sector_picker.js?v=20270102a" defer></script>
+<script src="/static/js/core/landing_signup.js?v=20270102a" defer></script>
 {% endblock %}
 
 {% block shell %}
@@ -174,13 +175,14 @@
             this.error = '';
             this.googleLoading = true;
             try {
-                const preSector = (this.form?.sector_slug || '').trim();
+                const explicitSector = this.sectorExplicitlyChosen ? (this.form?.sector_slug || '').trim() : '';
                 const res = await fetch('/api/auth/google', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         credential,
-                        sector_slug: preSector || null,
+                        sector_slug: explicitSector || null,
+                        secondary_sectors: explicitSector ? (this.form?.secondary_sectors || []) : [],
                         company_name: (this.form?.company_name || '').trim() || null,
                         region: this.form?.region || 'Tout le Maroc',
                         alerts_enabled: this.form?.alerts_enabled !== false,
@@ -221,6 +223,7 @@
                         onboarding_token: this.googleOnboardingToken,
                         company_name: this.form.company_name.trim(),
                         sector_slug: this.form.sector_slug || 'special_ai_hybrid',
+                        secondary_sectors: Array.isArray(this.form.secondary_sectors) ? this.form.secondary_sectors : [],
                         region: this.form.region || 'Tout le Maroc',
                         alerts_enabled: this.form.alerts_enabled !== false,
                     }),
@@ -360,37 +363,87 @@
                 <div x-show="step === 2" x-cloak class="space-y-4">
                     <div>
                         <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">{{ 'مقاولتك وقطاع نشاطك' if is_ar else 'Votre entreprise et secteur' }}</h2>
-                        <p class="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{{ 'اختر نشاطك الرئيسي لتلقي الصفقات المطابقة لمجالك.' if is_ar else 'Sélectionnez votre activité principale pour recevoir les consultations adaptées.' }}</p>
+                        <p class="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{{ 'اختر نشاطك الرئيسي (وحتى قطاعين إضافيين) لتلقي الصفقات المطابقة لمجالك.' if is_ar else 'Choisissez 1 secteur principal (et jusqu’à 2 secondaires) — modifiable à tout moment.' }}</p>
+                    </div>
+                    <div x-show="googleOnboardingToken" x-cloak class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-[11.5px] text-emerald-800 dark:text-emerald-200">
+                        <span x-text="lang === 'ar' ? ('حساب Google موثق : ' + googleEmail) : ('Compte Google vérifié : ' + googleEmail + ' — choisissez votre entreprise et votre activité.')"></span>
                     </div>
                     <div class="space-y-1.5">
                         <label for="signup-company" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">{{ 'اسم المقاولة' if is_ar else 'Nom de l’entreprise' }}</label>
                         <input id="signup-company" type="text" x-model="form.company_name" required autocomplete="organization" placeholder="{{ 'مثال: Atlas Réseaux SARL' if is_ar else 'ex: Atlas Réseaux SARL' }}"
                                class="su-input w-full px-3.5 py-2.5 rounded-xl text-sm" />
                     </div>
-                    <div class="space-y-2">
-                        <div class="flex items-center justify-between">
-                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">{{ 'القطاع الرئيسي' if is_ar else 'Secteur principal' }}</span>
-                            <button type="button" x-show="sectors.length > 8" @click="showAllSectors = !showAllSectors" class="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300">
-                                <span x-text="showAllSectors ? (lang === 'ar' ? 'عرض أقل' : 'Voir moins') : (lang === 'ar' ? ('عرض الكل (' + sectors.length + ')') : ('Voir tout (' + sectors.length + ')'))"></span>
-                            </button>
-                        </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
-                            <template x-for="sec in visibleSectors()" :key="'su-sec-' + sec.id">
-                                <button type="button" @click="form.sector_slug = sec.id"
-                                        :class="form.sector_slug === sec.id ? 'su-tile-active' : 'su-tile'"
-                                        class="p-2.5 rounded-xl border text-start flex items-center gap-2.5 transition-all">
-                                    <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
-                                          :class="form.sector_slug === sec.id ? 'bg-emerald-100 dark:bg-emerald-500/20 border-emerald-300 dark:border-emerald-400/40 text-emerald-700 dark:text-emerald-300' : 'bg-white dark:bg-white/[0.04] border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-slate-300'">
-                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(sec) : ('#i-' + (sec.icon_key || 'tag'))"></use></svg>
-                                    </span>
-                                    <span class="text-xs font-semibold leading-tight line-clamp-2" x-text="sec.name"></span>
+                    <div class="space-y-2.5">
+                        <!-- Idea 3: Smart 1-sentence activity auto-matcher -->
+                        <div class="space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <label for="signup-sector-query" class="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">{{ 'صف نشاطك في جملة واحدة' if is_ar else 'Décrivez votre activité en 1 phrase' }}</label>
+                                <button type="button" x-show="sectors.length > 8 && !(sectorQuery || '').trim()" @click="showAllSectors = !showAllSectors" class="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300">
+                                    <span x-text="showAllSectors ? (lang === 'ar' ? 'عرض أقل' : 'Voir moins') : (lang === 'ar' ? ('عرض الكل (' + sectors.length + ')') : ('Voir tout (' + sectors.length + ')'))"></span>
                                 </button>
+                            </div>
+                            <div class="relative">
+                                <input id="signup-sector-query" type="text" x-model="sectorQuery"
+                                       @keydown.enter.prevent="applyBestSectorMatch()"
+                                       placeholder="{{ 'مثال: كاميرات المراقبة، البناء، مستلزمات المكتب...' if is_ar else 'Ex : caméras IP et réseaux, travaux BTP, fournitures médicales...' }}"
+                                       class="su-input w-full px-3.5 py-2 rounded-xl text-xs" />
+                                <button type="button" x-show="(sectorQuery || '').trim()" @click="sectorQuery = ''"
+                                        class="absolute {{ 'left-2.5' if is_ar else 'right-2.5' }} top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 dark:hover:text-white">×</button>
+                            </div>
+                        </div>
+
+                        <!-- Idea 1 + 2: Visual cards with live AO/BDC counts + secondary multi-sector toggle -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
+                            <template x-if="!visibleSectors().length">
+                                <div class="sm:col-span-2 p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
+                                    <span x-text="lang === 'ar' ? 'لم نجد قطاعاً مطابقاً. امسح البحث لاختيار القطاع الأقرب.' : 'Aucun secteur exact trouvé. Effacez la recherche ou choisissez « IT, Digital & Services Multi-activités ».'"></span>
+                                </div>
                             </template>
+                            <template x-for="sec in visibleSectors()" :key="'su-sec-' + sec.id">
+                                <div :class="form.sector_slug === sec.id ? 'su-tile-active' : (isSecondarySector(sec.id) ? 'su-tile-active opacity-90' : 'su-tile')"
+                                     class="p-2.5 rounded-xl border transition-all flex flex-col justify-between gap-2">
+                                    <button type="button" @click="selectPrimarySector(sec.id)" class="w-full text-start flex items-start gap-2.5">
+                                        <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border mt-0.5"
+                                              :class="form.sector_slug === sec.id ? 'bg-emerald-100 dark:bg-emerald-500/20 border-emerald-300 dark:border-emerald-400/40 text-emerald-700 dark:text-emerald-300' : 'bg-white dark:bg-white/[0.04] border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-slate-300'">
+                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(sec) : ('#i-' + (sec.icon_key || 'tag'))"></use></svg>
+                                        </span>
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <span class="text-xs font-bold leading-tight" x-text="sectorDisplayName(sec)"></span>
+                                                <span x-show="sec._recommended" class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300" x-text="lang === 'ar' ? 'مقترح' : 'Recommandé'"></span>
+                                            </div>
+                                            <p class="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug" x-text="sectorDisplayDesc(sec)"></p>
+                                        </div>
+                                    </button>
+                                    <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[10px]">
+                                        <span class="font-semibold text-emerald-700 dark:text-emerald-300 truncate" x-text="sectorLiveBadge(sec) || (sec.examples && sec.examples[0]) || ''"></span>
+                                        <span x-show="form.sector_slug === sec.id" class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 font-bold shrink-0" x-text="lang === 'ar' ? 'رئيسي' : 'Principal'"></span>
+                                        <button type="button" x-show="form.sector_slug !== sec.id && (isSecondarySector(sec.id) || (form.secondary_sectors || []).length < 2)"
+                                                @click.stop="toggleSecondarySector(sec.id)"
+                                                class="px-1.5 py-0.5 rounded border font-semibold shrink-0 transition-colors"
+                                                :class="isSecondarySector(sec.id) ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-800 dark:text-emerald-200' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400'"
+                                                x-text="isSecondarySector(sec.id) ? (lang === 'ar' ? '✓ ثانوي' : '✓ Ajouté') : (lang === 'ar' ? '+ ثانوي' : '+ Ajouter')"></button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+
+                        <!-- Live Selection Preview Bar -->
+                        <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-[11px] space-y-1">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-bold text-slate-900 dark:text-white truncate" x-text="(lang === 'ar' ? 'تغطية المراقبة : ' : 'Votre veille : ') + selectionSummary().names.join(' + ')"></span>
+                                <span x-show="selectionSummary().hasCounts" class="font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0"
+                                      x-text="lang === 'ar' ? (selectionSummary().bdc + ' سند طلب · ' + selectionSummary().ao + ' صفقة') : (selectionSummary().bdc + ' BDC · ' + selectionSummary().ao + ' AO ouverts')"></span>
+                            </div>
+                            <div x-show="selectionSummary().samples && selectionSummary().samples.length" class="text-[10.5px] text-slate-600 dark:text-slate-400 truncate"
+                                 x-text="(lang === 'ar' ? 'أمثلة : ' : 'Ex : ') + selectionSummary().samples.join(' · ')"></div>
                         </div>
                     </div>
                     <div class="flex items-center gap-2.5 pt-1">
-                        <button type="button" @click="prevStep()" class="su-tile px-4 py-2.5 rounded-xl border text-xs font-semibold">{{ '→ رجوع' if is_ar else '← Retour' }}</button>
-                        <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm shadow-sm">{{ 'متابعة ←' if is_ar else 'Continuer →' }}</button>
+                        <button type="button" x-show="!googleOnboardingToken" @click="prevStep()" class="su-tile px-4 py-2.5 rounded-xl border text-xs font-semibold">{{ '→ رجوع' if is_ar else '← Retour' }}</button>
+                        <button type="submit" :disabled="googleLoading"
+                                class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-bold text-sm shadow-sm"
+                                x-text="googleOnboardingToken ? (googleLoading ? (lang === 'ar' ? 'جاري الإنشاء...' : 'Création...') : (lang === 'ar' ? 'إنشاء مساحتي الآن ←' : 'Créer mon espace Mostachar →')) : (lang === 'ar' ? 'متابعة ←' : 'Continuer →')"></button>
                     </div>
                 </div>
 
@@ -423,7 +476,7 @@
                         </span>
                         <div class="min-w-0">
                             <div class="font-bold text-slate-900 dark:text-white truncate" x-text="form.company_name"></div>
-                            <div class="text-[11px] text-emerald-700 dark:text-emerald-300 truncate" x-text="selectedSectorMeta().name + ' · ' + regionLabel(form.region)"></div>
+                            <div class="text-[11px] text-emerald-700 dark:text-emerald-300 truncate" x-text="selectionSummary().names.join(' + ') + ' · ' + regionLabel(form.region)"></div>
                         </div>
                     </div>
                     <div class="flex items-center gap-2.5 pt-1">

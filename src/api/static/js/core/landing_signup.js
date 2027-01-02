@@ -55,12 +55,15 @@
             error: '',
             showPassword: false,
             showAllSectors: false,
+            sectorExplicitlyChosen: false,
+            sectorQuery: '',
 
             form: {
                 email: '',
                 password: '',
                 company_name: '',
                 sector_slug: 'special_ai_hybrid',
+                secondary_sectors: [],
                 region: 'Tout le Maroc',
                 alerts_enabled: true,
                 website: '', // honeypot
@@ -87,7 +90,10 @@
                     const reqMode = (params.get('mode') || '').toLowerCase();
                     if (reqMode === 'login') this.mode = 'login';
                     const reqSector = (params.get('sector') || '').trim();
-                    if (reqSector) this.form.sector_slug = reqSector;
+                    if (reqSector) {
+                        this.form.sector_slug = reqSector;
+                        this.sectorExplicitlyChosen = true;
+                    }
                 } catch (e) {}
                 this.loadLandingData();
             },
@@ -120,8 +126,57 @@
             },
 
             visibleSectors() {
+                const picker = window.MostacharSectorPicker;
+                if (picker) {
+                    const ranked = picker.rankSectors(this.sectors, this.sectorQuery);
+                    if ((this.sectorQuery || '').trim()) return ranked;
+                    return this.showAllSectors ? ranked : ranked.slice(0, 8);
+                }
                 if (this.showAllSectors) return this.sectors;
                 return this.sectors.slice(0, 8);
+            },
+            sectorDisplayName(sec) {
+                if (!sec) return '';
+                return this.lang === 'ar' ? (sec.name_ar || sec.name) : sec.name;
+            },
+            sectorDisplayDesc(sec) {
+                if (!sec) return '';
+                return this.lang === 'ar' ? (sec.description_ar || sec.description || '') : (sec.description || '');
+            },
+            sectorLiveBadge(sec) {
+                return window.MostacharSectorPicker ? window.MostacharSectorPicker.formatLiveBadge(sec, this.lang) : '';
+            },
+            selectionSummary() {
+                if (!window.MostacharSectorPicker) {
+                    return { count: 1, names: [this.selectedSectorMeta().name], hasCounts: false, bdc: 0, ao: 0, total: 0, samples: [] };
+                }
+                return window.MostacharSectorPicker.summarizeSelection(this.sectors, this.form.sector_slug, this.form.secondary_sectors, this.lang);
+            },
+            selectPrimarySector(id) {
+                this.form.sector_slug = id;
+                this.sectorExplicitlyChosen = true;
+                this.form.secondary_sectors = (this.form.secondary_sectors || []).filter((s) => s !== id);
+            },
+            toggleSecondarySector(id) {
+                if (id === this.form.sector_slug) return;
+                const cur = Array.isArray(this.form.secondary_sectors) ? [...this.form.secondary_sectors] : [];
+                const idx = cur.indexOf(id);
+                if (idx >= 0) {
+                    cur.splice(idx, 1);
+                } else if (cur.length < 2) {
+                    cur.push(id);
+                    this.sectorExplicitlyChosen = true;
+                }
+                this.form.secondary_sectors = cur;
+            },
+            isSecondarySector(id) {
+                return Array.isArray(this.form.secondary_sectors) && this.form.secondary_sectors.includes(id);
+            },
+            applyBestSectorMatch() {
+                const ranked = this.visibleSectors();
+                if (ranked.length && ranked[0]._matchScore > 0) {
+                    this.selectPrimarySector(ranked[0].id);
+                }
             },
 
             regionLabel(reg) {
@@ -263,6 +318,7 @@
                             password: this.form.password,
                             company_name: this.form.company_name.trim(),
                             sector_slug: this.form.sector_slug,
+                            secondary_sectors: Array.isArray(this.form.secondary_sectors) ? this.form.secondary_sectors : [],
                             region: this.form.region,
                             alerts_enabled: Boolean(this.form.alerts_enabled),
                             website: this.form.website || '',

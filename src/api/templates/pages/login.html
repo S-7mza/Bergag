@@ -14,6 +14,7 @@
 
 {% block head_scripts %}
 <script src="/static/js/core/google_auth.js?v=20261230a" defer></script>
+<script src="/static/js/core/sector_picker.js?v=20270102a" defer></script>
 {% endblock %}
 
 {% block shell %}
@@ -31,7 +32,12 @@
         googleOnboardingToken: '',
         googleEmail: '',
         googleCompany: '',
+        googleNamePrefilled: '',
         googleSector: 'special_ai_hybrid',
+        googleSecondarySectors: [],
+        googleRegion: 'Tout le Maroc',
+        googleRegions: ['Tout le Maroc', 'Casablanca-Settat', 'Rabat-Salé-Kénitra', 'Tanger-Tétouan-Al Hoceïma', 'Marrakech-Safi', 'Fès-Meknès', 'Souss-Massa', 'Oriental'],
+        sectorQuery: '',
         sectors: [],
         loading: false,
         error: '',
@@ -47,6 +53,7 @@
                 window.location.href = this.safeNextUrl();
                 return;
             }
+            this.loadSectors();
             this.$nextTick(async () => {
                 if (window.MostacharGoogleAuth && this.$refs.googleBtnHost) {
                     const res = await window.MostacharGoogleAuth.mountButton(this.$refs.googleBtnHost, {
@@ -60,14 +67,48 @@
         },
         async loadSectors() {
             if (this.sectors.length) return;
+            if (window.MostacharSectorPicker?.FALLBACK_SECTORS) {
+                this.sectors = window.MostacharSectorPicker.FALLBACK_SECTORS;
+            }
             try {
                 const res = await fetch('/api/auth/signup-options');
                 if (res.ok) {
                     const d = await res.json();
-                    this.sectors = d.sectors || [];
+                    if (Array.isArray(d.sectors) && d.sectors.length) this.sectors = d.sectors;
+                    if (Array.isArray(d.regions) && d.regions.length) this.googleRegions = d.regions;
                     if (this.sectors.length && !this.googleSector) this.googleSector = this.sectors[0].id;
                 }
             } catch (e) {}
+        },
+        rankedSectors() {
+            if (!window.MostacharSectorPicker) return this.sectors;
+            return window.MostacharSectorPicker.rankSectors(this.sectors, this.sectorQuery);
+        },
+        sectorLiveBadge(sec) {
+            return window.MostacharSectorPicker ? window.MostacharSectorPicker.formatLiveBadge(sec, 'fr') : '';
+        },
+        selectionSummary() {
+            if (!window.MostacharSectorPicker) return { count: 1, names: [], hasCounts: false, bdc: 0, ao: 0, samples: [] };
+            return window.MostacharSectorPicker.summarizeSelection(this.sectors, this.googleSector, this.googleSecondarySectors, 'fr');
+        },
+        selectPrimarySector(id) {
+            this.googleSector = id;
+            this.googleSecondarySectors = (this.googleSecondarySectors || []).filter((s) => s !== id);
+        },
+        toggleSecondarySector(id) {
+            if (id === this.googleSector) return;
+            const cur = Array.isArray(this.googleSecondarySectors) ? [...this.googleSecondarySectors] : [];
+            const idx = cur.indexOf(id);
+            if (idx >= 0) cur.splice(idx, 1);
+            else if (cur.length < 2) cur.push(id);
+            this.googleSecondarySectors = cur;
+        },
+        isSecondarySector(id) {
+            return Array.isArray(this.googleSecondarySectors) && this.googleSecondarySectors.includes(id);
+        },
+        applyBestSectorMatch() {
+            const ranked = this.rankedSectors();
+            if (ranked.length && ranked[0]._matchScore > 0) this.selectPrimarySector(ranked[0].id);
         },
         startOtpCooldown(sec) {
             this.otpCooldown = Math.max(0, Number(sec || 60));
@@ -176,6 +217,7 @@
                     this.googleOnboardingToken = data.onboarding_token;
                     this.googleEmail = data.email || '';
                     this.googleCompany = data.full_name || '';
+                    this.googleNamePrefilled = data.full_name || '';
                     await this.loadSectors();
                     return;
                 }
@@ -202,6 +244,8 @@
                         onboarding_token: this.googleOnboardingToken,
                         company_name: this.googleCompany.trim(),
                         sector_slug: this.googleSector || 'special_ai_hybrid',
+                        secondary_sectors: Array.isArray(this.googleSecondarySectors) ? this.googleSecondarySectors : [],
+                        region: this.googleRegion || 'Tout le Maroc',
                     }),
                 });
                 const data = await res.json().catch(() => ({}));
@@ -218,7 +262,7 @@
             }
         }
      }">
-    <div class="pub-card w-full max-w-md rounded-2xl p-7 space-y-5">
+    <div class="pub-card w-full rounded-2xl p-6 sm:p-7 space-y-5 transition-all" :class="googleOnboardingToken ? 'max-w-2xl' : 'max-w-md'">
         <div class="flex flex-col items-center text-center gap-3 pb-1">
             <div class="w-20 h-20 rounded-full p-1 bg-slate-100 dark:bg-[#0f172a] border border-emerald-500/40 shadow-lg shadow-emerald-500/10 flex items-center justify-center overflow-hidden"
                  :class="loading ? 'ring-2 ring-emerald-400/60 animate-pulse' : ''">
@@ -234,24 +278,89 @@
         <div x-show="error" x-cloak role="alert" aria-live="polite" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 font-medium" x-text="error"></div>
         <div x-show="info && !error" x-cloak class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-300 font-medium" x-text="info"></div>
 
-        <!-- 1-Step Google Onboarding (only for brand-new Google users) -->
+        <!-- 1-Step Google Onboarding (Idea 1 + 2 + 3: visual cards, multi-sector + live counts, 1-sentence auto-matcher) -->
         <form x-show="googleOnboardingToken" x-cloak @submit.prevent="completeGoogleOnboarding()" class="space-y-4">
             <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200">
-                Compte Google vérifié : <strong x-text="googleEmail"></strong>. Finalisez votre espace en 10 secondes.
+                Compte Google vérifié : <strong x-text="googleEmail"></strong>. Précisez votre entreprise et votre activité pour recevoir les bons marchés.
             </div>
             <div>
                 <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Nom de votre entreprise</label>
                 <input type="text" x-model="googleCompany" required placeholder="Ex: Atlas Solutions SARL"
                        class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs" />
+                <p x-show="googleNamePrefilled && googleCompany === googleNamePrefilled" class="text-[10.5px] text-slate-500 dark:text-slate-400 mt-1">Prérempli avec votre nom Google — remplacez par le nom commercial de votre société si besoin.</p>
             </div>
-            <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">Secteur principal</label>
-                <select x-model="googleSector" class="pub-input w-full px-3.5 py-2.5 rounded-xl text-xs">
-                    <template x-for="sec in sectors" :key="sec.id">
-                        <option :value="sec.id" x-text="sec.name"></option>
+
+            <div class="space-y-2.5">
+                <div class="space-y-1.5">
+                    <label for="google-sector-query" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">Décrivez votre activité en 1 phrase</label>
+                    <div class="relative">
+                        <input id="google-sector-query" type="text" x-model="sectorQuery"
+                               @keydown.enter.prevent="applyBestSectorMatch()"
+                               placeholder="Ex : caméras IP et réseaux, travaux BTP, fournitures médicales..."
+                               class="pub-input w-full px-3.5 py-2 rounded-xl text-xs" />
+                        <button type="button" x-show="(sectorQuery || '').trim()" @click="sectorQuery = ''"
+                                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 dark:hover:text-white">×</button>
+                    </div>
+                    <p class="text-[10.5px] text-slate-500 dark:text-slate-400">Cliquez 1 secteur principal, puis ajoutez jusqu’à 2 secteurs secondaires (modifiable ensuite).</p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
+                    <template x-if="!rankedSectors().length">
+                        <div class="sm:col-span-2 p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
+                            Aucun secteur exact trouvé. Effacez la recherche ou choisissez « IT, Digital &amp; Services Multi-activités ».
+                        </div>
                     </template>
-                </select>
+                    <template x-for="sec in rankedSectors()" :key="'g-sec-' + sec.id">
+                        <div class="p-2.5 rounded-xl border transition-all flex flex-col justify-between gap-2"
+                             :class="(googleSector === sec.id || isSecondarySector(sec.id)) ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-500 text-slate-900 dark:text-white' : 'bg-slate-50 dark:bg-[#0a0c10] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-700'">
+                            <button type="button" @click="selectPrimarySector(sec.id)" class="w-full text-left flex items-start gap-2.5">
+                                <span class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border mt-0.5"
+                                      :class="googleSector === sec.id ? 'bg-emerald-100 dark:bg-emerald-500/20 border-emerald-300 dark:border-emerald-400/40 text-emerald-700 dark:text-emerald-300' : 'bg-white dark:bg-white/[0.04] border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-slate-300'">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use :href="window.BergagIcons ? BergagIcons.href(sec) : ('#i-' + (sec.icon_key || 'tag'))"></use></svg>
+                                </span>
+                                <div class="min-w-0 flex-1 space-y-0.5">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="text-xs font-bold leading-tight" x-text="sec.name"></span>
+                                        <span x-show="sec._recommended" class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300">Recommandé</span>
+                                    </div>
+                                    <p class="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug" x-text="sec.description || ''"></p>
+                                </div>
+                            </button>
+                            <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[10px]">
+                                <span class="font-semibold text-emerald-700 dark:text-emerald-300 truncate" x-text="sectorLiveBadge(sec) || (sec.examples && sec.examples[0]) || ''"></span>
+                                <span x-show="googleSector === sec.id" class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 font-bold shrink-0">Principal</span>
+                                <button type="button" x-show="googleSector !== sec.id && (isSecondarySector(sec.id) || (googleSecondarySectors || []).length < 2)"
+                                        @click.stop="toggleSecondarySector(sec.id)"
+                                        class="px-1.5 py-0.5 rounded border font-semibold shrink-0 transition-colors"
+                                        :class="isSecondarySector(sec.id) ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-800 dark:text-emerald-200' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400'"
+                                        x-text="isSecondarySector(sec.id) ? '✓ Ajouté' : '+ Ajouter'"></button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-[11px] space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-bold text-slate-900 dark:text-white truncate" x-text="'Votre veille : ' + selectionSummary().names.join(' + ')"></span>
+                        <span x-show="selectionSummary().hasCounts" class="font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0"
+                              x-text="selectionSummary().bdc + ' BDC · ' + selectionSummary().ao + ' AO ouverts'"></span>
+                    </div>
+                    <div x-show="selectionSummary().samples && selectionSummary().samples.length" class="text-[10.5px] text-slate-600 dark:text-slate-400 truncate"
+                         x-text="'Ex : ' + selectionSummary().samples.join(' · ')"></div>
+                </div>
             </div>
+
+            <div class="space-y-1.5">
+                <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">Zone géographique</span>
+                <div class="flex flex-wrap gap-1.5">
+                    <template x-for="reg in googleRegions" :key="'g-reg-' + reg">
+                        <button type="button" @click="googleRegion = reg"
+                                :class="googleRegion === reg ? 'bg-emerald-500 text-slate-950 border-emerald-500 font-bold' : 'bg-slate-50 dark:bg-[#0a0c10] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-medium'"
+                                class="px-2.5 py-1 rounded-full border text-[11px] transition-colors" x-text="reg"></button>
+                    </template>
+                </div>
+            </div>
+
             <button type="submit" :disabled="loading"
                     class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors">
                 <span x-text="loading ? 'Création...' : 'Créer mon espace Mostachar →'"></span>

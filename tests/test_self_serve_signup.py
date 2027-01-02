@@ -475,3 +475,86 @@ def test_admin_emails_template_maps_new_subscription_badge():
     html = Path("src/api/templates/pages/admin/emails.html").read_text(encoding="utf-8")
     assert "new_subscription: 'INSCRIPTION'" in html
 
+
+def test_signup_options_plain_copy_keywords_and_live_counts(sqlite_db):
+    from datetime import datetime, timedelta, timezone
+    import uuid
+    from src.models.tender import Buyer, Tender
+
+    auth_routes._SIGNUP_SECTOR_COUNTS_CACHE = None
+    buyer = Buyer(id=uuid.uuid4(), slug="chu-test", official_name="CHU Test", buyer_type="etablissement_public")
+    sqlite_db.add(buyer)
+    sqlite_db.flush()
+    now_utc = datetime.now(timezone.utc)
+    future = now_utc + timedelta(days=10)
+    sqlite_db.add_all([
+        Tender(
+            portal_id=900001, source_type="bdc", reference="1/2027", compound_natural_key="chu-test:1:2027",
+            buyer_id=buyer.id, title="Acquisition de caméras IP et NVR de vidéosurveillance", main_category="Fournitures",
+            published_at=now_utc, deadline_at=future, status="active",
+        ),
+        Tender(
+            portal_id=900002, source_type="ao", reference="2/2027", compound_natural_key="chu-test:2:2027",
+            buyer_id=buyer.id, title="Travaux de rénovation bâtiment administratif et voirie", main_category="Travaux",
+            published_at=now_utc, deadline_at=future, status="active",
+        ),
+    ])
+    sqlite_db.commit()
+
+    client = TestClient(app)
+    res = client.get("/api/auth/signup-options")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["max_secondary_sectors"] == 2
+    by_id = {s["id"]: s for s in data["sectors"]}
+    assert "Profil Hybride Maître" not in by_id["special_ai_hybrid"]["name"]
+    assert by_id["it_hardware"]["description"]
+    assert by_id["cctv_security"]["description"]
+    assert len(by_id["cctv_security"]["keywords"]) >= 5
+    assert by_id["cctv_security"]["live_counts"]["active_bdc"] >= 1
+    assert by_id["btp_construction"]["live_counts"]["active_ao"] >= 1
+    auth_routes._SIGNUP_SECTOR_COUNTS_CACHE = None
+
+
+def test_register_and_google_complete_persist_secondary_sectors(sqlite_db):
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "email": "multi@atlas-it.ma",
+            "password": "StrongPassword2026!",
+            "company_name": "Atlas Multi SARL",
+            "sector_slug": "it_hardware",
+            "secondary_sectors": ["cctv_security", "it_hardware", "bureau_mobilier"],
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["onboarding"]["secondary_sectors"] == ["cctv_security", "bureau_mobilier"]
+
+    tenant = sqlite_db.execute(select(Tenant).where(Tenant.slug == body["tenant"]["slug"])).scalar_one()
+    assert tenant.settings["secondary_sectors"] == ["cctv_security", "bureau_mobilier"]
+    profs = sqlite_db.execute(select(CompanyProfile).where(CompanyProfile.tenant_id == tenant.id)).scalars().all()
+    assert {p.profile_slug for p in profs} == {"it_hardware", "cctv_security", "bureau_mobilier"}
+    subs = sqlite_db.execute(select(ProfileAlertSubscription).where(ProfileAlertSubscription.tenant_id == tenant.id)).scalars().all()
+    assert {s.profile_id for s in subs} == {"it_hardware", "cctv_security", "bureau_mobilier"}
+
+    sent = sqlite_db.info["sent_calls"]
+    assert any("Atlas Multi SARL" in c["subject"] and "Vidéosurveillance" in c["text_body"] and "Fournitures" in c["text_body"] for c in sent)
+
+
+def test_signup_and_login_templates_wire_smart_sector_picker():
+    from pathlib import Path
+
+    login_html = Path("src/api/templates/pages/login.html").read_text(encoding="utf-8")
+    signup_html = Path("src/api/templates/pages/signup.html").read_text(encoding="utf-8")
+    assert "sector_picker.js?v=" in login_html
+    assert "sector_picker.js?v=" in signup_html
+    assert '<select x-model="googleSector"' not in login_html
+    assert "sectorExplicitlyChosen" in signup_html
+    assert "Décrivez votre activité en 1 phrase" in login_html
+    assert "Décrivez votre activité en 1 phrase" in signup_html
+    assert "toggleSecondarySector" in login_html
+    assert "toggleSecondarySector" in signup_html
+
+

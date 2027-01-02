@@ -849,6 +849,7 @@ class SelfServeRegisterRequest(BaseModel):
     company_name: str = Field(..., min_length=2, max_length=120)
     full_name: Optional[str] = Field(default=None, max_length=120)
     sector_slug: str = Field(default="special_ai_hybrid", min_length=2, max_length=128)
+    secondary_sectors: List[str] = Field(default_factory=list, max_length=3)
     region: str = Field(default="Tout le Maroc", max_length=100)
     alerts_enabled: bool = True
     website: str = Field(default="", max_length=120)  # Bot honeypot field
@@ -877,7 +878,117 @@ class SelfServeRegisterResponse(BaseModel):
     onboarding: Dict[str, Any]
 
 
-def _list_public_signup_sectors() -> List[Dict[str, str]]:
+_PUBLIC_SIGNUP_COPY: Dict[str, Dict[str, Any]] = {
+    "special_ai_hybrid": {
+        "name": "IT, Digital & Services Multi-activités",
+        "name_ar": "المعلوميات والرقمنة والخدمات المتعددة",
+        "description": "Projets IT, logiciels, matériel, IA et prestations techniques combinées.",
+        "description_ar": "مشاريع تكنولوجيا المعلومات والبرمجيات والعتاد والذكاء الاصطناعي.",
+        "keywords": ["it", "digital", "numérique", "ia", "intelligence artificielle", "système", "multi", "informatique", "solution", "plateforme", "portail", "transformation"],
+        "examples": ["Transformation digitale & portail web", "Fourniture & intégration IT"],
+    },
+    "software_data": {
+        "name": "Logiciels, Web & Data",
+        "name_ar": "البرمجيات والويب والبيانات",
+        "description": "Développement applicatif, ERP, cloud, cybersécurité et BI.",
+        "description_ar": "تطوير التطبيقات والمواقع والبيانات والأمن السيبراني.",
+        "keywords": ["logiciel", "web", "application", "mobile", "erp", "crm", "data", "bi", "cloud", "cybersécurité", "développement", "site", "saas", "licence", "base de données"],
+        "examples": ["Développement application métier", "Licence logiciel & hébergement"],
+    },
+    "it_hardware": {
+        "name": "Matériel IT & Réseaux",
+        "name_ar": "عتاد المعلوميات والشبكات",
+        "description": "PC, serveurs, switches, imprimantes, onduleurs et câblage réseau.",
+        "description_ar": "حواسيب، خوادم، طابعات، شبكات وكابلات.",
+        "keywords": ["pc", "ordinateur", "portable", "serveur", "switch", "routeur", "wifi", "imprimante", "scanner", "onduleur", "câblage", "réseau", "toner", "bureautique", "hardware"],
+        "examples": ["Acquisition ordinateurs & imprimantes", "Câblage réseau & switches"],
+    },
+    "cctv_security": {
+        "name": "Vidéosurveillance & Contrôle d'accès",
+        "name_ar": "كاميرات المراقبة والتحكم في الولوج",
+        "description": "Caméras IP, NVR, alarmes, interphones, pointeuses et sécurité électronique.",
+        "description_ar": "كاميرات المراقبة، أجهزة الإنذار، البصمة والتحكم في الدخول.",
+        "keywords": ["caméra", "cctv", "vidéosurveillance", "surveillance", "nvr", "dvr", "alarme", "incendie", "contrôle accès", "pointeuse", "interphone", "visiophone", "sécurité électronique", "badge"],
+        "examples": ["Installation caméras IP & NVR", "Système alarme & contrôle d'accès"],
+    },
+    "btp_construction": {
+        "name": "BTP, Génie civil & Travaux",
+        "name_ar": "البناء والأشغال العمومية",
+        "description": "Construction, rénovation, voirie, assainissement et aménagement.",
+        "description_ar": "البناء، الترميم، الطرق، التطهير والتهيئة.",
+        "keywords": ["btp", "construction", "travaux", "génie civil", "voirie", "route", "goudron", "assainissement", "maçonnerie", "aménagement", "rénovation", "bâtiment", "étanchéité", "peinture", "menuiserie"],
+        "examples": ["Travaux de réhabilitation bâtiment", "Aménagement voirie & trottoirs"],
+    },
+    "electricite_fluides": {
+        "name": "Électricité, Clim & Solaire",
+        "name_ar": "الكهرباء والتكييف والطاقة الشمسية",
+        "description": "Éclairage public, câblage, climatisation, plomberie et groupes électrogènes.",
+        "description_ar": "الإنارة العمومية، التكييف، الترصيص والطاقة الشمسية.",
+        "keywords": ["électricité", "électrique", "éclairage", "led", "solaire", "photovoltaïque", "climatisation", "clim", "cvc", "plomberie", "groupe électrogène", "pompe", "fluides", "chauffage", "poste transformateur"],
+        "examples": ["Acquisition & pose climatiseurs", "Éclairage public LED / solaire"],
+    },
+    "medical_pharma": {
+        "name": "Médical, Labo & Pharma",
+        "name_ar": "الطب والمختبرات والصيدلة",
+        "description": "Dispositifs médicaux, réactifs, équipements hospitaliers et consommables.",
+        "description_ar": "المعدات الطبية، الكواشف والمستلزمات الاستشفائية.",
+        "keywords": ["médical", "biomédical", "hôpital", "chu", "santé", "pharma", "médicament", "réactif", "laboratoire", "consommable", "échographe", "dentaire", "chirurgie", "endoscopie", "dispositif"],
+        "examples": ["Fourniture dispositifs médicaux", "Réactifs & consommables de laboratoire"],
+    },
+    "transport_vehicules": {
+        "name": "Véhicules, Engins & Pièces",
+        "name_ar": "المركبات والآليات وقطع الغيار",
+        "description": "Voitures, utilitaires, pièces de rechange, pneus, carburant et location.",
+        "description_ar": "السيارات، الشاحنات، قطع الغيار، الإطارات والوقود.",
+        "keywords": ["véhicule", "voiture", "camion", "engin", "pièce", "rechange", "pneu", "pneumatique", "vidange", "entretien auto", "carburant", "gasoil", "location voiture", "transport", "ambulance", "bus"],
+        "examples": ["Pièces de rechange & pneumatiques", "Entretien & location de véhicules"],
+    },
+    "nettoyage_gardiennage": {
+        "name": "Nettoyage, Gardiennage & Hygiène",
+        "name_ar": "النظافة والحراسة والحدائق",
+        "description": "Gardiennage, propreté des locaux, désinfection et espaces verts.",
+        "description_ar": "خدمات الحراسة، النظافة، التعقيم وصيانة المساحات الخضراء.",
+        "keywords": ["nettoyage", "gardiennage", "sécurité privée", "propreté", "hygiène", "désinfection", "dératisation", "espace vert", "jardinage", "entretien locaux", "agent", "facility"],
+        "examples": ["Prestation de nettoyage des locaux", "Gardiennage & sécurité des sites"],
+    },
+    "bureau_mobilier": {
+        "name": "Fournitures & Mobilier de bureau",
+        "name_ar": "اللوازم والمفروشات المكتبية",
+        "description": "Papeterie, mobilier ergonomique, rayonnages et fournitures courantes.",
+        "description_ar": "الوراقة، الأثاث المكتبي واللوازم الإدارية.",
+        "keywords": ["fourniture", "bureau", "papeterie", "mobilier", "chaise", "fauteuil", "armoire", "rayonnage", "cartouche", "papier", "classeur", "table", "rideau"],
+        "examples": ["Fournitures de bureau & papeterie", "Mobilier administratif & chaises"],
+    },
+    "etudes_conseil": {
+        "name": "Études, Audit & Formation",
+        "name_ar": "الدراسات والتدقيق والتكوين",
+        "description": "Conseil, ingénierie, assistance technique, topographie et formation.",
+        "description_ar": "الاستشارة، الدراسات التقنية، الطبوغرافيا والتكوين.",
+        "keywords": ["étude", "conseil", "audit", "formation", "assistance technique", "ingénierie", "topographie", "architecture", "maîtrise", "bet", "laboratoire essai", "expertise", "accompagnement", "diagnostic"],
+        "examples": ["Étude technique / assistance maîtrise", "Formation continue & audit"],
+    },
+    "communication_event": {
+        "name": "Communication, Event & Impression",
+        "name_ar": "التواصل والتظاهرات والطباعة",
+        "description": "Événementiel, stands, signalétique, impression et audiovisuel.",
+        "description_ar": "تنظيم التظاهرات، الطباعة، الإشهار والسمعي البصري.",
+        "keywords": ["communication", "événement", "événementiel", "stand", "impression", "imprimerie", "flyer", "affiche", "signalétique", "banderole", "audiovisuel", "vidéo", "photo", "sonorisation", "traiteur", "publicité"],
+        "examples": ["Travaux d'impression & signalétique", "Organisation séminaire & stands"],
+    },
+}
+
+_SIGNUP_SECTOR_COUNTS_CACHE: Optional[tuple[float, Dict[str, Dict[str, Any]]]] = None
+_SIGNUP_SECTOR_COUNTS_TTL_SEC = 300.0
+
+
+def _norm_ascii(text: str) -> str:
+    import unicodedata
+
+    raw = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(ch for ch in raw if not unicodedata.combining(ch))
+
+
+def _list_public_signup_sectors() -> List[Dict[str, Any]]:
     from src.profiles.loader import (
         DEFAULT_SECTOR_ICON_KEYS,
         DEFAULT_SECTOR_ICONS,
@@ -885,32 +996,130 @@ def _list_public_signup_sectors() -> List[Dict[str, str]]:
         load_all_profiles,
     )
 
-    items: List[Dict[str, str]] = []
+    items: List[Dict[str, Any]] = []
     for prof in load_all_profiles(include_inactive=False):
         slug = (prof.profile_id or "").strip()
         if not slug or slug in _PRIVATE_SIGNUP_SLUGS:
             continue
+        copy = _PUBLIC_SIGNUP_COPY.get(slug) or {}
         items.append(
             {
                 "id": slug,
-                "name": prof.profile_name,
+                "name": copy.get("name") or prof.profile_name,
+                "name_ar": copy.get("name_ar") or copy.get("name") or prof.profile_name,
                 "icon": prof.icon or DEFAULT_SECTOR_ICONS.get(slug, "🏷️"),
                 "icon_key": DEFAULT_SECTOR_ICON_KEYS.get(slug, "tag"),
                 "tone": DEFAULT_SECTOR_TONES.get(slug, "emerald"),
-                "description": (prof.description or "")[:140],
+                "description": copy.get("description") or (prof.description or "")[:140],
+                "description_ar": copy.get("description_ar") or copy.get("description") or "",
+                "keywords": list(copy.get("keywords") or []),
+                "examples": list(copy.get("examples") or []),
             }
         )
     return items
 
 
+async def _get_live_sector_counts(session: AsyncSession) -> Dict[str, Dict[str, Any]]:
+    """Lightweight cached count of currently open BDC/AO tenders matched per public signup sector."""
+    global _SIGNUP_SECTOR_COUNTS_CACHE
+    now_mono = time.monotonic()
+    if _SIGNUP_SECTOR_COUNTS_CACHE and (now_mono - _SIGNUP_SECTOR_COUNTS_CACHE[0]) < _SIGNUP_SECTOR_COUNTS_TTL_SEC:
+        return _SIGNUP_SECTOR_COUNTS_CACHE[1]
+
+    out: Dict[str, Dict[str, Any]] = {
+        slug: {"active_bdc": 0, "active_ao": 0, "total": 0, "sample_titles": []}
+        for slug in _PUBLIC_SIGNUP_COPY
+    }
+    try:
+        from src.models.tender import Tender
+
+        now_utc = datetime.now(timezone.utc)
+        rows = (
+            await session.execute(
+                select(Tender.source_type, Tender.title)
+                .where(Tender.status == "active", Tender.deadline_at > now_utc)
+                .order_by(Tender.deadline_at.desc())
+                .limit(3500)
+            )
+        ).all()
+        if not rows:
+            return {}
+        compiled = [
+            (slug, [_norm_ascii(tok) for tok in (meta.get("keywords") or []) if len(tok) >= 3])
+            for slug, meta in _PUBLIC_SIGNUP_COPY.items()
+        ]
+        for s_type, title in rows:
+            norm_t = _norm_ascii(title or "")
+            if not norm_t:
+                continue
+            is_ao = str(s_type or "bdc").lower() == "ao"
+            for slug, toks in compiled:
+                if any(tok in norm_t for tok in toks):
+                    bucket = out[slug]
+                    if is_ao:
+                        bucket["active_ao"] += 1
+                    else:
+                        bucket["active_bdc"] += 1
+                    bucket["total"] += 1
+                    if len(bucket["sample_titles"]) < 2:
+                        clean_t = " ".join(str(title or "").split())[:68]
+                        if clean_t and clean_t not in bucket["sample_titles"]:
+                            bucket["sample_titles"].append(clean_t)
+        _SIGNUP_SECTOR_COUNTS_CACHE = (now_mono, out)
+        return out
+    except Exception:
+        return {}
+
+
+def _load_secondary_profiles(raw_slugs: Optional[List[str]], primary_slug: str) -> List[tuple[str, str, str]]:
+    """Resolve up to 2 valid unique public secondary profiles (ignores primary/private/invalid)."""
+    from src.profiles.loader import load_profile, resolve_profile_slug
+    import yaml as _yaml
+
+    if not raw_slugs:
+        return []
+    out: List[tuple[str, str, str]] = []
+    seen = {primary_slug}
+    for raw in raw_slugs:
+        if len(out) >= 2:
+            break
+        cleaned = str(raw or "").strip()
+        if not cleaned:
+            continue
+        resolved = resolve_profile_slug(cleaned) or cleaned.lower()
+        if resolved in _PRIVATE_SIGNUP_SLUGS or resolved in seen:
+            continue
+        try:
+            prof = load_profile(resolved)
+        except FileNotFoundError:
+            continue
+        final_slug = prof.profile_id or resolved
+        if final_slug in seen or final_slug in _PRIVATE_SIGNUP_SLUGS:
+            continue
+        seen.add(final_slug)
+        yaml_str = _yaml.safe_dump(
+            prof.model_dump(exclude={"profile_id"}, exclude_none=True),
+            allow_unicode=True,
+            sort_keys=False,
+        )
+        out.append((final_slug, prof.profile_name, yaml_str))
+    return out
+
+
 @router.get("/signup-options")
-async def get_signup_options() -> Dict[str, Any]:
-    """Public metadata for the 3-step landing page subscription flow (no sensitive tenant data)."""
+async def get_signup_options(session: AsyncSession = Depends(get_db_session)) -> Dict[str, Any]:
+    """Public metadata for the 3-step landing & Google onboarding sector picker."""
+    sectors = _list_public_signup_sectors()
+    live_counts = await _get_live_sector_counts(session)
+    for sec in sectors:
+        c = live_counts.get(sec["id"])
+        sec["live_counts"] = c if (c and c.get("total", 0) > 0) else None
     return {
-        "sectors": _list_public_signup_sectors(),
+        "sectors": sectors,
         "regions": MOROCCAN_REGIONS,
         "default_sector": "special_ai_hybrid",
         "default_region": "Tout le Maroc",
+        "max_secondary_sectors": 2,
         "min_password_length": 8,
     }
 
@@ -925,6 +1134,7 @@ async def _provision_self_serve_workspace(
     sector_slug: str,
     sector_name: str,
     sector_yaml: str,
+    secondary_profiles: Optional[List[tuple[str, str, str]]] = None,
     clean_region: str,
     alerts_enabled: bool,
     email_verified: bool = False,
@@ -984,6 +1194,7 @@ async def _provision_self_serve_workspace(
             "onboarding_source": "self_serve_3step",
             "onboarding_region": region_pref,
             "primary_sector": sector_slug,
+            "secondary_sectors": [s for s, _, _ in (secondary_profiles or [])],
         },
     )
     session.add(tenant)
@@ -1055,6 +1266,29 @@ async def _provision_self_serve_workspace(
             is_active=alerts_enabled,
         )
     )
+    for sec_slug, sec_name, sec_yaml in (secondary_profiles or []):
+        session.add(
+            CompanyProfile(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                profile_slug=sec_slug,
+                profile_name=sec_name,
+                config_yaml=sec_yaml,
+                is_active=True,
+            )
+        )
+        session.add(
+            ProfileAlertSubscription(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                profile_id=sec_slug,
+                user_email=clean_email,
+                min_score=Decimal("70.00"),
+                digest_enabled=alerts_enabled,
+                instant_enabled=alerts_enabled,
+                is_active=alerts_enabled,
+            )
+        )
 
     await session.commit()
     return tenant, db_user
@@ -1151,6 +1385,12 @@ async def self_serve_register(
     except FileNotFoundError:
         raise HTTPException(status_code=422, detail=f"Secteur '{req.sector_slug}' introuvable.")
 
+    secondary_profiles = _load_secondary_profiles(req.secondary_sectors, sector_slug)
+    secondary_slugs = [s for s, _, _ in secondary_profiles]
+    notice_sector_name = sector_name
+    if secondary_profiles:
+        notice_sector_name = f"{sector_name} (+ {', '.join(n for _, n, _ in secondary_profiles)})"
+
     display_name = _derive_display_name(req.full_name, clean_email, req.company_name)
     clean_region = (req.region or "Tout le Maroc").strip() or "Tout le Maroc"
 
@@ -1167,6 +1407,7 @@ async def self_serve_register(
                     sector_slug=sector_slug,
                     sector_name=sector_name,
                     sector_yaml=sector_yaml,
+                    secondary_profiles=secondary_profiles,
                     clean_region=clean_region,
                     alerts_enabled=req.alerts_enabled,
                 )
@@ -1180,6 +1421,7 @@ async def self_serve_register(
                 sector_slug=sector_slug,
                 sector_name=sector_name,
                 sector_yaml=sector_yaml,
+                secondary_profiles=secondary_profiles,
                 clean_region=clean_region,
                 alerts_enabled=req.alerts_enabled,
             )
@@ -1254,7 +1496,7 @@ async def self_serve_register(
         company_name=tenant.company_name,
         full_name=display_name,
         subscriber_email=clean_email,
-        sector_name=sector_name,
+        sector_name=notice_sector_name,
         sector_slug=sector_slug,
         region=clean_region,
         alerts_enabled=req.alerts_enabled,
@@ -1282,6 +1524,7 @@ async def self_serve_register(
         onboarding={
             "sector_slug": sector_slug,
             "sector_name": sector_name,
+            "secondary_sectors": secondary_slugs,
             "region": clean_region,
             "alerts_enabled": req.alerts_enabled,
             "next_profile_completion": "/admin/profil-entreprise",
@@ -1313,6 +1556,7 @@ class OtpLoginVerifyRequest(BaseModel):
 class GoogleAuthRequest(BaseModel):
     credential: str = Field(..., min_length=20, max_length=4096)
     sector_slug: Optional[str] = None
+    secondary_sectors: List[str] = Field(default_factory=list, max_length=3)
     company_name: Optional[str] = None
     region: Optional[str] = None
     alerts_enabled: bool = True
@@ -1322,6 +1566,7 @@ class GoogleCompleteOnboardingRequest(BaseModel):
     onboarding_token: str = Field(..., min_length=20, max_length=2048)
     company_name: str = Field(..., min_length=2, max_length=120)
     sector_slug: str = Field(..., min_length=2, max_length=80)
+    secondary_sectors: List[str] = Field(default_factory=list, max_length=3)
     region: Optional[str] = None
     alerts_enabled: bool = True
 
@@ -1719,6 +1964,7 @@ async def authenticate_with_google(
             identity=identity,
             company_name=(req.company_name or "").strip() or identity.full_name or identity.email.split("@", 1)[0],
             sector_slug=req.sector_slug.strip(),
+            secondary_sectors=req.secondary_sectors,
             region=(req.region or "Tout le Maroc").strip() or "Tout le Maroc",
             alerts_enabled=req.alerts_enabled,
             request=request,
@@ -1741,6 +1987,7 @@ async def _complete_google_signup_internal(
     identity: Any,
     company_name: str,
     sector_slug: str,
+    secondary_sectors: Optional[List[str]] = None,
     region: str,
     alerts_enabled: bool,
     request: Request,
@@ -1767,6 +2014,12 @@ async def _complete_google_signup_internal(
     except FileNotFoundError:
         raise HTTPException(status_code=422, detail=f"Secteur '{sector_slug}' introuvable.")
 
+    secondary_profiles = _load_secondary_profiles(secondary_sectors, final_slug)
+    secondary_slugs = [s for s, _, _ in secondary_profiles]
+    notice_sector_name = sector_name
+    if secondary_profiles:
+        notice_sector_name = f"{sector_name} (+ {', '.join(n for _, n, _ in secondary_profiles)})"
+
     dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
     if dialect == "postgresql":
         async with system_db_session() as sys_session:
@@ -1779,6 +2032,7 @@ async def _complete_google_signup_internal(
                 sector_slug=final_slug,
                 sector_name=sector_name,
                 sector_yaml=sector_yaml,
+                secondary_profiles=secondary_profiles,
                 clean_region=region,
                 alerts_enabled=alerts_enabled,
                 email_verified=True,
@@ -1795,6 +2049,7 @@ async def _complete_google_signup_internal(
             sector_slug=final_slug,
             sector_name=sector_name,
             sector_yaml=sector_yaml,
+            secondary_profiles=secondary_profiles,
             clean_region=region,
             alerts_enabled=alerts_enabled,
             email_verified=True,
@@ -1820,7 +2075,7 @@ async def _complete_google_signup_internal(
         company_name=tenant.company_name,
         full_name=identity.full_name,
         subscriber_email=identity.email,
-        sector_name=sector_name,
+        sector_name=notice_sector_name,
         sector_slug=final_slug,
         region=region,
         alerts_enabled=alerts_enabled,
@@ -1844,6 +2099,7 @@ async def _complete_google_signup_internal(
         "onboarding": {
             "sector_slug": final_slug,
             "sector_name": sector_name,
+            "secondary_sectors": secondary_slugs,
             "region": region,
             "alerts_enabled": alerts_enabled,
         },
@@ -1872,6 +2128,7 @@ async def complete_google_onboarding(
         identity=identity,
         company_name=req.company_name.strip(),
         sector_slug=req.sector_slug.strip(),
+        secondary_sectors=req.secondary_sectors,
         region=(req.region or "Tout le Maroc").strip() or "Tout le Maroc",
         alerts_enabled=req.alerts_enabled,
         request=request,
