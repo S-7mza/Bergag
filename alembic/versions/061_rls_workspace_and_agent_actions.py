@@ -1,6 +1,6 @@
 """Enable FORCE RLS on workspace_tender_events and standardize agent_actions RLS policy.
 
-Revision ID: 061_rls_workspace_and_agent_actions
+Revision ID: 061_rls_workspace_and_actions
 Revises: 060_user_auth_google_otp
 Create Date: 2027-01-02
 """
@@ -11,7 +11,7 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "061_rls_workspace_and_agent_actions"
+revision: str = "061_rls_workspace_and_actions"
 down_revision: Union[str, None] = "060_user_auth_google_otp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
