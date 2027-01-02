@@ -116,6 +116,14 @@ SEO_SECTORS: List[Dict[str, Any]] = [
             "Maintenance préventive/corrective du parc informatique et infogérance",
             "Prestations de cybersécurité, audit SI, sauvegarde et cloud souverain",
         ],
+        "buyers_profile": "Ministères, universités, CHU, agences nationales, collectivités territoriales, offices et établissements publics lançant à la fois des BDC matériels/licences (délai court 48h) et des AO ouverts de développement ou d'infogérance.",
+        "pricing_tips": "Séparez clairement matériel, licences, installation, formation et garantie 12–36 mois : sur les BDC IT, les variations de change et de stock fournisseur impactent directement la marge. Comparez vos prix unitaires HT aux attributions récentes avant de soumissionner.",
+        "required_docs": [
+            "Attestations CNSS, DGI, Modèle J et signature électronique Barid eSign valides.",
+            "Attestations de références similaires en développement SI, réseaux ou cybersécurité (souvent éliminatoires en AO).",
+            "Certificats de partenariat constructeur / distributeur agréé et fiches techniques officielles pour le matériel.",
+            "CV et certifications des profils clés (développeurs, chefs de projet, ingénieurs sécurité/cloud).",
+        ],
         "faqs": [
             {"q": "Quels acheteurs publics publient le plus de marchés IT au Maroc ?", "a": "Les ministères, universités, CHU, agences publiques, banques/institutions para-publiques et collectivités territoriales publient régulièrement des AO ouverts et BDC informatiques sur marchespublics.gov.ma."},
             {"q": "Les bons de commande informatiques sont-ils soumis à un plafond ?", "a": "Oui, dans le cadre de l'article 91 du Décret n° 2-22-431, les achats par bon de commande de fournitures et services courants suivent des plafonds annuels réglementaires par acheteur (indicatif — ne constitue pas un avis juridique)."},
@@ -139,6 +147,14 @@ SEO_SECTORS: List[Dict[str, Any]] = [
             "Travaux de voirie, éclairage public, assainissement et réseaux divers (VRD)",
             "Travaux de second œuvre : peinture, étanchéité, menuiserie et plomberie",
             "Entretien courant et réparations urgentes par bon de commande",
+        ],
+        "buyers_profile": "Communes, conseils provinciaux/régionaux, AREF, directions provinciales de l'Équipement, offices (ONEE, agences urbaines) et ministères avec forte concentration d'appels d'offres allotis et de BDC d'entretien courant.",
+        "pricing_tips": "Dans les travaux, le seuil d'offre anormalement basse (-20 % sous l'estimation selon l'Art. 44) et la cohérence du sous-détail de prix sont critiques. Intégrez les frais d'installation de chantier, essais laboratoire, sécurité et transport des matériaux.",
+        "required_docs": [
+            "Certificat de qualification et de classification BTP conforme aux secteurs et classes exigés au RC.",
+            "Cautionnement provisoire (montant exact et référence d'AO vérifiés) pour la majorité des AO travaux.",
+            "Attestation de visite des lieux lorsque celle-ci est rendue obligatoire par le règlement de consultation.",
+            "Liste du matériel de chantier, moyens humains encadrants et attestations de bonne exécution récentes.",
         ],
         "faqs": [
             {"q": "Comment suivre les appels d'offres BTP par région au Maroc ?", "a": "Configurez votre zone géographique (Casablanca-Settat, Rabat-Salé-Kénitra, Tanger, Marrakech, etc.) dans Mostachar pour ne recevoir que les chantiers pertinents."},
@@ -235,6 +251,14 @@ SEO_SECTORS: List[Dict[str, Any]] = [
             "Fourniture de réactifs de laboratoire, kits d'analyse et consommables",
             "Dispositifs médicaux stériles et équipements de protection",
             "Maintenance des appareils biomédicaux et calibration",
+        ],
+        "buyers_profile": "CHU, centres hospitaliers provinciaux et régionaux, délégations du Ministère de la Santé, laboratoires publics et cliniques mutualistes — forte récurrence sur les réactifs, consommables et contrats de maintenance.",
+        "pricing_tips": "L'allotissement est la norme dans la santé : ciblez les lots où vous détenez l'autorisation et le stock direct. Tenez compte de la chaîne du froid, des dates de péremption minimales exigées au CPS et des coûts de calibration/sav.",
+        "required_docs": [
+            "Certificats d'enregistrement / autorisations sanitaires (DMP) et marquage CE / ISO selon le dispositif.",
+            "Catalogues originaux, notices techniques et parfois échantillons physiques déposés avant l'ouverture des plis.",
+            "Engagement de disponibilité des pièces de rechange et garantie constructeur / service après-vente local.",
+            "Socle permanent complet (DGI, CNSS, RC conforme à l'activité médicale, Barid eSign actif).",
         ],
         "faqs": [
             {"q": "Quels documents techniques sont souvent demandés ?", "a": "Les catalogues originaux, certificats CE/ISO, autorisations sanitaires / enregistrements DMP selon la nature du produit, et parfois des échantillons physiques."},

@@ -27,6 +27,41 @@
                 {% endfor %}
             </ul>
         </div>
+
+        {% if sector.buyers_profile or sector.required_docs or sector.pricing_tips %}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {% if sector.buyers_profile %}
+            <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-2">
+                <h2 class="text-base font-extrabold text-slate-900">Principaux acheteurs publics</h2>
+                <p class="text-sm text-slate-700 leading-relaxed">{{ sector.buyers_profile }}</p>
+            </div>
+            {% endif %}
+            {% if sector.pricing_tips %}
+            <div class="rounded-2xl bg-white border border-slate-200 p-5 space-y-2">
+                <h2 class="text-base font-extrabold text-slate-900">Repères prix &amp; concurrence</h2>
+                <p class="text-sm text-slate-700 leading-relaxed">{{ sector.pricing_tips }}</p>
+            </div>
+            {% endif %}
+        </div>
+        {% if sector.required_docs %}
+        <div class="rounded-2xl bg-emerald-50/60 border border-emerald-200 p-5 space-y-2.5">
+            <h2 class="text-base font-extrabold text-slate-900">Pièces &amp; exigences fréquentes dans ce secteur</h2>
+            <ul class="space-y-1.5 text-sm text-slate-700 list-disc ps-5">
+                {% for d in sector.required_docs %}
+                <li>{{ d }}</li>
+                {% endfor %}
+            </ul>
+            <p class="text-xs pt-1"><a href="/guides/dossier-administratif-technique-pieces#checklist-documents" class="font-bold text-emerald-800 hover:underline">Ouvrir la checklist complète des pièces administratives →</a></p>
+        </div>
+        {% endif %}
+        {% endif %}
+
+        <div class="rounded-2xl bg-slate-50 border border-slate-200 p-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold text-emerald-800">
+            <span class="text-slate-600 font-bold">Guides utiles :</span>
+            <a href="/guides/bons-de-commande-article-91" class="hover:underline">Bons de commande (Art. 91)</a>
+            <a href="/guides/dossier-administratif-technique-pieces" class="hover:underline">Pièces &amp; checklist CNSS/DGI</a>
+            <a href="/guides/offre-anormalement-basse-article-44" class="hover:underline">Calculateur OAB (Art. 44)</a>
+        </div>
     </div>
 
     <aside class="rounded-2xl bg-white border border-slate-200 p-6 space-y-4 shadow-sm">
