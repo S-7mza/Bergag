@@ -179,7 +179,13 @@ function radarPage() {
         catReqForm: { award_id: '', reference: '', buyer_name: '', title: '', detail_snippet: '', line_items: [], line_items_total: 0, current_category: '', requested_category: '', note: '' },
         activeQuestionPreset: '',
         companySubTab: 'overview',
+        companyBuyerSearch: '',
+        companyBuyerSort: 'total_mad',
+        companyBuyerSortDir: 'desc',
+        companyBuyersShowAll: false,
         companyWinSearch: '',
+        companyWinSort: 'date',
+        companyWinSortDir: 'desc',
         companyNatureFilter: 'all',
         companyMonthFilter: null,
         companyAmountBandFilter: null,
@@ -3543,6 +3549,115 @@ function radarPage() {
             this.syncUrl('push');
         },
 
+        _parseFrDateToIso(str) {
+            const raw = String(str || '').trim();
+            const m = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+            if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+            return raw;
+        },
+
+        onCompanyBuyerSortChange(val) {
+            this.companyBuyerSort = val || 'total_mad';
+            this.companyBuyerSortDir = this.companyBuyerSort === 'name' ? 'asc' : 'desc';
+        },
+
+        toggleCompanyBuyerSortDir() {
+            this.companyBuyerSortDir = this.companyBuyerSortDir === 'desc' ? 'asc' : 'desc';
+        },
+
+        onCompanyWinSortChange(val) {
+            this.companyWinSort = val || 'date';
+            if (this.companyWinSort === 'buyer') this.companyWinSortDir = 'asc';
+            else if (this.companyWinSort === 'discount_vs_est_pct') this.companyWinSortDir = 'asc';
+            else this.companyWinSortDir = 'desc';
+        },
+
+        toggleCompanyWinSortDir() {
+            this.companyWinSortDir = this.companyWinSortDir === 'desc' ? 'asc' : 'desc';
+        },
+
+        get allCompanyBuyers() {
+            const sc = this.selectedCompetitor;
+            if (!sc) return [];
+            if (Array.isArray(sc.all_client_buyers_detail) && sc.all_client_buyers_detail.length > 0) {
+                return sc.all_client_buyers_detail;
+            }
+            return Array.isArray(sc.top_client_buyers_detail) ? sc.top_client_buyers_detail : [];
+        },
+
+        get filteredCompanyBuyers() {
+            const rows = this.allCompanyBuyers;
+            const q = String(this.companyBuyerSearch || '').trim().toLowerCase();
+            const filtered = q
+                ? rows.filter((b) => String(b.buyer_name || '').toLowerCase().includes(q))
+                : rows.slice();
+            const sortKey = this.companyBuyerSort || 'total_mad';
+            const dir = this.companyBuyerSortDir === 'asc' ? 1 : -1;
+            const useCountShare = this.companyChartMetric === 'count';
+
+            filtered.sort((a, b) => {
+                if (sortKey === 'name') {
+                    return String(a.buyer_name || '').localeCompare(String(b.buyer_name || ''), 'fr', { sensitivity: 'base' }) * dir;
+                }
+                if (sortKey === 'last_award_iso') {
+                    const av = a.last_award_iso || this._parseFrDateToIso(a.last_award_at) || '';
+                    const bv = b.last_award_iso || this._parseFrDateToIso(b.last_award_at) || '';
+                    if (!av && !bv) return 0;
+                    if (!av) return 1;
+                    if (!bv) return -1;
+                    return av.localeCompare(bv) * dir;
+                }
+                let av = 0;
+                let bv = 0;
+                if (sortKey === 'share_pct') {
+                    av = Number(useCountShare ? (a.share_count_pct ?? a.share_pct ?? 0) : (a.share_mad_pct ?? a.share_pct ?? 0));
+                    bv = Number(useCountShare ? (b.share_count_pct ?? b.share_pct ?? 0) : (b.share_mad_pct ?? b.share_pct ?? 0));
+                } else {
+                    av = Number(a[sortKey] || 0);
+                    bv = Number(b[sortKey] || 0);
+                }
+                const aMissing = !Number.isFinite(av) || av <= 0;
+                const bMissing = !Number.isFinite(bv) || bv <= 0;
+                if (aMissing && bMissing) {
+                    return (Number(b.wins_count || 0) - Number(a.wins_count || 0));
+                }
+                if (aMissing) return 1;
+                if (bMissing) return -1;
+                if (av !== bv) return (av - bv) * dir;
+                return (Number(b.total_mad || 0) - Number(a.total_mad || 0)) || (Number(b.wins_count || 0) - Number(a.wins_count || 0));
+            });
+            return filtered;
+        },
+
+        get visibleCompanyBuyers() {
+            const list = this.filteredCompanyBuyers;
+            if (this.companyBuyersShowAll || String(this.companyBuyerSearch || '').trim()) {
+                return list;
+            }
+            return list.slice(0, 15);
+        },
+
+        get otherCompanyBuyersSummary() {
+            if (this.companyBuyersShowAll || String(this.companyBuyerSearch || '').trim()) return null;
+            const full = this.filteredCompanyBuyers;
+            if (full.length <= 15) return null;
+            const rest = full.slice(15);
+            const count = rest.length;
+            const winsCount = rest.reduce((acc, b) => acc + Number(b.wins_count || 0), 0);
+            const totalMad = rest.reduce((acc, b) => acc + Number(b.total_mad || 0), 0);
+            const compTotalMad = Number(this.selectedCompetitor?.total_awarded_mad || 0);
+            const compTotalWins = Number(this.selectedCompetitor?.total_recorded_wins || 0);
+            const shareMadPct = compTotalMad > 0 ? Math.round((totalMad / compTotalMad) * 1000) / 10 : 0;
+            const shareCountPct = compTotalWins > 0 ? Math.round((winsCount / compTotalWins) * 1000) / 10 : 0;
+            return {
+                count,
+                wins_count: winsCount,
+                total_mad: totalMad,
+                share_mad_pct: shareMadPct,
+                share_count_pct: shareCountPct,
+            };
+        },
+
         get filteredCompanyWins() {
             const wins = this.selectedCompetitor?.recent_wins || [];
             const src = this.competitorSourceFilter || 'all';
@@ -3552,7 +3667,7 @@ function radarPage() {
             const dBand = this.companyDevisBandFilter;
             const discBand = this.companyDiscountBandFilter;
             const q = String(this.companyWinSearch || '').trim().toLowerCase();
-            return wins.filter((w) => {
+            const filtered = wins.filter((w) => {
                 if (src !== 'all' && w.source_type !== src) return false;
                 if (nat !== 'all' && w.nature !== nat) return false;
                 if (mo && this._awardMonth(w.awarded_at) !== mo) return false;
@@ -3565,6 +3680,43 @@ function radarPage() {
                 }
                 return true;
             });
+
+            const sortKey = this.companyWinSort || 'date';
+            const dir = this.companyWinSortDir === 'asc' ? 1 : -1;
+            filtered.sort((a, b) => {
+                if (sortKey === 'buyer') {
+                    return String(a.buyer || '').localeCompare(String(b.buyer || ''), 'fr', { sensitivity: 'base' }) * dir;
+                }
+                if (sortKey === 'date') {
+                    const av = a.awarded_iso || this._parseFrDateToIso(a.awarded_at) || '';
+                    const bv = b.awarded_iso || this._parseFrDateToIso(b.awarded_at) || '';
+                    if (!av && !bv) return 0;
+                    if (!av) return 1;
+                    if (!bv) return -1;
+                    if (av !== bv) return av.localeCompare(bv) * dir;
+                    return (Number(b.amount_ttc || 0) - Number(a.amount_ttc || 0));
+                }
+                if (sortKey === 'discount_vs_est_pct') {
+                    const aNull = a.discount_vs_est_pct === null || a.discount_vs_est_pct === undefined || !Number.isFinite(Number(a.discount_vs_est_pct));
+                    const bNull = b.discount_vs_est_pct === null || b.discount_vs_est_pct === undefined || !Number.isFinite(Number(b.discount_vs_est_pct));
+                    if (aNull && bNull) return 0;
+                    if (aNull) return 1;
+                    if (bNull) return -1;
+                    return (Number(a.discount_vs_est_pct) - Number(b.discount_vs_est_pct)) * dir;
+                }
+                const av = Number(a[sortKey] || 0);
+                const bv = Number(b[sortKey] || 0);
+                const aMissing = !Number.isFinite(av) || av <= 0;
+                const bMissing = !Number.isFinite(bv) || bv <= 0;
+                if (aMissing && bMissing) return 0;
+                if (aMissing) return 1;
+                if (bMissing) return -1;
+                if (av !== bv) return (av - bv) * dir;
+                const ad = a.awarded_iso || this._parseFrDateToIso(a.awarded_at) || '';
+                const bd = b.awarded_iso || this._parseFrDateToIso(b.awarded_at) || '';
+                return bd.localeCompare(ad);
+            });
+            return filtered;
         },
 
         getSelectedNatureLabel(short = false) {
@@ -4040,7 +4192,13 @@ function radarPage() {
                 this.companyAmountBandFilter = null;
                 this.companyDevisBandFilter = null;
                 this.companyDiscountBandFilter = null;
+                this.companyBuyerSearch = '';
+                this.companyBuyerSort = 'total_mad';
+                this.companyBuyerSortDir = 'desc';
+                this.companyBuyersShowAll = false;
                 this.companyWinSearch = '';
+                this.companyWinSort = 'date';
+                this.companyWinSortDir = 'desc';
                 this.companySubTab = 'overview';
             }
             this.compareCompetitor = null;

@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20270102a"></script>
+<script src="/static/js/pages/radar.js?v=20270102b"></script>
 {% endblock %}
 
 {% block shell %}
@@ -2098,21 +2098,23 @@
 
                 <!-- 2. 5 Executive Before-Sales KPI Cards -->
                 <div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
-                              x-text="(selectedCompetitor.total_awarded_mad || 0) > 0 ? 'Montant TTC cumulé' : 'Volume &amp; Contrats'"></span>
-                        <span class="block text-base sm:text-lg font-bold tabular-nums"
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate"
+                              x-text="(selectedCompetitor.total_awarded_mad || 0) > 0 ? 'Montant TTC cumulé' : 'Volume & Contrats'"></span>
+                        <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                               :class="(selectedCompetitor.total_awarded_mad || 0) > 0 ? 'text-emerald-400' : 'text-cyan-300'"
                               x-text="(selectedCompetitor.total_awarded_mad || 0) > 0 ? formatCompactMad(selectedCompetitor.total_awarded_mad) : ((selectedCompetitor.total_recorded_wins || 0) + ' marché(s)')"></span>
-                        <span class="block text-[10px] font-mono text-slate-400"
+                        <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                               x-text="(selectedCompetitor.bdc_summary?.count || 0) + ' BDC · ' + (selectedCompetitor.ao_summary?.count || 0) + ' AO' + ((selectedCompetitor.unpriced_wins_count || 0) > 0 ? (' (' + (selectedCompetitor.priced_wins_count || 0) + '/' + (selectedCompetitor.total_recorded_wins || 0) + ' ch.)') : '')"></span>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                        <div class="flex items-center justify-between gap-1">
-                            <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Montant Médian &amp; IQR</span>
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Montant Médian &amp; IQR</span>
+                        <div class="flex flex-wrap items-baseline gap-1.5 min-w-0">
+                            <span class="text-base sm:text-lg font-bold leading-tight text-cyan-300 tabular-nums whitespace-nowrap"
+                                  x-text="formatCompactMad(selectedCompetitor.price_corridor?.median_mad || selectedCompetitor.avg_amount_mad || 0)"></span>
                             <span x-show="selectedCompetitor.sector_benchmark && selectedCompetitor.sector_benchmark.delta_vs_market_pct !== null"
-                                  class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border"
+                                  class="px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border whitespace-nowrap shrink-0"
                                   :class="(selectedCompetitor.sector_benchmark?.delta_vs_market_pct || 0) <= -10
                                       ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
                                       : ((selectedCompetitor.sector_benchmark?.delta_vs_market_pct || 0) >= 10
@@ -2120,57 +2122,55 @@
                                           : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35')"
                                   x-text="((selectedCompetitor.sector_benchmark?.delta_vs_market_pct || 0) > 0 ? '+' : '') + (selectedCompetitor.sector_benchmark?.delta_vs_market_pct || 0) + '% vs sect.'"></span>
                         </div>
-                        <span class="block text-base sm:text-lg font-bold text-cyan-300 tabular-nums"
-                              x-text="formatCompactMad(selectedCompetitor.price_corridor?.median_mad || selectedCompetitor.avg_amount_mad || 0)"></span>
-                        <span class="block text-[10px] font-mono text-slate-400"
+                        <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                               x-text="selectedCompetitor.price_corridor?.sample_size ? ('P25–P75 : ' + formatCompactMad(selectedCompetitor.price_corridor.p25_mad) + ' – ' + formatCompactMad(selectedCompetitor.price_corridor.p75_mad)) : '—'"></span>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 min-w-0">
                         <template x-if="radarFilters.sourceType === 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Décote AO vs Est. MO</span>
-                                <span class="block text-base sm:text-lg font-bold tabular-nums"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Décote AO vs Est. MO</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                                       :class="(selectedCompetitor.ao_analytics?.discount_stats?.median_discount_pct || 0) < -12 ? 'text-rose-300' : 'text-cyan-300'"
                                       x-text="selectedCompetitor.ao_analytics?.discount_stats?.median_discount_pct != null ? ((selectedCompetitor.ao_analytics.discount_stats.median_discount_pct > 0 ? '+' : '') + selectedCompetitor.ao_analytics.discount_stats.median_discount_pct + '%') : 'N/C'"></span>
-                                <span class="block text-[10px] font-mono text-slate-400"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedCompetitor.ao_analytics?.discount_stats?.sample_size ? (selectedCompetitor.ao_analytics.discount_stats.under_est_pct + '% sous Est. (' + selectedCompetitor.ao_analytics.discount_stats.sample_size + ' AO)') : 'Aucune estimation publiée'"></span>
                             </div>
                         </template>
                         <template x-if="radarFilters.sourceType !== 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concurrence (Devis)</span>
-                                <span class="block text-base sm:text-lg font-bold tabular-nums"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Concurrence (Devis)</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                                       :class="(selectedCompetitor.competition_profile?.single_devis_pct || 0) >= 45 ? 'text-amber-300' : 'text-white'"
                                       x-text="selectedCompetitor.competition_profile?.avg_devis_count ? (selectedCompetitor.competition_profile.avg_devis_count + ' devis moy.') : 'N/C'"></span>
-                                <span class="block text-[10px] font-mono text-slate-400"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedCompetitor.competition_profile?.devis_sample_size ? (selectedCompetitor.competition_profile.single_devis_pct + '% mono · ' + selectedCompetitor.competition_profile.high_comp_pct + '% ≥5 devis') : 'Aucun décompte devis'"></span>
                             </div>
                         </template>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 min-w-0">
                         <template x-if="radarFilters.sourceType === 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Procédures &amp; Caution</span>
-                                <span class="block text-base sm:text-lg font-bold text-indigo-300 tabular-nums truncate"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Procédures &amp; Caution</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight text-indigo-300 tabular-nums truncate"
                                       x-text="(selectedCompetitor.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (selectedCompetitor.ao_analytics?.attribution_split?.[0]?.label || 'Mieux-disante (Art. 43–44)')"></span>
-                                <span class="block text-[10px] font-mono text-slate-400 truncate"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedCompetitor.ao_analytics?.caution_stats?.sample_size ? ('Caution méd. ' + formatCompactMad(selectedCompetitor.ao_analytics.caution_stats.median_caution_mad)) : ((selectedCompetitor.ao_analytics?.priced_ratio_pct || 0) + '% AO chiffrés')"></span>
                             </div>
                         </template>
                         <template x-if="radarFilters.sourceType !== 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate"
                                       x-text="selectedCompetitor.ao_discount_stats?.sample_size > 0 ? 'Décote AO vs Est. MO' : 'Part du 1er client'"></span>
-                                <span class="block text-base sm:text-lg font-bold tabular-nums"
+                                <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                                       :class="selectedCompetitor.ao_discount_stats?.sample_size > 0
                                           ? ((selectedCompetitor.ao_discount_stats.median_discount_pct || 0) < -12 ? 'text-rose-300' : 'text-indigo-300')
                                           : ((selectedCompetitor.buyer_concentration?.top1_share_pct || 0) >= 50 ? 'text-amber-300' : 'text-indigo-300')"
                                       x-text="selectedCompetitor.ao_discount_stats?.sample_size > 0
                                           ? ((selectedCompetitor.ao_discount_stats.median_discount_pct > 0 ? '+' : '') + selectedCompetitor.ao_discount_stats.median_discount_pct + '%')
                                           : ((companyChartMetric === 'count' ? (selectedCompetitor.buyer_concentration?.top1_count_share_pct ?? selectedCompetitor.buyer_concentration?.top1_share_pct ?? 0) : (selectedCompetitor.buyer_concentration?.top1_share_pct || 0)) + (companyChartMetric === 'count' ? '% ctr' : '% CA'))"></span>
-                                <span class="block text-[10px] font-mono text-slate-400 truncate"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedCompetitor.ao_discount_stats?.sample_size > 0
                                           ? ('Sur ' + selectedCompetitor.ao_discount_stats.sample_size + ' AO estimé(s)')
                                           : ('3 principaux acheteurs : ' + (companyChartMetric === 'count' ? (selectedCompetitor.buyer_concentration?.top3_count_share_pct ?? selectedCompetitor.buyer_concentration?.top3_share_pct ?? 0) : (selectedCompetitor.buyer_concentration?.top3_share_pct || 0)) + '%')"></span>
@@ -2178,11 +2178,11 @@
                         </template>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1 col-span-2 lg:col-span-1">
-                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Acheteurs &amp; Récurrence</span>
-                        <span class="block text-base sm:text-lg font-bold text-amber-300 tabular-nums"
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 flex flex-col justify-between gap-1.5 min-w-0 col-span-2 lg:col-span-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Acheteurs &amp; Récurrence</span>
+                        <span class="block text-base sm:text-lg font-bold leading-tight text-amber-300 tabular-nums"
                               x-text="(selectedCompetitor.unique_buyers_count || 0) + ' acheteur' + ((selectedCompetitor.unique_buyers_count || 0) > 1 ? 's' : '')"></span>
-                        <span class="block text-[10px] font-mono text-slate-400"
+                        <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                               x-text="((selectedCompetitor.buyer_concentration?.repeat_buyers_count || 0) === 0 ? '0 récurrent observé' : ((selectedCompetitor.buyer_concentration?.repeat_buyers_count || 0) + ' récurrent(s)')) + ' · ' + (selectedCompetitor.monthly_trend?.wins_90d || 0) + ' gain(s) / 90j'"></span>
                     </div>
                 </div>
@@ -2431,7 +2431,7 @@
                             <button type="button" @click="setCompanySubTab('overview')"
                                     :class="companySubTab === 'overview' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
                                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg><span><span class="hidden sm:inline">Acheteurs Clients</span><span class="sm:hidden">Acheteurs</span> (<span x-text="(selectedCompetitor.top_client_buyers_detail || []).length"></span>)</span></span>
+                                <span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-building"></use></svg><span><span class="hidden sm:inline">Acheteurs Clients</span><span class="sm:hidden">Acheteurs</span> (<span x-text="selectedCompetitor.clients_total_count || selectedCompetitor.unique_buyers_count || allCompanyBuyers.length"></span>)</span></span>
                             </button>
                             <button type="button" @click="setCompanySubTab('wins')"
                                     :class="companySubTab === 'wins' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
@@ -2445,9 +2445,48 @@
                             </button>
                         </div>
 
+                        <div x-show="companySubTab === 'overview'" class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                            <input type="search" x-model="companyBuyerSearch" placeholder="Filtrer acheteur..."
+                                   class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 outline-none focus:border-indigo-500 w-40">
+                            <select :value="companyBuyerSort" @change="onCompanyBuyerSortChange($event.target.value)"
+                                    aria-label="Trier les acheteurs clients"
+                                    class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 outline-none focus:border-indigo-500 cursor-pointer">
+                                <option value="total_mad">Tri : CA TTC max</option>
+                                <option value="wins_count">Tri : Nb marchés max</option>
+                                <option value="share_pct">Tri : % part max</option>
+                                <option value="avg_mad">Tri : Ticket moy. max</option>
+                                <option value="last_award_iso">Tri : Plus récent</option>
+                                <option value="name">Tri : Nom (A→Z)</option>
+                            </select>
+                            <button type="button" @click="toggleCompanyBuyerSortDir()"
+                                    :title="companyBuyerSortDir === 'desc' ? 'Décroissant (max en premier)' : 'Croissant (min en premier)'"
+                                    class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 font-bold">
+                                <span x-text="companyBuyerSortDir === 'desc' ? '↓' : '↑'"></span>
+                            </button>
+                            <button x-show="filteredCompanyBuyers.length > 15 && !String(companyBuyerSearch || '').trim()"
+                                    type="button" @click="companyBuyersShowAll = !companyBuyersShowAll"
+                                    class="px-2 py-1 rounded-lg border border-slate-800 bg-slate-950 hover:bg-slate-800 text-indigo-300 font-semibold whitespace-nowrap"
+                                    x-text="companyBuyersShowAll ? 'Top 15' : ('Tous (' + filteredCompanyBuyers.length + ')')"></button>
+                        </div>
+
                         <div x-show="companySubTab === 'wins'" class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
                             <input type="search" x-model="companyWinSearch" placeholder="Filtrer objet / acheteur..."
                                    class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 outline-none focus:border-indigo-500 w-44">
+                            <select :value="companyWinSort" @change="onCompanyWinSortChange($event.target.value)"
+                                    aria-label="Trier les marchés remportés"
+                                    class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 outline-none focus:border-indigo-500 cursor-pointer">
+                                <option value="date">Tri : Date</option>
+                                <option value="amount_ttc">Tri : Montant TTC max</option>
+                                <option value="devis_count">Tri : Devis max</option>
+                                <option value="discount_vs_est_pct">Tri : Écart vs Est.</option>
+                                <option value="estimation_mad">Tri : Est. MO max</option>
+                                <option value="buyer">Tri : Acheteur (A→Z)</option>
+                            </select>
+                            <button type="button" @click="toggleCompanyWinSortDir()"
+                                    :title="companyWinSortDir === 'desc' ? 'Décroissant (max en premier)' : 'Croissant (min en premier)'"
+                                    class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 font-bold">
+                                <span x-text="companyWinSortDir === 'desc' ? '↓' : '↑'"></span>
+                            </button>
                             <button type="button" @click="competitorSourceFilter = 'all'; syncUrl()" :class="competitorSourceFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-950 text-slate-400'" class="px-2 py-1 rounded border border-slate-800">Tous</button>
                             <button type="button" @click="competitorSourceFilter = 'bdc'; syncUrl()" :class="competitorSourceFilter === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-950 text-slate-400 border-slate-800'" class="px-2 py-1 rounded border">BDC</button>
                             <button type="button" @click="competitorSourceFilter = 'ao'; syncUrl()" :class="competitorSourceFilter === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' : 'bg-slate-950 text-slate-400 border-slate-800'" class="px-2 py-1 rounded border">AO</button>
@@ -2470,11 +2509,11 @@
                     </div>
 
                     <!-- Sub-Tab 1: Top Public Buyers & Captivity -->
-                    <div x-show="companySubTab === 'overview'" class="divide-y divide-slate-800/60">
-                        <div x-show="(selectedCompetitor.top_client_buyers_detail || []).length === 0" class="p-6 text-center text-xs text-slate-400">
-                            Aucun acheteur enregistré.
+                    <div x-show="companySubTab === 'overview'" class="divide-y divide-slate-800/60 max-h-[600px] overflow-y-auto">
+                        <div x-show="filteredCompanyBuyers.length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun acheteur ne correspond au filtre.
                         </div>
-                        <template x-for="cb in (selectedCompetitor.top_client_buyers_detail || [])" :key="cb.buyer_name">
+                        <template x-for="cb in visibleCompanyBuyers" :key="cb.buyer_name">
                             <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-800/35 text-xs">
                                 <div class="min-w-0 flex-1 space-y-1">
                                     <div class="flex items-center justify-between gap-2">
@@ -2491,16 +2530,30 @@
                                              :style="'width:' + Math.min(100, (companyChartMetric === 'count' ? (cb.share_count_pct ?? cb.share_pct) : (cb.share_mad_pct ?? cb.share_pct)) || 0) + '%'"></div>
                                     </div>
                                 </div>
-                                <div class="flex items-center justify-between sm:justify-end gap-3 font-mono text-[11px] shrink-0">
+                                <div class="flex flex-wrap items-center justify-between sm:justify-end gap-x-3 gap-y-1 font-mono text-[11px] shrink-0">
                                     <span class="text-slate-300" x-text="cb.wins_count + ' marché(s) (' + (cb.bdc_count || 0) + ' BDC' + (cb.ao_count ? (' · ' + cb.ao_count + ' AO') : '') + ')'"></span>
+                                    <span x-show="companyBuyerSort === 'avg_mad' && cb.avg_mad > 0" class="text-cyan-300" x-text="'moy. ' + formatCompactMad(cb.avg_mad)"></span>
+                                    <span x-show="companyBuyerSort === 'last_award_iso' && cb.last_award_at" class="text-slate-400" x-text="cb.last_award_at"></span>
                                     <span class="font-bold"
                                           :class="cb.total_mad > 0 ? 'text-white' : 'text-slate-400'"
                                           x-text="cb.total_mad > 0 ? formatCompactMad(cb.total_mad) : 'Montant N/P'"></span>
                                     <button type="button" @click="openBuyerDashboard(cb.buyer_name)"
-                                            class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] text-cyan-300 font-semibold">
+                                            class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] text-cyan-300 font-semibold whitespace-nowrap">
                                         Fiche Complète 360° →
                                     </button>
                                 </div>
+                            </div>
+                        </template>
+                        <template x-if="otherCompanyBuyersSummary">
+                            <div class="px-4 py-3 bg-slate-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                <div class="text-slate-400 font-mono text-[11px]">
+                                    <strong class="text-slate-200" x-text="'Autres acheteurs (' + otherCompanyBuyersSummary.count + ')'"></strong>
+                                    <span x-text="' · ' + otherCompanyBuyersSummary.wins_count + ' marché(s) · ' + formatCompactMad(otherCompanyBuyersSummary.total_mad) + ' · ' + (companyChartMetric === 'count' ? (otherCompanyBuyersSummary.share_count_pct + '% ctr') : (otherCompanyBuyersSummary.share_mad_pct + '% CA'))"></span>
+                                </div>
+                                <button type="button" @click="companyBuyersShowAll = true"
+                                        class="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 text-[11px] font-semibold whitespace-nowrap self-start sm:self-auto">
+                                    <span x-text="'Voir tous les ' + filteredCompanyBuyers.length + ' acheteurs →'"></span>
+                                </button>
                             </div>
                         </template>
                     </div>
@@ -2834,75 +2887,75 @@
 
                 <!-- 2. 5 Executive Before-Sales KPI Cards -->
                 <div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
-                              x-text="(selectedBuyer.summary_kpis?.total_volume_mad || 0) > 0 ? 'Budget Attribué Total' : 'Volume &amp; Contrats'"></span>
-                        <span class="block text-base sm:text-lg font-bold tabular-nums"
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate"
+                              x-text="(selectedBuyer.summary_kpis?.total_volume_mad || 0) > 0 ? 'Budget Attribué Total' : 'Volume & Contrats'"></span>
+                        <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                               :class="(selectedBuyer.summary_kpis?.total_volume_mad || 0) > 0 ? 'text-emerald-400' : 'text-cyan-300'"
                               x-text="(selectedBuyer.summary_kpis?.total_volume_mad || 0) > 0 ? formatCompactMad(selectedBuyer.summary_kpis.total_volume_mad) : ((selectedBuyer.summary_kpis?.total_contracts || 0) + ' marché(s)')"></span>
-                        <span class="block text-[10px] font-mono text-slate-400"
+                        <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                               x-text="(selectedBuyer.total_bdc_count || 0) + ' BDC · ' + (selectedBuyer.total_ao_count || 0) + ' AO' + ((selectedBuyer.unpriced_count || 0) > 0 ? (' (' + (selectedBuyer.priced_count || 0) + '/' + (selectedBuyer.summary_kpis?.total_contracts || 0) + ' ch.)') : '')"></span>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Prix Médian &amp; IQR</span>
-                        <span class="block text-base sm:text-lg font-bold text-cyan-300 tabular-nums"
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Prix Médian &amp; IQR</span>
+                        <span class="block text-base sm:text-lg font-bold leading-tight text-cyan-300 tabular-nums"
                               x-text="formatCompactMad(selectedBuyer.price_corridor?.median_mad || selectedBuyer.summary_kpis?.avg_ticket_mad || 0)"></span>
-                        <span class="block text-[10px] font-mono text-slate-400"
+                        <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                               x-text="selectedBuyer.price_corridor?.sample_size ? ('P25–P75 : ' + formatCompactMad(selectedBuyer.price_corridor.p25_mad) + ' – ' + formatCompactMad(selectedBuyer.price_corridor.p75_mad)) : '—'"></span>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 min-w-0">
                         <template x-if="radarFilters.sourceType === 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Décote AO vs Est. MO</span>
-                                <span class="block text-base sm:text-lg font-bold tabular-nums"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Décote AO vs Est. MO</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                                       :class="(selectedBuyer.ao_analytics?.discount_stats?.median_discount_pct || 0) < -12 ? 'text-rose-300' : 'text-cyan-300'"
                                       x-text="selectedBuyer.ao_analytics?.discount_stats?.median_discount_pct != null ? ((selectedBuyer.ao_analytics.discount_stats.median_discount_pct > 0 ? '+' : '') + selectedBuyer.ao_analytics.discount_stats.median_discount_pct + '%') : 'N/C'"></span>
-                                <span class="block text-[10px] font-mono text-slate-400"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedBuyer.ao_analytics?.discount_stats?.sample_size ? (selectedBuyer.ao_analytics.discount_stats.under_est_pct + '% sous Est. (' + selectedBuyer.ao_analytics.discount_stats.sample_size + ' AO)') : 'Aucune estimation publiée'"></span>
                             </div>
                         </template>
                         <template x-if="radarFilters.sourceType !== 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concurrence (Devis)</span>
-                                <span class="block text-base sm:text-lg font-bold tabular-nums"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Concurrence (Devis)</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                                       :class="(selectedBuyer.competition_profile?.single_devis_pct || 0) >= 40 ? 'text-emerald-300' : ((selectedBuyer.competition_profile?.high_comp_pct || 0) >= 45 ? 'text-rose-300' : 'text-white')"
                                       x-text="selectedBuyer.competition_profile?.avg_devis_count ? (selectedBuyer.competition_profile.avg_devis_count + ' devis moy.') : 'N/C'"></span>
-                                <span class="block text-[10px] font-mono text-slate-400"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedBuyer.competition_profile?.devis_sample_size ? (selectedBuyer.competition_profile.single_devis_pct + '% mono · ' + selectedBuyer.competition_profile.high_comp_pct + '% ≥5 devis') : 'Aucun décompte devis'"></span>
                             </div>
                         </template>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 min-w-0">
                         <template x-if="radarFilters.sourceType === 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Procédures &amp; Caution</span>
-                                <span class="block text-base sm:text-lg font-bold text-indigo-300 tabular-nums truncate"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Procédures &amp; Caution</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight text-indigo-300 tabular-nums truncate"
                                       x-text="(selectedBuyer.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (selectedBuyer.ao_analytics?.attribution_split?.[0]?.label || 'Mieux-disante (Art. 43–44)')"></span>
-                                <span class="block text-[10px] font-mono text-slate-400 truncate"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="selectedBuyer.ao_analytics?.caution_stats?.sample_size ? ('Caution méd. ' + formatCompactMad(selectedBuyer.ao_analytics.caution_stats.median_caution_mad)) : ((selectedBuyer.ao_analytics?.priced_ratio_pct || 0) + '% AO chiffrés')"></span>
                             </div>
                         </template>
                         <template x-if="radarFilters.sourceType !== 'ao'">
-                            <div class="space-y-1">
-                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Part du 1er titulaire</span>
-                                <span class="block text-base sm:text-lg font-bold tabular-nums"
+                            <div class="flex flex-col justify-between gap-1.5 h-full min-w-0">
+                                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">Part du 1er titulaire</span>
+                                <span class="block text-base sm:text-lg font-bold leading-tight tabular-nums"
                                       :class="(selectedBuyer.supplier_concentration?.top1_share_pct || 0) >= 45 ? 'text-amber-300' : 'text-indigo-300'"
                                       x-text="(selectedBuyer.supplier_concentration?.top1_share_pct || 0) + '% vol.'"></span>
-                                <span class="block text-[10px] font-mono text-slate-400 truncate"
+                                <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                                       x-text="'3 premiers titulaires : ' + (selectedBuyer.supplier_concentration?.top3_share_pct || 0) + '%'"></span>
                             </div>
                         </template>
                     </div>
 
-                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1 col-span-2 lg:col-span-1">
-                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
-                              x-text="radarFilters.sourceType === 'ao' ? 'Titulaires &amp; Lots AO' : 'Art. 91 &amp; Activité'"></span>
-                        <span class="block text-base sm:text-lg font-bold text-amber-300 tabular-nums"
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 flex flex-col justify-between gap-1.5 min-w-0 col-span-2 lg:col-span-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate"
+                              x-text="radarFilters.sourceType === 'ao' ? 'Titulaires & Lots AO' : 'Art. 91 & Activité'"></span>
+                        <span class="block text-base sm:text-lg font-bold leading-tight text-amber-300 tabular-nums"
                               x-text="(selectedBuyer.summary_kpis?.unique_winners_count || 0) + ' titulaire(s)'"></span>
-                        <span class="block text-[10px] font-mono text-slate-400"
+                        <span class="block text-[10px] font-mono text-slate-400 leading-snug truncate"
                               x-text="radarFilters.sourceType === 'ao'
                                   ? ((selectedBuyer.ao_analytics?.multi_lot_count || 0) + ' multi-lots · ' + (selectedBuyer.monthly_trend?.wins_90d || 0) + ' AO / 90j')
                                   : ((selectedBuyer.lignes_count || 0) + ' ligne(s) · ' + (selectedBuyer.monthly_trend?.wins_90d || 0) + ' ctr / 90j')"></span>

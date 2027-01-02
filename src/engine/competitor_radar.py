@@ -661,6 +661,7 @@ def _compute_company_dashboard_analytics(
     ao_analytics: Optional[Dict[str, Any]] = None,
     channel_mix: Optional[Dict[str, Any]] = None,
     unfiltered_yearly_rows: Optional[List[Dict[str, Any]]] = None,
+    all_client_buyers_detail: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Computes before-sales decision KPIs, monthly cadence, concentration, and tactical insights."""
     st_clean = (source_type or "all").strip().lower()
@@ -702,7 +703,12 @@ def _compute_company_dashboard_analytics(
         nat["share_pct"] = nat["share_count_pct"] if default_metric == "count" else nat["share_mad_pct"]
 
     # Enrich buyer shares & concentration (top1 / top3 share of company turnover & wins)
-    for b in top_client_buyers_detail:
+    buyers_pool = all_client_buyers_detail if all_client_buyers_detail is not None else top_client_buyers_detail
+    seen_buyer_ids: set[int] = set()
+    for b in (*buyers_pool, *top_client_buyers_detail):
+        if id(b) in seen_buyer_ids:
+            continue
+        seen_buyer_ids.add(id(b))
         b_cnt = int(b.get("wins_count") or 0)
         b_mad = float(b.get("total_mad") or 0.0)
         b_priced = b.get("priced_count")
@@ -722,7 +728,7 @@ def _compute_company_dashboard_analytics(
         b["share_mad_pct"] = round((b_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
         b["share_pct"] = b["share_count_pct"] if default_metric == "count" else b["share_mad_pct"]
 
-    ranked_by_count = sorted(top_client_buyers_detail, key=lambda b: (-int(b.get("wins_count") or 0), -float(b.get("total_mad") or 0.0)))
+    ranked_by_count = sorted(buyers_pool, key=lambda b: (-int(b.get("wins_count") or 0), -float(b.get("total_mad") or 0.0)))
     top1_buyer = (ranked_by_count[0] if (default_metric == "count" and ranked_by_count) else (top_client_buyers_detail[0] if top_client_buyers_detail else None))
     top1_share_pct = round(float(top1_buyer.get("share_pct") or 0.0), 1) if top1_buyer else 0.0
     top2_pool = ranked_by_count[:2] if default_metric == "count" else top_client_buyers_detail[:2]
@@ -732,7 +738,7 @@ def _compute_company_dashboard_analytics(
     top1_count_share_pct = round(float(ranked_by_count[0].get("share_count_pct") or 0.0), 1) if ranked_by_count else 0.0
     top2_count_share_pct = round(min(100.0, sum(float(b.get("share_count_pct") or 0.0) for b in ranked_by_count[:2])), 1) if ranked_by_count else 0.0
     top3_count_share_pct = round(min(100.0, sum(float(b.get("share_count_pct") or 0.0) for b in ranked_by_count[:3])), 1)
-    repeat_buyers_count = sum(1 for b in top_client_buyers_detail if int(b.get("wins_count") or 0) >= 2)
+    repeat_buyers_count = sum(1 for b in buyers_pool if int(b.get("wins_count") or 0) >= 2)
     buyer_concentration = {
         "top1_buyer_name": top1_buyer.get("buyer_name") if top1_buyer else None,
         "top1_share_pct": top1_share_pct,
@@ -2591,6 +2597,7 @@ class CompetitorRadar:
                 "notes": ld.get("notes") if ld is not None else None,
                 "devis_count": devis_cnt,
                 "awarded_at": pub_dt.strftime("%d/%m/%Y") if pub_dt else "",
+                "awarded_iso": pub_dt.strftime("%Y-%m-%d") if pub_dt else "",
                 "award_year": pub_dt.year if pub_dt else None,
                 "_pub_dt": pub_dt,
             })
@@ -2621,6 +2628,8 @@ class CompetitorRadar:
                 "bdc_count": 0,
                 "total_mad": 0.0,
                 "estimated_mad": 0.0,
+                "last_award_iso": "",
+                "last_award_at": "",
             })
             b_entry["wins_count"] += 1
             b_entry["ao_count" if src_type == "ao" else "bdc_count"] += 1
@@ -2629,6 +2638,11 @@ class CompetitorRadar:
                 b_entry["total_mad"] += amt
             if est_mad and est_mad > 0:
                 b_entry["estimated_mad"] += float(est_mad)
+            if pub_dt is not None:
+                iso_day = pub_dt.strftime("%Y-%m-%d")
+                if iso_day > (b_entry.get("last_award_iso") or ""):
+                    b_entry["last_award_iso"] = iso_day
+                    b_entry["last_award_at"] = pub_dt.strftime("%d/%m/%Y")
 
         # Recompute unfiltered yearly trajectory from exact per-lot amounts when multi-lot rows matched
         if any(ld is not None for _, _, ld in expanded_entries) and year is None and months is None:
@@ -2666,10 +2680,11 @@ class CompetitorRadar:
             nature_stats.values(),
             key=lambda n: (-n["count"], -n["total_mad"]),
         )
-        top_client_buyers_detail = sorted(
+        all_client_buyers_detail = sorted(
             buyer_stats.values(),
             key=(lambda b: (-b["wins_count"], -b["total_mad"])) if count_first_mode else (lambda b: (-b["total_mad"], -b["wins_count"])),
-        )[:15]
+        )[:500]
+        top_client_buyers_detail = all_client_buyers_detail[:15]
 
         ao_wins_list = [w for w in wins if w["source_type"] == "ao"]
         bdc_wins_list = [w for w in wins if w["source_type"] == "bdc"]
@@ -2782,6 +2797,7 @@ class CompetitorRadar:
             ao_analytics=ao_analytics,
             channel_mix=channel_mix,
             unfiltered_yearly_rows=unfiltered_yearly_rows or None,
+            all_client_buyers_detail=all_client_buyers_detail,
         )
         for w in wins:
             w.pop("_pub_dt", None)
@@ -2827,8 +2843,10 @@ class CompetitorRadar:
             "bdc_summary": bdc_summary,
             "groupement_summary": groupement_summary,
             "unique_buyers_count": len(buyers_set),
+            "clients_total_count": len(buyer_stats),
             "top_client_buyers": [b["buyer_name"] for b in top_client_buyers_detail[:5]],
             "top_client_buyers_detail": top_client_buyers_detail,
+            "all_client_buyers_detail": all_client_buyers_detail,
             "nature_breakdown": nature_breakdown,
             "product_families": product_families,
             "recent_wins": wins,
