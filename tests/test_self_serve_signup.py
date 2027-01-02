@@ -48,7 +48,41 @@ class _SyncToAsyncSession:
 
 
 @pytest.fixture
-def sqlite_db():
+def sqlite_db(monkeypatch):
+    from src.alerts import email_dispatcher as email_disp
+
+    sent_calls = []
+
+    def _fake_send(
+        self,
+        subject,
+        text_body,
+        html_body,
+        recipient_override=None,
+        from_name="Mostachar Alertes Marchés",
+        reply_to_override=None,
+    ):
+        sent_calls.append(
+            {
+                "subject": subject,
+                "text_body": text_body,
+                "html_body": html_body,
+                "recipient": recipient_override,
+                "from_name": from_name,
+                "reply_to": reply_to_override,
+            }
+        )
+        return True, "mocked", None
+
+    recorded_logs = []
+
+    async def _fake_record(**kwargs):
+        recorded_logs.append(kwargs)
+        return kwargs
+
+    monkeypatch.setattr(email_disp.EmailDispatcher, "_send_sync_with_status", _fake_send)
+    monkeypatch.setattr(email_disp.email_history_manager, "record", _fake_record)
+
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -57,6 +91,8 @@ def sqlite_db():
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
     sync_sess = SessionLocal()
+    sync_sess.info["sent_calls"] = sent_calls
+    sync_sess.info["recorded_logs"] = recorded_logs
 
     async def _override_db():
         yield _SyncToAsyncSession(sync_sess)
@@ -281,4 +317,161 @@ def test_feed_js_calls_server_logout_and_resumes_cookie_session():
     js_body = feed_res.text
     assert "/api/auth/logout" in js_body
     assert "_tryResumeCookieSession" in js_body
+
+
+def test_render_new_subscription_notice_escapes_and_formats():
+    from datetime import datetime, timezone
+    from src.alerts.email_dispatcher import render_new_subscription_notice
+
+    subject, text_body, html_body = render_new_subscription_notice(
+        company_name="Atlas <script>alert(1)</script>\r\nSARL",
+        full_name="Karim & Co",
+        subscriber_email="karim@atlas-btp.ma",
+        sector_name="Solutions Numériques & IA (Profil Hybride Maître)",
+        sector_slug="special_ai_hybrid",
+        region="Casablanca-Settat",
+        alerts_enabled=True,
+        auth_provider="password",
+        email_verified=False,
+        plan_label="Accès Lancement (Pro PME)",
+        trial_ends_at=datetime(2027, 2, 1, 12, 0, tzinfo=timezone.utc),
+        tenant_slug="atlas-sarl",
+        signed_up_at=datetime(2027, 1, 2, 17, 0, tzinfo=timezone.utc),
+        recipient_email="mostacharmp@gmail.com",
+        app_url="https://mostachar.ma",
+    )
+
+    assert "\r" not in subject and "\n" not in subject
+    assert "(Profil Hybride Maître)" not in subject
+    assert "Solutions Numériques & IA" in subject
+    assert "<script>" not in html_body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
+    assert "mailto:karim@atlas-btp.ma" in html_body
+    assert "en attente OTP" in text_body
+    assert "01/02/2027" in text_body
+    assert "https://mostachar.ma/admin/platform" in html_body
+    assert "mostacharmp@gmail.com" in html_body
+
+
+def test_self_serve_register_sends_subscription_notice_to_default_recipient(sqlite_db, monkeypatch):
+    from src.config.settings import settings
+
+    monkeypatch.setattr(settings, "subscription_notice_email", "mostacharmp@gmail.com")
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "email": "notice@atlas-btp.ma",
+            "password": "StrongPassword2026!",
+            "company_name": "Atlas Notice SARL",
+            "full_name": "Nadia Benali",
+            "sector_slug": "btp_construction",
+            "region": "Rabat-Salé-Kénitra",
+            "alerts_enabled": False,
+        },
+    )
+    assert res.status_code == 201, res.text
+
+    sub_calls = [c for c in sqlite_db.info["sent_calls"] if c["from_name"] == "Mostachar Inscriptions"]
+    assert len(sub_calls) == 1
+    call = sub_calls[0]
+    assert call["recipient"] == "mostacharmp@gmail.com"
+    assert call["reply_to"] == "notice@atlas-btp.ma"
+    assert "Atlas Notice SARL" in call["subject"]
+    assert "Nadia Benali" in call["text_body"]
+    assert "Désactivées" in call["text_body"]
+    assert "Rabat-Salé-Kénitra" in call["html_body"]
+    assert "E-mail + mot de passe" in call["text_body"]
+
+    sub_logs = [r for r in sqlite_db.info["recorded_logs"] if r.get("email_type") == "new_subscription"]
+    assert len(sub_logs) == 1
+    assert sub_logs[0]["recipient"] == "mostacharmp@gmail.com"
+
+
+def test_google_complete_sends_subscription_notice(sqlite_db, monkeypatch):
+    from src.config.settings import settings
+    from src.services.google_auth_service import GoogleIdentity, create_google_onboarding_token
+
+    monkeypatch.setattr(settings, "subscription_notice_email", "mostacharmp@gmail.com")
+    tok = create_google_onboarding_token(
+        GoogleIdentity(
+            sub="google-sub-notice-1",
+            email="ceo@google-atlas.ma",
+            email_verified=True,
+            full_name="Youssef Google",
+        )
+    )
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/google/complete",
+        json={
+            "onboarding_token": tok,
+            "company_name": "Google Atlas SARL",
+            "sector_slug": "btp_construction",
+            "region": "Tanger-Tétouan-Al Hoceïma",
+            "alerts_enabled": True,
+        },
+    )
+    assert res.status_code == 201, res.text
+
+    sub_calls = [c for c in sqlite_db.info["sent_calls"] if c["from_name"] == "Mostachar Inscriptions"]
+    assert len(sub_calls) == 1
+    call = sub_calls[0]
+    assert call["recipient"] == "mostacharmp@gmail.com"
+    assert call["reply_to"] == "ceo@google-atlas.ma"
+    assert "Google Atlas SARL" in call["subject"]
+    assert "Google" in call["text_body"]
+    assert "vérifié" in call["text_body"]
+
+
+def test_register_succeeds_even_if_subscription_notice_raises(sqlite_db, monkeypatch):
+    from src.alerts.email_dispatcher import EmailDispatcher
+
+    async def _boom(self, **kwargs):
+        raise RuntimeError("SMTP temporarily down")
+
+    monkeypatch.setattr(EmailDispatcher, "send_new_subscription_notice", _boom)
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "email": "resilient@atlas-btp.ma",
+            "password": "StrongPassword2026!",
+            "company_name": "Resilient SARL",
+            "sector_slug": "btp_construction",
+        },
+    )
+    assert res.status_code == 201, res.text
+
+
+@pytest.mark.asyncio
+async def test_send_new_subscription_notice_skips_when_empty(monkeypatch):
+    from src.alerts.email_dispatcher import EmailDispatcher
+    from src.config.settings import settings
+
+    called = False
+
+    def _unexpected_send(*args, **kwargs):
+        nonlocal called
+        called = True
+        return True, "sent", None
+
+    monkeypatch.setattr(settings, "subscription_notice_email", "")
+    monkeypatch.setattr(EmailDispatcher, "_send_sync_with_status", _unexpected_send)
+
+    ok = await EmailDispatcher().send_new_subscription_notice(
+        company_name="Silent Corp",
+        full_name="Test User",
+        subscriber_email="test@silent.ma",
+        sector_name="BTP",
+    )
+    assert ok is False
+    assert called is False
+
+
+def test_admin_emails_template_maps_new_subscription_badge():
+    from pathlib import Path
+
+    html = Path("src/api/templates/pages/admin/emails.html").read_text(encoding="utf-8")
+    assert "new_subscription: 'INSCRIPTION'" in html
 

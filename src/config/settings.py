@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = Field(default=None, alias="SMTP_FROM_EMAIL")
     smtp_reply_to: str | None = Field(default=None, alias="SMTP_REPLY_TO")
     alert_recipient_email: str | None = Field(default=None, alias="ALERT_RECIPIENT_EMAIL")
+    subscription_notice_email: str | None = Field(
+        default="mostacharmp@gmail.com",
+        alias="SUBSCRIPTION_NOTICE_EMAIL",
+    )
 
     # Enterprise Alerting & Webhooks
     webhook_url: str | None = Field(default=None, alias="WEBHOOK_URL")

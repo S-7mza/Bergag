@@ -170,7 +170,21 @@ window.adminPlatformPage = function () {
         formatDate(iso) {
             if (!iso) return '—';
             try {
-                return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+                const d = new Date(iso);
+                if (Number.isNaN(d.getTime())) return iso;
+                const datePart = d.toLocaleDateString('fr-FR', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    timeZone: 'Africa/Casablanca',
+                });
+                const timePart = d.toLocaleTimeString('fr-FR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                    timeZone: 'Africa/Casablanca',
+                });
+                return `${datePart} à ${timePart}`;
             } catch (e) {
                 return iso;
             }

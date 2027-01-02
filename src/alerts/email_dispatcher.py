@@ -447,6 +447,7 @@ class EmailDispatcher:
         html_body: str,
         recipient_override: Optional[str] = None,
         from_name: str = "Mostachar Alertes Marchés",
+        reply_to_override: Optional[str] = None,
     ) -> tuple[bool, str, Optional[str]]:
         target_recipient = (recipient_override or self.recipient or "").strip()
         if not is_valid_email(target_recipient):
@@ -462,7 +463,7 @@ class EmailDispatcher:
         sender_label = (from_name or "Mostachar").strip()
         sender_addr = (getattr(settings, "smtp_from_email", None) or self.user).strip()
         msg["From"] = f"{sender_label} <{sender_addr}>"
-        reply_to = (getattr(settings, "smtp_reply_to", None) or "").strip()
+        reply_to = (reply_to_override or getattr(settings, "smtp_reply_to", None) or "").strip()
         if reply_to and is_valid_email(reply_to):
             msg["Reply-To"] = reply_to
         msg["To"] = target_recipient
@@ -716,6 +717,76 @@ class EmailDispatcher:
             portal_ids=[],
             error_message=err,
         )
+        return ok
+
+    async def send_new_subscription_notice(
+        self,
+        *,
+        company_name: str,
+        full_name: str,
+        subscriber_email: str,
+        sector_name: str,
+        sector_slug: str = "",
+        region: str = "Tout le Maroc",
+        alerts_enabled: bool = True,
+        auth_provider: str = "password",
+        email_verified: bool = False,
+        plan_label: str = "Accès Lancement",
+        trial_ends_at: Any = None,
+        tenant_slug: str = "",
+        signed_up_at: Optional[datetime] = None,
+        recipient_override: Optional[str] = None,
+    ) -> bool:
+        """Sends a concise internal notification when a new workspace subscribes."""
+        from src.core.tenant_context import use_tenant_context
+        from src.models.tenant import DEFAULT_TENANT_ID
+
+        target = (recipient_override if recipient_override is not None else (settings.subscription_notice_email or "")).strip()
+        if not target:
+            logger.info("Subscription notice skipped: SUBSCRIPTION_NOTICE_EMAIL is empty.")
+            return False
+
+        subject, text_body, html_body = render_new_subscription_notice(
+            company_name=company_name,
+            full_name=full_name,
+            subscriber_email=subscriber_email,
+            sector_name=sector_name,
+            sector_slug=sector_slug,
+            region=region,
+            alerts_enabled=alerts_enabled,
+            auth_provider=auth_provider,
+            email_verified=email_verified,
+            plan_label=plan_label,
+            trial_ends_at=trial_ends_at,
+            tenant_slug=tenant_slug,
+            signed_up_at=signed_up_at,
+            recipient_email=target,
+        )
+
+        reply_to = subscriber_email.strip() if is_valid_email(subscriber_email) else None
+        ok, status_str, err = await asyncio.to_thread(
+            self._send_sync_with_status,
+            subject,
+            text_body,
+            html_body,
+            target,
+            "Mostachar Inscriptions",
+            reply_to,
+        )
+        try:
+            with use_tenant_context(DEFAULT_TENANT_ID):
+                await email_history_manager.record(
+                    email_type="new_subscription",
+                    recipient=target,
+                    subject=subject,
+                    status=status_str,
+                    html_content=html_body,
+                    text_content=text_body,
+                    portal_ids=[],
+                    error_message=err,
+                )
+        except Exception as log_exc:
+            logger.warning(f"email_history_manager.record failed for new subscription notice: {log_exc}")
         return ok
 
     async def send_decision_card(
@@ -1436,3 +1507,163 @@ def send_plain_email(
         from_name=from_name,
     )
     return ok
+
+
+def _clean_single_line(value: Any, fallback: str = "-") -> str:
+    txt = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())
+    return txt or fallback
+
+
+def _format_notice_datetime(raw_val: Any, *, include_time: bool = True) -> str:
+    """Formats a datetime/ISO timestamp in Africa/Casablanca with safe UTC fallback."""
+    from zoneinfo import ZoneInfo
+
+    dt: Optional[datetime] = None
+    if isinstance(raw_val, datetime):
+        dt = raw_val
+    elif isinstance(raw_val, str) and raw_val.strip():
+        try:
+            dt = datetime.fromisoformat(raw_val.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return _clean_single_line(raw_val)
+    if dt is None:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        local_dt = dt.astimezone(ZoneInfo("Africa/Casablanca"))
+        tz_label = "Casablanca"
+    except Exception:
+        local_dt = dt.astimezone(timezone.utc)
+        tz_label = "UTC"
+    if include_time:
+        return f"{local_dt.strftime('%d/%m/%Y à %H:%M')} ({tz_label})"
+    return local_dt.strftime("%d/%m/%Y")
+
+
+def render_new_subscription_notice(
+    *,
+    company_name: str,
+    full_name: str,
+    subscriber_email: str,
+    sector_name: str,
+    sector_slug: str = "",
+    region: str = "Tout le Maroc",
+    alerts_enabled: bool = True,
+    auth_provider: str = "password",
+    email_verified: bool = False,
+    plan_label: str = "Accès Lancement",
+    trial_ends_at: Any = None,
+    tenant_slug: str = "",
+    signed_up_at: Optional[datetime] = None,
+    recipient_email: str = "",
+    app_url: Optional[str] = None,
+) -> tuple[str, str, str]:
+    """Builds a minimal, scannable (subject, text_body, html_body) notice for a new workspace signup."""
+    from html import escape as _html_escape
+
+    clean_company = _clean_single_line(company_name, "Nouvelle entreprise")
+    clean_name = _clean_single_line(full_name)
+    clean_email = _clean_single_line(subscriber_email)
+    clean_sector = _clean_single_line(sector_name or sector_slug)
+    short_sector = clean_sector.split(" (", 1)[0].strip()
+    if len(short_sector) > 36:
+        short_sector = short_sector[:35].rstrip() + "…"
+    clean_region = _clean_single_line(region, "Tout le Maroc")
+    clean_plan = _clean_single_line(plan_label, "Accès Lancement")
+    clean_slug = _clean_single_line(tenant_slug)
+    clean_recipient = _clean_single_line(recipient_email, "")
+    method_label = "Google" if str(auth_provider or "").lower() == "google" else "E-mail + mot de passe"
+    alerts_label = "Activées" if alerts_enabled else "Désactivées"
+    verify_label = "vérifié" if email_verified else "en attente OTP"
+    signed_label = _format_notice_datetime(signed_up_at or datetime.now(timezone.utc), include_time=True)
+    trial_label = _format_notice_datetime(trial_ends_at, include_time=False)
+    plan_full = f"{clean_plan} (essai jusqu'au {trial_label})" if trial_label else clean_plan
+
+    raw_base = (app_url if app_url is not None else (settings.app_url or "https://mostachar.ma")).strip().rstrip("/")
+    if not raw_base.startswith(("https://", "http://")):
+        raw_base = "https://mostachar.ma"
+    admin_url = f"{raw_base}/admin/platform"
+
+    subject = f"Nouvelle inscription — {clean_company}"
+    if short_sector and short_sector != "-":
+        subject = f"{subject} ({short_sector})"
+
+    text_lines = [
+        "Nouvelle inscription Mostachar",
+        "----------------------------------------",
+        f"Entreprise : {clean_company}",
+        f"Contact    : {clean_name}",
+        f"E-mail     : {clean_email} ({verify_label})",
+        f"Secteur    : {clean_sector}",
+        f"Région     : {clean_region}",
+        f"Alertes    : {alerts_label}",
+        f"Offre      : {plan_full}",
+        f"Méthode    : {method_label}",
+        f"Espace     : {clean_slug}",
+        f"Date       : {signed_label}",
+        "",
+        f"Admin Plateforme : {admin_url}",
+    ]
+    text_body = "\n".join(text_lines)
+
+    esc = lambda v: _html_escape(str(v), quote=True)
+    email_html = (
+        f'<a href="mailto:{esc(clean_email)}" style="color:#0F172A;text-decoration:underline;">{esc(clean_email)}</a>'
+        f' <span style="color:#64748B;font-size:12px;">({esc(verify_label)})</span>'
+        if is_valid_email(clean_email)
+        else f"{esc(clean_email)}"
+    )
+    rows: List[tuple[str, str]] = [
+        ("Entreprise", f"<strong>{esc(clean_company)}</strong>"),
+        ("Contact", esc(clean_name)),
+        ("E-mail", email_html),
+        ("Secteur", esc(clean_sector)),
+        ("Région", esc(clean_region)),
+        ("Alertes e-mail", esc(alerts_label)),
+        ("Offre", esc(plan_full)),
+        ("Méthode", esc(method_label)),
+        ("Espace", f'<span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#334155;">{esc(clean_slug)}</span>'),
+    ]
+    rows_html = "\n".join(
+        f"""<tr>
+          <td style="padding:10px 0;border-bottom:1px solid #E2E8F0;color:#64748B;font-size:13px;width:128px;vertical-align:top;">{esc(label)}</td>
+          <td style="padding:10px 0;border-bottom:1px solid #E2E8F0;color:#0F172A;font-size:14px;line-height:1.4;vertical-align:top;">{val_html}</td>
+        </tr>"""
+        for label, val_html in rows
+    )
+    footer_note = (
+        f"Notification interne automatique envoyée à {esc(clean_recipient)}."
+        if clean_recipient
+        else "Notification interne automatique Mostachar."
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F1F5F9;margin:0;padding:24px 12px;color:#0F172A;">
+  <div style="max-width:540px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;border:1px solid #E2E8F0;">
+    <div style="background:#0F172A;color:#FFFFFF;padding:18px 24px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;color:#34D399;text-transform:uppercase;">Mostachar · Nouvelle inscription</div>
+      <h1 style="margin:6px 0 4px 0;font-size:20px;font-weight:700;line-height:1.3;">{esc(clean_company)}</h1>
+      <div style="font-size:12px;color:#94A3B8;">{esc(clean_plan)} · {esc(signed_label)}</div>
+    </div>
+    <div style="padding:14px 24px 22px 24px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;">
+        {rows_html}
+      </table>
+      <div style="margin-top:20px;">
+        <a href="{esc(admin_url)}" style="background:#10B981;color:#052E16;text-decoration:none;font-weight:700;font-size:13px;padding:11px 18px;border-radius:8px;display:inline-block;">Voir dans Admin Plateforme →</a>
+      </div>
+    </div>
+    <div style="background:#F8FAFC;border-top:1px solid #E2E8F0;padding:12px 24px;font-size:11px;color:#64748B;">
+      {footer_note}
+    </div>
+  </div>
+</body>
+</html>"""
+
+    return subject, text_body, html_body

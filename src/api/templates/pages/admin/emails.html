@@ -532,7 +532,7 @@
                                 class="w-full text-left p-3.5 transition-colors block tap-scale">
                             <div class="flex items-center justify-between gap-2 mb-1">
                                 <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300"
-                                      x-text="em.email_type === 'daily_digest' ? 'DIGEST' : 'ALERTE P0'"></span>
+                                      x-text="({ daily_digest: 'DIGEST', new_subscription: 'INSCRIPTION', otp_verify_email: 'OTP EMAIL', otp_login: 'OTP LOGIN', password_reset: 'RESET MDP' }[em.email_type] || 'ALERTE P0')"></span>
                                 <span :class="{
                                         'bg-emerald-500/20 text-emerald-300': em.status === 'sent',
                                         'bg-amber-500/20 text-amber-300': em.status === 'mocked',

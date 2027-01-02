@@ -1060,6 +1060,53 @@ async def _provision_self_serve_workspace(
     return tenant, db_user
 
 
+def _enqueue_new_subscription_notice(
+    background_tasks: Optional[BackgroundTasks],
+    *,
+    company_name: str,
+    full_name: str,
+    subscriber_email: str,
+    sector_name: str,
+    sector_slug: str,
+    region: str,
+    alerts_enabled: bool,
+    auth_provider: str,
+    email_verified: bool,
+    plan_label: str,
+    trial_ends_at: Any,
+    tenant_slug: str,
+) -> None:
+    """Schedules the internal new-subscription email without adding latency to signup."""
+    if background_tasks is None:
+        return
+
+    signed_up_at = datetime.now(timezone.utc)
+
+    async def _send_notice() -> None:
+        try:
+            from src.alerts.email_dispatcher import EmailDispatcher
+
+            await EmailDispatcher().send_new_subscription_notice(
+                company_name=company_name,
+                full_name=full_name,
+                subscriber_email=subscriber_email,
+                sector_name=sector_name,
+                sector_slug=sector_slug,
+                region=region,
+                alerts_enabled=alerts_enabled,
+                auth_provider=auth_provider,
+                email_verified=email_verified,
+                plan_label=plan_label,
+                trial_ends_at=trial_ends_at,
+                tenant_slug=tenant_slug,
+                signed_up_at=signed_up_at,
+            )
+        except Exception as notice_exc:
+            logger.warning(f"New subscription notice dispatch failed for {subscriber_email}: {notice_exc}")
+
+    background_tasks.add_task(_send_notice)
+
+
 @router.post("/register", response_model=SelfServeRegisterResponse, status_code=status.HTTP_201_CREATED)
 async def self_serve_register(
     req: SelfServeRegisterRequest,
@@ -1202,6 +1249,21 @@ async def self_serve_register(
             logger.warning(f"Initial verification OTP dispatch failed for {clean_email}: {otp_exc}")
 
     background_tasks.add_task(_send_initial_otp)
+    _enqueue_new_subscription_notice(
+        background_tasks,
+        company_name=tenant.company_name,
+        full_name=display_name,
+        subscriber_email=clean_email,
+        sector_name=sector_name,
+        sector_slug=sector_slug,
+        region=clean_region,
+        alerts_enabled=req.alerts_enabled,
+        auth_provider="password",
+        email_verified=False,
+        plan_label=entitlements.plan_label,
+        trial_ends_at=tenant.trial_ends_at,
+        tenant_slug=tenant.slug,
+    )
     logger.info(f"Self-serve signup completed: tenant={tenant.slug} ({tenant.id}) user={clean_email} sector={sector_slug}")
 
     return SelfServeRegisterResponse(
@@ -1593,6 +1655,7 @@ async def authenticate_with_google(
     req: GoogleAuthRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Google Identity Services 1-Click Sign-In & Sign-Up endpoint."""
@@ -1661,6 +1724,7 @@ async def authenticate_with_google(
             request=request,
             response=response,
             session=session,
+            background_tasks=background_tasks,
         )
 
     onboarding_token = create_google_onboarding_token(identity)
@@ -1682,6 +1746,7 @@ async def _complete_google_signup_internal(
     request: Request,
     response: Response,
     session: AsyncSession,
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> Dict[str, Any]:
     from src.profiles.loader import load_profile, resolve_profile_slug
     from src.core.entitlements import resolve_tenant_entitlements
@@ -1750,6 +1815,21 @@ async def _complete_google_signup_internal(
     )
     entitlements = resolve_tenant_entitlements(tenant, active_users_count=1)
     _set_session_cookie(response, request, token)
+    _enqueue_new_subscription_notice(
+        background_tasks,
+        company_name=tenant.company_name,
+        full_name=identity.full_name,
+        subscriber_email=identity.email,
+        sector_name=sector_name,
+        sector_slug=final_slug,
+        region=region,
+        alerts_enabled=alerts_enabled,
+        auth_provider="google",
+        email_verified=True,
+        plan_label=entitlements.plan_label,
+        trial_ends_at=tenant.trial_ends_at,
+        tenant_slug=tenant.slug,
+    )
     return {
         "status": "authenticated",
         "token": token,
@@ -1775,6 +1855,7 @@ async def complete_google_onboarding(
     req: GoogleCompleteOnboardingRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Completes 1-step workspace creation (Company + Sector) for a new Google Sign-In user."""
@@ -1796,6 +1877,7 @@ async def complete_google_onboarding(
         request=request,
         response=response,
         session=session,
+        background_tasks=background_tasks,
     )
 
 
