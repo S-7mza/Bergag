@@ -209,17 +209,28 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
     assert '"WebApplication"' in r_oab.text
     assert LEGAL_NOTICE in r_oab.text
 
-    # 2 Arabic pillar guides: BDC Art. 91 pairs with FR Art. 91; Award results is AR-only (no mismatched hreflang)
-    r_ar_bdc = client.get("/ar/guides/bons-de-commande-article-91")
-    assert r_ar_bdc.status_code == 200
-    assert 'lang="ar" dir="rtl"' in r_ar_bdc.text
-    assert '"image": ["https://mostachar.ma/og-image.png?v=20270102a"]' in r_ar_bdc.text
-    assert 'hreflang="fr-MA" href="https://mostachar.ma/guides/bons-de-commande-article-91"' in r_ar_bdc.text
-    assert LEGAL_NOTICE in r_ar_bdc.text
+    # 4 Arabic pillar guides: 3 pair 1:1 with matching FR guides; Award results stays AR-only
+    for ar_slug in (
+        "bons-de-commande-article-91",
+        "marchespublics-gov-ma-mode-emploi",
+        "decret-2-22-431-marches-publics",
+    ):
+        r_ar = client.get(f"/ar/guides/{ar_slug}")
+        assert r_ar.status_code == 200
+        assert 'lang="ar" dir="rtl"' in r_ar.text
+        assert '"image": ["https://mostachar.ma/og-image.png?v=20270102a"]' in r_ar.text
+        assert f'hreflang="fr-MA" href="https://mostachar.ma/guides/{ar_slug}"' in r_ar.text
+        assert LEGAL_NOTICE in r_ar.text
 
+        r_fr = client.get(f"/guides/{ar_slug}")
+        assert r_fr.status_code == 200
+        assert f'hreflang="ar-MA" href="https://mostachar.ma/ar/guides/{ar_slug}"' in r_fr.text
+
+    # Upgraded FR guides include reform table (2-26-435) and printable checklist
     r_fr_bdc = client.get("/guides/bons-de-commande-article-91")
-    assert r_fr_bdc.status_code == 200
-    assert 'hreflang="ar-MA" href="https://mostachar.ma/ar/guides/bons-de-commande-article-91"' in r_fr_bdc.text
+    assert "2-26-435" in r_fr_bdc.text and "800 000 DH" in r_fr_bdc.text
+    r_fr_docs = client.get("/guides/dossier-administratif-technique-pieces")
+    assert 'id="checklist-documents"' in r_fr_docs.text and "window.print()" in r_fr_docs.text
 
     r_ar_res = client.get("/ar/guides/resultats-marches-publics")
     assert r_ar_res.status_code == 200
@@ -228,16 +239,14 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
     assert 'hreflang="fr-MA"' not in r_ar_res.text
     assert LEGAL_NOTICE in r_ar_res.text
 
-    r_fr_portal = client.get("/guides/marchespublics-gov-ma-mode-emploi")
-    assert r_fr_portal.status_code == 200
-    assert 'hreflang="ar-MA"' not in r_fr_portal.text
-
     assert client.get("/ar/guides/inexistant").status_code == 404
 
     sm = client.get("/sitemap.xml").text
     assert "<loc>https://mostachar.ma/secteurs/communication-event</loc>" in sm
     assert "<loc>https://mostachar.ma/secteurs/hotellerie-restauration</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/bons-de-commande-article-91</loc>" in sm
+    assert "<loc>https://mostachar.ma/ar/guides/marchespublics-gov-ma-mode-emploi</loc>" in sm
+    assert "<loc>https://mostachar.ma/ar/guides/decret-2-22-431-marches-publics</loc>" in sm
     assert "<loc>https://mostachar.ma/ar/guides/resultats-marches-publics</loc>" in sm
 
 

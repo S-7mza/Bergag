@@ -26,6 +26,40 @@
             {% for p in sec.paragraphs %}
             <p class="text-sm sm:text-[15px] text-slate-700 leading-relaxed">{{ p }}</p>
             {% endfor %}
+            {% if sec.bullets %}
+            <ul class="list-disc pr-5 space-y-1.5 text-sm sm:text-[15px] text-slate-700 leading-relaxed">
+                {% for b in sec.bullets %}
+                <li>{{ b }}</li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% if sec.table %}
+            <div class="overflow-x-auto pt-1">
+                <table class="w-full text-right border-collapse text-xs sm:text-sm">
+                    <thead>
+                        <tr class="bg-slate-100 border-b border-slate-300">
+                            {% for h in sec.table.headers %}
+                            <th class="px-3 py-2.5 font-extrabold text-slate-900">{{ h }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200">
+                        {% for row in sec.table.rows %}
+                        <tr class="hover:bg-slate-50">
+                            {% for cell in row %}
+                            <td class="px-3 py-2.5 text-slate-700 align-top">{{ cell }}</td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+            {% if sec.callout %}
+            <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs sm:text-sm text-emerald-950 font-medium leading-relaxed">
+                {{ sec.callout }}
+            </div>
+            {% endif %}
         </section>
         {% endfor %}
     </div>

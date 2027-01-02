@@ -460,38 +460,88 @@ SEO_GUIDES: List[Dict[str, Any]] = [
     {
         "slug": "bons-de-commande-article-91",
         "title": "Bons de Commande Article 91 Maroc : Plafond & Délais",
-        "description": "Comprendre les bons de commande (BDC) au Maroc selon l'article 91 du décret 2-22-431 : plafond 500 000 DH TTC, délai de réponse et devis.",
-        "h1": "Bons de commande publics (Article 91) : fonctionnement, plafond et bonnes pratiques",
+        "description": "Guide complet des bons de commande (BDC) au Maroc (Article 91, Décret 2-22-431) : plafond 500 000 DH TTC, délai 48h, projet 2-26-435 (800 000 DH) et checklist devis.",
+        "h1": "Bons de commande publics (Article 91) : plafond, procédure et projet de réforme 2-26-435",
         "kicker": "Bons de Commande (BDC)",
-        "reading_time": "6 min",
-        "updated_at": "2026-12-30",
-        "lead": "Les bons de commande (BDC) constituent un levier majeur de commande publique pour les PME marocaines. Souvent publiés avec un délai de réponse court, ils exigent une veille quotidienne ciblée et un chiffrage rapide.",
+        "reading_time": "9 min",
+        "updated_at": "2027-01-02",
+        "lead": "Les bons de commande (BDC) représentent l'accès le plus rapide à la commande publique pour les PME, TPE et prestataires marocains. Encadrés par l'article 91 du décret n° 2-22-431 (et au cœur du projet de réforme n° 2-26-435), ils se jouent souvent en 48 heures : une veille ciblée et un chiffrage discipliné font toute la différence.",
         "sections": [
             {
-                "heading": "1. Principe de mise en concurrence électronique",
+                "heading": "1. Comment fonctionne le bon de commande public au Maroc (Article 91) ?",
                 "paragraphs": [
-                    "Les avis d'achat par bon de commande sont publiés sur le portail officiel afin de recueillir des devis concurrents par voie électronique, dans des délais généralement plus courts que les appels d'offres ouverts.",
+                    "Le bon de commande est une procédure simplifiée de mise en concurrence électronique prévue par l'article 91 du décret n° 2-22-431 relatif aux marchés publics (entré en vigueur le 1er septembre 2023).",
+                    "L'acheteur public publie un avis d'achat sur le Portail Marocain des Marchés Publics (marchespublics.gov.ma) en précisant la nature des prestations, les quantités, le lieu de livraison et la date limite de remise des devis. Les entreprises soumissionnent directement par voie électronique.",
+                    "Dans la majorité des cas, l'attribution revient au concurrent présentant l'offre la moins-disante conforme aux spécifications exigées — sans passer par la lourdeur d'un appel d'offres ouvert classique.",
+                ],
+                "bullets": [
+                    "Prestations éligibles : uniquement celles figurant sur la liste de l'annexe n° 4 du décret n° 2-22-431 (fournitures, services courants, petits travaux d'entretien, etc.).",
+                    "Publication obligatoire sur marchespublics.gov.ma afin de garantir la transparence et la concurrence.",
+                    "Absence habituelle de cautionnement provisoire (toujours vérifier les mentions particulières de chaque avis d'achat).",
+                    "Exécution encadrée par un bon de commande notifié et une facture conforme soumise aux délais de paiement réglementaires.",
                 ],
             },
             {
-                "heading": "2. Plafond annuel par acheteur et nature de prestation",
+                "heading": "2. Plafond annuel de 500 000 DH TTC : comment se calcule-t-il ?",
                 "paragraphs": [
-                    "L'article 91 du décret n° 2-22-431 encadre le recours aux bons de commande à travers un plafond annuel (notamment la référence courante de 500 000 DH TTC par an et par type de prestation/acheteur selon les dispositions applicables).",
-                    "Suivre l'historique d'un acheteur public (Radar Acheteurs) aide à repérer les entités actives et les renouvellements récurrents sans perdre de temps sur des consultations peu pertinentes.",
+                    "La règle en vigueur fixe un plafond annuel de 500 000 DH TTC par année budgétaire, par ordonnateur (ou sous-ordonnateur) et par nature de prestations de même espèce inscrites à l'annexe n° 4.",
+                    "Deux erreurs fréquentes font perdre du temps ou créent des risques de rejet : confondre le montant HT et TTC (le plafond s'apprécie TTC), et croire que le plafond s'applique par ministère entier alors qu'il s'apprécie au niveau de chaque ordonnateur/sous-ordonnateur.",
+                    "Exemple concret : une direction provinciale peut émettre plusieurs BDC dans l'année pour du matériel informatique tant que le cumul TTC pour cette même nature de prestation ne dépasse pas 500 000 DH TTC sur l'exercice. Au-delà, l'acheteur doit basculer vers un appel d'offres.",
+                ],
+                "callout": "Astuce terrain : avec le Radar Acheteurs de Mostachar, vous visualisez le cumul estimé par acheteur et par famille de prestations pour repérer les administrations encore actives sous le plafond — et anticiper celles qui devront lancer un appel d'offres.",
+            },
+            {
+                "heading": "3. En vigueur (2-22-431) vs. Avant-projet de réforme (2-26-435)",
+                "paragraphs": [
+                    "Un avant-projet de décret modificatif (projet n° 2-26-435) a été soumis à la consultation publique via le Secrétariat général du gouvernement (SGG) afin d'ajuster plusieurs paramètres du décret n° 2-22-431.",
+                    "Attention : tant que ce texte n'est pas officiellement adopté et publié au Bulletin Officiel, ce sont exclusivement les règles actuelles du décret n° 2-22-431 (500 000 DH TTC et délai minimal de 48h) qui s'appliquent.",
+                ],
+                "table": {
+                    "headers": ["Critère", "En vigueur (Décret n° 2-22-431)", "Avant-projet n° 2-26-435 (à l'étude)"],
+                    "rows": [
+                        ["Plafond annuel BDC", "500 000 DH TTC / an / ordonnateur", "Proposition : 800 000 DH TTC / an"],
+                        ["Délai minimal de publicité", "48 heures sur le portail officiel", "Proposition : 5 jours d'avis préalable"],
+                        ["Statut juridique", "Texte pleinement applicable", "Avant-projet non encore publié au B.O."],
+                        ["Préférence locale / rabais", "Dispositions Art. 44 & préférence nationale actuelles", "Pistes d'ajustement des seuils de rabais (~15 %) et préférence locale"],
+                    ],
+                },
+            },
+            {
+                "heading": "4. Délai de 48 heures : pourquoi la rapidité décide du gagnant",
+                "paragraphs": [
+                    "Un avis d'achat BDC peut rester en ligne seulement 48 heures. Les entreprises qui consultent manuellement le portail une fois par semaine ratent l'essentiel des consultations publiées en milieu de semaine.",
+                    "La meilleure méthode consiste à recevoir des alertes filtrées dès la publication (par secteur, ville et nature de prestation), puis à vérifier immédiatement la disponibilité stock et le prix fournisseur avant de déposer un devis réaliste.",
                 ],
             },
             {
-                "heading": "3. Checklist avant d'envoyer un devis BDC",
+                "heading": "5. Checklist chiffrage & erreurs fatales avant d'envoyer un devis BDC",
                 "paragraphs": [
-                    "Vérifiez les spécifications techniques exactes, les délais et lieux de livraison, la validité de l'offre, les taxes (HT/TTC), les coûts annexes (transport, installation, garantie) et la conformité de vos pièces fiscales et sociales.",
+                    "Même sur un petit bon de commande, un oubli de coût annexe ou une erreur de TVA peut transformer un marché gagné en perte nette. Avant toute soumission électronique, contrôlez systématiquement :",
+                ],
+                "bullets": [
+                    "Conformité technique exacte : marques, dimensions, références équivalentes ou normes exigées dans la désignation de chaque ligne.",
+                    "Clarté HT / TVA / TTC : vérifiez le taux de TVA applicable (souvent 20 %, parfois exonéré ou réduit selon la prestation) et l'absence d'erreur de multiplication quantité × PU.",
+                    "Coûts logistiques cachés : transport, manutention, déchargement, installation, mise en service, formation et garantie sur site.",
+                    "Validité de l'offre & délai de livraison : confirmez que votre fournisseur garantit le stock dans le délai demandé par l'acheteur.",
+                    "Régularité administrative : attestations fiscales (DGI), CNSS et registre de commerce à jour pour éviter un blocage au moment de la liquidation.",
+                ],
+            },
+            {
+                "heading": "6. Comment gagner plus de BDC sans casser ses marges ?",
+                "paragraphs": [
+                    "Répondre au prix le plus bas à l'aveugle est le piège numéro 1 des BDC. Comparez toujours votre devis aux prix historiquement attribués sur des objets similaires et aux habitudes de chaque acheteur public.",
+                    "Vérifiez aussi la ponctualité de paiement et le nombre moyen de soumissionnaires sur la même catégorie : un BDC moins disputé à marge saine vaut mieux qu'une guerre de prix à 3 % de marge brute.",
                 ],
             },
         ],
         "faqs": [
-            {"q": "Combien de temps ai-je pour répondre à un bon de commande ?", "a": "Les délais sont courts (souvent à partir de 48h selon la publication). Une alerte matinale automatisée évite de manquer la clôture."},
-            {"q": "Ces règles constituent-elles un conseil juridique ?", "a": "Non — ce guide est indicatif et ne constitue pas un avis juridique. Vérifiez systématiquement les conditions inscrites sur chaque avis."},
+            {"q": "Quel est le plafond annuel des bons de commande au Maroc aujourd'hui ?", "a": "En vertu de l'article 91 du décret n° 2-22-431 actuellement en vigueur, le plafond est de 500 000 DH TTC par année budgétaire, par ordonnateur/sous-ordonnateur et par nature de prestation de l'annexe n° 4."},
+            {"q": "Le plafond des BDC est-il déjà passé à 800 000 DH TTC ?", "a": "Non. Le passage à 800 000 DH TTC (avec publicité de 5 jours) figure dans l'avant-projet de décret n° 2-26-435 en cours de discussion. Il ne s'appliquera que s'il est officiellement adopté et publié au Bulletin Officiel."},
+            {"q": "Combien de temps ai-je pour répondre à un bon de commande ?", "a": "Le délai minimal de publicité est de 48 heures selon la réglementation actuelle. Une alerte quotidienne ciblée évite de découvrir la consultation après sa clôture."},
+            {"q": "Faut-il une caution provisoire pour répondre à un BDC ?", "a": "En règle générale, non : les bons de commande suivent une procédure simplifiée sans cautionnement provisoire. Lisez toutefois chaque avis d'achat attentivement."},
+            {"q": "Ces explications constituent-elles un avis juridique ?", "a": "Non — ce guide est strictement indicatif et ne constitue pas un avis juridique. Vérifiez toujours les textes officiels et les conditions de chaque avis sur marchespublics.gov.ma."},
         ],
-        "cta_label": "Recevoir les alertes BDC de mon secteur",
+        "cta_label": "Recevoir les alertes BDC & suivre le plafond Art. 91",
         "cta_href": "/inscription",
     },
     {
@@ -576,38 +626,117 @@ SEO_GUIDES: List[Dict[str, Any]] = [
     {
         "slug": "dossier-administratif-technique-pieces",
         "title": "Pièces Dossier Administratif Marché Public | Mostachar",
-        "description": "Liste indicative des pièces du dossier administratif et technique au Maroc : attestation fiscale, CNSS, RC, déclaration sur l'honneur et caution.",
-        "h1": "Dossier administratif et technique d'un marché public : les pièces essentielles",
+        "description": "Checklist complète des pièces du dossier administratif et technique au Maroc : CNSS, DGI, Modèle J, déclaration sur l'honneur, Barid eSign et caution provisoire.",
+        "h1": "Dossier administratif et technique d'un marché public au Maroc : pièces et checklist gratuite",
         "kicker": "Conformité & Coffre Documentaire",
-        "reading_time": "6 min",
-        "updated_at": "2026-12-30",
-        "lead": "De nombreuses offres techniquement solides sont écartées pour une pièce expirée ou un justificatif manquant. Centraliser les échéances de vos documents permanents sécurise chaque soumission.",
+        "reading_time": "9 min",
+        "updated_at": "2027-01-02",
+        "lead": "Chaque semaine au Maroc, des offres techniquement solides et bien chiffrées sont éliminées pour une attestation expirée, un certificat mal signé ou une pièce absente du dossier. Préparer et surveiller les échéances de vos documents en permanence sécurise chaque soumission BDC ou Appel d'Offres.",
         "sections": [
             {
-                "heading": "1. Socle permanent (à garder toujours à jour)",
+                "heading": "1. Différence entre dossier BDC et dossier Appel d'Offres (AO)",
                 "paragraphs": [
-                    "Selon la procédure et le RC, les pièces récurrentes incluent notamment : déclaration sur l'honneur, attestation de régularité fiscale, attestation CNSS, extrait du registre de commerce (modèle J ou équivalent récent), statuts et pouvoirs des signataires.",
+                    "Les pièces demandées varient fortement selon la procédure et le règlement de consultation (RC). Utilisez le tableau ci-dessous comme repère indicatif avant de vérifier systématiquement les exigences exactes du marché visé.",
+                ],
+                "table": {
+                    "headers": ["Pièce / Exigence", "Bon de Commande (BDC)", "Appel d'Offres (AO)"],
+                    "rows": [
+                        ["Déclaration sur l'honneur", "Selon avis d'achat", "Obligatoire au dépôt"],
+                        ["Attestation fiscale (DGI)", "Recommandée / exigée à la commande", "Obligatoire (< 1 an, vérifier validité)"],
+                        ["Attestation CNSS", "Recommandée / exigée à la commande", "Obligatoire (< 1 an, vérifier validité)"],
+                        ["Extrait RC (Modèle J / 7)", "Souvent demandé à la notification", "Obligatoire selon RC"],
+                        ["Cautionnement provisoire", "En général non requis", "Obligatoire si prévu au RC"],
+                        ["Dossier technique (réf., CV, qualif.)", "Simplifié ou fiches techniques", "Fréquemment exigé (note éliminatoire)"],
+                        ["Signature électronique (Barid eSign)", "Dépôt électronique portail", "Indispensable pour signer les enveloppes"],
+                    ],
+                },
+            },
+            {
+                "heading": "2. Le socle permanent (à garder valide toute l'année)",
+                "paragraphs": [
+                    "Ces documents reviennent sur la quasi-totalité des marchés publics marocains. Les stocker dans un coffre centralisé avec alertes d'expiration évite la course de dernière minute la veille d'une clôture.",
+                ],
+                "bullets": [
+                    "Attestation de régularité fiscale (DGI) en cours de validité — renouvellement anticipé via SIMPL.",
+                    "Attestation de situation régulière envers la CNSS — vérifier l'absence de cotisations impayées avant toute échéance.",
+                    "Extrait du Registre de Commerce (Modèle J / Modèle 7) daté récemment et cohérent avec votre objet social.",
+                    "Statuts mis à jour, PV de nomination et pouvoirs conférés au signataire si le déposant n'est pas le gérant statutaire.",
+                    "Certificat de signature électronique Barid eSign actif (attention aux dates d'expiration du token / clé).",
+                    "Attestation de RIB bancaire cachetée pour la notification et le paiement TGR.",
                 ],
             },
             {
-                "heading": "2. Pièces spécifiques au marché",
+                "heading": "3. Pièces spécifiques à préparer pour chaque consultation",
                 "paragraphs": [
-                    "Cautionnement provisoire (ou attestation de caution), CPS/RC paraphés et signés électroniquement, attestations de références similaires, certificats de qualification/classification, fiches techniques, catalogues et CV selon l'objet du marché.",
+                    "En plus de votre socle permanent, chaque consultation impose des documents propres à l'objet du marché, au secteur et au montant estimé :",
+                ],
+                "bullets": [
+                    "Cautionnement provisoire ou attestation de caution personnelle et solidaire (montant exact et bénéficiaire conformes au RC).",
+                    "Règlement de consultation (RC) et Cahier des Prescriptions Spéciales (CPS) téléchargés, vérifiés et signés électroniquement.",
+                    "Acte d'engagement rempli sans rature ni incohérence entre prix en chiffres et prix en lettres.",
+                    "Bordereau des Prix – Détail Estimatif (BPDE) parfaitement aligné avec le nombre de lignes et les unités du DCE.",
+                    "Dossier technique : attestations de bonne exécution / références similaires, certificats de qualification et classification (BTP), autorisations sectorielles (ONSSA, santé/AMM, etc.), CV et diplômes clés.",
+                    "Échantillons, prospectus ou fiches techniques détaillées si exigés avant la séance d'ouverture des plis.",
                 ],
             },
             {
-                "heading": "3. Éviter les oublis d'échéance",
+                "heading": "4. Les 5 motifs de rejet administratif les plus fréquents",
                 "paragraphs": [
-                    "Suivre la date de validité de chaque attestation et préparer les renouvellements à l'avance évite les blocages de dernière minute lors d'une clôture urgente.",
+                    "Dans la pratique, l'essentiel des rejets évitables provient d'erreurs de dernière minute plutôt que du prix :",
                 ],
+                "bullets": [
+                    "Attestation CNSS ou fiscale expirée de quelques jours seulement à la date d'ouverture des plis.",
+                    "Montant ou libellé erroné sur la caution provisoire (erreur de référence d'appel d'offres ou de lot).",
+                    "Certificat Barid eSign expiré ou non reconnu sur le poste de dépôt le jour J.",
+                    "Oubli d'une pièce sectorielle exigée dans le RC (qualification, agrément, attestation de visite des lieux).",
+                    "Écart entre le total du BPDE, l'acte d'engagement et le montant saisi sur le portail.",
+                ],
+                "callout": "Comment Mostachar élimine ce risque : son Coffre Documents centralise vos attestations (CNSS, DGI, Modèle 9/J, Barid eSign, agréments), vous alerte avant chaque expiration et vérifie automatiquement les pièces manquantes pour chaque dossier.",
             },
         ],
+        "checklist": {
+            "title": "Checklist gratuite : Documents pour un marché public au Maroc",
+            "subtitle": "Cochez chaque pièce avant votre dépôt sur marchespublics.gov.ma — cliquez sur « Imprimer / PDF » pour la garder sous la main.",
+            "groups": [
+                {
+                    "label": "A. Dossier administratif (socle permanent)",
+                    "items": [
+                        {"name": "Déclaration sur l'honneur", "note": "Modèle conforme au RC, daté et signé"},
+                        {"name": "Attestation de régularité fiscale (DGI)", "note": "En cours de validité"},
+                        {"name": "Attestation CNSS", "note": "En cours de validité"},
+                        {"name": "Extrait RC (Modèle J / 7)", "note": "Activité conforme à l'objet du marché"},
+                        {"name": "Pouvoirs / Statuts", "note": "Si le signataire agit par délégation"},
+                        {"name": "Cautionnement provisoire", "note": "Obligatoire pour AO si prévu au RC"},
+                    ],
+                },
+                {
+                    "label": "B. Dossier technique & sectoriel",
+                    "items": [
+                        {"name": "Attestations de références similaires", "note": "Signées par les maîtres d'ouvrage"},
+                        {"name": "Qualification / agrément sectoriel", "note": "BTP, ONSSA, IT, médical selon RC"},
+                        {"name": "Fiches techniques / catalogues", "note": "Conformes aux exigences du CPS"},
+                        {"name": "Attestation de visite des lieux", "note": "Uniquement si visite obligatoire"},
+                    ],
+                },
+                {
+                    "label": "C. Offre financière & dépôt électronique",
+                    "items": [
+                        {"name": "Acte d'engagement", "note": "Total TTC cohérent en chiffres et en lettres"},
+                        {"name": "BPDE complet", "note": "Toutes lignes chiffrées, unités vérifiées"},
+                        {"name": "Signature électronique Barid eSign", "note": "Clé valide testée avant J-1"},
+                        {"name": "Vérification finale de la taille des ZIP", "note": "Dépôt réalisé au moins 3h avant clôture"},
+                    ],
+                },
+            ],
+        },
         "faqs": [
-            {"q": "Quelles attestations expirent le plus souvent avant un dépôt ?", "a": "L'attestation de régularité fiscale, l'attestation CNSS et le modèle J du registre de commerce ont des durées de validité limitées : un suivi d'échéance évite tout rejet administratif."},
+            {"q": "Quelles attestations expirent le plus souvent avant un dépôt ?", "a": "L'attestation de régularité fiscale (DGI), l'attestation CNSS, le certificat Barid eSign et le modèle J du registre de commerce sont les pièces qui bloquent le plus souvent un dépôt urgent."},
             {"q": "Faut-il déposer un cautionnement provisoire pour un bon de commande ?", "a": "En général, les bons de commande suivent une procédure allégée sans cautionnement provisoire, mais vérifiez toujours les exigences précises mentionnées dans l'avis d'achat."},
-            {"q": "Cette liste remplace-t-elle le règlement de consultation (RC) ?", "a": "Jamais. Indicatif — ne constitue pas un avis juridique. Seul le RC de la consultation définit les pièces exactes exigées à peine de rejet."},
+            {"q": "Puis-je réutiliser les mêmes pièces administratives pour plusieurs appels d'offres ?", "a": "Oui pour les pièces permanentes tant qu'elles sont valides (CNSS, DGI, RC, statuts). En revanche, la déclaration sur l'honneur, la caution provisoire, l'acte d'engagement et le BPDE doivent être préparés pour chaque marché."},
+            {"q": "Quand faut-il tester sa signature électronique Barid eSign ?", "a": "Au minimum 48 heures avant la date limite de dépôt afin de pouvoir résoudre un problème de pilote, de navigateur ou de renouvellement de certificat sans manquer la clôture."},
+            {"q": "Cette checklist remplace-t-elle le règlement de consultation (RC) ?", "a": "Jamais. Indicatif — ne constitue pas un avis juridique. Seul le RC de la consultation définit les pièces exactes exigées à peine de rejet."},
         ],
-        "cta_label": "Gérer mon coffre documentaire sur Mostachar",
+        "cta_label": "Centraliser mon coffre documentaire & alertes d'expiration",
         "cta_href": "/inscription",
     },
     {
@@ -761,8 +890,8 @@ AR_GUIDES: List[Dict[str, Any]] = [
         "description": "دليل عملي حول سندات الطلب في الصفقات العمومية بالمغرب حسب المادة 91 من المرسوم 2-22-431: سقف 500 ألف درهم وآجال 48 ساعة.",
         "h1": "سندات الطلب بالمغرب (المادة 91): السقف القانوني وآجال 48 ساعة وكيفية الفوز بها",
         "kicker": "سندات الطلب (BDC)",
-        "reading_time": "6 دقائق",
-        "updated_at": "2026-12-30",
+        "reading_time": "8 دقائق",
+        "updated_at": "2027-01-02",
         "lead": "تُعد سندات الطلب من أهم فرص الشراء العمومي للمقاولات الصغرى والمتوسطة بالمغرب. رفع المرسوم رقم 2-22-431 سقفها السنوي وفرض نشر إعلانات الشراء إلكترونياً على بوابة marchespublics.gov.ma بآجال قصيرة تتطلب يقظة يومية.",
         "sections": [
             {
@@ -773,13 +902,27 @@ AR_GUIDES: List[Dict[str, Any]] = [
                 ],
             },
             {
-                "heading": "2. إشهار إلكتروني بآجال قصيرة (48 ساعة)",
+                "heading": "2. القاعدة السارية حالياً مقابل مشروع التعديل (2-26-435)",
+                "paragraphs": [
+                    "تم طرح مشروع مرسوم تعديلي (رقم 2-26-435) للتشاور العمومي قصد مراجعة بعض مقتضيات المرسوم 2-22-431. لكن إلى حين اعتماده رسمياً ونشره في الجريدة الرسمية، تبقى قواعد المادة 91 الحالية (500,000 درهم وأجل 48 ساعة) هي السارية بالكامل.",
+                ],
+                "table": {
+                    "headers": ["المعيار", "ساري حالياً (المرسوم 2-22-431)", "مشروع التعديل (2-26-435 — قيد الدراسة)"],
+                    "rows": [
+                        ["السقف السنوي لسندات الطلب", "500,000 درهم TTC سنوياً", "مقترح: 800,000 درهم TTC سنوياً"],
+                        ["المدة الدنيا للإشهار الإلكتروني", "48 ساعة على البوابة الرسمية", "مقترح: 5 أيام قبل الأجل"],
+                        ["الوضعية القانونية", "ساري المفعول بالكامل", "مشروع لم يُنشر بعد بالجريدة الرسمية"],
+                    ],
+                },
+            },
+            {
+                "heading": "3. إشهار إلكتروني بآجال قصيرة (48 ساعة)",
                 "paragraphs": [
                     "يتم نشر إعلان الشراء بسند الطلب على البوابة المغربية للصفقات العمومية لتلقي بيانات الأثمان المتنافسة إلكترونياً، وغالباً ما تكون المدة الزمنية قصيرة (قد تبدأ من 48 ساعة عمل)، ما يجعل التنبيه الفوري عاملاً حاسماً.",
                 ],
             },
             {
-                "heading": "3. كيف تجهز عرض ثمن تنافسي ومربح؟",
+                "heading": "4. كيف تجهز عرض ثمن تنافسي ومربح؟",
                 "paragraphs": [
                     "تحقق بدقة من المواصفات التقنية، مكان وآجال التسليم، التكاليف الإضافية (النقل، التركيب، الضمان)، واحتساب الضريبة على القيمة المضافة، ثم قارن أثمانك مع الأسعار الممنوحة سابقاً في السوق المغربية.",
                 ],
@@ -787,8 +930,120 @@ AR_GUIDES: List[Dict[str, Any]] = [
         ],
         "faqs": [
             {"q": "ما هو السقف السنوي لسندات الطلب في المغرب؟", "a": "حدد المرسوم رقم 2-22-431 سقف 500,000 درهم TTC سنوياً حسب الآمر بالصرف ونوع الأعمال المدرجة في الملحق 4 (معلومات استرشادية — لا تُعد استشارة قانونية)."},
+            {"q": "هل ارتفع سقف سندات الطلب إلى 800,000 درهم فعلياً؟", "a": "لا، هذا المقترح ورد ضمن مشروع المرسوم رقم 2-26-435 الذي لا يزال قيد الدراسة ولم يُنشر بعد في الجريدة الرسمية."},
             {"q": "هل يتطلب سند الطلب ضماناً مؤقتاً؟", "a": "بصفة عامة، تخضع سندات الطلب لمسطرة مبسطة دون ضمان مؤقت، لكن يُنصح دائماً بمراجعة شروط كل إعلان شراء على حدة."},
             {"q": "كيف أتجنب تفويت سندات الطلب ذات أجل 48 ساعة؟", "a": "عبر تفعيل التنبيهات اليومية الموجهة حسب القطاع والمدينة في Mostachar للتوصل بالفرص فور نشرها."},
+        ],
+    },
+    {
+        "slug": "marchespublics-gov-ma-mode-emploi",
+        "fr_slug": "marchespublics-gov-ma-mode-emploi",
+        "title": "بوابة الصفقات العمومية بالمغرب : دليل الاستعمال والتنبيهات | مستشار",
+        "description": "دليل عملي لاستعمال بوابة الصفقات العمومية المغربية (marchespublics.gov.ma): البحث عن طلبات العروض، سحب الملفات، التوقيع الإلكتروني والتنبيهات.",
+        "h1": "دليل استعمال بوابة الصفقات العمومية بالمغرب (marchespublics.gov.ma)",
+        "kicker": "بوابة الصفقات العمومية",
+        "reading_time": "7 دقائق",
+        "updated_at": "2027-01-02",
+        "lead": "تُعتبر بوابة الصفقات العمومية المغربية (marchespublics.gov.ma) المنصة الرسمية الوحيدة لنشر طلبات العروض وسندات الطلب العمومية وإيداع العروض إلكترونياً. يشرح هذا الدليل العملي كيفية الاستفادة منها بفعالية دون إضاعة ساعات يومياً في البحث اليدوي.",
+        "sections": [
+            {
+                "heading": "1. ما هي بوابة الصفقات العمومية وما الذي تنشره؟",
+                "paragraphs": [
+                    "تدبر الخزينة العامة للمملكة البوابة الرسمية marchespublics.gov.ma لتوحيد نشر جميع إعلانات الشراء العمومي الصادرة عن الوزارات، الجماعات الترابية، المؤسسات العمومية والمستشفيات.",
+                ],
+                "bullets": [
+                    "إعلانات طلبات العروض المفتوحة والمبسطة (AO) مع إمكانية سحب دفتر التحملات (DCE).",
+                    "إعلانات الشراء بواسطة سندات الطلب (BDC) ذات الآجال القصيرة.",
+                    "برامج التوقعات السنوية للإدارات العمومية.",
+                    "محاضر فتح الأظرفة، الإعلانات التصحيحية، ونتائج الإسناد والأسعار الممنوحة.",
+                ],
+            },
+            {
+                "heading": "2. خطوات البحث وسحب ملف طلب العروض (DCE)",
+                "paragraphs": [
+                    "ابدأ بالبحث حسب نوع المسطرة (طلب عروض أو سند طلب)، ثم صفِّ النتائج حسب الجهة أو تاريخ آخر أجل لإيداع العروض. قبل الشروع في التسعير، قم بسحب كامل ملف الاستشارة وتحقق من نظام الاستشارة (RC) ودفتر الشروط الخاصة (CPS) وجدول الأثمان (BPDE).",
+                    "انتبه دائماً إلى الإعلانات التصحيحية (Rectificatifs) التي قد تغيّر الكميات أو الشروط التقنية أو تاريخ فتح الأظرفة قبل الموعد النهائي.",
+                ],
+            },
+            {
+                "heading": "3. الإيداع الإلكتروني والتوقيع عبر Barid eSign",
+                "paragraphs": [
+                    "يتم تقديم العروض إلكترونياً عبر البوابة باستعمال شهادة التوقيع الإلكتروني المعتمدة (Barid eSign). اختبر صلاحية الشهادة والربط التقني قبل 48 ساعة على الأقل من آخر أجل لتجنب أي عطب تقني مفاجئ.",
+                ],
+                "bullets": [
+                    "تأكد من تطابق المبالغ المالية بين وثيقة التعهد وجدول الأثمان والمبلغ المدخل بالبوابة.",
+                    "راجع صلاحية شهادة الضريبة (DGI) وشهادة CNSS والسجل التجاري (النموذج J).",
+                    "لا تنتظر آخر ساعة للإيداع؛ ارفع الملفات مبكراً واحتفظ بوصل الإيداع الإلكتروني.",
+                ],
+            },
+            {
+                "heading": "4. كيف توفر ساعات البحث اليومي عبر مستشار؟",
+                "paragraphs": [
+                    "رغم أن البوابة الرسمية ضرورية لسحب الملفات والإيداع، إلا أن المتابعة اليدوية لجميع الإدارات تستغرق وقتاً طويلاً. تساعدك منصة Mostachar على تتبع البوابة أوتوماتيكياً وإرسال تنبيهات مطابقة لنشاط شركتك، مع تحليل ملفات CPS بالذكاء الاصطناعي وتنبيهك قبل انتهاء صلاحية وثائقك الإدارية.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "هل التسجيل في بوابة الصفقات العمومية مجاني؟", "a": "نعم، الولوج إلى الإعلانات وسحب ملفات طلبات العروض مجاني على البوابة الرسمية marchespublics.gov.ma."},
+            {"q": "ما هو الفرق بين طلب العروض وسند الطلب على البوابة؟", "a": "طلبات العروض مخصصة غالباً للمبالغ الكبيرة وتخضع لآجال وضمانات أوسع، بينما سندات الطلب مسطرة مبسطة سريعة بآجال قد تبدأ من 48 ساعة وفي حدود سقف 500,000 درهم TTC سنوياً حالياً."},
+            {"q": "هل تحل منصة Mostachar محل البوابة الرسمية؟", "a": "لا. البوابة الرسمية هي الجهة القانونية الوحيدة للإيداع، بينما تعمل Mostachar كطبقة ذكاء وتنبيه وتحليل لمساعدتك على اختيار الفرص وتجهيز ملفاتك بشكل أسرع."},
+        ],
+    },
+    {
+        "slug": "decret-2-22-431-marches-publics",
+        "fr_slug": "decret-2-22-431-marches-publics",
+        "title": "مرسوم الصفقات العمومية 2-22-431 بالمغرب : أهم المستجدات | مستشار",
+        "description": "ملخص عملي لأهم قواعد مرسوم الصفقات العمومية المغربي رقم 2-22-431: سندات الطلب المادة 91، العروض المنخفضة المادة 44، والأفضلية الوطنية.",
+        "h1": "مرسوم الصفقات العمومية رقم 2-22-431 بالمغرب: دليل عملي للمقاولات",
+        "kicker": "الإطار القانوني",
+        "reading_time": "8 دقائق",
+        "updated_at": "2027-01-02",
+        "lead": "يُعد المرسوم رقم 2-22-431 (الداخل حيز التنفيذ في فاتح شتنبر 2023) النص المرجعي المنظم للصفقات العمومية بالمغرب. يساعدك هذا الملخص العملي على فهم المواد الأكثر تأثيراً على مشاركتك وتسعير عروضك.",
+        "sections": [
+            {
+                "heading": "1. أبرز المقتضيات التي تهم المقاولات والموردين",
+                "paragraphs": [
+                    "جاء المرسوم 2-22-431 لتبسيط الولوج إلى الطلبيات العمومية وتعزيز الشفافية الرقمية وتوسيع مشاركة المقاولات الصغرى والمتوسطة والشابة والتعاونيات.",
+                ],
+                "bullets": [
+                    "تعميم الرقمنة عبر بوابة الصفقات العمومية وتسهيل تتبع النتائج ومحاضر فتح الأظرفة.",
+                    "تحديد نسبة مهمة من الطلبيات لفائدة المقاولات الصغرى والمتوسطة والتعاونيات والمقاولين الذاتيين.",
+                    "تأطير أفضلية الإنتاج الوطني والمنتجات المغربية عند تقييم العروض.",
+                    "تحسين قواعد تحديد الثمن المرجعي ومعالجة العروض المنخفضة بصفة غير عادية أو المفرطة.",
+                ],
+            },
+            {
+                "heading": "2. مقارنة سريعة لأهم المواد العملية في المرسوم",
+                "paragraphs": [
+                    "إليك المواد الثلاث الأكثر أهمية عند اتخاذ قرار المشاركة وحساب السعر:",
+                ],
+                "table": {
+                    "headers": ["الموضوع", "المرجع القانوني", "الأثر العملي على المقاولة"],
+                    "rows": [
+                        ["سندات الطلب (BDC)", "المادة 91 والملحق 4", "سقف 500,000 درهم TTC سنوياً وإشهار إلكتروني لمدة لا تقل عن 48 ساعة."],
+                        ["العرض المنخفض بصفة غير عادية", "المادة 44", "استبعاد العروض المفرطة (+20%) أو المنخفضة جداً (-20% أشغال، -25% توريدات/خدمات) دون تبرير."],
+                        ["الثمن المرجعي وأفضل عرض", "نظام الاستشارة والمرسوم", "تأخذ عملية الإسناد بعين الاعتبار الثمن المرجعي المحسوب بين تقدير الإدارة ومتوسط العروض المقبولة."],
+                    ],
+                },
+            },
+            {
+                "heading": "3. مشروع التعديل رقم 2-26-435: ما الذي قد يتغير؟",
+                "paragraphs": [
+                    "يخضع حالياً مشروع مرسوم تعديلي (رقم 2-26-435) للمشاورات العمومية، ويقترح تعديل بعض العتبات مثل رفع سقف سندات الطلب إلى 800,000 درهم، تمديد آجال الإشهار إلى 5 أيام، ومراجعة حدود التخفيضات والأفضلية المحلية.",
+                    "إلى حين النشر الرسمي في الجريدة الرسمية، يظل المرسوم 2-22-431 هو النص القانوني الوحيد المعمول به.",
+                ],
+            },
+            {
+                "heading": "4. كيف تتحقق من الامتثال بسرعة قبل كل صفقة؟",
+                "paragraphs": [
+                    "لا تعتمد أبداً على الذاكرة وحدها: لكل صفقة نظام استشارة (RC) ودفتر شروط خاصة (CPS). تتيح لك منصة Mostachar تحليل هذه الوثائق تلقائياً وتنبيهك إلى مخاطر الاستبعاد وشروط الضمان والتوقيع والأثمان المرجعية قبل تقديم العرض.",
+                ],
+            },
+        ],
+        "faqs": [
+            {"q": "هل لا يزال المرسوم رقم 2-22-431 سارياً في المغرب؟", "a": "نعم، هو النص المرجعي الساري حالياً لتنظيم الصفقات العمومية بالمغرب إلى حين صدور أي تعديل رسمي في الجريدة الرسمية."},
+            {"q": "ما هو المقصود بالعرض المنخفض بصفة غير عادية؟", "a": "هو العرض الذي يقل بشكل ملموس عن تقدير الإدارة (عادة أكثر من 20% في الأشغال أو 25% في التوريدات والخدمات)، ما قد يؤدي إلى استبعاده ما لم يبرر المتنافس كلفته."},
+            {"q": "هل يُعتبر هذا الدليل استشارة قانونية؟", "a": "لا — هذه المعلومات استرشادية فقط ولا تُعد استشارة قانونية. يُرجى دائماً مراجعة النص الرسمي للمرسوم ونظام الاستشارة لكل صفقة."},
         ],
     },
     {
