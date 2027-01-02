@@ -60,9 +60,11 @@
                 {{ og.title }}
             </a>
             {% endfor %}
+            {% if fr_url %}
             <a href="{{ fr_url }}" lang="fr" class="p-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 text-xs font-bold text-emerald-800 leading-snug transition-colors">
                 Lire la version française →
             </a>
+            {% endif %}
         </div>
     </section>
 </article>

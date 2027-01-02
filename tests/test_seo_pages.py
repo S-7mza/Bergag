@@ -209,21 +209,28 @@ def test_phase_c_new_sectors_oab_calculator_and_arabic_guides(client):
     assert '"WebApplication"' in r_oab.text
     assert LEGAL_NOTICE in r_oab.text
 
-    # 2 Arabic pillar guides with reciprocal hreflang & Article image
-    for ar_slug, fr_slug in (
-        ("bons-de-commande-article-91", "bons-de-commande-article-91"),
-        ("resultats-marches-publics", "marchespublics-gov-ma-mode-emploi"),
-    ):
-        r_ar = client.get(f"/ar/guides/{ar_slug}")
-        assert r_ar.status_code == 200
-        assert 'lang="ar" dir="rtl"' in r_ar.text
-        assert '"image": ["https://mostachar.ma/og-image.png"]' in r_ar.text
-        assert f'hreflang="fr-MA" href="https://mostachar.ma/guides/{fr_slug}"' in r_ar.text
-        assert LEGAL_NOTICE in r_ar.text
+    # 2 Arabic pillar guides: BDC Art. 91 pairs with FR Art. 91; Award results is AR-only (no mismatched hreflang)
+    r_ar_bdc = client.get("/ar/guides/bons-de-commande-article-91")
+    assert r_ar_bdc.status_code == 200
+    assert 'lang="ar" dir="rtl"' in r_ar_bdc.text
+    assert '"image": ["https://mostachar.ma/og-image.png?v=20270102a"]' in r_ar_bdc.text
+    assert 'hreflang="fr-MA" href="https://mostachar.ma/guides/bons-de-commande-article-91"' in r_ar_bdc.text
+    assert LEGAL_NOTICE in r_ar_bdc.text
 
-        r_fr = client.get(f"/guides/{fr_slug}")
-        assert r_fr.status_code == 200
-        assert f'hreflang="ar-MA" href="https://mostachar.ma/ar/guides/{ar_slug}"' in r_fr.text
+    r_fr_bdc = client.get("/guides/bons-de-commande-article-91")
+    assert r_fr_bdc.status_code == 200
+    assert 'hreflang="ar-MA" href="https://mostachar.ma/ar/guides/bons-de-commande-article-91"' in r_fr_bdc.text
+
+    r_ar_res = client.get("/ar/guides/resultats-marches-publics")
+    assert r_ar_res.status_code == 200
+    assert 'lang="ar" dir="rtl"' in r_ar_res.text
+    assert '"image": ["https://mostachar.ma/og-image.png?v=20270102a"]' in r_ar_res.text
+    assert 'hreflang="fr-MA"' not in r_ar_res.text
+    assert LEGAL_NOTICE in r_ar_res.text
+
+    r_fr_portal = client.get("/guides/marchespublics-gov-ma-mode-emploi")
+    assert r_fr_portal.status_code == 200
+    assert 'hreflang="ar-MA"' not in r_fr_portal.text
 
     assert client.get("/ar/guides/inexistant").status_code == 404
 

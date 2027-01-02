@@ -793,7 +793,7 @@ AR_GUIDES: List[Dict[str, Any]] = [
     },
     {
         "slug": "resultats-marches-publics",
-        "fr_slug": "marchespublics-gov-ma-mode-emploi",
+        "fr_slug": None,
         "title": "نتائج الصفقات العمومية ومحاضر فتح الأظرفة بالمغرب | مستشار",
         "description": "كيفية تتبع نتائج الصفقات العمومية، محاضر فتح الأظرفة، إعلانات الإسناد والأسعار الممنوحة على marchespublics.gov.ma.",
         "h1": "نتائج الصفقات العمومية بالمغرب: كيف تقرأ محاضر فتح الأظرفة والأسعار الممنوحة",
@@ -830,7 +830,7 @@ AR_GUIDES: List[Dict[str, Any]] = [
 ]
 
 _AR_GUIDE_BY_SLUG = {g["slug"]: g for g in AR_GUIDES}
-_FR_TO_AR_GUIDE = {g["fr_slug"]: g["slug"] for g in AR_GUIDES}
+_FR_TO_AR_GUIDE = {g["fr_slug"]: g["slug"] for g in AR_GUIDES if g.get("fr_slug")}
 
 
 def get_sitemap_entries() -> List[Dict[str, Any]]:
@@ -864,13 +864,15 @@ def get_sitemap_entries() -> List[Dict[str, Any]]:
             ]
         entries.append(item)
     for ag in AR_GUIDES:
-        fr_url = f"{CANONICAL_BASE}/guides/{ag['fr_slug']}"
         ar_url = f"{CANONICAL_BASE}/ar/guides/{ag['slug']}"
-        entries.append({
+        ar_entry: Dict[str, Any] = {
             "loc": ar_url,
             "lastmod": ag.get("updated_at") or SITEMAP_LASTMOD,
-            "alternates": [("fr-MA", fr_url), ("ar-MA", ar_url), ("x-default", fr_url)],
-        })
+        }
+        if ag.get("fr_slug"):
+            fr_url = f"{CANONICAL_BASE}/guides/{ag['fr_slug']}"
+            ar_entry["alternates"] = [("fr-MA", fr_url), ("ar-MA", ar_url), ("x-default", fr_url)]
+        entries.append(ar_entry)
     return entries
 
 
@@ -1086,7 +1088,7 @@ async def seo_ar_guide_detail(request: Request, slug: str):
     if not guide:
         raise HTTPException(status_code=404, detail="الدليل غير موجود")
     canonical = f"{CANONICAL_BASE}/ar/guides/{slug}"
-    fr_url = f"{CANONICAL_BASE}/guides/{guide['fr_slug']}"
+    fr_url = f"{CANONICAL_BASE}/guides/{guide['fr_slug']}" if guide.get("fr_slug") else None
     schemas = [
         _breadcrumb_schema([
             ("الرئيسية", f"{CANONICAL_BASE}/ar/"),
@@ -1097,7 +1099,7 @@ async def seo_ar_guide_detail(request: Request, slug: str):
             "@type": "Article",
             "headline": guide["h1"],
             "description": guide["description"],
-            "image": [f"{CANONICAL_BASE}/og-image.png"],
+            "image": [f"{CANONICAL_BASE}/og-image.png?v=20270102a"],
             "dateModified": guide["updated_at"],
             "datePublished": guide["updated_at"],
             "inLanguage": "ar-MA",
@@ -1113,6 +1115,7 @@ async def seo_ar_guide_detail(request: Request, slug: str):
     ]
     if guide.get("faqs"):
         schemas.append(_faq_schema(guide["faqs"]))
+    hreflangs = [("fr-MA", fr_url), ("ar-MA", canonical), ("x-default", fr_url)] if fr_url else [("ar-MA", canonical)]
     ctx = _base_ctx(
         title=guide["title"],
         description=guide["description"],
@@ -1120,7 +1123,7 @@ async def seo_ar_guide_detail(request: Request, slug: str):
         html_lang="ar",
         html_dir="rtl",
         og_locale="ar_MA",
-        hreflangs=[("fr-MA", fr_url), ("ar-MA", canonical), ("x-default", fr_url)],
+        hreflangs=hreflangs,
         schemas=schemas,
         active_section="ar",
     )

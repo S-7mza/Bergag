@@ -1,7 +1,7 @@
 {% extends "layouts/base.html" %}
 
 {% set is_ar = (initial_lang | default('fr')) == 'ar' %}
-{% block title %}{{ ar_page.title if (is_ar and ar_page) else "Mostachar — Appels d'Offres & Bons de Commande Maroc" }}{% endblock %}
+{% block title %}{{ ar_page.title if (is_ar and ar_page) else "Marché Public Maroc : Appels d'Offres & BDC | Mostachar" }}{% endblock %}
 
 {% block head_scripts %}
 <script src="/static/js/core/google_auth.js?v=20261230a" defer></script>
@@ -21,7 +21,7 @@
 <meta property="og:title" content="{{ ar_page.title }}" />
 <meta property="og:description" content="{{ ar_page.description }}" />
 {% else %}
-<meta name="description" content="Alertes appels d'offres et bons de commande au Maroc (marchespublics.gov.ma) : prix attribués, concurrents et préparation de vos dossiers." />
+<meta name="description" content="Plateforme IA pour le marché public au Maroc (marchespublics.gov.ma) : alertes appels d'offres et bons de commande, analyse CPS, concurrents et prix attribués." />
 <link rel="canonical" href="https://mostachar.ma/" />
 <link rel="alternate" hreflang="fr-MA" href="https://mostachar.ma/" />
 <link rel="alternate" hreflang="ar-MA" href="https://mostachar.ma/ar/" />
@@ -88,7 +88,7 @@
         "@type": "Offer",
         "price": "0",
         "priceCurrency": "MAD",
-        "description": "{{ "تجربة مجانية لمدة 30 يوماً بدون بطاقة بنكية" if is_ar else "Essai gratuit de 30 jours sans carte bancaire" }}"
+        "description": "{{ "تجربة مجانية لمدة 30 يوماً بدون بطاقة بنكية، ثم اشتراك مدفوع حسب القطاع" if is_ar else "Essai gratuit de 30 jours sans carte bancaire, puis abonnements selon votre secteur" }}"
       },
       "provider": { "@id": "https://mostachar.ma/#organization" }
     }
@@ -606,7 +606,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-center sm:text-start">
             <div class="space-y-1">
                 <h1 class="text-2xl sm:text-3xl lg:text-[36px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
-                    x-text="lang === 'ar' ? 'الصفقات العمومية بالمغرب. باستهداف أدق.' : 'Les marchés publics au Maroc. Mieux ciblés.'">{{ 'الصفقات العمومية بالمغرب. باستهداف أدق.' if is_ar else 'Les marchés publics au Maroc. Mieux ciblés.' }}</h1>
+                    x-text="lang === 'ar' ? 'ارصد، حلّل وجهّز ملفات الصفقات العمومية بالمغرب.' : 'Repérez, analysez et préparez vos réponses aux marchés publics au Maroc.'">{{ 'ارصد، حلّل وجهّز ملفات الصفقات العمومية بالمغرب.' if is_ar else 'Repérez, analysez et préparez vos réponses aux marchés publics au Maroc.' }}</h1>
                 <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300"
                    x-text="lang === 'ar'
                         ? 'تنبيهات طلبات العروض وسندات الطلب، الأسعار الممنوحة وتحليل المنافسين من marchespublics.gov.ma.'
